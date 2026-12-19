@@ -49,9 +49,16 @@ endpoints its code can be sent to.
   acceptable in a public release has to be confirmed with Anthropic before one,
   because there is no terminal presentation to fall back on. If the answer is no,
   Claude sessions in the public build need an API key.
-- What a person could do only inside a runtime's own terminal interface, such as
-  its slash commands, is gone unless the structured interface offers it. #548
-  lists those gaps.
+- What a person could do only inside a runtime's own terminal interface is gone
+  unless the structured interface offers it. For Claude Code 2.1.353 the #548
+  prototype found every state the deck needs in the stream. Of the commands,
+  `/doctor`, `/color`, `/focus` and `/reload-plugins` are terminal-only.
+- The control messages that carry approvals, interruption and rollback are not
+  described in the binary's help. The Claude adapter checks the version and the
+  capabilities reported at start, and a recorded conversation guards it in tests.
+- A session's limits are enforced by the core in a hook, above the person's own
+  allow rules, and not by asking the model. A model also remembers old limits: a
+  chat turned into a task has to be told so in its next message.
 - State is read from structured events. Hooks, and reading a turn off the
   terminal's screen (ADR-0015), are retired with the old interface.
 
