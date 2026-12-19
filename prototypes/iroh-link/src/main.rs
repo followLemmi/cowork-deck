@@ -64,17 +64,23 @@ async fn endpoint(key_file: &str, relay: Option<&str>) -> Result<Endpoint> {
         Some(list) => {
             // Lab relays sign their own certificates and leave them in /lab.
             let urls = list.split(',').map(|u| u.parse::<RelayUrl>()).collect::<Result<Vec<_>, _>>()?;
-            let roots = urls
+            let ask = std::env::var("ASK_ADDRESS").ok().and_then(|u| u.parse().ok());
+            let roots: Vec<rustls::pki_types::CertificateDer<'static>> = urls
                 .iter()
-                .map(|u| std::fs::read(format!("/lab/{}.der", u.host_str().unwrap_or_default())).map(Into::into))
-                .collect::<std::io::Result<Vec<rustls::pki_types::CertificateDer<'static>>>>()?;
+                .chain(&ask)
+                .filter_map(|u| std::fs::read(format!("/lab/{}.der", u.host_str()?)).ok().map(Into::into))
+                .collect();
+            let token = std::env::var("RELAY_TOKEN").ok();
             let map: RelayMap = urls
                 .into_iter()
-                .map(|u| iroh::RelayConfig::new(u, Some(Default::default())))
+                .map(|u| match &token {
+                    // Our relay on Cloudflare: asks for a token, has no UDP side.
+                    Some(t) if u.host_str().is_some_and(|h| h.ends_with(".workers.dev")) => iroh::RelayConfig::new(u, None).with_auth_token(t),
+                    _ => iroh::RelayConfig::new(u, Some(Default::default())),
+                })
                 .collect();
-            Endpoint::builder(presets::Minimal)
-                .relay_mode(RelayMode::Custom(map))
-                .ca_tls_config(iroh_relay::tls::CaTlsConfig::custom_roots(roots))
+            let b = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(map));
+            if roots.is_empty() { b } else { b.ca_tls_config(iroh_relay::tls::CaTlsConfig::embedded().with_extra_roots(roots)) }
         }
         None => Endpoint::builder(presets::N0),
     };
@@ -87,7 +93,31 @@ async fn endpoint(key_file: &str, relay: Option<&str>) -> Result<Endpoint> {
     if std::env::var("RELAY_ONLY").is_ok() {
         b = b.clear_ip_transports();
     }
-    Ok(b.bind().await?)
+    let ep = b.bind().await?;
+    // Our Cloudflare relay cannot tell a device its public address, as that needs
+    // UDP. Any iroh relay can. iroh would also move its traffic there, so it is
+    // in the list only for as long as it takes to ask.
+    if let Ok(ask) = std::env::var("ASK_ADDRESS") {
+        let url: RelayUrl = ask.parse()?;
+        timeout(Duration::from_secs(20), ep.online()).await?;
+        let before: Vec<SocketAddr> = ep.addr().ip_addrs().copied().collect();
+        let t = Instant::now();
+        ep.insert_relay(url.clone(), Arc::new(iroh::RelayConfig::new(url.clone(), Some(Default::default())))).await;
+        ep.network_change().await; // asks at once instead of at the next check
+        let mut found = vec![];
+        while found.is_empty() && t.elapsed() < Duration::from_secs(10) {
+            sleep(Duration::from_millis(50)).await;
+            found = ep.addr().ip_addrs().copied().filter(|a| !before.contains(a)).collect();
+        }
+        for a in &found {
+            ep.add_external_addr(*a).await;
+        }
+        ep.remove_relay(&url).await;
+        say("public-address", format!("{} found in {} ms", found.len(), t.elapsed().as_millis()));
+        sleep(Duration::from_secs(1)).await;
+        say("home-relay", format!("{:?}", ep.addr().relay_urls().collect::<Vec<_>>()));
+    }
+    Ok(ep)
 }
 
 // ---- relay ---------------------------------------------------------------

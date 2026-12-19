@@ -78,7 +78,7 @@ def until(c, word, sec=30):
 def mark(text):
     with open(LAB + "/marks", "a") as f: f.write(f"{int(time.time()*1000)} >>> {text}\n")
 
-def setup(nat_a="normal", nat_b="normal", udp_b=True, relays=(R1,), public=False, same=False, paired=True, secs=20, env=()):
+def setup(nat_a="normal", nat_b="normal", udp_b=True, relays=(R1,), public=False, same=False, paired=True, secs=20, env=(), url=None):
     down()
     os.makedirs(LAB, exist_ok=True)
     for f in ("marks",): open(f"{LAB}/{f}", "w").close()
@@ -89,8 +89,8 @@ def setup(nat_a="normal", nat_b="normal", udp_b=True, relays=(R1,), public=False
     ids = {k: d("run", "--rm", "-v", LAB + ":/lab", IMG, "iroh-link", "key", f"/lab/{k}.key") for k in ("host", "probe")}
     allow(ids["probe"] if paired else "")
     for i in range(len(relays)): until(f"relay{i+1}", "relay-up")
-    url = "" if public else ",".join(relays)
-    start("host", "a", "10.231.1.10", f"host /lab/host.key /lab/allowed {url}")
+    url = url or ("" if public else ",".join(relays))
+    start("host", "a", "10.231.1.10", f"host /lab/host.key /lab/allowed {url}", *[e for e in env if "TOKEN" in e or "ASK" in e])
     until("host", "online")
     start("probe", "a" if same else "b", "10.231.1.11" if same else "10.231.2.10",
           f"probe /lab/probe.key {ids['host']} {url}", f"SECONDS_TOTAL={secs}", *env)
@@ -158,9 +158,21 @@ def public_window():
 def public_plain():
     setup(relays=(), public=True, secs=40); finish("public_plain", 60)
 
+def _cloudflare(name, with_n0=True, token=None, **k):
+    """CF_RELAY is the address of ../relay-worker once deployed, its token is in .token there."""
+    token = token or open(os.path.join(HERE, "../relay-worker/.token")).read().strip()
+    url = os.environ["CF_RELAY"] + (",https://euc1-1.relay.n0.iroh.link./" if with_n0 else "")
+    setup(relays=(), url=url, secs=40, env=("BULK=1", f"RELAY_TOKEN={token}"), **k); finish(name, 60)
+def cf():          _cloudflare("cf")
+def cf_direct():
+    token = open(os.path.join(HERE, "../relay-worker/.token")).read().strip()
+    setup(url=os.environ["CF_RELAY"], secs=20, env=(f"ASK_ADDRESS={R1}", f"RELAY_TOKEN={token}")); finish("cf_direct")
+def cf_tcp():      _cloudflare("cf_tcp", False, udp_b=False)
+def cf_bad_token(): _cloudflare("cf_bad_token", False, token="wrong")
+
 ALL = [direct, hard_nat, both_hard, tcp_only, same_lan, sleep_10, sleep_120, sleep_120_q, move, move_q, cut, cut_q,
        relay_dies_direct, relay_dies_relayed, stranger, revoke, public, public_tcp,
-       public_window, public_plain]
+       public_window, public_plain, cf, cf_direct, cf_tcp, cf_bad_token]
 if __name__ == "__main__":
     what = sys.argv[1:2]
     if what == ["build"]: build()
@@ -168,6 +180,6 @@ if __name__ == "__main__":
     elif what == ["run"]:
         try:
             for s in ALL:
-                if not sys.argv[2:] or s.__name__ in sys.argv[2:]: s()
+                if (not sys.argv[2:] and not s.__name__.startswith('cf')) or s.__name__ in sys.argv[2:]: s()
         finally: down()
     else: print(__doc__)
