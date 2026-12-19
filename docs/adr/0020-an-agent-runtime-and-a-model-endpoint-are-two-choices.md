@@ -26,8 +26,11 @@ core that declares its capabilities, as `ActivityReader` and `TaskProvider` do.
   providers. Claude Code may use it for Anthropic models only, since OpenRouter
   guarantees nothing else there.
 
-A session has two presentations, chat and terminal, where its runtime supports
-both. A capability a runtime lacks is hidden, never emulated.
+**A session is a conversation the deck draws itself, not a terminal.** Every
+runtime is driven through its structured interface, and one without such an
+interface is not supported. A capability a runtime lacks is hidden, never
+emulated. A plain shell stays available beside a session for running commands by
+hand; it is a tool of the workspace and never a session.
 
 ## Consequences
 
@@ -37,8 +40,14 @@ both. A capability a runtime lacks is hidden, never emulated.
   `build_claude_args` and into each adapter.
 - Anthropic does not let third-party products offer claude.ai login. The deck
   never handles that login. Whether a chat presentation over a subscription is
-  acceptable in a public release is to be confirmed with Anthropic first; the
-  terminal presentation does not depend on the answer.
+  acceptable in a public release has to be confirmed with Anthropic before one,
+  because there is no terminal presentation to fall back on. If the answer is no,
+  Claude sessions in the public build need an API key.
+- What a person could do only inside a runtime's own terminal interface, such as
+  its slash commands, is gone unless the structured interface offers it. #548
+  lists those gaps.
+- State is read from structured events. Hooks, and reading a turn off the
+  terminal's screen (ADR-0015), are retired with the old interface.
 
 ## Alternatives considered
 
@@ -47,6 +56,10 @@ both. A capability a runtime lacks is hidden, never emulated.
 **ACP for everything.** Claude and Codex both reach it through adapters, so it
 adds a layer to the two runtimes that matter most. Kept as the likely route for
 others later.
+
+**A terminal presentation beside the chat.** Cheaper to start and always
+complete. Rejected: it keeps two ways to show every state, and a screen of text
+cannot be a tree of agents, an approval or a message between sessions.
 
 **OpenCode as the OpenRouter runtime.** The fallback if the Codex spike shows
 tool calls are unreliable across non-OpenAI models.

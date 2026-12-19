@@ -17,7 +17,9 @@ and a view that must also work in a web client.
 ## Decision
 
 **The interface is rewritten from scratch in React and TypeScript, against the
-daemon's protocol and nothing else.** xterm.js stays for terminals.
+daemon's protocol and nothing else.** Its centre is the conversation (ADR-0020)
+and the tree of agents around it (ADR-0026), not a grid of terminals. xterm.js
+stays only for the workspace's shell.
 
 It is built beside the current one and replaces it once the agreed feature list
 works there. The old interface gets only fixes for data loss and broken launches
@@ -25,7 +27,7 @@ in the meantime.
 
 **Its visual language is liquid glass.** Glass is the material of controls that
 float: navigation, toolbars, the composer, menus. What is read for long stretches,
-a terminal, a diff or a conversation, sits on a ground opaque enough to keep its
+a conversation or a diff, sits on a ground opaque enough to keep its
 contrast whatever is behind it. Glass is never stacked on glass.
 
 ## Consequences
