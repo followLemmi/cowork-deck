@@ -27,12 +27,21 @@ product does not want.
 | GitHub | the workspace's repository, or another one named explicitly |
 | Jira Cloud | account, site and project key, with an optional JQL filter |
 
-The scope is applied in the core, to every read and every write. A session gets
+**The scope binds agents, not the person.** It is applied in the core, to every
+read and write an agent makes. A session gets
 only its workspace's tracker: agents cannot name another through the deck's tools.
 
-Work that spans several workspaces has a home workspace, and that one's tracker
-is used. A combined list may show several workspaces, always grouped by workspace,
-and an item always says where it came from.
+A person browses the tracker freely: the Jira page shows any project and board the
+account can open. Starting work from a project nothing is bound to asks which code
+it belongs to, and remembers.
+
+**A goal may sit outside the scope.** Some teams keep one in a tracker project with
+no repository, linked to work in several others. An agent may read the goal its task
+belongs to and may not change it. Which relation makes an item a goal is found when
+the tracker is connected and confirmed by a person, because teams differ.
+
+**Moving an issue as work progresses is agreed once, per project:** which status
+means started, in review and done. Every other change to a tracker is asked for.
 
 ## Consequences
 
@@ -40,6 +49,7 @@ and an item always says where it came from.
   several entries is not guessed at: the workspace asks which one to keep.
 - Switching trackers moves nothing. Existing links keep the tracker they were
   made with, so an old issue link still opens.
+- A goal whose tasks are all done is offered for closing, never closed by itself.
 - Two workspaces may point at one Jira project; the JQL filter separates them.
 - Jira transitions are read per issue. A move Jira does not allow is not offered.
 - `cowork_task` writes card files directly today. It has to go through the core
