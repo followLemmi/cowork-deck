@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- PROTOTYPE for #548, throwaway. -->
+<html lang="en" data-theme="dark" data-glass="on">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cowork prototype</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="app">
+  <aside id="side" class="glass" aria-label="Conversations"></aside>
+  <main id="main"><section id="sess" class="wide">
+    <div id="conv">
+      <div id="top" class="glass" hidden></div>
+      <div id="feed" class="scroll"><div class="col"></div></div>
+      <div id="blank"></div>
+      <form id="dock" class="glass"><div id="menu" class="scroll" role="listbox" hidden></div><div id="queue"></div><div class="thumbs" hidden></div>
+        <textarea id="say" aria-label="Message"></textarea><div class="bar"></div></form>
+    </div>
+    <aside id="panel"><div class="tabs"></div><div class="in scroll"></div></aside>
+  </section></main>
+</div>
+<div id="toast" role="status" hidden></div>
+<input id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+<script type="module" src="app.js"></script>
+</body></html>
