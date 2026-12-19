@@ -31,7 +31,9 @@ recover them if a user loses every device and the recovery key.
 server lives in a private one, `cowork-cloud`:** Rust, Postgres and S3-compatible
 storage, multi-tenant from its first migration.
 
-Sync remains optional, and the deck is complete without an account.
+Sync remains optional, and the deck is complete without an account. **It is also a
+choice per project, and off for a new one.** Lessons from a project that does not
+sync stay out of every project that does.
 
 ## Consequences
 

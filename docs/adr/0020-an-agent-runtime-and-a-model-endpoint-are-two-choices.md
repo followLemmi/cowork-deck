@@ -32,6 +32,12 @@ interface is not supported. A capability a runtime lacks is hidden, never
 emulated. A plain shell stays available beside a session for running commands by
 hand; it is a tool of the workspace and never a session.
 
+**A person picks models by role:** main work, simple work such as searching and
+writing notes, and review. A task may change them. When a limit runs out the task
+waits and offers to continue after the reset or on another model. The deck never
+moves work to a paid model by itself, and a project may name the only runtimes and
+endpoints its code can be sent to.
+
 ## Consequences
 
 - #400-#404 fold into this: an agent is a profile rather than a Claude flag.

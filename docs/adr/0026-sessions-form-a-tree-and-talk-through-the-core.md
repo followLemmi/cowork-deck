@@ -35,6 +35,11 @@ that receives it and for the person reading.** It carries no authority: it canno
 answer an approval or widen permissions. A child never has more permission than
 its parent, and approvals always go to a person.
 
+**One agent works by default.** Each extra agent reads its context again and costs
+more, so the main agent proposes others only where parts are independent. It shows a
+plan: who does what, on which model, at what estimated cost. A person approves the
+plan once, and going beyond it asks again. Subagents that only read need no plan.
+
 The limits planned in #183 apply to the whole tree: depth, number of live agents,
 and opt-in per workspace. A budget and a stop for the whole tree are added.
 
