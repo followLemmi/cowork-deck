@@ -34,10 +34,36 @@ already on Tailscale works through SSH at its Tailscale address.
   becomes pairing for every network, not only the local one.
 - A paired client can run commands on the host. Pairing is therefore shown
   plainly, revocable on the host, and revoked live connections close at once.
-- iroh's public relays are rate-limited and promise no uptime. A public release
-  needs relays of our own, run beside the cloud service.
+- iroh's public relays promise no uptime and passed 1 Mbit/s in our test. That
+  carries a conversation, not a remote browser or a large file. Two relays of
+  our own are needed as soon as either must work between networks with no direct
+  path, not only for a public release.
 - A relay sees addresses, timing and volume, though not content.
 - A person can use this with no cloud account.
+
+## What the prototype settled
+
+Measured for #546 with iroh 1.7.0, between containers behind two NAT routers with
+added delay. Not yet measured between two real networks or on macOS.
+
+- **No admin rights and no open ports** were needed on Linux. First output came
+  about 0.2 s after connecting, through the relay, and the direct path took over
+  0.2 s later.
+- **The relay is the normal case for some networks.** With a router that gives
+  every destination its own port, or a firewall that passes only TCP 443, the
+  connection stayed on the relay and worked.
+- **A session is not a connection.** The host keeps output by offset and a
+  returning client asks for what it missed. Across sleep, a network change, a
+  20 s outage and a dead relay, no output was lost or repeated.
+- **The client watches the link itself.** iroh takes 5 s to notice after sleep.
+  Comparing the wall clock with the monotonic clock finds sleep at once and
+  brings the session back in 0.3 s. A heartbeat with a 3 s limit covers the rest.
+- **Large transfers need a limit.** On a slow relay an unlimited one raised
+  typing delay from 0.1 s to 9 s. A 64 KiB stream window held it near 0.5 s.
+- **Losing the relay in use took 20 s to recover**, since the host must first
+  move to another. A direct connection did not notice.
+- **The allow list works as decided.** An unknown key is refused, and removing a
+  device closed its live connection within a second.
 
 ## Alternatives considered
 
