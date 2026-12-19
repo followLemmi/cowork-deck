@@ -131,9 +131,63 @@ the rule a lock in it enforces (ADR-0012).
 travels is workspaces and their bindings, scenarios, the journal (one file per machine, so
 two never collide) and the corpus. Credentials never do (ADR-0001).
 
+## The rebuild
+
+These are the words of the product ADR-0019 onward describes. The app in this repository
+does not use them yet; everything above this section is the app as it ships. Where the two
+disagree, code for the rebuild uses this section.
+
+**Host** — a machine that runs the deck's core. Work belongs to the host it started on, and
+runs only while that host is on.
+
+**Project** — one body of code, known by its repository and shown once however many hosts
+have a copy. It has one tracker, one set of rules about what agents may do, and its own
+facts. A project may exist before its repository does.
+
+**Workspace** — in the rebuild, a project's folder on one host. A project with copies on two
+hosts has two workspaces.
+
+**Chat** — a conversation that changes no code. It is about a project or about none, and has
+no branch and no pull request. It can become a task, which carries over what was agreed.
+
+**Task** — a piece of work with a result, and the main thing a person sees. It holds its
+sessions, its branches, its pull requests and, where there is one, the tracker issue it came
+from. Follow-up work a week later is the same task. Not to be confused with a **card**, which
+is an item in a tracker.
+
+**Goal** — something worth achieving that takes several tasks, often in different projects. It
+belongs to no repository, changes no code itself, and is reached when its tasks are. It is
+optional. Where it comes from a tracker, the deck shows it under the tracker's own name for
+it: one team's goals are Jira issues called Capabilities, another team may have none.
+
+**Session** — in the rebuild, one agent's conversation, in a chat or a task. It is drawn by
+the deck and is not a terminal.
+
+**Plan** — who a task's main agent wants to bring in, for what, on which model and at what
+estimated cost. A person approves it once; going beyond it asks again.
+
+**Spawned session** — a session another session started. It is independent of its parent.
+A **subagent** is the opposite: it lives inside the runtime that created it.
+
+**Task branch** — the one branch a task has in each project it touches, with one pull request.
+Each agent that changes code works in a copy of its own, and the main agent brings that work
+into the task branch.
+
+**Recipe** — how a project's working copy is prepared and checked: setup commands, local files
+to copy, services it needs, and the commands that decide whether it works.
+
+**Review** — a pass over a task's changes by an agent with one stated aim, before a pull
+request is offered. A project says how many there are and what each looks for.
+
+**Heavy command** — one that can exhaust a host, such as a test run, a build or a container.
+Heavy commands wait in one queue per host, whichever agent asked.
+
+**Automation** — a saved prompt, what starts it, and the record of its runs. It takes the
+place of scenario, schedule and journal as three separate things.
+
 ## Two words this project avoids
 
-**"Project"** in code and in issues means a **workspace**. The README says "project folder"
+**"Project"** in the code and issues of the current app means a **workspace**. The README says "project folder"
 where it is talking to a person about their disk; a symbol, a test name or an issue title uses
 `workspace`.
 
