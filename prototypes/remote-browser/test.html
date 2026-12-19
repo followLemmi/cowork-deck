@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Test page</title>
+<style>body{font:15px/1.6 system-ui;margin:0 40px 40px 180px;max-width:900px}#m{position:fixed;left:0;top:0;width:160px;height:20px;background:#000}#m i{position:absolute;top:0;width:20px;height:20px}
+textarea{width:600px;height:120px;font:15px ui-monospace,monospace}canvas{border:1px solid #8886}</style>
+<div id="m"></div>
+<h1>Reachable from this machine only</h1>
+<p><textarea id="text" autofocus placeholder="Type here"></textarea></p>
+<p><select id="sel"><option>One</option><option>Two</option><option disabled>Not this</option><option>Four</option></select>
+<a id="tab" href="/test.html?second" target="_blank">New tab</a> <button id="conf" onclick="this.textContent=confirm('Really?')">Confirm</button> <input type="file" id="file"></p>
+<p><canvas id="c" width="640" height="360"></canvas></p><div id="long"></div>
+<script>
+const bits = Array.from({ length: 8 }, (_, i) => { const b = document.createElement("i"); b.style.left = i * 20 + "px"; m.append(b); return b; });
+let count = 0; const show = (n) => { count = n & 255; bits.forEach((b, i) => (b.style.background = count >> i & 1 ? "#fff" : "#000")); };
+show(0); text.addEventListener("input", () => show(count + 1));
+long.innerHTML = Array.from({ length: 300 }, (_, i) => `<p>${i}. The quick brown fox jumps over the lazy dog, again and again, so that scrolling has some real text to move past the reader.</p>`).join("");
+let watch = false; addEventListener("scroll", () => watch && show(count + 1), { passive: true });
+function video() { const g = c.getContext("2d"), t = performance.now(); for (let i = 0; i < 60; i++) { g.fillStyle = `hsl(${(i * 13 + t / 9) % 360} 70% 55%)`; g.beginPath(); g.arc(320 + 280 * Math.sin(i + t / 700), 180 + 150 * Math.cos(i * 1.7 + t / 900), 26, 0, 7); g.fill(); } if (playing) requestAnimationFrame(video); }
+let playing = false; const play = (on) => { playing = on; if (on) video(); };
+</script>

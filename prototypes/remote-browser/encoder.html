@@ -1,0 +1,50 @@
+<!doctype html><title>encoder</title><script>
+// Captures another tab of this browser and encodes it. The server decides when a
+// frame may be sent ("grant"); until then newer frames replace older ones, so the
+// link never carries a picture that is already out of date.
+let track, reader, enc, conf = "", held, grants = 0, wantKey = true, rate = 3e6, refine = 0, run = 0, timer;
+const made = new Map();
+async function start(o) {
+  const mine = ++run;
+  track?.stop(); held?.close(); held = null; wantKey = true;
+  const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, width: { max: o.w }, height: { max: o.h } } });
+  track = s.getVideoTracks()[0];
+  reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  (async () => {
+    for (;;) {
+      const { value: f, done } = await reader.read();
+      if (done) return; if (mine !== run) { f.close(); return; }
+      held?.close(); held = f; refine = 0; go();
+      // Once the page rests, the same picture again: each pass sharpens it.
+      clearInterval(timer); timer = setInterval(() => { if (++refine > 4) clearInterval(timer); else go(true); }, 120);
+    }
+  })();
+  return JSON.stringify(track.getSettings());
+}
+let last;
+function grant(o) { grants = Math.min(2, grants + 1); rate = o.bitrate; if (o.key) wantKey = true; go(); }
+function go(again) {
+  if (!grants || (!held && !(again && last))) return;
+  const f = held ?? last.clone(); if (held) { last?.close(); last = held.clone(); } held = null;
+  const w = f.displayWidth & ~1, h = f.displayHeight & ~1, r = Math.round(rate / 5e5) * 5e5 || 3e5, want = `${w}x${h}@${r}`;
+  if (!enc || enc.state === "closed") { enc = new VideoEncoder({ output: out, error: (e) => chunk(JSON.stringify({ error: String(e) })) }); conf = ""; }
+  if (want !== conf) {
+    if (want.split("@")[0] !== conf.split("@")[0]) wantKey = true;
+    enc.configure({ codec: "vp09.00.40.08", width: w, height: h, bitrate: r, latencyMode: "realtime", framerate: 60, contentHint: "text" }); conf = want; enc0 = { w, h };
+  }
+  grants--; const at = performance.now(); const v = new VideoFrame(f, { timestamp: ++stamp * 1000 }); made.set(stamp * 1000, [at, w, h]);
+  enc.encode(v, { keyFrame: wantKey }); wantKey = false; v.close(); f.close();
+  // A realtime encoder may drop a frame without a word. Its turn must come back, or
+  // the picture stops for good; and the newest picture must still get through.
+  const ts = stamp * 1000;
+  setTimeout(() => { if (made.delete(ts)) { window.dropped = (window.dropped ?? 0) + 1; grants++; go(true); } }, 150);
+}
+let stamp = 0, enc0;
+function out(c) {
+  const b = new Uint8Array(c.byteLength); c.copyTo(b);
+  let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
+  const known = made.get(c.timestamp) ?? [performance.now() - 150, enc0.w, enc0.h]; const late = !made.delete(c.timestamp); const [at, w, h] = known;
+  if (late) grants = Math.max(0, grants - 1);
+  chunk(JSON.stringify({ lost: window.dropped ?? 0, spent: performance.now() - at, data: btoa(s), key: c.type === "key", codec: "vp09.00.40.08", w, h }));
+}
+</script>
