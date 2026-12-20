@@ -10,7 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 /// Speaks just enough of the protocol. What it is told decides what it does, and it
 /// writes down how it was started.
 const AGENT: &str = r#"#!/bin/sh
-echo "$*" | paste -sd' ' >> "$0.args"
+{ printf '%s' "$*" | tr '\n' ' '; echo; } >> "$0.args"
 out() { printf '%s\n' "$1"; }
 say() { out '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$1"'"}]}}'; }
 over() { out '{"type":"result","subtype":"success","is_error":false}'; }
