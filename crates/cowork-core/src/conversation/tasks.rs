@@ -7,7 +7,7 @@ use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
 use crate::work::recipe::Recipe;
-use crate::work::{Checked, Task};
+use crate::work::{watch, Checked, Task};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -103,6 +103,40 @@ impl Conversations {
     pub fn save_recipe(&self, workspace_id: &str, recipe: Option<Recipe>) -> Result<(), WireError> {
         self.folder(workspace_id)?;
         self.shared.recipes.save(workspace_id, recipe).map_err(failed)
+    }
+
+    /// Look at the pull request of each task at work, or with one open, and say in
+    /// it what changed. Merged is done. `fetch` is `gh pr list` for a task's branch.
+    /// Calls no model, and what cannot be looked at now is looked at next time.
+    pub fn watch_pulls(&self, fetch: &dyn Fn(&Task, &str) -> Result<String, String>) {
+        let open = |t: &Task| t.pull.as_ref().is_some_and(|p| p.state == "OPEN");
+        for task in self.tasks().into_iter().filter(|t| t.copy.base.is_some() && (t.done_ms.is_none() || open(t))) {
+            // The agent names the branch, and may rename it.
+            let branch = crate::work::copy::look(&task.copy).map_or_else(|_| task.copy.branch.clone(), |s| s.branch);
+            let Ok(Some(pull)) = fetch(&task, &branch).and_then(|json| watch::read(&json)) else { continue };
+            let mut waiting = None;
+            for change in watch::compare(task.pull.as_ref(), &pull) {
+                let (note, wants) = watch::about(&pull, &change);
+                self.note(&task.id, note);
+                waiting = wants.or(waiting);
+            }
+            let merged = pull.state == "MERGED";
+            if self.shared.tasks.seen(&task.id, pull, waiting).is_err() {
+                continue;
+            }
+            if merged && task.done_ms.is_none() {
+                // Not while its agent is at work; then the next look tries again.
+                let _ = self.finish_task(&task.id);
+            }
+            (self.shared.listed)();
+        }
+    }
+
+    /// Say something in the conversation of a task.
+    fn note(&self, id: &str, text: String) {
+        if let Some(c) = self.on_task(id).first() {
+            c.with(|st| c.log(st).push(None, Body::Note { text }));
+        }
     }
 
     fn on_task(&self, id: &str) -> Vec<Arc<Conversation>> {

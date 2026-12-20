@@ -191,7 +191,7 @@ impl Conversations {
     /// The ones on disk, and none of them running.
     pub fn open(core: Arc<Core>, listed: impl Fn() + Send + Sync + 'static) -> Arc<Conversations> {
         let dir = core.store().dir.clone();
-        Conversations::over(Shared {
+        let all = Conversations::over(Shared {
             core,
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
@@ -200,7 +200,36 @@ impl Conversations {
             closed: AtomicBool::new(false),
             #[cfg(test)]
             program: None,
-        })
+        });
+        all.watch_in_background();
+        all
+    }
+
+    /// Look at the tasks' pull requests every minute while the daemon is up.
+    fn watch_in_background(self: &Arc<Self>) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+        let all = Arc::downgrade(self);
+        let problems = Mutex::new(std::collections::HashMap::<String, Option<String>>::new());
+        let watching = std::thread::Builder::new().name("pull requests".into()).spawn(move || loop {
+            std::thread::sleep(EVERY);
+            let Some(all) = all.upgrade() else { return };
+            if all.shared.closed.load(Ordering::SeqCst) {
+                return;
+            }
+            let core = all.shared.core.clone();
+            all.watch_pulls(&|task, branch| {
+                let found = core.branch_pulls(&task.workspace_id, branch);
+                // Once for each new reason, not every minute.
+                let said = lock(&problems).insert(task.id.clone(), found.as_ref().err().cloned());
+                if let (Err(why), true) = (&found, said.flatten().as_ref() != found.as_ref().err()) {
+                    eprintln!("warning: the pull request of task {} could not be looked at ({why})", task.id);
+                }
+                found
+            });
+        });
+        if let Err(e) = watching {
+            eprintln!("warning: pull requests are not watched ({e})");
+        }
     }
 
     fn over(shared: Shared) -> Arc<Conversations> {
@@ -611,6 +640,13 @@ impl Conversation {
     /// Give the agent something to do. It must have nothing.
     fn begin(self: &Arc<Self>, st: &mut State, text: String) {
         self.log(st).push(None, Body::Person { text: text.clone() });
+        // Whatever its task waited for a person to decide, they have spoken.
+        if let Some(work) = &st.meta.work {
+            let waited = self.shared.tasks.get(&work.task).is_ok_and(|t| t.waiting.is_some());
+            if waited && self.shared.tasks.heard(&work.task).is_ok() {
+                (self.shared.listed)();
+            }
+        }
         st.turn = true;
         st.going_on = None;
         st.stopping = None;
