@@ -64,6 +64,7 @@ const DID: Record<string, (n: number) => string> = {
   Read: (n) => `read ${n === 1 ? "a file" : `${n} files`}`,
   Grep: (n) => (n === 1 ? "searched" : `searched ${n} times`),
   Bash: (n) => `ran ${n === 1 ? "a command" : `${n} commands`}`,
+  Edit: (n) => (n === 1 ? "made a change" : `made ${n} changes`),
   WebFetch: (n) => `opened ${n === 1 ? "a page" : `${n} pages`}`,
   WebSearch: (n) => (n === 1 ? "searched the web" : `searched the web ${n} times`),
   Skill: (n) => `used ${n === 1 ? "a skill" : `${n} skills`}`,
@@ -73,7 +74,7 @@ const DID: Record<string, (n: number) => string> = {
 export function summary(steps: Of<"tool">[]): string {
   const counts = new Map<string, number>();
   for (const { tool } of steps) {
-    const kind = tool === "Glob" ? "Grep" : tool in DID ? tool : "";
+    const kind = tool === "Glob" ? "Grep" : /^(MultiEdit|Write|NotebookEdit)$/.test(tool) ? "Edit" : tool in DID ? tool : "";
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
   const other = (n: number) => `used ${n === 1 ? "a tool" : `${n} tools`}`;

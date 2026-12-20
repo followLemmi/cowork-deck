@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Exit, Info, Known, Listed, Placed, Reported, Workspace } from "./model";
+import type { Exit, Info, Known, Listed, Placed, Reported, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -24,6 +24,12 @@ export interface DeckState {
  *  a service manager restarts needs this moment: connecting sooner would find
  *  nobody, start one of our own, and leave the restarted one with nowhere to go. */
 export const PAUSE = 2000;
+
+/** What is to begin. A task can come out of a chat, and is then in its workspace. */
+export type Start =
+  | { kind: "chat"; workspaceId: string | null }
+  | { kind: "task"; workspaceId: string }
+  | { kind: "task"; chat: string };
 
 export class Deck {
   private state: DeckState = { link: { at: "connecting" }, known: null, problem: null };
@@ -50,9 +56,11 @@ export class Deck {
     return chat;
   };
 
-  /** Begin a chat, and say which. */
-  readonly startChat = async (workspaceId: string | null, text: string): Promise<string> => {
-    const chat = await this.host.call<Listed>("start_conversation", { workspaceId, text });
+  /** Begin a chat or a task, and say which conversation it is. */
+  readonly start = async (what: Start, text: string): Promise<string> => {
+    const { kind, ...about } = what;
+    const chat = await this.host.call<Listed>(kind === "task" ? "start_task" : "start_conversation", { ...about, text });
+    if (kind === "task") await this.refresh();
     const { known } = this.state;
     // Now rather than with the next reading, because it is about to be shown.
     if (known && !known.chats?.some((c) => c.session === chat.session)) {
@@ -60,6 +68,12 @@ export class Deck {
     }
     return chat.session;
   };
+
+  readonly lookAtTask = (task: string) => this.host.call<Standing>("look_at_task", { task });
+  /** Its copy is still there afterwards if something in it is not committed. */
+  readonly finishTask = (task: string) => this.host.call<Standing>("finish_task", { task });
+  /** With what is not committed only if that is `meant`. */
+  readonly removeTask = (task: string, meant: boolean) => this.host.call("remove_task", { task, meant });
 
   private set(change: Partial<DeckState>): void {
     this.state = { ...this.state, ...change };
@@ -148,18 +162,20 @@ export class Deck {
   private async readAll(): Promise<void> {
     const round = this.round;
     const { host } = this;
+    const unlessOld = <T>(method: string) => host.call<T>(method).catch((why) => {
+      if (codeOf(why) === "unknown-method") return null;
+      throw why;
+    });
     try {
-      const [workspaces, { sessions }, placed, chats] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, tasks] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
-        host.call<Listed[]>("list_conversations").catch((why) => {
-          if (codeOf(why) === "unknown-method") return null;
-          throw why;
-        }),
+        unlessOld<Listed[]>("list_conversations"),
+        unlessOld<Task[]>("list_tasks"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, tasks }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);
