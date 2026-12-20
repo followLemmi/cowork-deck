@@ -9,7 +9,7 @@
 //! tell, and there is nothing to do about that but carry on.
 
 use cowork_core::events::{
-    EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, TasksChanged,
+    names, EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, TasksChanged,
 };
 use cowork_core::memory::ModelDownload;
 use cowork_core::pty::LiveWork;
@@ -31,19 +31,19 @@ impl TauriSink {
 }
 
 impl EventSink for TauriSink {
-    fn session_state(&self, e: StatePayload) { self.all("session://state", e) }
-    fn session_exit(&self, e: ExitPayload) { self.all("session://exit", e) }
-    fn session_owner(&self, e: OwnerPayload) { self.all("session://owner", e) }
-    fn usage_changed(&self) { self.all("usage://changed", ()) }
-    fn tasks_changed(&self, e: TasksChanged) { self.all("tasks://changed", e) }
-    fn runs_changed(&self, e: RunsChanged) { self.all("runs://changed", e) }
-    fn schedule_fire(&self, e: FirePayload) { self.all("schedule://fire", e) }
-    fn schedule_broken(&self, why: String) { self.all("schedule://broken", why) }
-    fn memory_changed(&self) { self.all("memory://changed", ()) }
-    fn memory_model(&self, e: ModelDownload) { self.all("memory://model", e) }
-    fn sync_state(&self, e: SyncState) { self.all("sync://state", e) }
-    fn workspaces_changed(&self) { self.all("workspaces://changed", ()) }
-    fn quit_blocked(&self, work: Vec<LiveWork>) { self.all("app://quit-blocked", work) }
+    fn session_state(&self, e: StatePayload) { self.all(names::SESSION_STATE, e) }
+    fn session_exit(&self, e: ExitPayload) { self.all(names::SESSION_EXIT, e) }
+    fn session_owner(&self, e: OwnerPayload) { self.all(names::SESSION_OWNER, e) }
+    fn usage_changed(&self) { self.all(names::USAGE_CHANGED, ()) }
+    fn tasks_changed(&self, e: TasksChanged) { self.all(names::TASKS_CHANGED, e) }
+    fn runs_changed(&self, e: RunsChanged) { self.all(names::RUNS_CHANGED, e) }
+    fn schedule_fire(&self, e: FirePayload) { self.all(names::SCHEDULE_FIRE, e) }
+    fn schedule_broken(&self, why: String) { self.all(names::SCHEDULE_BROKEN, why) }
+    fn memory_changed(&self) { self.all(names::MEMORY_CHANGED, ()) }
+    fn memory_model(&self, e: ModelDownload) { self.all(names::MEMORY_MODEL, e) }
+    fn sync_state(&self, e: SyncState) { self.all(names::SYNC_STATE, e) }
+    fn workspaces_changed(&self) { self.all(names::WORKSPACES_CHANGED, ()) }
+    fn quit_blocked(&self, work: Vec<LiveWork>) { self.all(names::QUIT_BLOCKED, work) }
 }
 
 /* --- What the shell tells its own windows --------------------------------- */

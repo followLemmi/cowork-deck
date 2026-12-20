@@ -5,7 +5,7 @@
 //! the core is about to have listeners that are not webviews (ADR-0019). So it
 //! holds an [`EventSink`] instead, and says **what happened**; how that reaches
 //! anybody is the sink's business. `tauri_sink` is the one that reaches today's
-//! windows, and the wire protocol of #280 is the next.
+//! windows, and [`crate::wire::hub`] the one that reaches clients.
 //!
 //! One method per event rather than one method taking a name. A misspelt event
 //! name compiles, is emitted, and is heard by nobody, at both ends and in
@@ -22,6 +22,25 @@ use crate::pty::{Exit, LiveWork};
 use crate::sync::job::SyncState;
 use serde::Serialize;
 use std::sync::Arc;
+
+/// What each event is called where it has to be a string: in a webview and on the
+/// wire. One list, because the frontend listens for the same names whichever of the
+/// two they come by.
+pub mod names {
+    pub const SESSION_STATE: &str = "session://state";
+    pub const SESSION_EXIT: &str = "session://exit";
+    pub const SESSION_OWNER: &str = "session://owner";
+    pub const USAGE_CHANGED: &str = "usage://changed";
+    pub const TASKS_CHANGED: &str = "tasks://changed";
+    pub const RUNS_CHANGED: &str = "runs://changed";
+    pub const SCHEDULE_FIRE: &str = "schedule://fire";
+    pub const SCHEDULE_BROKEN: &str = "schedule://broken";
+    pub const MEMORY_CHANGED: &str = "memory://changed";
+    pub const MEMORY_MODEL: &str = "memory://model";
+    pub const SYNC_STATE: &str = "sync://state";
+    pub const WORKSPACES_CHANGED: &str = "workspaces://changed";
+    pub const QUIT_BLOCKED: &str = "app://quit-blocked";
+}
 
 /// How the core holds its sink. Shared rather than borrowed, because a session's
 /// exit is reported from the thread that waited for the process, long after the

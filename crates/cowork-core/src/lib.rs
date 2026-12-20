@@ -34,3 +34,4 @@ pub mod tasks;
 pub mod transcripts;
 pub mod usage;
 pub mod which;
+pub mod wire;
