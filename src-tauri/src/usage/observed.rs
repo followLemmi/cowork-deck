@@ -8,7 +8,7 @@
 //! It is worth more than any percentage.
 //!
 //! **b. Burn, accumulated.** The app already knows where each session's
-//! transcript is and already tallies usage out of one (`commands::fold_usage_lines`).
+//! transcript is and already tallies usage out of one (`core::transcript::fold_usage_lines`).
 //! Summing that over a rolling window says what this deck has spent.
 //!
 //! Both are `Observed`, and (b) is the weaker: subagents inside other terminals,
@@ -293,7 +293,7 @@ pub fn scan(now_ms: i64) -> Burn {
     for (_, path) in crate::transcripts::all() {
         let path = std::path::PathBuf::from(path);
         let mut files = vec![path.clone()];
-        files.extend(crate::commands::subagent_transcripts(&path));
+        files.extend(crate::core::transcript::subagent_transcripts(&path));
         for file in files {
             let Ok(content) = std::fs::read_to_string(&file) else { continue };
             fold(&content, session_from, week_from, &mut seen_ids, &mut burn, &mut refusal);
@@ -361,7 +361,7 @@ fn api_refusal(v: &serde_json::Value) -> Option<ApiRefusal> {
     })
 }
 
-/// `commands::fold_usage_lines`, plus a clock and an eye for a refusal.
+/// `core::transcript::fold_usage_lines`, plus a clock and an eye for a refusal.
 ///
 /// The sibling of that function and it shares its one hard-won rule: **usage
 /// belongs to a request, not to a line.** A transcript writes one line per
