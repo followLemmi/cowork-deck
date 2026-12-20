@@ -31,6 +31,8 @@ mod disk;
 mod log;
 pub mod model;
 mod process;
+mod task;
+mod tasks;
 
 #[cfg(test)]
 mod tests;
@@ -41,13 +43,15 @@ use crate::model::SessionState;
 use crate::wire::message::{Code, WireError};
 use chat::Verdict;
 use claude::{Heard, Of, Reader};
-use disk::{Disk, Meta};
+use crate::work::Tasks;
+use disk::{Disk, Meta, Work};
 use log::Log;
 use model::{Activity, Ask, Body, Item, Listed, Queued, Reply};
 use process::Child;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -85,6 +89,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Shared {
     core: Arc<Core>,
     disk: Disk,
+    tasks: Tasks,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
     /// No new work is taken. Set and read under the lock on `Conversations::all`
@@ -98,6 +103,23 @@ struct Shared {
 pub struct Conversations {
     shared: Arc<Shared>,
     all: Mutex<HashMap<String, Arc<Conversation>>>,
+}
+
+/// A conversation that is to begin.
+struct Beginning {
+    title: String,
+    workspace_id: Option<String>,
+    cwd: String,
+    work: Option<Work>,
+    /// Said to the person before everything else.
+    note: Option<String>,
+    text: String,
+    /// What the agent is told beside `text`, and before it.
+    told: String,
+}
+
+fn title_of(text: &str) -> String {
+    text.trim().lines().next().unwrap_or_default().trim().chars().take(TITLE).collect()
 }
 
 pub struct Conversation {
@@ -128,7 +150,8 @@ struct State {
     stopping: Option<Instant>,
     /// Since when there has been nothing to do.
     idle: Instant,
-    /// Tools allowed for the conversation that our own hook would ask about.
+    /// What is allowed for the conversation that our own hook would ask about, as
+    /// [`permit`] names it.
     allowed: HashSet<String>,
     removed: bool,
     /// As last told to clients and to the disk.
@@ -166,10 +189,11 @@ pub struct Update {
 impl Conversations {
     /// The ones on disk, and none of them running.
     pub fn open(core: Arc<Core>, listed: impl Fn() + Send + Sync + 'static) -> Arc<Conversations> {
-        let dir = core.store().dir.join("conversations");
+        let dir = core.store().dir.clone();
         Conversations::over(Shared {
             core,
-            disk: Disk::open(dir),
+            disk: Disk::open(dir.join("conversations")),
+            tasks: Tasks::open(dir.join("work")),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
             #[cfg(test)]
@@ -215,18 +239,26 @@ impl Conversations {
         let text = something(text)?;
         let cwd = match &workspace_id {
             None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
-            Some(id) => {
-                let all = self.shared.core.workspaces().map_err(failed)?;
-                let ws = all.into_iter().find(|w| &w.id == id).ok_or_else(|| failed("there is no such workspace"))?;
-                if ws.path.trim().is_empty() {
-                    return Err(failed(crate::core::launch::no_local_path(Some(id))));
-                }
-                ws.path
-            }
+            Some(id) => self.folder(id)?,
         };
+        self.begin(Beginning { title: title_of(&text), workspace_id, cwd, work: None, note: None, text, told: String::new() })
+    }
+
+    /// Where a workspace is on this machine.
+    fn folder(&self, workspace_id: &str) -> Result<String, WireError> {
+        let all = self.shared.core.workspaces().map_err(failed)?;
+        let ws = all.into_iter().find(|w| w.id == workspace_id).ok_or_else(|| failed("there is no such workspace"))?;
+        if ws.path.trim().is_empty() {
+            return Err(failed(crate::core::launch::no_local_path(Some(workspace_id))));
+        }
+        Ok(ws.path)
+    }
+
+    fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
+        let Beginning { title, workspace_id, cwd, work, note, text, told } = new;
         let meta = Meta {
             session: ulid::Ulid::generate().to_string(),
-            title: text.lines().next().unwrap_or_default().trim().chars().take(TITLE).collect(),
+            title,
             workspace_id,
             cwd,
             started_ms: chrono::Utc::now().timestamp_millis(),
@@ -234,12 +266,19 @@ impl Conversations {
             runtime_session: None,
             queue: Vec::new(),
             held: false,
+            unheard: told,
+            work,
         };
         let c = Conversation::new(&self.shared, meta);
         {
             let mut all = lock(&self.all);
             self.shared.open_for_work()?;
-            c.with(|st| c.begin(st, text));
+            c.with(|st| {
+                if let Some(text) = note {
+                    c.log(st).push(None, Body::Note { text });
+                }
+                c.begin(st, text);
+            });
             all.insert(c.session(), c.clone());
         }
         (self.shared.listed)();
@@ -247,8 +286,15 @@ impl Conversations {
         Ok(listed)
     }
 
-    /// End it and forget it, on disk as well.
+    /// End a chat and forget it, on disk as well.
     pub fn remove(&self, session: &str) -> Result<(), WireError> {
+        if lock(&self.get(session)?.state).meta.work.is_some() {
+            return Err(failed("this belongs to a task, and goes with it"));
+        }
+        self.forget(session)
+    }
+
+    fn forget(&self, session: &str) -> Result<(), WireError> {
         let c = self.get(session)?;
         let pids = {
             let mut st = lock(&c.state);
@@ -340,6 +386,19 @@ impl State {
             cwd: self.meta.cwd.clone(),
             started_ms: self.meta.started_ms,
             state: self.shown(),
+            task: self.meta.work.as_ref().map(|w| w.task.clone()),
+        }
+    }
+
+    /// Whether the agent may do this, as far as that is ours to say.
+    fn may(&self, tool: &str, input: &Value) -> Verdict {
+        let verdict = match &self.meta.work {
+            None => chat::may(tool, input),
+            Some(work) => task::may(tool, input, Path::new(&work.copy)),
+        };
+        match verdict {
+            Verdict::Ask(why) if self.allowed.contains(&permit(tool, why)) => Verdict::Yes,
+            verdict => verdict,
         }
     }
 
@@ -532,8 +591,8 @@ impl Conversation {
                 return Err(failed("this was answered already, or is not asked any more"));
             };
             let ask = st.asks.remove(at);
-            if reply.allow && reply.always && matches!(chat::may(&ask.tool, &ask.whole), Verdict::Ask(_)) {
-                st.allowed.insert(ask.tool.clone());
+            if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, st.may(&ask.tool, &ask.whole)) {
+                st.allowed.insert(permit(&ask.tool, why));
             }
             tell(st, claude::reply(&ask, &reply));
             Ok(())
@@ -554,14 +613,19 @@ impl Conversation {
         st.going_on = None;
         st.stopping = None;
         let name = claude::name();
-        let message = claude::message(&name, &text);
+        let told = [std::mem::take(&mut st.meta.unheard), text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
+        let told = told.join("\n\n");
+        let message = claude::message(&name, &told);
         st.owed = Some(name);
         match &st.child {
             Some(child) => {
                 st.activity = Some(Activity::Thinking);
                 child.tell(message);
             }
-            None => self.launch(st, message),
+            None => {
+                st.meta.unheard = told;
+                self.launch(st, message);
+            }
         }
     }
 
@@ -576,6 +640,7 @@ impl Conversation {
             workspace_id: st.meta.workspace_id.clone(),
             cwd: st.meta.cwd.clone(),
             resume: st.meta.runtime_session.clone(),
+            task: st.meta.work.as_ref().map(|w| w.task.clone()),
         };
         st.child = Some(child);
         let this = self.clone();
@@ -681,6 +746,7 @@ impl Conversation {
                     if let Some(child) = &mut st.child {
                         if let Some(first) = child.first.take() {
                             child.tell(first);
+                            st.meta.unheard.clear();
                         }
                     }
                     st.activity = Some(Activity::Thinking);
@@ -692,17 +758,18 @@ impl Conversation {
             },
             Heard::Answered { .. } => {}
             Heard::Gate { id, tool, input } => {
-                let verdict = match chat::may(&tool, &input) {
-                    Verdict::Ask(_) if st.allowed.contains(&tool) => Verdict::Yes,
-                    verdict => verdict,
-                };
+                let verdict = st.may(&tool, &input);
                 tell(st, claude::verdict(&id, &verdict));
             }
-            Heard::Ask(ask) => match chat::may(&ask.tool, &ask.whole) {
+            Heard::Ask(mut ask) => match st.may(&ask.tool, &ask.whole) {
                 // The hook has refused it, so this is not to come. If it does, no.
                 Verdict::No(why) => tell(st, claude::refuse(&ask.id, why)),
                 _ if st.stopping.is_some() => {}
-                _ => st.asks.push(ask),
+                verdict => {
+                    // Ours is remembered here, and the rest by Claude Code.
+                    ask.can_always |= matches!(verdict, Verdict::Ask(_));
+                    st.asks.push(ask);
+                }
             },
             Heard::Withdrawn(id) => st.asks.retain(|a| a.id != id),
             Heard::Unsupported(id) => tell(st, claude::unsupported(&id)),
@@ -781,6 +848,12 @@ impl Conversation {
             self.end_child(&mut st);
         }
     }
+}
+
+/// What allowing something for the rest of the conversation covers: a tool, and with
+/// commands only those that ask for the same reason.
+fn permit(tool: &str, why: &str) -> String {
+    if tool == "Bash" { format!("{tool}: {why}") } else { tool.into() }
 }
 
 fn tell(st: &State, message: Value) {

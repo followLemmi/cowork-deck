@@ -22,13 +22,19 @@ while read -r line; do
     *'"behavior":"deny"'*) say refused; over ;;
     *'"permissionDecision":"deny"'*) say gated; over ;;
     *'"permissionDecision":"allow"'*) say straight; over ;;
+    *'"permissionDecision":"ask"'*) say 'to be asked'; over ;;
     *'"type":"user"'*)
+      printf '%s\n' "$line" >> "$0.told"
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       case "$line" in
+        *'<chat>'*) say hello; over ;;
         *hang*) ;;
         *deaf*) trap '' TERM; while :; do sleep 1; done ;;
         *die*) echo "out of memory" >&2; exit 3 ;;
         *ask*) out '{"type":"control_request","request_id":"a1","request":{"subtype":"can_use_tool","tool_name":"mcp__x__y","input":{"n":1}}}' ;;
+        *push*) out '{"type":"control_request","request_id":"g3","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_input":{"command":"git push"}}}}' ;;
+        *commit*) out '{"type":"control_request","request_id":"g4","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_input":{"command":"git commit -am x"}}}}' ;;
+        *where*) say "$(basename "$PWD")" ; over ;;
         *gate*) out '{"type":"control_request","request_id":"g1","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_input":{"command":"rm a"}}}}' ;;
         *again*) out '{"type":"control_request","request_id":"g2","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"mcp__x__y","tool_input":{}}}}' ;;
         *background*)
@@ -66,6 +72,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
     let all = Conversations::over(Shared {
         core,
         disk: Disk::open(dir.join("conversations")),
+        tasks: Tasks::open(dir.join("work")),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
         program: Some(dir.join("agent").to_string_lossy().into_owned()),
@@ -329,4 +336,106 @@ async fn a_daemon_that_makes_way_takes_no_more_work() {
     assert!(deck.all.start(None, "x".into()).is_err());
     deck.all.resume();
     c.send("two".into(), false).unwrap();
+}
+
+impl Deck {
+    /// With a workspace `w` for it.
+    fn with_project() -> (Deck, tempfile::TempDir, std::path::PathBuf) {
+        let deck = deck();
+        let (dir, shop) = crate::work::copy::tests::project();
+        let ws = serde_json::from_value(serde_json::json!({ "id": "w", "name": "Shop", "path": shop, "color": "#fff" })).unwrap();
+        deck.all.shared.core.save_workspace(ws).unwrap();
+        (deck, dir, shop)
+    }
+
+    fn task(&self, chat: Option<&str>, text: &str) -> (Arc<Conversation>, crate::work::Task) {
+        let workspace = chat.is_none().then(|| "w".to_string());
+        let listed = self.all.start_task(workspace, chat.map(String::from), text.into()).unwrap();
+        let task = self.all.tasks().into_iter().find(|t| Some(&t.id) == listed.task.as_ref()).unwrap();
+        (self.all.get(&listed.session).unwrap(), task)
+    }
+
+    fn told(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("agent.told")).unwrap_or_default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_works_in_its_own_copy_and_asks_before_it_leaves_it() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let (c, task) = deck.task(None, "where am I");
+    let all = rest(&c).await;
+    assert!(all[1].contains("its own copy") || all[0].contains("its own copy"), "{all:?}");
+    assert_eq!(all.last().unwrap(), "where-am-i");
+    assert!(shop.with_file_name("shop-tasks").join("where-am-i").is_dir());
+    c.send("commit".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "straight");
+    c.send("push".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "to be asked");
+    assert_eq!(deck.starts().len(), 1);
+
+    let (all, id) = (deck.all.clone(), c.session());
+    assert!(all.remove(&id).is_err(), "only with its task");
+    let standing = tokio::task::spawn_blocking(move || all.finish_task(&task.id)).await.unwrap().unwrap();
+    assert!(!standing.here && !shop.with_file_name("shop-tasks").exists());
+    assert!(lock(&c.state).child.is_none());
+
+    c.send("where again".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "where-am-i");
+    assert!(deck.all.tasks()[0].done_ms.is_none());
+    assert!(deck.starts()[1].ends_with("--resume sid"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_at_work_is_not_finished_but_can_be_removed() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let (c, task) = deck.task(None, "hang");
+    until(&c, "the turn", |h, _| h.activity == Some(Activity::Thinking)).await;
+    let all = deck.all.clone();
+    tokio::task::spawn_blocking(move || {
+        assert!(all.finish_task(&task.id).unwrap_err().message.contains("still at work"));
+        std::fs::write(shop.with_file_name("shop-tasks").join("hang/new"), "x").unwrap();
+        assert!(all.remove_task(&task.id, false).is_err());
+        assert_eq!(all.list()[0].state, SessionState::Working, "it goes on");
+        all.remove_task(&task.id, true).unwrap();
+        assert!(all.list().is_empty() && all.tasks().is_empty() && !shop.with_file_name("shop-tasks").exists());
+    }).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_out_of_a_chat_is_told_what_was_said() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let listed = deck.all.start(Some("w".into()), "Paint it green".into()).unwrap();
+    let chat = deck.all.get(&listed.session).unwrap();
+    rest(&chat).await;
+    let (c, task) = deck.task(Some(&listed.session), "Go ahead");
+    let all = rest(&c).await;
+    assert_eq!(all[..2], ["(Goes on from the chat “Paint it green”.)", "> Go ahead"]);
+    assert_eq!((task.title.as_str(), task.chat.as_deref()), ("Paint it green", Some(listed.session.as_str())));
+    let told = deck.told();
+    let last = told.lines().last().unwrap();
+    assert!(last.contains("The person: Paint it green") && last.contains("The agent: hello") && last.contains("Go ahead"), "{last}");
+    c.send("more".into(), false).unwrap();
+    rest(&c).await;
+    assert!(!deck.told().lines().last().unwrap().contains("green"), "once is enough");
+    assert!(deck.all.start_task(None, Some(c.session()), "x".into()).is_err(), "it is one already");
+}
+
+/// What was said to an agent that did not start is not lost on the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_not_heard_is_told_again() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let (c, task) = deck.task(None, "one");
+    rest(&c).await;
+    let all = deck.all.clone();
+    tokio::task::spawn_blocking(move || all.finish_task(&task.id)).await.unwrap().unwrap();
+    let git = crate::work::copy::tests::run;
+    git(&shop, &["switch", "-q", "one"]);
+    c.send("two".into(), false).unwrap();
+    let all = rest(&c).await;
+    assert!(all.last().unwrap().starts_with("! ") && state(&c) == SessionState::Error, "{all:?}");
+    git(&shop, &["switch", "-q", "trunk"]);
+    c.send("three".into(), false).unwrap();
+    rest(&c).await;
+    assert!(deck.told().lines().last().unwrap().contains("two\\n\\nthree"), "{}", deck.told());
 }

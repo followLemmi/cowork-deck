@@ -1,0 +1,131 @@
+//! The tasks conversations work on: begun, finished and removed, with whoever is at
+//! work in their copies. The copies are [`crate::work`]'s.
+
+use super::model::Body;
+use super::{failed, lock, process, something, title_of, Beginning, Conversation, Conversations, Listed, Work};
+use crate::model::SessionState;
+use crate::wire::message::WireError;
+use crate::work::copy::Standing;
+use crate::work::Task;
+use std::path::Path;
+use std::sync::Arc;
+
+/// How much of a chat a task is told, from its end. Some ten thousand tokens.
+const CARRIED: usize = 32 * 1024;
+
+const FROM_CHAT: &str = "This task comes out of a chat the person had with an agent. That agent could change \
+    nothing; you can. What was said in it, oldest first:";
+
+impl Conversations {
+    pub fn tasks(&self) -> Vec<Task> {
+        self.shared.tasks.list()
+    }
+
+    /// Begin a task in a workspace, or out of a chat and then in the chat's. The chat
+    /// stays as it is. Runs git.
+    pub fn start_task(&self, workspace_id: Option<String>, chat: Option<String>, text: String) -> Result<Listed, WireError> {
+        let text = something(text)?;
+        let chat = chat.map(|c| self.get(&c)).transpose()?;
+        let (title, workspace_id) = match &chat {
+            None => (title_of(&text), workspace_id),
+            Some(c) => {
+                let meta = &lock(&c.state).meta;
+                if meta.work.is_some() {
+                    return Err(failed("this is a task already"));
+                }
+                (meta.title.clone(), meta.workspace_id.clone())
+            }
+        };
+        let workspace_id = workspace_id.ok_or_else(|| failed("a task needs a workspace to change"))?;
+        let project = self.folder(&workspace_id)?;
+        self.shared.open_for_work()?;
+        let from = chat.as_ref().map(|c| c.session());
+        let task = self.shared.tasks.add(title.clone(), workspace_id.clone(), Path::new(&project), from).map_err(failed)?;
+        let begun = self.begin(Beginning {
+            note: chat.as_ref().map(|_| format!("Goes on from the chat “{title}”.")),
+            told: chat.map(|c| format!("{FROM_CHAT}\n\n<chat>\n{}\n</chat>", c.told())).unwrap_or_default(),
+            title,
+            workspace_id: Some(workspace_id),
+            cwd: task.copy.folder(),
+            work: Some(Work { task: task.id.clone(), copy: task.copy.path }),
+            text,
+        });
+        if begun.is_err() {
+            // Nothing was made yet but the note that it is to be.
+            let _ = self.shared.tasks.remove(&task.id, false, || Ok(()));
+        }
+        begun
+    }
+
+    pub fn look_at_task(&self, id: &str) -> Result<Standing, WireError> {
+        self.shared.tasks.look(id).map_err(failed)
+    }
+
+    /// Set a task down as done and delete its copy, or leave the copy if it holds what
+    /// is not committed. The next message takes the task up again.
+    pub fn finish_task(&self, id: &str) -> Result<Standing, WireError> {
+        let done = self.shared.tasks.finish(id, || self.put_away(id, false)).map_err(failed);
+        (self.shared.listed)();
+        done
+    }
+
+    /// Forget a task with its conversations and its copy. See [`crate::work::Tasks::remove`].
+    pub fn remove_task(&self, id: &str, meant: bool) -> Result<(), WireError> {
+        self.shared.tasks.remove(id, meant, || self.put_away(id, true)).map_err(failed)?;
+        for c in self.on_task(id) {
+            self.forget(&c.session())?;
+        }
+        Ok(())
+    }
+
+    fn on_task(&self, id: &str) -> Vec<Arc<Conversation>> {
+        let on = |c: &Arc<Conversation>| lock(&c.state).meta.work.as_ref().is_some_and(|w| w.task == id);
+        self.each().into_iter().filter(on).collect()
+    }
+
+    /// End the processes of a task's conversations, so that nothing uses its copy. One
+    /// at work is only stopped if `at_work` says so. Blocks until they are gone.
+    fn put_away(&self, id: &str, at_work: bool) -> Result<(), String> {
+        let all = self.on_task(id);
+        let busy = |c: &Arc<Conversation>| matches!(lock(&c.state).shown(), SessionState::Working | SessionState::WaitingInput);
+        if !at_work && all.iter().any(busy) {
+            return Err("The agent is still at work. Stop it first.".into());
+        }
+        let pids = all.iter().filter_map(|c| c.with(|st| {
+            let pid = st.child.take().and_then(|c| c.pid);
+            if st.turn {
+                c.over(st, true, None);
+            }
+            c.log(st).cut_off(false);
+            pid
+        }));
+        process::end(pids.collect());
+        Ok(())
+    }
+}
+
+impl Conversation {
+    /// What was said in it, without what was done, from as far back as [`CARRIED`] goes.
+    fn told(&self) -> String {
+        let mut st = lock(&self.state);
+        let (mut said, mut left) = (Vec::new(), CARRIED);
+        for item in self.log(&mut st).all().rev().filter(|i| i.parent.is_none()) {
+            let part = match &item.body {
+                Body::Person { text } => format!("The person: {text}"),
+                Body::Text { text } => format!("The agent: {text}"),
+                Body::Tool { tool, input, .. } if tool == "AskUserQuestion" && !input["answers"].is_null() => {
+                    format!("The person answered: {}", input["answers"])
+                }
+                _ => continue,
+            };
+            if part.len() > left {
+                said.push("(What came before is left out.)".into());
+                break;
+            }
+            left -= part.len();
+            said.push(part);
+        }
+        said.reverse();
+        said.join("\n\n")
+    }
+}

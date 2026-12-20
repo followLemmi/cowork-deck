@@ -98,6 +98,8 @@ pub struct Queued {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Activity {
+    /// The task's copy of the project is being made.
+    Copying,
     Starting,
     Thinking,
     /// It is writing out a call to a tool.
@@ -115,6 +117,8 @@ pub struct Listed {
     pub cwd: String,
     pub started_ms: i64,
     pub state: SessionState,
+    /// The task it works on, or `None` for a chat.
+    pub task: Option<String>,
 }
 
 /// Cut a text to what is kept, between two characters.
