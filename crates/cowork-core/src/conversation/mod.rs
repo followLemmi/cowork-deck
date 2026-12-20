@@ -1,0 +1,804 @@
+//! Conversations with an agent, run by the daemon and drawn by its clients
+//! (ADR-0020).
+//!
+//! The daemon talks to the agent's process, keeps what was said as [`model::Item`]s,
+//! on disk too, and a client is sent those. It never sees what the process printed,
+//! so a client that attaches late has the same conversation as one that was there.
+//!
+//! # A client's side
+//!
+//! It calls [`Conversation::read`] with how far it has got, and is answered as soon
+//! as there is more. Nothing is pushed at it, so one that is slow falls behind by
+//! nothing: it gets the last state of what changed and not every change. After
+//! connecting anew it starts from 0, since the count is not kept over a restart.
+//!
+//! # The process
+//!
+//! There is one while it is needed and for a while after. It can go at any time, by
+//! itself or with the daemon, and the next message starts another that resumes.
+//! Every process has a number, and what comes from one that is not the current one
+//! is not listened to.
+//!
+//! # Locks
+//!
+//! Everything about a conversation is behind one lock. Nothing is waited for while
+//! it is held, and [`Conversation::with`] sees to it that whatever was changed is
+//! saved and said.
+
+mod chat;
+mod claude;
+mod disk;
+mod log;
+pub mod model;
+mod process;
+
+#[cfg(test)]
+mod tests;
+
+use crate::core::Core;
+use crate::events::StatePayload;
+use crate::model::SessionState;
+use crate::wire::message::{Code, WireError};
+use chat::Verdict;
+use claude::{Heard, Of, Reader};
+use disk::{Disk, Meta};
+use log::Log;
+use model::{Activity, Ask, Body, Item, Listed, Queued, Reply};
+use process::Child;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
+
+/// How long a client's question for more waits for an answer.
+const PATIENCE: Duration = Duration::from_secs(25);
+/// How long changes are gathered before they are sent. Text comes in many small
+/// pieces, and twenty answers a second look the same as two hundred.
+const GATHER: Duration = Duration::from_millis(50);
+/// How long an agent may take to stop before its process is ended.
+const STOPPING: Duration = Duration::from_secs(5);
+/// How long a process is kept with nothing to do. Each takes a few hundred megabytes,
+/// and starting another takes a second or two.
+const UNUSED: Duration = Duration::from_secs(10 * 60);
+
+/// How long after its last subagent the agent may take to go on by itself.
+const GOING_ON: Duration = Duration::from_secs(5);
+
+const TITLE: usize = 120;
+
+fn failed(why: impl Into<String>) -> WireError {
+    WireError::new(Code::Failed, why)
+}
+
+fn gone() -> WireError {
+    WireError::from(crate::ownership::NO_SESSION.to_string())
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What all conversations share.
+struct Shared {
+    core: Arc<Core>,
+    disk: Disk,
+    /// Told when one was started or removed.
+    listed: Box<dyn Fn() + Send + Sync>,
+    /// No new work is taken. Set and read under the lock on `Conversations::all`
+    /// or after it, and by whoever is about to start a process.
+    closed: AtomicBool,
+    /// What to run in place of Claude Code.
+    #[cfg(test)]
+    program: Option<String>,
+}
+
+pub struct Conversations {
+    shared: Arc<Shared>,
+    all: Mutex<HashMap<String, Arc<Conversation>>>,
+}
+
+pub struct Conversation {
+    shared: Arc<Shared>,
+    state: Mutex<State>,
+    /// The log's count, for those who wait for it to move.
+    rev: watch::Sender<u64>,
+}
+
+struct State {
+    meta: Meta,
+    /// Read from disk when it is first needed.
+    log: Option<Log>,
+    reader: Reader,
+    /// The main agent is working on something. Subagents may be without it.
+    turn: bool,
+    /// The message that is to be answered, by the name it was sent under.
+    owed: Option<String>,
+    /// When the last subagent was done and the agent not at anything. It is about to
+    /// go on by itself, and is not done for that moment.
+    going_on: Option<Instant>,
+    asks: Vec<Ask>,
+    activity: Option<Activity>,
+    child: Option<Child>,
+    /// How many processes there have been.
+    children: u64,
+    /// When it was told to stop, if it has not yet.
+    stopping: Option<Instant>,
+    /// Since when there has been nothing to do.
+    idle: Instant,
+    /// Tools allowed for the conversation that our own hook would ask about.
+    allowed: HashSet<String>,
+    removed: bool,
+    /// As last told to clients and to the disk.
+    said: Option<Head>,
+    saved: Option<Meta>,
+}
+
+/// Everything about a conversation that is not an item.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Head {
+    #[serde(flatten)]
+    listed: Listed,
+    /// What is written now would wait for the agent.
+    busy: bool,
+    activity: Option<Activity>,
+    stopping: bool,
+    asks: Vec<Ask>,
+    queue: Vec<Queued>,
+    held: bool,
+}
+
+/// What [`Conversation::read`] answers.
+#[derive(Debug, Serialize)]
+pub struct Update {
+    #[serde(flatten)]
+    head: Head,
+    items: Vec<Item>,
+    /// Where to go on from.
+    rev: u64,
+    /// There is more already.
+    more: bool,
+}
+
+impl Conversations {
+    /// The ones on disk, and none of them running.
+    pub fn open(core: Arc<Core>, listed: impl Fn() + Send + Sync + 'static) -> Arc<Conversations> {
+        let dir = core.store().dir.join("conversations");
+        Conversations::over(Shared {
+            core,
+            disk: Disk::open(dir),
+            listed: Box::new(listed),
+            closed: AtomicBool::new(false),
+            #[cfg(test)]
+            program: None,
+        })
+    }
+
+    fn over(shared: Shared) -> Arc<Conversations> {
+        let shared = Arc::new(shared);
+        let all = shared.disk.all().into_iter().map(|meta| {
+            let c = Conversation::new(&shared, meta);
+            c.with(|st| {
+                if matches!(st.meta.state, SessionState::Working | SessionState::WaitingInput) {
+                    st.meta.state = SessionState::Idle;
+                    st.meta.held = !st.meta.queue.is_empty();
+                    c.log(st).push(None, Body::Note { text: "This was cut off when cowork-deck stopped.".into() });
+                }
+            });
+            (c.session(), c)
+        }).collect();
+        let this = Arc::new(Conversations { shared, all: Mutex::new(all) });
+        let weak = Arc::downgrade(&this);
+        std::thread::spawn(move || tend(weak));
+        this
+    }
+
+    pub fn list(&self) -> Vec<Listed> {
+        let mut list: Vec<Listed> = self.each().iter().map(|c| lock(&c.state).listed()).collect();
+        list.sort_by(|a, b| (a.started_ms, &a.session).cmp(&(b.started_ms, &b.session)));
+        list
+    }
+
+    fn each(&self) -> Vec<Arc<Conversation>> {
+        lock(&self.all).values().cloned().collect()
+    }
+
+    pub fn get(&self, session: &str) -> Result<Arc<Conversation>, WireError> {
+        lock(&self.all).get(session).cloned().ok_or_else(gone)
+    }
+
+    /// Begin a chat, in a workspace's folder or about nothing in particular.
+    pub fn start(&self, workspace_id: Option<String>, text: String) -> Result<Listed, WireError> {
+        let text = something(text)?;
+        let cwd = match &workspace_id {
+            None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
+            Some(id) => {
+                let all = self.shared.core.workspaces().map_err(failed)?;
+                let ws = all.into_iter().find(|w| &w.id == id).ok_or_else(|| failed("there is no such workspace"))?;
+                if ws.path.trim().is_empty() {
+                    return Err(failed(crate::core::launch::no_local_path(Some(id))));
+                }
+                ws.path
+            }
+        };
+        let meta = Meta {
+            session: ulid::Ulid::generate().to_string(),
+            title: text.lines().next().unwrap_or_default().trim().chars().take(TITLE).collect(),
+            workspace_id,
+            cwd,
+            started_ms: chrono::Utc::now().timestamp_millis(),
+            state: SessionState::Idle,
+            runtime_session: None,
+            queue: Vec::new(),
+            held: false,
+        };
+        let c = Conversation::new(&self.shared, meta);
+        {
+            let mut all = lock(&self.all);
+            self.shared.open_for_work()?;
+            c.with(|st| c.begin(st, text));
+            all.insert(c.session(), c.clone());
+        }
+        (self.shared.listed)();
+        let listed = lock(&c.state).listed();
+        Ok(listed)
+    }
+
+    /// End it and forget it, on disk as well.
+    pub fn remove(&self, session: &str) -> Result<(), WireError> {
+        let c = self.get(session)?;
+        let pids = {
+            let mut st = lock(&c.state);
+            st.removed = true;
+            st.child.take().and_then(|c| c.pid)
+        };
+        // It writes nothing more, whatever it still does.
+        self.shared.disk.remove(session).map_err(|e| failed(format!("could not remove it ({e})")))?;
+        lock(&self.all).remove(session);
+        // For those who wait for more of it.
+        c.rev.send_modify(|r| *r += 1);
+        (self.shared.listed)();
+        process::end(pids.into_iter().collect());
+        Ok(())
+    }
+
+    /// Take no more work, unless there is some. [`Conversations::resume`] undoes it.
+    pub fn close_if_idle(&self) -> bool {
+        let all = lock(&self.all);
+        // First, so that work begun from here on is refused or is seen below.
+        self.shared.closed.store(true, Ordering::SeqCst);
+        let idle = all.values().all(|c| {
+            !matches!(lock(&c.state).shown(), SessionState::Working | SessionState::WaitingInput)
+        });
+        if !idle {
+            self.resume();
+        }
+        idle
+    }
+
+    pub fn resume(&self) {
+        self.shared.closed.store(false, Ordering::SeqCst);
+    }
+
+    /// End every process, and wait for that. What was being worked on stays marked
+    /// as such on disk, and the next start says that it was cut off.
+    pub fn stop(&self) {
+        self.shared.closed.store(true, Ordering::SeqCst);
+        let pids = self.each().iter().filter_map(|c| lock(&c.state).child.take()?.pid).collect();
+        process::end(pids);
+    }
+}
+
+/// End what does not stop and what is not used, for as long as there is anybody to
+/// do it for.
+fn tend(all: Weak<Conversations>) {
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let Some(all) = all.upgrade() else { return };
+        for c in all.each() {
+            c.tend(Instant::now());
+        }
+    }
+}
+
+impl Shared {
+    fn open_for_work(&self) -> Result<(), WireError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(failed("this cowork-deckd is stopping"));
+        }
+        Ok(())
+    }
+}
+
+fn something(text: String) -> Result<String, WireError> {
+    if text.trim().is_empty() {
+        return Err(WireError::new(Code::BadParams, "there is nothing in this message"));
+    }
+    Ok(text)
+}
+
+impl State {
+    /// The state to show: somebody is needed, something goes on, or how it ended.
+    fn shown(&self) -> SessionState {
+        if !self.asks.is_empty() {
+            SessionState::WaitingInput
+        } else if self.turn || self.going_on.is_some() || self.log.as_ref().is_some_and(Log::subagent_running) {
+            SessionState::Working
+        } else {
+            self.meta.state
+        }
+    }
+
+    fn listed(&self) -> Listed {
+        Listed {
+            session: self.meta.session.clone(),
+            title: self.meta.title.clone(),
+            workspace_id: self.meta.workspace_id.clone(),
+            cwd: self.meta.cwd.clone(),
+            started_ms: self.meta.started_ms,
+            state: self.shown(),
+        }
+    }
+
+    fn head(&self) -> Head {
+        Head {
+            listed: self.listed(),
+            busy: self.turn,
+            activity: self.activity,
+            stopping: self.stopping.is_some(),
+            asks: self.asks.clone(),
+            queue: self.meta.queue.clone(),
+            held: self.meta.held,
+        }
+    }
+}
+
+impl Conversation {
+    fn new(shared: &Arc<Shared>, meta: Meta) -> Arc<Conversation> {
+        Arc::new(Conversation {
+            shared: shared.clone(),
+            rev: watch::Sender::new(0),
+            state: Mutex::new(State {
+                // What is on disk has been said; a new one has not.
+                saved: Some(meta.clone()).filter(|m| m.runtime_session.is_some()),
+                meta,
+                log: None,
+                reader: Reader::default(),
+                turn: false,
+                owed: None,
+                going_on: None,
+                asks: Vec::new(),
+                activity: None,
+                child: None,
+                children: 0,
+                stopping: None,
+                idle: Instant::now(),
+                allowed: HashSet::new(),
+                removed: false,
+                said: None,
+            }),
+        })
+    }
+
+    fn session(&self) -> String {
+        lock(&self.state).meta.session.clone()
+    }
+
+    fn log<'a>(&self, st: &'a mut State) -> &'a mut Log {
+        let State { log, meta, .. } = st;
+        log.get_or_insert_with(|| {
+            let mut log = Log::of(self.shared.disk.items(&meta.session));
+            // There is no process now, whatever there was.
+            log.cut_off(false);
+            log
+        })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        let mut st = lock(&self.state);
+        let v = f(&mut st);
+        self.settle(&mut st, true);
+        v
+    }
+
+    /// Save what changed and tell whoever waits for it.
+    fn settle(&self, st: &mut State, save: bool) {
+        if st.removed {
+            return;
+        }
+        let (head, before) = (st.head(), st.said.take());
+        let state = head.listed.state;
+        if before.as_ref() != Some(&head) {
+            if let Some(log) = &mut st.log {
+                log.touch();
+            }
+        }
+        if before.is_some_and(|b| b.listed.state != state) {
+            let session = st.meta.session.clone();
+            self.shared.core.events.session_state(StatePayload { session, state });
+        }
+        st.said = Some(head);
+
+        if save {
+            let meta = Meta { state, ..st.meta.clone() };
+            if st.saved.as_ref() != Some(&meta) {
+                warn(self.shared.disk.save(&meta));
+                st.saved = Some(meta);
+            }
+            if let Some(log) = &mut st.log {
+                let items = log.take_unsaved();
+                if !items.is_empty() {
+                    warn(self.shared.disk.add(&st.meta.session, &items));
+                }
+            }
+        }
+        if let Some(log) = &st.log {
+            self.rev.send_replace(log.rev());
+        }
+    }
+
+    /// What is new after `since`, as soon as there is something.
+    pub async fn read(&self, since: u64) -> Result<Update, WireError> {
+        {
+            // So that there is a count to compare with.
+            let mut st = lock(&self.state);
+            self.log(&mut st);
+            self.settle(&mut st, true);
+        }
+        let mut rev = self.rev.subscribe();
+        // One it has never been at is from before a restart.
+        let since = if since > *rev.borrow() { 0 } else { since };
+        if since > 0 {
+            let more = tokio::time::timeout(PATIENCE, rev.wait_for(|r| *r > since)).await.is_ok();
+            if more {
+                tokio::time::sleep(GATHER).await;
+            }
+        }
+        let mut st = lock(&self.state);
+        if st.removed {
+            return Err(gone());
+        }
+        let head = st.head();
+        let log = self.log(&mut st);
+        let (items, rev) = log.after(since);
+        Ok(Update { head, items: items.into_iter().cloned().collect(), rev, more: rev < log.rev() })
+    }
+
+    /// Say something. It waits while the agent works, or with `now` interrupts it.
+    pub fn send(self: &Arc<Self>, text: String, now: bool) -> Result<(), WireError> {
+        let text = something(text)?;
+        self.with(|st| {
+            self.may_work(st)?;
+            st.meta.held = false;
+            if !st.turn {
+                self.begin(st, text);
+                return Ok(());
+            }
+            let queued = Queued { id: ulid::Ulid::generate().to_string(), text };
+            if now {
+                st.meta.queue.insert(0, queued);
+                self.interrupt(st);
+            } else {
+                st.meta.queue.push(queued);
+            }
+            self.next(st);
+            Ok(())
+        })
+    }
+
+    /// Say something that waits, at once.
+    pub fn send_queued(self: &Arc<Self>, id: &str) -> Result<(), WireError> {
+        self.with(|st| {
+            self.may_work(st)?;
+            let queued = take_queued(st, id)?;
+            st.meta.held = false;
+            if st.turn {
+                st.meta.queue.insert(0, queued);
+                self.interrupt(st);
+                self.next(st);
+            } else {
+                self.begin(st, queued.text);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn unqueue(&self, id: &str) -> Result<Queued, WireError> {
+        self.with(|st| take_queued(st, id))
+    }
+
+    /// Stop whatever goes on. What waits goes on waiting.
+    pub fn stop(self: &Arc<Self>) {
+        self.with(|st| {
+            st.meta.held = !st.meta.queue.is_empty();
+            if st.turn {
+                self.interrupt(st);
+            } else if st.shown() == SessionState::Working {
+                // Subagents alone, and they are not stopped by stopping the main one.
+                self.end_child(st);
+                self.log(st).cut_off(false);
+                self.log(st).push(None, Body::Note { text: "Stopped.".into() });
+                st.meta.state = SessionState::Idle;
+            }
+        })
+    }
+
+    pub fn answer(&self, ask: &str, reply: Reply) -> Result<(), WireError> {
+        self.with(|st| {
+            let Some(at) = st.asks.iter().position(|a| a.id == ask) else {
+                return Err(failed("this was answered already, or is not asked any more"));
+            };
+            let ask = st.asks.remove(at);
+            if reply.allow && reply.always && matches!(chat::may(&ask.tool, &ask.whole), Verdict::Ask(_)) {
+                st.allowed.insert(ask.tool.clone());
+            }
+            tell(st, claude::reply(&ask, &reply));
+            Ok(())
+        })
+    }
+
+    fn may_work(&self, st: &State) -> Result<(), WireError> {
+        if st.removed {
+            return Err(gone());
+        }
+        self.shared.open_for_work()
+    }
+
+    /// Give the agent something to do. It must have nothing.
+    fn begin(self: &Arc<Self>, st: &mut State, text: String) {
+        self.log(st).push(None, Body::Person { text: text.clone() });
+        st.turn = true;
+        st.going_on = None;
+        st.stopping = None;
+        let name = claude::name();
+        let message = claude::message(&name, &text);
+        st.owed = Some(name);
+        match &st.child {
+            Some(child) => {
+                st.activity = Some(Activity::Thinking);
+                child.tell(message);
+            }
+            None => self.launch(st, message),
+        }
+    }
+
+    fn launch(self: &Arc<Self>, st: &mut State, first: Value) {
+        st.activity = Some(Activity::Starting);
+        st.reader = Reader::default();
+        st.children += 1;
+        let (child, input) = Child::new(st.children, first);
+        child.tell(claude::initialize(process::FIRST));
+        let launch = process::Launch {
+            number: st.children,
+            workspace_id: st.meta.workspace_id.clone(),
+            cwd: st.meta.cwd.clone(),
+            resume: st.meta.runtime_session.clone(),
+        };
+        st.child = Some(child);
+        let this = self.clone();
+        std::thread::spawn(move || this.run(launch, input));
+    }
+
+    fn interrupt(&self, st: &mut State) {
+        if st.stopping.is_some() {
+            return;
+        }
+        // Its answer comes with the end of the turn.
+        st.stopping = Some(Instant::now());
+        st.asks.clear();
+        match &mut st.child {
+            Some(child) if child.first.is_none() => child.tell(claude::interrupt("stop")),
+            // It has not begun, so there is nothing to interrupt but the start.
+            _ => {
+                self.end_child(st);
+                self.over(st, true, None);
+            }
+        }
+    }
+
+    fn end_child(&self, st: &mut State) {
+        if let Some(pid) = st.child.take().and_then(|c| c.pid) {
+            std::thread::spawn(move || process::end(vec![pid]));
+        }
+    }
+
+    /// The main agent has finished, one way or another.
+    fn over(&self, st: &mut State, stopped: bool, error: Option<String>) {
+        let stopped = st.stopping.take().is_some() || stopped;
+        st.turn = false;
+        st.owed = None;
+        st.going_on = None;
+        st.activity = None;
+        st.asks.clear();
+        st.idle = Instant::now();
+        if stopped {
+            // With everything it set off, which is what stopping is asked for.
+            if self.log(st).subagent_running() {
+                self.end_child(st);
+            }
+            self.log(st).cut_off(false);
+            self.log(st).push(None, Body::Note { text: "Stopped.".into() });
+            st.meta.state = SessionState::Idle;
+        } else if let Some(text) = error {
+            self.log(st).cut_off(true);
+            self.fail(st, text);
+        } else {
+            self.log(st).cut_off(true);
+            st.meta.state = SessionState::Done;
+        }
+    }
+
+    fn fail(&self, st: &mut State, text: String) {
+        let log = self.log(st);
+        // Claude Code says some errors as the agent's words as well.
+        if !matches!(log.last(), Some(Body::Failure { .. })) {
+            log.push(None, Body::Failure { text });
+        }
+        st.meta.state = SessionState::Error;
+        // Sending the rest would most likely fail the same way.
+        st.meta.held = !st.meta.queue.is_empty();
+    }
+
+    fn next(self: &Arc<Self>, st: &mut State) {
+        if !st.turn && !st.meta.held && !st.meta.queue.is_empty() && self.shared.open_for_work().is_ok() {
+            let next = st.meta.queue.remove(0);
+            self.begin(st, next.text);
+        }
+    }
+
+    /// A line from process `number`.
+    fn hear(self: &Arc<Self>, number: u64, line: &[u8]) {
+        let Ok(m) = serde_json::from_slice::<Value>(line) else {
+            return;
+        };
+        let mut st = lock(&self.state);
+        let st = &mut *st;
+        if st.child.as_ref().is_none_or(|c| c.number != number) {
+            return;
+        }
+        self.log(st);
+        let State { log, reader, .. } = st;
+        let log = log.as_mut().expect("it was just read");
+        let before = log.subagent_running();
+        let heard = reader.read(&m, log);
+        if before && !log.subagent_running() && !st.turn {
+            st.going_on = Some(Instant::now());
+        }
+        self.heed(st, heard);
+        // Its text while it is written is not worth a write for every word.
+        self.settle(st, m["type"] != "stream_event");
+    }
+
+    fn heed(self: &Arc<Self>, st: &mut State, heard: Heard) {
+        match heard {
+            Heard::Nothing => {}
+            Heard::Session(name) => st.meta.runtime_session = Some(name),
+            Heard::Answered { id, error } if id == process::FIRST => match error {
+                None => {
+                    if let Some(child) = &mut st.child {
+                        if let Some(first) = child.first.take() {
+                            child.tell(first);
+                        }
+                    }
+                    st.activity = Some(Activity::Thinking);
+                }
+                Some(why) => {
+                    self.end_child(st);
+                    self.over(st, false, Some(format!("Claude Code did not start: {why}")));
+                }
+            },
+            Heard::Answered { .. } => {}
+            Heard::Gate { id, tool, input } => {
+                let verdict = match chat::may(&tool, &input) {
+                    Verdict::Ask(_) if st.allowed.contains(&tool) => Verdict::Yes,
+                    verdict => verdict,
+                };
+                tell(st, claude::verdict(&id, &verdict));
+            }
+            Heard::Ask(ask) => match chat::may(&ask.tool, &ask.whole) {
+                // The hook has refused it, so this is not to come. If it does, no.
+                Verdict::No(why) => tell(st, claude::refuse(&ask.id, why)),
+                _ if st.stopping.is_some() => {}
+                _ => st.asks.push(ask),
+            },
+            Heard::Withdrawn(id) => st.asks.retain(|a| a.id != id),
+            Heard::Unsupported(id) => tell(st, claude::unsupported(&id)),
+            Heard::Busy(activity) => {
+                // Of its own accord as well, when a subagent in the background is done.
+                st.turn = true;
+                st.going_on = None;
+                st.activity = Some(activity);
+            }
+            Heard::Over { stopped, error, of } => {
+                let ours = match (&st.owed, of) {
+                    (Some(_), Of::Itself) => false,
+                    (Some(owed), Of::Messages(names)) => names.contains(owed),
+                    _ => true,
+                };
+                // It was at something of its own when our message came, and that comes
+                // next. Unless it is to stop, and then it is not to begin.
+                if error.as_deref().is_some_and(claude::forgotten) && self.start_over(st) {
+                    return;
+                }
+                if !ours {
+                    if st.stopping.is_none() {
+                        return;
+                    }
+                    self.end_child(st);
+                }
+                self.over(st, stopped, error);
+                self.next(st);
+            }
+        }
+    }
+
+    /// The agent has no such conversation to resume, so it gets the message in a new
+    /// one, if there is a message.
+    fn start_over(self: &Arc<Self>, st: &mut State) -> bool {
+        let first = st.child.as_mut().and_then(|c| c.first.take());
+        let (Some(first), true) = (first, st.meta.runtime_session.take().is_some()) else { return false };
+        self.end_child(st);
+        let text = "Claude Code does not have this conversation any more, so the agent goes on without \
+            what was said above.";
+        self.log(st).push(None, Body::Note { text: text.into() });
+        self.launch(st, first);
+        true
+    }
+
+    /// Process `number` is gone, and `why` if it can be said.
+    fn ended(self: &Arc<Self>, number: u64, why: String) {
+        self.with(|st| {
+            if st.child.as_ref().is_none_or(|c| c.number != number) {
+                return;
+            }
+            st.child = None;
+            let busy = st.shown() != st.meta.state;
+            if st.turn {
+                self.over(st, false, Some(why));
+                self.next(st);
+            } else if busy {
+                self.fail(st, why);
+            }
+            self.log(st).cut_off(false);
+        })
+    }
+
+    fn tend(self: &Arc<Self>, now: Instant) {
+        let late = |since: Instant, limit| now.saturating_duration_since(since) > limit;
+        let mut st = lock(&self.state);
+        if st.stopping.is_some_and(|since| late(since, STOPPING)) {
+            self.end_child(&mut st);
+            self.over(&mut st, true, None);
+            self.next(&mut st);
+            self.settle(&mut st, true);
+        } else if st.going_on.is_some_and(|since| late(since, GOING_ON)) {
+            st.going_on = None;
+            self.settle(&mut st, true);
+        } else if st.child.is_some() && st.shown() == st.meta.state && late(st.idle, UNUSED) {
+            self.end_child(&mut st);
+        }
+    }
+}
+
+fn tell(st: &State, message: Value) {
+    if let Some(child) = &st.child {
+        child.tell(message);
+    }
+}
+
+fn take_queued(st: &mut State, id: &str) -> Result<Queued, WireError> {
+    let at = st.meta.queue.iter().position(|q| q.id == id).ok_or_else(|| failed("it has been sent already"))?;
+    let queued = st.meta.queue.remove(at);
+    st.meta.held &= !st.meta.queue.is_empty();
+    Ok(queued)
+}
+
+/// Losing the record is no reason to lose the conversation.
+fn warn(saved: std::io::Result<()>) {
+    if let Err(e) = saved {
+        eprintln!("warning: could not write a conversation down ({e})");
+    }
+}

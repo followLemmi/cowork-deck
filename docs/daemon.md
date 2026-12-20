@@ -113,6 +113,16 @@ writes its log to `run/deckd.log` in the same directory. After an update it is r
 as soon as it has no session running. One that systemd or launchd started is left alone, whatever its
 release. No released app attaches yet.
 
+## Conversations
+
+A chat with an agent is run by the daemon, which talks to `claude` itself and shows no terminal. What was
+said is kept in `conversations/` in the config directory, two files for each, and clients are sent it from
+there. The process behind a chat ends after ten minutes without work and is started again by the next
+message. A turn that stopping the daemon cut off is marked as such, and the conversation goes on from it.
+
+A chat changes nothing: every tool the agent calls is judged before it runs, by the rules in
+`crates/cowork-core/src/conversation/chat.rs`, and what is not known to only read is refused.
+
 ## Schedules
 
 A scenario on a schedule runs whether or not anybody is attached, in the workspace it is pinned to. Its

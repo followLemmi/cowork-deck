@@ -26,6 +26,7 @@ mod unattended;
 #[cfg(test)]
 mod tests;
 
+use crate::conversation::Conversations;
 use crate::core::Core;
 use crate::events::{
     EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, TasksChanged,
@@ -93,6 +94,7 @@ impl EventSink for Ear {
 pub struct Daemon {
     core: Arc<Core>,
     ear: Arc<Ear>,
+    conversations: Arc<Conversations>,
     /// How many clients there have been, which is what the next one is named after.
     clients: AtomicU64,
     /// Whether the app started it, and may therefore put a newer one in its place.
@@ -127,15 +129,22 @@ pub fn listen(dir: &Path) -> io::Result<UnixListener> {
 impl Daemon {
     /// Over a core that reports to this `ear`.
     pub fn new(core: Arc<Core>, ear: Arc<Ear>, for_app: bool) -> Arc<Daemon> {
-        Arc::new(Daemon { core, ear, clients: AtomicU64::new(0), for_app, leaving: Default::default() })
+        let hub = ear.clone();
+        let conversations = Conversations::open(core.clone(), move || hub.hub.sessions_changed());
+        Arc::new(Daemon { core, ear, conversations, clients: AtomicU64::new(0), for_app, leaving: Default::default() })
     }
 
     /// Asked by an app of another release: stop, if that costs nothing. From a yes on
     /// no session can be started, so none is lost in between.
     fn make_way(&self) -> bool {
-        let going = self.for_app && self.ear.sessions.close_if_idle();
+        if !self.for_app || !self.conversations.close_if_idle() {
+            return false;
+        }
+        let going = self.ear.sessions.close_if_idle();
         if going {
             self.leaving.notify_one();
+        } else {
+            self.conversations.resume();
         }
         going
     }
@@ -192,6 +201,7 @@ impl Daemon {
         if let Err(e) = self.core.store().update_resume_ids(&crate::resume_ids::all()) {
             eprintln!("warning: could not write the conversations to resume ({e})");
         }
+        self.conversations.stop();
         self.core.pty.kill_all();
     }
 }
