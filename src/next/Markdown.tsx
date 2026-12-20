@@ -21,7 +21,8 @@ export function webPage(raw: string): string | null {
   }
 }
 
-function Link({ to, children }: { to: string; children: ReactNode }) {
+/** A web page, opened outside the window. Anything else is shown as text. */
+export function Link({ to, children }: { to: string; children: ReactNode }) {
   const open = useContext(OpenLink);
   const href = webPage(to);
   if (!href) return <span className="mono">{children}</span>;

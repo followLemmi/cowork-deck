@@ -138,6 +138,21 @@ open, and are no protection from a script that does them out of sight.
 Finishing a task deletes its copy and leaves its branch. A copy with changes that are not committed stays.
 The next message makes the copy again.
 
+### Pull request
+
+Every minute the daemon asks GitHub, through the workspace's account, for the pull request of each task's
+branch: of each task at work, and of each finished one whose pull request is open. It calls no model. What
+changed goes into the task's conversation, once:
+
+- **opened**, **merged** or **closed**. A merged pull request finishes the task, unless its agent is at work.
+- **checks failed** on a commit, **new comments or reviews** by somebody else, or **conflicts** with the base.
+  Each of these brings the task back to the person (`waiting` on the task, "Needs you" in the window) with one
+  thing to do. What that sends the agent is written out, so the person sees what they approve. Whatever the
+  person says next in the task answers it.
+
+The agent may prepare a fix and a reply, but pushing and posting are asked for, as everything that changes a
+server is. A task with an open pull request and nothing waiting is in review.
+
 ### Recipe
 
 A project's recipe says what a new copy needs that git does not carry, and how to tell whether the work is

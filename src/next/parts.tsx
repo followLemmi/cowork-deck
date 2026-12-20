@@ -26,6 +26,7 @@ const MARKS: Record<Status, ReactNode> = {
   failed: <><circle cx="7" cy="7" r="5.5" /><path d="m5 5 4 4M9 5 5 9" /></>,
   working: <path d="M7 1.500A5.5 5.5 0 1 1 1.5 7" />,
   finished: <path d="m2.5 7.5 3 3 6-7" />,
+  inReview: <><circle cx="3.800" cy="3.300" r="1.600" /><circle cx="3.800" cy="10.700" r="1.600" /><circle cx="10.200" cy="10.700" r="1.600" /><path d="M3.800 4.900v4.200M10.200 9.100V6.300a2 2 0 0 0-2-2H6.800" /></>,
   idle: <circle cx="7" cy="7" r="2" />,
   ended: <path d="M3.5 7h7" />,
   done: <><circle cx="7" cy="7" r="5.5" /><path d="m4.600 7.200 1.700 1.700 3.200-3.600" /></>,

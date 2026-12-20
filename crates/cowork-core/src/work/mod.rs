@@ -12,6 +12,7 @@
 
 pub mod copy;
 pub mod recipe;
+pub mod watch;
 
 use crate::store::Store;
 use copy::Standing;
@@ -63,6 +64,12 @@ pub struct Task {
     /// How the recipe's checks went last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<Checked>,
+    /// Its pull request, as it was last seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<watch::Pull>,
+    /// What it waits for a person to decide, until they say something in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<watch::Waiting>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -145,7 +152,7 @@ impl Tasks {
         let taken: Vec<String> = all.values().map(|e| lock(&e.task).copy.path.clone()).collect();
         let copy = copy::plan(project, &title, &id, &taken)?;
         let started_ms = chrono::Utc::now().timestamp_millis();
-        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None };
+        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None };
         self.save(&task)?;
         all.insert(id, Entry::of(task.clone()));
         Ok(task)
@@ -169,8 +176,13 @@ impl Tasks {
         taken.note = copy::make(&mut task.copy, env)?;
         task.done_ms = None;
         if task != before {
-            self.save(&task)?;
-            *lock(&entry.task) = task.clone();
+            // Only what is changed here: the record may have changed while the copy was made.
+            let (copy, port) = (task.copy.clone(), task.port);
+            self.change(id, |t| {
+                t.copy = copy;
+                t.port = port;
+                t.done_ms = None;
+            })?;
         }
         if let (Some(_), Some(recipe)) = (&taken.note, recipe) {
             let project = Path::new(&task.copy.project).join(&task.copy.inside);
@@ -196,12 +208,39 @@ impl Tasks {
         }
         let ran = recipe::check(recipe, Path::new(&task.copy.folder()), &with_port(env, task.port.unwrap_or_default()));
         let checked = Checked { at_ms: chrono::Utc::now().timestamp_millis(), ran };
-        // The record may have changed while they ran.
-        let mut task = lock(&entry.task).clone();
-        task.checked = Some(checked.clone());
-        self.save(&task)?;
-        *lock(&entry.task) = task;
+        self.change(id, |t| t.checked = Some(checked.clone()))?;
         Ok(checked)
+    }
+
+    /// Note down how its pull request was seen, and what now waits for a person if
+    /// something does. What waited before is replaced: the newest is what matters.
+    pub fn seen(&self, id: &str, pull: watch::Pull, waiting: Option<watch::Waiting>) -> Result<(), String> {
+        self.change(id, |task| {
+            task.pull = Some(pull);
+            if waiting.is_some() {
+                task.waiting = waiting;
+                // It is brought back.
+                task.done_ms = None;
+            }
+        })
+    }
+
+    /// A person has said something in it, which answers whatever it waited for.
+    pub fn heard(&self, id: &str) -> Result<(), String> {
+        self.change(id, |task| task.waiting = None)
+    }
+
+    /// Change the record, and write it down if anything changed. Not for the copy.
+    fn change(&self, id: &str, how: impl FnOnce(&mut Task)) -> Result<(), String> {
+        let entry = self.entry(id)?;
+        let mut task = lock(&entry.task);
+        let mut changed = task.clone();
+        how(&mut changed);
+        if changed != *task {
+            self.save(&changed)?;
+            *task = changed;
+        }
+        Ok(())
     }
 
     pub fn look(&self, id: &str) -> Result<Standing, String> {
@@ -216,15 +255,18 @@ impl Tasks {
         // again.
         let _hands = lock(&entry.hands);
         free()?;
-        let mut task = lock(&entry.task).clone();
-        let mut standing = copy::look(&task.copy)?;
+        let mut copy = lock(&entry.task).copy.clone();
+        let mut standing = copy::look(&copy)?;
         // To find it again by.
-        task.copy.branch = standing.branch.clone();
-        task.done_ms = Some(chrono::Utc::now().timestamp_millis());
-        self.save(&task)?;
-        *lock(&entry.task) = task.clone();
+        copy.branch = standing.branch.clone();
+        self.change(id, |t| {
+            t.copy.branch = standing.branch.clone();
+            t.done_ms = Some(chrono::Utc::now().timestamp_millis());
+            // Nothing waits for a person in what is done.
+            t.waiting = None;
+        })?;
         if standing.here && standing.uncommitted == 0 {
-            copy::remove(&task.copy)?;
+            copy::remove(&copy)?;
             standing.here = false;
         }
         Ok(standing)

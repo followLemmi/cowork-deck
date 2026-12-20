@@ -270,6 +270,22 @@ pub(crate) fn run_gh_for_workspace(
     gh_output(out)
 }
 
+/// `run_gh_for_workspace` for a call nobody waits on, which is stopped after
+/// `deadline`: a server behind a VPN that is off does not answer at all.
+pub(crate) fn run_gh_with_deadline(
+    state: &Core,
+    workspace_id: &str,
+    args: &[String],
+    deadline: std::time::Duration,
+) -> Result<String, String> {
+    let GhInvocation { path, cwd, env } = gh_invocation(state, workspace_id)?;
+    let mut cmd = std::process::Command::new(&path);
+    cmd.args(args).current_dir(&cwd).envs(env);
+    let out = crate::which::output_with_deadline(cmd, deadline)
+        .ok_or_else(|| "gh did not answer in time".to_string())?;
+    gh_output(out)
+}
+
 /// `run_gh_for_workspace` with a body on stdin.
 ///
 /// `Command::output()` sets stdin to null, so the existing runner cannot feed
@@ -356,6 +372,15 @@ pub(crate) fn repo_facts_for(
 }
 
 impl Core {
+    /// The pull requests of a branch, as [`crate::work::watch::read`] reads them.
+    /// Bounded, because it is asked every minute in the background.
+    pub(crate) fn branch_pulls(&self, workspace_id: &str, branch: &str) -> Result<String, String> {
+        let repo = repo_facts_for(self, workspace_id)?.repo;
+        let args = ["pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", crate::work::watch::FIELDS, "-R", &repo];
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        run_gh_with_deadline(self, workspace_id, &args, std::time::Duration::from_secs(30))
+    }
+
     /// How many issues the repository has, in both states. One GraphQL point, and
     /// the frontend only calls it when the open page came back full — a shorter page
     /// *is* the total.

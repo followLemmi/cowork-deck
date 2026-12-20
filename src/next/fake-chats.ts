@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Listed, Recipe, Standing, Task } from "./model";
+import type { Listed, Pull, Recipe, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -114,6 +114,15 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     add("Round invoices the way the ledger does", "billing-api", 4000, [{ kind: "person", text: "Round invoices the way the ledger does" }, { kind: "text", text: "It is merged." }],
       { task: addTask("Round invoices the way the ledger does", "billing-api", 4000, "ledger-rounding", 4, 0, { doneMs: Date.now() - 900 * MIN }) });
     add("Why do we retry refunds that have already settled?", "relay", 35, SETTLED);
+    const pull = (number: number, more: Partial<Pull> = {}): Pull =>
+      ({ number, url: `https://github.com/acme/atlas/pull/${number}`, state: "OPEN", checks: { kind: "passed", total: 3 }, failed: [], conflicts: false, ...more });
+    add("Index notes by their headings", "atlas", 90, MADE, { task: addTask("Index notes by their headings", "atlas", 90, "index-headings", 3, 0, { pull: pull(212) }) });
+    add("Keep the order of imported notes", "atlas", 140, MADE, {
+      task: addTask("Keep the order of imported notes", "atlas", 140, "keep-import-order", 2, 0, {
+        pull: pull(208, { checks: { kind: "failed", failed: 1, total: 3 }, failed: ["test (macos)"] }),
+        waiting: { text: "Checks failed on #208: test (macos).", action: "Fix it", ask: "The checks of pull request #208 failed: test (macos). Fix it here, commit, and push." },
+      }),
+    });
     add("Look up what the ticket says about the empty invoice", "harbor", 6, ASKS, { state: "waitingInput", busy: true, asks: [permission] });
     add("What broke last night?", null, 300, [
       { kind: "person", text: "What broke last night?" }, { kind: "failure", text: "You've hit your session limit. It resets at 3 am." },
@@ -157,7 +166,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   };
   const begin = (f: Fake, text: string, first: Head["activity"] = "thinking") => {
     const task = tasks.get(f.head.task ?? "");
-    if (task) task.doneMs = null;
+    if (task) Object.assign(task, { doneMs: null, waiting: null });
     put(f, { kind: "person", text });
     changed(f, { state: "working", busy: true, activity: first, held: false });
     f.timer = setTimeout(() => {

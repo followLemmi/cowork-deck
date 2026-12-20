@@ -57,6 +57,34 @@ export interface Task {
   port?: number | null;
   /** How the recipe's checks went last. */
   checked?: Checked | null;
+  /** Its pull request, as it was last seen. */
+  pull?: Pull | null;
+  /** What it waits for a person to decide, until they say something in it. */
+  waiting?: Waiting | null;
+}
+
+/** `ChecksSummary` in the core. */
+export type ChecksSummary =
+  | { kind: "none" }
+  | { kind: "running"; done: number; total: number }
+  | { kind: "passed"; total: number }
+  | { kind: "failed"; failed: number; total: number };
+
+export interface Pull {
+  number: number;
+  url: string;
+  state: "OPEN" | "MERGED" | "CLOSED";
+  checks: ChecksSummary;
+  failed: string[];
+  conflicts: boolean;
+}
+
+export interface Waiting {
+  text: string;
+  /** What its button says. */
+  action: string;
+  /** What the agent is told when it is pressed. */
+  ask: string;
 }
 
 /** A project's recipe, as `read_recipe` has it. Each line is one entry. */
@@ -98,13 +126,14 @@ export interface Placed {
 }
 
 /** What a person needs to know of a session, in the order they need it. */
-export const STATUSES = ["needsYou", "failed", "working", "finished", "idle", "ended", "done"] as const;
+export const STATUSES = ["needsYou", "failed", "working", "inReview", "finished", "idle", "ended", "done"] as const;
 export type Status = (typeof STATUSES)[number];
 
 export const STATUS_WORD: Record<Status, string> = {
   needsYou: "Needs you",
   failed: "Failed",
   working: "Working",
+  inReview: "In review",
   finished: "Finished",
   idle: "Idle",
   ended: "Ended",
@@ -188,13 +217,12 @@ export function sessionsOf(known: Known): Session[] {
   const tasks = new Map(known.tasks?.map((t) => [t.id, t]));
   const chats = (known.chats ?? []).map((c): Session => {
     const task = tasks.get(c.task ?? "") ?? null;
-    const status = statusOf({ state: c.state, exit: null });
+    const status = taskStatus(task, statusOf({ state: c.state, exit: null }));
     return {
       id: c.session,
       kind: "chat",
       title: c.title,
-      // How its last turn went is of no interest any more.
-      status: task?.doneMs && status !== "working" && status !== "needsYou" ? "done" : status,
+      status,
       workspace: workspace(c.workspaceId),
       cwd: c.cwd,
       startedMs: c.startedMs,
@@ -204,6 +232,17 @@ export function sessionsOf(known: Known): Session[] {
     };
   });
   return [...terminals, ...chats].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
+}
+
+/** What a task's conversation is, given what its last turn was. What its pull request
+ *  waits for counts for more than how a turn went, and a turn at work for more than both. */
+function taskStatus(task: Task | null, status: Status): Status {
+  if (!task || status === "working") return status;
+  if (task.waiting) return "needsYou";
+  // How its last turn went is of no interest any more.
+  if (task.doneMs) return status === "needsYou" ? status : "done";
+  if (task.pull?.state === "OPEN" && status !== "needsYou" && status !== "failed") return "inReview";
+  return status;
 }
 
 /** Sessions by what they need, without the empty groups. */
