@@ -1,18 +1,20 @@
 /** Every session by what it needs, the ones that wait for a person first. */
 import { ago, byStatus, STATUS_WORD, type Session } from "./model";
-import { Icon, Mark } from "./parts";
+import type { Place } from "./App";
+import { Button, Icon, Mark } from "./parts";
 
-export function Overview({ sessions, hasWorkspaces, now, select }: {
+export function Overview({ sessions, canChat, now, go }: {
   sessions: Session[];
-  hasWorkspaces: boolean;
+  canChat: boolean;
   now: number;
-  select: (id: string) => void;
+  go: (to: Place) => void;
 }) {
   if (sessions.length === 0) {
     return (
       <div className="blank">
         <h2>Nothing is running</h2>
-        <p>{hasWorkspaces ? "A session appears here as soon as one starts." : "There are no workspaces yet."}</p>
+        <p>Everything that runs appears here, and what needs you comes first.</p>
+        {canChat && <Button look="filled" onClick={() => go({ at: "new", workspace: null })}>New chat</Button>}
       </div>
     );
   }
@@ -25,11 +27,12 @@ export function Overview({ sessions, hasWorkspaces, now, select }: {
           <ul className="sheet">
             {sessions.map((s) => (
               <li key={s.id}>
-                <button type="button" className="line" onClick={() => select(s.id)}>
+                <button type="button" className="line" onClick={() => go({ at: "session", id: s.id })}>
                   <Mark status={status} label={false} />
                   <span className="name cut">{s.title}</span>
                   {s.scheduled && <span className="dim" title="Started by its schedule"><Icon name="clock" /></span>}
-                  <span className="place cut" title={s.cwd}>{s.workspace?.name ?? s.cwd}</span>
+                  {/* The folder of a chat about nothing in particular is nobody's business. */}
+                  <span className="place cut" title={s.cwd}>{s.workspace?.name ?? (s.kind === "chat" ? "" : s.cwd)}</span>
                   <span className="when">{ago(s.startedMs, now)}</span>
                 </button>
               </li>

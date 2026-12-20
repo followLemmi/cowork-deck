@@ -1,15 +1,17 @@
 /** Where everything is: each workspace with the sessions in it. A row keeps its
  *  place whatever happens to the session; what needs a person is `Overview`'s. */
 import type { KeyboardEvent } from "react";
+import type { Place } from "./App";
 import { Look } from "./Look";
 import { waitingFor, type Session, type Workspace } from "./model";
-import { Icon, Mark } from "./parts";
+import { Button, Icon, Mark } from "./parts";
 
 interface Props {
   workspaces: Workspace[];
   sessions: Session[];
-  selected: string | null;
-  select: (id: string | null) => void;
+  canChat: boolean;
+  place: Place;
+  go: (to: Place) => void;
 }
 
 /** Arrows go from row to row, so that the list is not walked by Tab alone. */
@@ -23,12 +25,12 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions, selected, select }: Props) {
+export function Sidebar({ workspaces, sessions, canChat, place, go }: Props) {
   const waiting = waitingFor(sessions);
   const elsewhere = sessions.filter((s) => !s.workspace);
   const row = (s: Session) => (
     <li key={s.id}>
-      <button type="button" className="row" aria-current={s.id === selected || undefined} onClick={() => select(s.id)}>
+      <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
         <span className="cut" title={s.title}>{s.title}</span>
       </button>
@@ -41,11 +43,17 @@ export function Sidebar({ workspaces, sessions, selected, select }: Props) {
         <Look />
       </header>
       <nav aria-label="Sessions" onKeyDown={walk}>
-        <button type="button" className="row" aria-current={selected === null || undefined} onClick={() => select(null)}>
+        <button type="button" className="row" aria-current={place.at === "overview" || undefined} onClick={() => go({ at: "overview" })}>
           <Icon name="overview" />
           <span className="cut">Overview</span>
           {waiting > 0 && <span className="count" aria-label={`${waiting} need you`}>{waiting}</span>}
         </button>
+        {canChat && (
+          <button type="button" className="row" aria-current={place.at === "new" || undefined} onClick={() => go({ at: "new", workspace: null })}>
+            <Icon name="plus" />
+            <span className="cut">New chat</span>
+          </button>
+        )}
         {workspaces.map((w) => {
           const here = sessions.filter((s) => s.workspace?.id === w.id);
           return (
@@ -53,6 +61,9 @@ export function Sidebar({ workspaces, sessions, selected, select }: Props) {
               <h2 title={w.path} className={here.length ? "" : "empty"}>
                 <span className="swatch" style={{ background: w.color }} />
                 <span className="cut">{w.name}</span>
+                {canChat && w.path && (
+                  <Button className="square add" aria-label={`New chat about ${w.name}`} title="New chat" onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
+                )}
               </h2>
               {here.length > 0 && <ul>{here.map(row)}</ul>}
             </section>
