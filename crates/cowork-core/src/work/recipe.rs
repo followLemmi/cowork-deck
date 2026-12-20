@@ -223,7 +223,7 @@ fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Durati
         let _ = reader.join();
     }
     let out = std::mem::take(&mut *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    let tail = tail(&String::from_utf8_lossy(&out));
+    let tail = tail(&plain(&String::from_utf8_lossy(&out)));
     match status {
         Some(status) if status.success() => ran(true, tail),
         Some(status) => ran(false, match status.code() {
@@ -232,6 +232,25 @@ fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Durati
         }),
         None => ran(false, format!("{tail}\n(It took longer than {} minutes and was stopped.)", limit.as_secs() / 60).trim_start().to_string()),
     }
+}
+
+/// Without the codes that colour a terminal, which are noise anywhere else.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+        } else if chars.next_if_eq(&'[').is_some() {
+            // Up to and with the letter that ends it.
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The last [`TAIL`] bytes, from the start of a line.
@@ -352,6 +371,7 @@ mod tests {
         let ran = check(&recipe, dir.path(), &[]);
         assert_eq!(ran.iter().map(|r| r.ok).collect::<Vec<_>>(), [true, false, true]);
         assert_eq!(ran[0].tail, "fine");
+        assert_eq!(plain("\x1b[31mNo tests\x1b[39m \x1b[2;1mfound\x1b[0m"), "No tests found");
         assert_eq!(ran[1].tail, "broken\n(It ended with 3.)");
     }
 
