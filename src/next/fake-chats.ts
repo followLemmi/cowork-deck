@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Listed, Standing, Task } from "./model";
+import type { Listed, Recipe, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -89,6 +89,7 @@ interface Fake {
 export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
+  const recipes = new Map<string, Recipe>();
   const addTask = (title: string, workspaceId: string, minutes: number, branch: string, commits: number, uncommitted: number, more: Partial<Task> = {}): string => {
     const id = `task${tasks.size}`;
     const copy = { project: `/home/dev/work/${workspaceId}`, path: `/home/dev/work/${workspaceId}-tasks/${branch}`, branch, base: "refs/remotes/origin/main" };
@@ -202,6 +203,21 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       t.standing.here = t.standing.uncommitted > 0;
       tell("sessions://changed", null);
       return t.standing;
+    },
+    check_task({ task }) {
+      const t = tasks.get(String(task))!;
+      const recipe = recipes.get(t.workspaceId);
+      if (!recipe?.checks.length) throw new Error("The project's recipe has no checks.");
+      t.checked = { atMs: Date.now(), ran: recipe.checks.map((command, i) => ({ command, ok: i < 1, ms: 1800 + i * 700, tail: i < 1 ? "" : "FAIL  tests/cart.test.ts > total of an empty cart\nexpected 0 to be null" })) };
+      return t.checked;
+    },
+    read_recipe({ workspaceId }) {
+      const saved = recipes.get(String(workspaceId));
+      return { recipe: saved ?? { files: [".env"], setup: ["npm ci"], checks: ["npm run lint", "npm test"] }, saved: !!saved };
+    },
+    save_recipe({ workspaceId, recipe }) {
+      if (recipe) recipes.set(String(workspaceId), recipe as Recipe);
+      else recipes.delete(String(workspaceId));
     },
     remove_task({ task }) {
       tasks.delete(String(task));

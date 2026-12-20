@@ -195,3 +195,32 @@ it("says what deleting a task loses", async () => {
   await wait(400);
   expect(page.textContent).not.toContain("Read the refund again");
 });
+
+it("drafts a recipe that nothing runs until it is saved, and checks a task by it", async () => {
+  await click("Read the refund again");
+  await click("Check", page.querySelector(".bar")!);
+  expect(feed()).toContain("no checks");
+
+  await click("Recipe of relay");
+  expect(page.querySelector("main")!.textContent).toContain("A draft read from the project");
+  const [files, , checks] = page.querySelectorAll<HTMLTextAreaElement>(".recipe textarea");
+  expect(files.value).toBe(".env");
+  type(checks, "npm run lint\n\n  npx vitest run  \n");
+  await click("Save and use it");
+  expect(page.querySelector("main")!.textContent).toContain("Saved");
+  expect(checks.value).toBe("npm run lint\nnpx vitest run");
+  expect(button("Save").disabled).toBe(true);
+
+  await click("Read the refund again");
+  await click("Check", page.querySelector(".bar")!);
+  const checked = page.querySelector(".checks")!;
+  expect(checked.querySelector("h3")!.textContent).toBe("1 of 2 checks failed");
+  const [passed, failed] = checked.querySelectorAll("details");
+  expect([passed.open, failed.open]).toEqual([false, true]);
+  expect(failed.textContent).toContain("npx vitest run");
+  expect(failed.querySelector("pre")!.textContent).toContain("expected 0 to be null");
+
+  await click("Recipe of relay");
+  await click("Forget it");
+  expect(page.querySelector("main")!.textContent).toContain("Forgotten");
+});
