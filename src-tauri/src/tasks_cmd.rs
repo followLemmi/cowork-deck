@@ -10,6 +10,7 @@
 //! three commands that deliberately stay synchronous, are at the top of
 //! `commands.rs`.
 use crate::commands::AppState;
+use crate::events::TasksChanged;
 use crate::model::{
     PreviousLocation, TrackerProvider, TrackerRoot, Workspace, TRACKER_CONFIG_VERSION,
 };
@@ -709,7 +710,7 @@ pub fn tracker_open_count(
 /// frontend at boot and after any workspace change, because a root can appear,
 /// move, or disappear at runtime.
 #[tauri::command(async)]
-pub fn tasks_watch_sync(app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
+pub fn tasks_watch_sync(state: State<AppState>) -> Result<(), String> {
     let all = tracker_workspaces(&state)?;
     let wanted: Vec<(String, PathBuf)> = all
         .iter()
@@ -723,18 +724,11 @@ pub fn tasks_watch_sync(app: tauri::AppHandle, state: State<AppState>) -> Result
         })
         .collect();
 
-    let handle = app.clone();
+    let events = state.events.clone();
     state.watchers.sync(&wanted, move |workspace_id| {
-        use tauri::Emitter;
-        let _ = handle.emit("tasks://changed", TasksChanged { workspace_id });
+        events.tasks_changed(TasksChanged { workspace_id });
     });
     Ok(())
-}
-
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TasksChanged {
-    workspace_id: String,
 }
 
 /// What the board needs to describe a pending move.
