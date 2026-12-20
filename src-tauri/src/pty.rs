@@ -521,7 +521,7 @@ impl PtyManager {
     /// Where every session this manager holds is working, as directories.
     ///
     /// [`Self::cwd`] for the whole deck, and it exists because a *caller* needs
-    /// the set rather than one answer: `commands::git_roots` has to let a path
+    /// the set rather than one answer: `core::files::git_roots` has to let a path
     /// through for being where some live session is, without being told which
     /// session is being asked about (#508). The ids are dropped for that reason —
     /// the question there is "is anything of ours in this folder", not "whose".

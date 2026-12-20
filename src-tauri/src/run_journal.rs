@@ -449,7 +449,7 @@ fn close_record(
     let (result, tokens, source) = match read {
         Some((path, body)) => (
             last_assistant_text(&body),
-            Some(crate::commands::transcript_spend(&body, &path)),
+            Some(crate::core::transcript::transcript_spend(&body, &path)),
             ResultSource::Transcript,
         ),
         None => (None, None, ResultSource::None),

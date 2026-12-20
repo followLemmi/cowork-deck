@@ -40,13 +40,12 @@ use model::{ActivityRoll, CliKind};
 /// every stored layout is until the deck can launch anything else.
 ///
 /// **This must not ride the five-second poll.** See `registry::roll_for`.
-#[tauri::command(async)]
 pub async fn session_activity(
-    state: tauri::State<'_, crate::commands::AppState>,
+    core: &crate::core::Core,
     session_ids: Vec<String>,
 ) -> Result<std::collections::HashMap<String, ActivityRoll>, String> {
     let kinds = {
-        let store = state.store();
+        let store = core.store();
         cli_kinds(&store.layout())
     };
 
