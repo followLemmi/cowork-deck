@@ -14,7 +14,7 @@ export function Overview({ sessions, canChat, now, go }: {
       <div className="blank">
         <h2>Nothing is running</h2>
         <p>Everything that runs appears here, and what needs you comes first.</p>
-        {canChat && <Button look="filled" onClick={() => go({ at: "new", workspace: null })}>New chat</Button>}
+        {canChat && <Button look="filled" onClick={() => go({ at: "new", workspace: null })}>New</Button>}
       </div>
     );
   }

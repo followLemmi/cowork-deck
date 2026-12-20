@@ -88,7 +88,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .is-failed { --state: var(--err); }
 .is-working { --state: var(--work); }
 .is-finished { --state: var(--done); }
-.is-idle, .is-ended { --state: var(--idle); }
+.is-idle, .is-ended, .is-done { --state: var(--idle); }
 .mark { width: 14px; height: 14px; flex: none; color: var(--state); }
 .mark svg { width: 14px; height: 14px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .word { display: inline-flex; align-items: center; gap: 7px; color: var(--state); font-weight: 500; white-space: nowrap; }
@@ -142,9 +142,16 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .note { padding: 16px 14px; }
 
 .session .bar .place { color: var(--mid); max-width: 30%; }
+.session .bar .button.edged { margin: -7px 0; }
+.branch { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 38%; color: var(--mid); }
+.branch .icon { width: 14px; }
+.holds { white-space: nowrap; }
+.holds::before { content: "·"; margin-right: 6px; }
 .session .bar .square { margin: -7px -9px -7px -8px; }
 .sure { display: flex; align-items: center; gap: 6px; margin: -7px -9px -7px 0; white-space: nowrap; }
 .sure .button { height: 26px; }
+/* The question needs the room, and the title says what it is about. */
+.bar:has(.sure) > :is(.place, .branch, .word, .button) { display: none; }
 
 /* --- a chat --- */
 
@@ -244,20 +251,22 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .blank .button { margin-top: 8px; }
 .blank.new .button { margin-top: 0; }
 .blank.new textarea { min-height: 68px; }
-.about { display: flex; align-items: center; gap: 8px; padding: 2px 8px 6px; color: var(--mid); font-size: 13px; }
+.about, .about label { display: flex; align-items: center; gap: 8px; }
+.about { padding: 2px 8px 6px; color: var(--mid); font-size: 13px; }
 .subagent .about { display: block; padding: 0; font-size: inherit; }
 .about .pick { position: relative; display: flex; align-items: center; }
 .about .pick .icon { position: absolute; right: 7px; width: 12px; transform: rotate(90deg); pointer-events: none; }
 .about select { appearance: none; -webkit-appearance: none; height: 26px; max-width: 320px; padding: 0 25px 0 9px; border-radius: 7px; color: var(--fg); background: var(--hover); font-weight: 500; }
 .about option { background: var(--raised); }
 
+.row .kind .icon { width: 13px; color: var(--dim); }
 .sidebar h2 .cut { flex: 1; }
 .sidebar .add { width: 24px; height: 22px; margin: -2px -4px -2px 0; border-radius: 6px; opacity: 0; }
 .sidebar .add .icon { width: 13px; }
 .sidebar h2:hover .add, .sidebar .add:focus-visible { opacity: 1; }
 
 @media (max-width: 760px) {
-  .session .bar .place { display: none; }
+  .session .bar .place, .branch { display: none; }
   .shell { grid-template-columns: 208px minmax(0, 1fr); }
   .line .place { display: none; }
 }

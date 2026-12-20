@@ -52,7 +52,7 @@ export interface Queued {
 
 export interface Head extends Listed {
   busy: boolean;
-  activity: "starting" | "thinking" | "preparing" | "writing" | null;
+  activity: "copying" | "starting" | "thinking" | "preparing" | "writing" | null;
   stopping: boolean;
   asks: Ask[];
   queue: Queued[];

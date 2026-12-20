@@ -10,6 +10,8 @@ const ICONS = {
   stop: <rect x="4.500" y="4.500" width="7" height="7" rx="1.500" fill="currentColor" />,
   chevron: <path d="m6 4 4 4-4 4" />,
   bin: <path d="M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500" />,
+  branch: <><circle cx="4.500" cy="3.800" r="1.600" /><circle cx="4.500" cy="12.200" r="1.600" /><circle cx="11.500" cy="5.300" r="1.600" /><path d="M4.500 5.400v5.200M11.500 6.900c0 2.500-3 2.400-5 3.100" /></>,
+  bubble: <path d="M2.500 4.500a1.500 1.500 0 0 1 1.500-1.500h8a1.500 1.500 0 0 1 1.500 1.500v5a1.500 1.500 0 0 1-1.500 1.500H7.500L4.500 13.500V11H4a1.500 1.500 0 0 1-1.500-1.500z" />,
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.200l2 1.3" /></>,
 };
 
@@ -25,6 +27,7 @@ const MARKS: Record<Status, ReactNode> = {
   finished: <path d="m2.5 7.5 3 3 6-7" />,
   idle: <circle cx="7" cy="7" r="2" />,
   ended: <path d="M3.5 7h7" />,
+  done: <><circle cx="7" cy="7" r="5.5" /><path d="m4.600 7.200 1.700 1.700 3.200-3.600" /></>,
 };
 
 export function Mark({ status, label = true }: { status: Status; label?: boolean }) {
@@ -39,15 +42,17 @@ export function Button({ look = "plain", className = "", ...rest }: ButtonProps)
 }
 
 /** One of a few, all in sight. */
-export function Choice<T extends string>({ label, value, options, onChange }: {
+export function Choice<T extends string>({ label, hidden, value, options, onChange }: {
   label: string;
+  /** The label is for who does not see the options beside each other. */
+  hidden?: boolean;
   value: T;
   options: readonly (readonly [T, string])[];
   onChange: (to: T) => void;
 }) {
   return (
     <div className="choice">
-      <span className="dim">{label}</span>
+      {!hidden && <span className="dim">{label}</span>}
       <div className="segments" role="group" aria-label={label}>
         {options.map(([option, text]) => (
           <button key={option} type="button" aria-pressed={option === value} onClick={() => onChange(option)}>{text}</button>

@@ -25,7 +25,9 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions, canChat, place, go }: Props) {
+export function Sidebar({ workspaces, sessions: all, canChat, place, go }: Props) {
+  // What is done is in the overview. A task that is looked at does not vanish.
+  const sessions = all.filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
   const elsewhere = sessions.filter((s) => !s.workspace);
   const row = (s: Session) => (
@@ -33,6 +35,7 @@ export function Sidebar({ workspaces, sessions, canChat, place, go }: Props) {
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
         <span className="cut" title={s.title}>{s.title}</span>
+        {s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
       </button>
     </li>
   );
@@ -51,7 +54,7 @@ export function Sidebar({ workspaces, sessions, canChat, place, go }: Props) {
         {canChat && (
           <button type="button" className="row" aria-current={place.at === "new" || undefined} onClick={() => go({ at: "new", workspace: null })}>
             <Icon name="plus" />
-            <span className="cut">New chat</span>
+            <span className="cut">New</span>
           </button>
         )}
         {workspaces.map((w) => {
@@ -62,7 +65,7 @@ export function Sidebar({ workspaces, sessions, canChat, place, go }: Props) {
                 <span className="swatch" style={{ background: w.color }} />
                 <span className="cut">{w.name}</span>
                 {canChat && w.path && (
-                  <Button className="square add" aria-label={`New chat about ${w.name}`} title="New chat" onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
+                  <Button className="square add" aria-label={`New in ${w.name}`} title={`New in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
                 )}
               </h2>
               {here.length > 0 && <ul>{here.map(row)}</ul>}

@@ -1,0 +1,72 @@
+/** Where a task or a chat begins. Which of the two is chosen before the first word,
+ *  because it decides what the agent may do. */
+import { useState } from "react";
+import { addToDraft, Composer } from "./Composer";
+import type { Start } from "./deck";
+import type { Session, Workspace } from "./model";
+import { Choice, Icon } from "./parts";
+
+const LAST = "cowork.workspace";
+const KIND = "cowork.new";
+
+type Kind = "task" | "chat";
+
+const SAY: Record<Kind, [title: string, what: string]> = {
+  task: ["What needs doing?", "The agent works in a copy of its own, and asks before anything leaves it."],
+  chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
+};
+
+export function New({ workspaces, workspace, chat, canTask, start }: {
+  workspaces: Workspace[];
+  /** The one it was asked for in, if any. */
+  workspace: string | null;
+  /** The chat a task is to come out of. */
+  chat?: Session;
+  canTask: boolean;
+  start: (what: Start, text: string) => Promise<unknown>;
+}) {
+  // One that came from another machine has no folder here until it is given one.
+  const here = workspaces.filter((w) => w.path);
+  const [chosen, choose] = useState(() => workspace ?? localStorage.getItem(LAST) ?? "");
+  const [last, setKind] = useState(() => (localStorage.getItem(KIND) === "chat" ? "chat" : "task"));
+  const kind: Kind = canTask && here.length > 0 ? (last as Kind) : "chat";
+  const id = here.some((w) => w.id === chosen) ? chosen : kind === "task" ? here[0].id : "";
+  const draft = chat ? `task:${chat.id}` : "new";
+  useState(() => { if (chat) addToDraft(draft, "Do what we agreed.", true); });
+
+  if (chat) {
+    return (
+      <div className="blank new">
+        <h2>Make this chat a task</h2>
+        <p>An agent that may change files goes on from “{chat.title}”, and is told what was said there. {SAY.task[1]}</p>
+        <Composer id={draft} placeholder="What needs doing?" send={(text) => start({ kind: "task", chat: chat.id }, text)} />
+      </div>
+    );
+  }
+  const [title, what] = SAY[kind];
+  return (
+    <div className="blank new">
+      <h2>{title}</h2>
+      <p>{what}</p>
+      <Composer id={draft} placeholder={kind === "task" ? "Describe the task" : "Write a message"}
+        send={(text) => start(kind === "task" ? { kind, workspaceId: id } : { kind, workspaceId: id || null }, text)}>
+        <div className="about">
+          {canTask && here.length > 0 && (
+            <Choice label="Begin" hidden value={kind} options={[["task", "Task"], ["chat", "Chat"]]}
+              onChange={(to) => { setKind(to); localStorage.setItem(KIND, to); }} />
+          )}
+          <label>
+            {kind === "task" ? "in" : "about"}
+            <span className="pick">
+              <select value={id} onChange={(e) => { choose(e.target.value); localStorage.setItem(LAST, e.target.value); }}>
+                {here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                {kind === "chat" && <option value="">nothing in particular</option>}
+              </select>
+              <Icon name="chevron" />
+            </span>
+          </label>
+        </div>
+      </Composer>
+    </div>
+  );
+}

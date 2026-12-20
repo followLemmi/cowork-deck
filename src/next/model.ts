@@ -39,6 +39,28 @@ export interface Listed {
   cwd: string;
   startedMs: number;
   state: Reported;
+  /** The task it works on. An older daemon has none and does not say so. */
+  task?: string | null;
+}
+
+/** `Task` in the core's `work`. */
+export interface Task {
+  id: string;
+  title: string;
+  workspaceId: string;
+  startedMs: number;
+  doneMs: number | null;
+  /** The chat it came out of. */
+  chat: string | null;
+  copy: { project: string; path: string; branch: string; base: string | null };
+}
+
+/** What a task's copy holds, as `look_at_task` has it. */
+export interface Standing {
+  here: boolean;
+  branch: string;
+  commits: number;
+  uncommitted: number;
 }
 
 /** The part of a saved layout that names a session. */
@@ -50,7 +72,7 @@ export interface Placed {
 }
 
 /** What a person needs to know of a session, in the order they need it. */
-export const STATUSES = ["needsYou", "failed", "working", "finished", "idle", "ended"] as const;
+export const STATUSES = ["needsYou", "failed", "working", "finished", "idle", "ended", "done"] as const;
 export type Status = (typeof STATUSES)[number];
 
 export const STATUS_WORD: Record<Status, string> = {
@@ -60,6 +82,7 @@ export const STATUS_WORD: Record<Status, string> = {
   finished: "Finished",
   idle: "Idle",
   ended: "Ended",
+  done: "Done",
 };
 
 /** A session as it is shown. */
@@ -75,6 +98,8 @@ export interface Session {
   startedMs: number;
   scheduled: boolean;
   exit: Exit | null;
+  /** What it works on. A chat works on nothing. */
+  task: Task | null;
 }
 
 /** How a process ended outranks what it was doing: the last word of an agent that
@@ -110,6 +135,8 @@ export interface Known {
   titles: Record<string, string | null>;
   /** `null` when the daemon is too old to have any. */
   chats: Listed[] | null;
+  /** `null` likewise. */
+  tasks: Task[] | null;
 }
 
 /** Every session worth showing, oldest first, so that a row keeps its place while
@@ -130,18 +157,26 @@ export function sessionsOf(known: Known): Session[] {
       startedMs: info.startedMs,
       scheduled: info.scheduledSkillId !== null,
       exit: info.exit,
+      task: null,
     }));
-  const chats = (known.chats ?? []).map((c): Session => ({
-    id: c.session,
-    kind: "chat",
-    title: c.title,
-    status: statusOf({ state: c.state, exit: null }),
-    workspace: workspace(c.workspaceId),
-    cwd: c.cwd,
-    startedMs: c.startedMs,
-    scheduled: false,
-    exit: null,
-  }));
+  const tasks = new Map(known.tasks?.map((t) => [t.id, t]));
+  const chats = (known.chats ?? []).map((c): Session => {
+    const task = tasks.get(c.task ?? "") ?? null;
+    const status = statusOf({ state: c.state, exit: null });
+    return {
+      id: c.session,
+      kind: "chat",
+      title: c.title,
+      // How its last turn went is of no interest any more.
+      status: task?.doneMs && status !== "working" && status !== "needsYou" ? "done" : status,
+      workspace: workspace(c.workspaceId),
+      cwd: c.cwd,
+      startedMs: c.startedMs,
+      scheduled: false,
+      exit: null,
+      task,
+    };
+  });
   return [...terminals, ...chats].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
 }
 

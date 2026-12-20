@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Listed } from "./model";
+import type { Listed, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -55,6 +55,16 @@ const ASKS: New[] = [
   { kind: "text", text: "I can read it through the tracker's connection." },
 ];
 
+const MADE: New[] = [
+  { kind: "note", text: "Goes on from the chat “Why do we retry refunds that have already settled?”." },
+  { kind: "person", text: "Do what we agreed." },
+  { kind: "note", text: "Works in its own copy of the project, on a new branch from main." },
+  read("src/settle.ts"),
+  { kind: "tool", tool: "Edit", input: { file_path: "/home/dev/work/relay/src/settle.ts", old_string: "a", new_string: "b" }, progress: "done", output: "The file has been updated." },
+  ran("npm test", "41 passed"), ran("git commit -am 'Read the refund before each attempt'", ""),
+  { kind: "text", text: "Every attempt reads the refund first now, and a test settles one halfway. All 41 tests pass. The branch is `fix-refund-retry`." },
+];
+
 const permission: Ask = {
   id: "p1", item: null, tool: "mcp__tracker__get_issue", input: { key: "HAR-212" },
   reason: "This uses a connected service.", by: null, canAlways: true,
@@ -78,6 +88,14 @@ interface Fake {
 
 export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean) {
   const all = new Map<string, Fake>();
+  const tasks = new Map<string, Task & { standing: Standing }>();
+  const addTask = (title: string, workspaceId: string, minutes: number, branch: string, commits: number, uncommitted: number, more: Partial<Task> = {}): string => {
+    const id = `task${tasks.size}`;
+    const copy = { project: `/home/dev/work/${workspaceId}`, path: `/home/dev/work/${workspaceId}-tasks/${branch}`, branch, base: "refs/remotes/origin/main" };
+    const standing = { here: !more.doneMs, branch, commits, uncommitted };
+    tasks.set(id, { id, title, workspaceId, startedMs: Date.now() - minutes * MIN, doneMs: null, chat: null, copy, standing, ...more });
+    return id;
+  };
   const add = (title: string, workspaceId: string | null, minutes: number, items: New[], more: Partial<Head> = {}): Fake => {
     const session = `chat${all.size}`;
     const fake: Fake = {
@@ -91,6 +109,9 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     return fake;
   };
   if (!empty) {
+    add("Read the refund again before each attempt", "relay", 20, MADE, { task: addTask("Read the refund again before each attempt", "relay", 20, "fix-refund-retry", 2, 1) });
+    add("Round invoices the way the ledger does", "billing-api", 4000, [{ kind: "person", text: "Round invoices the way the ledger does" }, { kind: "text", text: "It is merged." }],
+      { task: addTask("Round invoices the way the ledger does", "billing-api", 4000, "ledger-rounding", 4, 0, { doneMs: Date.now() - 900 * MIN }) });
     add("Why do we retry refunds that have already settled?", "relay", 35, SETTLED);
     add("Look up what the ticket says about the empty invoice", "harbor", 6, ASKS, { state: "waitingInput", busy: true, asks: [permission] });
     add("What broke last night?", null, 300, [
@@ -133,9 +154,11 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     };
     f.timer = setTimeout(more, 30);
   };
-  const begin = (f: Fake, text: string) => {
+  const begin = (f: Fake, text: string, first: Head["activity"] = "thinking") => {
+    const task = tasks.get(f.head.task ?? "");
+    if (task) task.doneMs = null;
     put(f, { kind: "person", text });
-    changed(f, { state: "working", busy: true, activity: "thinking", held: false });
+    changed(f, { state: "working", busy: true, activity: first, held: false });
     f.timer = setTimeout(() => {
       if (/ask/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: [question, permission] });
       else write(f, /long/i.test(text) ? Array(12).fill(ANSWER).join("\n\n") : ANSWER);
@@ -160,6 +183,29 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       if (f.rev <= Number(since)) await new Promise<void>((r) => f.wake.add(r));
       get(session);
       return { ...f.head, items: f.items.filter((i) => f.revs[i.id] > Number(since)), rev: f.rev, more: false };
+    },
+    list_tasks: () => [...tasks.values()].map(({ standing: _, ...task }) => task),
+    start_task({ workspaceId, chat, text }) {
+      const from = chat ? get(chat).head : null;
+      const title = from?.title ?? String(text).split("\n")[0];
+      const ws = (from?.workspaceId ?? workspaceId) as string;
+      const id = addTask(title, ws, 0, "a-new-branch", 0, 0, { chat: (chat as string) ?? null });
+      const f = add(title, ws, 0, from ? [{ kind: "note", text: `Goes on from the chat “${title}”.` }] : [], { task: id });
+      begin(f, String(text), "copying");
+      tell("sessions://changed", null);
+      return f.head;
+    },
+    look_at_task: ({ task }) => tasks.get(String(task))!.standing,
+    finish_task({ task }) {
+      const t = tasks.get(String(task))!;
+      t.doneMs = Date.now();
+      t.standing.here = t.standing.uncommitted > 0;
+      tell("sessions://changed", null);
+      return t.standing;
+    },
+    remove_task({ task }) {
+      tasks.delete(String(task));
+      for (const f of all.values()) if (f.head.task === task) methods.remove_conversation({ session: f.head.session });
     },
     start_conversation({ workspaceId, text }) {
       const f = add(String(text).split("\n")[0], (workspaceId as string) || null, 0, []);
