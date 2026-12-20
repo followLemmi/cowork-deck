@@ -18,6 +18,7 @@
 //! it: there is one person behind all the clients, and the one they are typing in is
 //! the right one. A client that leaves lets go of what it held and ends nothing.
 
+pub mod local;
 mod methods;
 mod sessions;
 mod unattended;
@@ -94,6 +95,10 @@ pub struct Daemon {
     ear: Arc<Ear>,
     /// How many clients there have been, which is what the next one is named after.
     clients: AtomicU64,
+    /// Whether the app started it, and may therefore put a newer one in its place.
+    for_app: bool,
+    /// It is to stop.
+    leaving: tokio::sync::Notify,
 }
 
 /// Where the socket is, under a config directory.
@@ -121,8 +126,25 @@ pub fn listen(dir: &Path) -> io::Result<UnixListener> {
 
 impl Daemon {
     /// Over a core that reports to this `ear`.
-    pub fn new(core: Arc<Core>, ear: Arc<Ear>) -> Arc<Daemon> {
-        Arc::new(Daemon { core, ear, clients: AtomicU64::new(0) })
+    pub fn new(core: Arc<Core>, ear: Arc<Ear>, for_app: bool) -> Arc<Daemon> {
+        Arc::new(Daemon { core, ear, clients: AtomicU64::new(0), for_app, leaving: Default::default() })
+    }
+
+    /// Asked by an app of another release: stop, if that costs nothing. From a yes on
+    /// no session can be started, so none is lost in between.
+    fn make_way(&self) -> bool {
+        let going = self.for_app && self.ear.sessions.close_if_idle();
+        if going {
+            self.leaving.notify_one();
+        }
+        going
+    }
+
+    /// Returns once it has agreed to make way.
+    pub async fn asked_to_leave(&self) {
+        self.leaving.notified().await;
+        // So that the yes gets out before the process ends.
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
     /// Serve everybody who connects. Never returns.

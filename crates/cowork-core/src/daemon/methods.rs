@@ -3,7 +3,7 @@
 //! The names and the parameters are those of the app's commands, so a frontend that
 //! calls one calls the other. [`NOT_SERVED`] is what the app has and this does not,
 //! and a test holds the two lists to the app's. What only the daemon has is
-//! `list_sessions`, `attach_session` and `detach_session`.
+//! `list_sessions`, `attach_session`, `detach_session` and `make_way`.
 //!
 //! # `now` and `work`
 //!
@@ -220,7 +220,7 @@ table! { core;
 /// or are not a plain call.
 #[cfg(test)]
 pub const HERE: &[&str] = &[
-    "list_sessions", "attach_session", "detach_session",
+    "make_way", "list_sessions", "attach_session", "detach_session",
     "start_session", "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
@@ -250,6 +250,8 @@ impl Attached {
         let (daemon, name) = (self.daemon.clone(), self.name.clone());
         let (core, sessions) = (&self.daemon.core, &self.daemon.ear.sessions);
         Ok(match method {
+            "make_way" => now(ok(self.daemon.make_way())),
+
             // `you` is the name this client goes by in `owner` and in `session://owner`.
             "list_sessions" => {
                 let list: Vec<Value> = sessions.list().iter().map(|info| {

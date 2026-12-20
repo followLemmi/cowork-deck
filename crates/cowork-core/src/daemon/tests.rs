@@ -23,7 +23,7 @@ async fn deck() -> Deck {
     let (ear, _due) = Ear::new();
     let host = Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() };
     let core = Arc::new(Core::new(dir.path().to_path_buf(), ear.clone(), host));
-    let daemon = Daemon::new(core, ear);
+    let daemon = Daemon::new(core, ear, true);
     tokio::spawn(daemon.clone().serve(listen(dir.path()).unwrap()));
     Deck { daemon, dir }
 }
@@ -97,7 +97,7 @@ fn every_command_of_the_app_is_served_or_is_said_not_to_be() {
         assert!(here != not, "`{command}` has to be in exactly one of the two lists");
     }
     for name in served().chain(methods::NOT_SERVED) {
-        let own = ["list_sessions", "attach_session", "detach_session"].contains(name);
+        let own = ["make_way", "list_sessions", "attach_session", "detach_session"].contains(name);
         assert!(own || app.contains(name), "`{name}` is listed and the app has no such command");
     }
 }
@@ -297,6 +297,26 @@ async fn the_others_hear_that_the_list_changed() {
     soon("the start", async { while !changed(&heard.recv().await.unwrap()) {} }).await;
     a.call("close_session", json!({ "session": "s" })).await.unwrap();
     soon("the close", async { while !changed(&heard.recv().await.unwrap()) {} }).await;
+}
+
+/// An update must not cost anybody a session, nor start one in what is stopping.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_makes_way_only_when_nothing_runs() {
+    let deck = deck().await;
+    let (c, _heard) = deck.client().await;
+    run(&c, "s", "read x").await;
+    assert_eq!(c.call("make_way", Value::Null).await.unwrap(), false);
+    c.call("write_session", json!({ "session": "s", "data": "\n" })).await.unwrap();
+    soon("the exit", async {
+        while listed(&c, "s").await["exit"].is_null() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(c.call("make_way", Value::Null).await.unwrap(), true);
+    soon("it to leave", deck.daemon.asked_to_leave()).await;
+    let late = json!({ "session": "t", "cwd": "/tmp", "command": "read x", "cols": 80, "rows": 24 });
+    assert_eq!(code(&c, "start_command_session", late).await, Code::Failed);
 }
 
 #[tokio::test]

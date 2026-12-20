@@ -34,26 +34,28 @@ is doing, which is worth knowing before stopping it.
   --help         this";
 
     enum Wanted {
-        Run(PathBuf),
+        Run(PathBuf, bool),
         Status(PathBuf),
         Say(String),
     }
 
     fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
-        let (mut dir, mut status) = (None, false);
+        let (mut dir, mut status, mut for_app) = (None, false, false);
         let mut args = args;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--help" | "-h" => return Ok(Wanted::Say(USAGE.into())),
                 "--version" | "-V" => return Ok(Wanted::Say(format!("cowork-deckd {}", cowork_core::version()))),
                 "--dir" => dir = Some(PathBuf::from(args.next().ok_or("--dir needs a path")?)),
+                // Not in the usage: it says that the app may replace this one.
+                "--for-app" => for_app = true,
                 "status" => status = true,
                 other => return Err(format!("`{other}` is not something this knows\n\n{USAGE}")),
             }
         }
         let dir = dir.or_else(cowork_core::config_dir)
             .ok_or("there is no home directory to find the configuration in; say where with --dir")?;
-        Ok(if status { Wanted::Status(dir) } else { Wanted::Run(dir) })
+        Ok(if status { Wanted::Status(dir) } else { Wanted::Run(dir, for_app) })
     }
 
     pub fn main() -> ExitCode {
@@ -64,7 +66,7 @@ is doing, which is worth knowing before stopping it.
                 Ok(())
             }
             Wanted::Status(dir) => runtime()?.block_on(status(&dir)),
-            Wanted::Run(dir) => runtime()?.block_on(run(dir)),
+            Wanted::Run(dir, for_app) => runtime()?.block_on(run(dir, for_app)),
         });
         match done {
             Ok(()) => ExitCode::SUCCESS,
@@ -75,7 +77,7 @@ is doing, which is worth knowing before stopping it.
         }
     }
 
-    async fn run(dir: PathBuf) -> Result<(), String> {
+    async fn run(dir: PathBuf, for_app: bool) -> Result<(), String> {
         // Before the first session, so there is no moment in which being told to stop
         // would leave one behind.
         let mut stop = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
@@ -95,7 +97,7 @@ is doing, which is worth knowing before stopping it.
 
         let (ear, due) = Ear::new();
         let core = cowork_core::boot::start(dir, ear.clone()).await;
-        let daemon = Daemon::new(core, ear);
+        let daemon = Daemon::new(core, ear, for_app);
         let launching = daemon.clone();
         std::thread::spawn(move || launching.launch_due(due));
         tokio::spawn(daemon.clone().serve(listener));
@@ -104,6 +106,7 @@ is doing, which is worth knowing before stopping it.
         tokio::select! {
             _ = stop.recv() => {}
             _ = interrupt.recv() => {}
+            _ = daemon.asked_to_leave() => {}
         }
         println!("stopping, and ending every session");
         let _ = std::fs::remove_file(&path);
