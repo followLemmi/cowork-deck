@@ -126,7 +126,19 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
 
         // Unlike the app, which starts without the claim when it cannot be made: a
         // person can see two windows, and nobody sees two daemons.
-        match instance::hold(&dir) {
+        // A window asks whether the directory is taken by taking it for an instant
+        // (`daemon::local`), and a daemon it started a moment before may be just then
+        // making its own claim. A holder that is really there holds on; one that
+        // only looked lets go again.
+        let mut held = instance::hold(&dir);
+        for _ in 0..20 {
+            if !matches!(held, Ok(Held::Theirs)) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            held = instance::hold(&dir);
+        }
+        match held {
             Ok(Held::Ours) => {}
             Ok(Held::Theirs) => {
                 return Err(format!("{} is in use, by the app or by another cowork-deckd", dir.display()));
