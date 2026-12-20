@@ -123,6 +123,22 @@ message. A turn that stopping the daemon cut off is marked as such, and the conv
 A chat changes nothing: every tool the agent calls is judged before it runs, by the rules in
 `crates/cowork-core/src/conversation/chat.rs`, and what is not known to only read is refused.
 
+## Tasks
+
+A task has a copy of its project to itself, so that its agent may change files while you work in yours. The
+copy is a git worktree in `<project>-tasks/`, beside the project, on a new branch from the main branch of
+its remote. It is made when the agent first needs it. If the remote does not answer within fifteen seconds
+the copy starts from what is known of it, and the conversation says so.
+
+In the copy the agent may do anything without asking. It asks before it pushes, opens or merges a pull
+request, works with containers, databases or servers, or writes or deletes outside the copy. The rules are
+in `crates/cowork-core/src/conversation/task.rs`. They recognise how an agent goes about these things in the
+open, and are no protection from a script that does them out of sight.
+
+Finishing a task deletes its copy and leaves its branch. A copy with changes that are not committed stays.
+The next message makes the copy again. Files git ignores, such as `.env` and `node_modules`, are not in a
+copy yet (#600).
+
 ## Schedules
 
 A scenario on a schedule runs whether or not anybody is attached, in the workspace it is pinned to. Its

@@ -23,6 +23,20 @@ pub struct Meta {
     pub queue: Vec<Queued>,
     /// The queue waits for the person and not for the agent.
     pub held: bool,
+    /// What the person said that never got to the agent, because it did not start. It
+    /// is told with the next message.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unheard: String,
+    /// The task it works on. Without one it is a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<Work>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Work {
+    pub task: String,
+    /// The root of the task's copy, which is where it may write.
+    pub copy: String,
 }
 
 pub struct Disk(PathBuf);

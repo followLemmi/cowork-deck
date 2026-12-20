@@ -51,7 +51,7 @@ pub fn may(tool: &str, input: &Value) -> Verdict {
 }
 
 /// Whether nothing in this command line can change anything.
-fn only_reads(line: &str) -> bool {
+pub fn only_reads(line: &str) -> bool {
     commands(line).is_some_and(|all| !all.is_empty() && all.iter().all(|words| reads(words)))
 }
 
