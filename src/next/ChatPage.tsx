@@ -6,8 +6,9 @@ import type { Chat, Head } from "./chat";
 import { addToDraft, Composer } from "./Composer";
 import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
+import { Link } from "./Markdown";
 import { messageOf } from "./host";
-import type { Checked, Session, Standing, Task } from "./model";
+import type { Checked, Pull, Session, Standing, Task } from "./model";
 import { STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
 
@@ -76,6 +77,19 @@ function Branch({ standing: { branch, commits, uncommitted } }: { standing: Stan
   return (
     <span className="branch" title={about ? `${branch}: ${about}` : branch}>
       <Icon name="branch" /><span className="mono cut">{branch}</span>{about && <span className="holds">{about}</span>}
+    </span>
+  );
+}
+
+const CHECKS: Record<Pull["checks"]["kind"], string> = { none: "", running: "checks running", passed: "checks passed", failed: "checks failed" };
+
+/** Its pull request: where it is, and the one thing about it worth a glance. */
+function PullChip({ pull }: { pull: Pull }) {
+  const how = pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : pull.conflicts ? "conflicts" : CHECKS[pull.checks.kind];
+  const bad = pull.state === "OPEN" && (pull.conflicts || pull.checks.kind === "failed");
+  return (
+    <span className={`pull ${bad ? "bad" : ""}`}>
+      <Link to={pull.url}>#{pull.number}</Link>{how && <span className="holds">{how}</span>}
     </span>
   );
 }
@@ -158,6 +172,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         <h2 className="cut" title={s.title}>{s.title}</h2>
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
         {standing && task?.copy.base && <Branch standing={standing} />}
+        {task?.pull && <PullChip pull={task.pull} />}
         <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>
         {task && standing?.here && !working && (
           <Button look="edged" disabled={checking} title="Runs the checks in the project's recipe" onClick={() => check(task.id)}>Check</Button>
@@ -171,6 +186,13 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           <Blocks items={items} cwd={s.cwd} />
           {head && <Doing head={head} />}
           {task && <Checks checked={task.checked} running={checking} />}
+          {task?.waiting && !working && (
+            <div className="waiting" role="status">
+              <Mark status="needsYou" label={false} />
+              <span>{task.waiting.text}</span>
+              <Button look="filled" title={task.waiting.ask} onClick={() => void send(task.waiting!.ask)}>{task.waiting.action}</Button>
+            </div>
+          )}
           {head?.asks.map((ask) => <AskCard key={ask.id} ask={ask} cwd={s.cwd} answer={(reply) => chat.answer(ask.id, reply)} />)}
           {said && <p className="aside" role="status"><span>{said}</span></p>}
           {problem && <p className="failure" role="alert"><Mark status="failed" label={false} />{problem}</p>}
