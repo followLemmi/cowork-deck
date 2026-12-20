@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Listed, Pull, Recipe, Standing, Task } from "./model";
+import type { Issue, Listed, Pull, Recipe, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -86,6 +86,14 @@ interface Fake {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+/** What the fake trackers hold open. */
+const ISSUES: Record<string, Issue[]> = {
+  atlas: [
+    { id: "204", title: "Links to a renamed note break silently", url: "https://github.com/acme/atlas/issues/204" },
+    { id: "201", title: "Importing a vault twice duplicates its tags", url: "https://github.com/acme/atlas/issues/201" },
+  ],
+};
+
 export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
@@ -118,6 +126,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       ({ number, url: `https://github.com/acme/atlas/pull/${number}`, state: "OPEN", checks: { kind: "passed", total: 3 }, failed: [], conflicts: false, ...more });
     const index = addTask("Index notes by their headings", "atlas", 90, "index-headings", 3, 0, {
       pull: pull(212),
+      issue: { id: "198", title: "Search finds nothing under a deep heading", url: "https://github.com/acme/atlas/issues/198" },
       helpers: [{ agent: 2, copy: { path: "/home/dev/work/atlas-tasks/index-headings-agent-2", branch: "index-headings-agent-2" } }],
     });
     add("Index notes by their headings", "atlas", 90, [
@@ -212,12 +221,15 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       return { ...f.head, items: f.items.filter((i) => f.revs[i.id] > Number(since)), rev: f.rev, more: false };
     },
     list_tasks: () => [...tasks.values()].map(({ standing: _, ...task }) => task),
-    start_task({ workspaceId, chat, text }) {
+    list_issues: ({ workspaceId }) => ISSUES[String(workspaceId)] ?? [],
+    start_task({ workspaceId, chat, issue, text }) {
       const from = chat ? get(chat).head : null;
-      const title = from?.title ?? String(text).split("\n")[0];
+      const card = issue ? ISSUES[String(workspaceId)]?.find((i) => i.id === issue) : undefined;
+      const title = card?.title ?? from?.title ?? String(text).split("\n")[0];
       const ws = (from?.workspaceId ?? workspaceId) as string;
-      const id = addTask(title, ws, 0, "a-new-branch", 0, 0, { chat: (chat as string) ?? null });
-      const f = add(title, ws, 0, from ? [{ kind: "note", text: `Goes on from the chat “${title}”.` }] : [], { task: id });
+      const id = addTask(title, ws, 0, "a-new-branch", 0, 0, { chat: (chat as string) ?? null, issue: card ?? null });
+      const note = card ? `The work of issue #${card.id}.` : from ? `Goes on from the chat “${title}”.` : null;
+      const f = add(title, ws, 0, note ? [{ kind: "note", text: note }] : [], { task: id });
       begin(f, String(text), "copying");
       tell("sessions://changed", null);
       return f.head;

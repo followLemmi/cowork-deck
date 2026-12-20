@@ -73,7 +73,7 @@ export function App({ deck }: { deck: Deck }) {
           <New key={here.joining?.id ?? here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} canTask={canTask}
             start={async (what, text) => go({ at: "session", id: await deck.start(what, text) })}
-            join={async (task, text) => go({ at: "session", id: await deck.addAgent(task, text) })} />
+            join={async (task, text) => go({ at: "session", id: await deck.addAgent(task, text) })} issues={deck.listIssues} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
           : current ? <SessionPage key={current.id} session={current} />
