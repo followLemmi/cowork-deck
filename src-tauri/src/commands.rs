@@ -46,6 +46,7 @@
 //! Adding a command that shells out and forgetting `(async)` reintroduces a
 //! frozen window, and it will not look like this file's fault from the frontend.
 
+use crate::events::{EventSink, Events, ExitPayload, OwnerPayload, StatePayload};
 use crate::gh;
 use crate::hooks::build_settings_json;
 use crate::model::{
@@ -58,9 +59,12 @@ use crate::which;
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::ipc::{Channel, Response};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 pub struct AppState {
+    /// Whoever is watching. The core says what happened and never how it is
+    /// carried — see `events`.
+    pub events: Events,
     pub store: Mutex<Store>,
     pub pty: PtyManager,
     pub listener_port: u16,
@@ -340,36 +344,6 @@ pub fn session_env(
     env
 }
 
-#[derive(Clone, Serialize)]
-struct StatePayload { session: String, state: crate::model::SessionState }
-
-/// What `session://exit` carries.
-///
-/// `ok` alone was the whole payload, and it made three different things look
-/// identical: a command that failed, a process the app hung up at shutdown, and
-/// a `wait()` the app could not read. The frontend now gets the fact rather than
-/// a verdict — see `pty::Exit`.
-#[derive(Clone, Serialize)]
-struct ExitPayload {
-    session: String,
-    ok: bool,
-    code: Option<i32>,
-    signal: Option<String>,
-    unknown: bool,
-}
-
-impl ExitPayload {
-    fn new(session: String, exit: &crate::pty::Exit) -> ExitPayload {
-        ExitPayload {
-            session,
-            ok: exit.ok(),
-            code: exit.code,
-            signal: exit.signal.clone(),
-            unknown: exit.unknown,
-        }
-    }
-}
-
 /// The tile's two-state summary of an outcome that now has more than two.
 ///
 /// A signalled process is `Ended`, not `Error`: it did not fail, it was stopped —
@@ -382,6 +356,13 @@ fn state_of(exit: &crate::pty::Exit) -> crate::model::SessionState {
     } else {
         crate::model::SessionState::Error
     }
+}
+
+/// Say that a session's process is gone: what its tile should read, then how it
+/// went. In that order, which is the order the frontend has always had them in.
+fn report_exit(events: &dyn EventSink, session: &str, exit: &crate::pty::Exit) {
+    events.session_state(StatePayload { session: session.to_string(), state: state_of(exit) });
+    events.session_exit(ExitPayload::new(session.to_string(), exit));
 }
 
 /// The same judgement for the run journal, which records one of two outcomes.
@@ -1837,8 +1818,8 @@ pub fn issue_worktree_remove(
 /// pairs are adjacent here. Named fields on one side and named properties on the
 /// other remove the class.
 ///
-/// The four things NOT in here are the ones the frontend does not send: the
-/// `AppHandle`, the window, the state, and the output channel. `sink` in
+/// The three things NOT in here are the ones the frontend does not send: the
+/// window, the state, and the output channel. `sink` in
 /// particular has to stay a parameter of its own — Tauri gives a `Channel` its
 /// identity from the payload, and burying it in a struct is not a shape it
 /// deserialises.
@@ -1868,7 +1849,6 @@ pub struct LaunchRequest {
 
 #[tauri::command]
 pub fn start_session(
-    app: AppHandle,
     window: tauri::WebviewWindow,
     state: State<AppState>,
     req: LaunchRequest,
@@ -2008,30 +1988,26 @@ pub fn start_session(
     // tile: "limit reached" from a build script is not this account's budget, and
     // a parser that refuses to guess is worth more than the coverage.
     let sess_watch = session.clone();
-    let app_watch = app.clone();
+    let watch_events = state.events.clone();
     let on_output = move |bytes: Vec<u8>| {
         let now = chrono::Utc::now().timestamp_millis();
         if crate::usage::observed::note_output(&sess_watch, &bytes, now) {
             // Something the cache cannot know has just happened. The frontend
             // answers this by re-reading with `force`, which is why nothing here
             // needs a route to `AppState`.
-            let _ = app_watch.emit("usage://changed", ());
+            watch_events.usage_changed();
         }
         let _ = sink.send(Response::new(bytes));
     };
 
-    let app_exit = app.clone();
+    let events = state.events.clone();
     let sess_exit = session.clone();
     let on_exit = move |exit: crate::pty::Exit| {
         // The record closes here rather than on the frontend's say-so: a
         // scheduled run's tile may have no window to report from, and the
         // process dying is the fact the journal is about.
         crate::run_journal::close(&sess_exit, run_status_of(&exit));
-        let _ = app_exit.emit(
-            "session://state",
-            StatePayload { session: sess_exit.clone(), state: state_of(&exit) },
-        );
-        let _ = app_exit.emit("session://exit", ExitPayload::new(sess_exit.clone(), &exit));
+        report_exit(&*events, &sess_exit, &exit);
     };
 
     // Before the spawn, because `pty.spawn` starts the waiter thread that calls
@@ -2069,7 +2045,6 @@ pub fn start_session(
 /// the process exiting and nothing else.
 #[tauri::command]
 pub fn start_command_session(
-    app: AppHandle,
     window: tauri::WebviewWindow,
     state: State<AppState>,
     session: String,
@@ -2090,14 +2065,10 @@ pub fn start_command_session(
         let _ = sink.send(Response::new(bytes));
     };
 
-    let app_exit = app.clone();
+    let events = state.events.clone();
     let sess_exit = session.clone();
     let on_exit = move |exit: crate::pty::Exit| {
-        let _ = app_exit.emit(
-            "session://state",
-            StatePayload { session: sess_exit.clone(), state: state_of(&exit) },
-        );
-        let _ = app_exit.emit("session://exit", ExitPayload::new(sess_exit.clone(), &exit));
+        report_exit(&*events, &sess_exit, &exit);
     };
 
     // Never a replacement: a command tile's id is minted for it and used once,
@@ -2191,7 +2162,6 @@ fn shell_name(program: &str) -> String {
 /// them again, which is exactly the traffic that finds a race.
 #[tauri::command]
 pub fn start_shell_session(
-    app: AppHandle,
     window: tauri::WebviewWindow,
     state: State<AppState>,
     session: String,
@@ -2229,14 +2199,10 @@ pub fn start_shell_session(
         let _ = sink.send(Response::new(bytes));
     };
 
-    let app_exit = app.clone();
+    let events = state.events.clone();
     let sess_exit = session.clone();
     let on_exit = move |exit: crate::pty::Exit| {
-        let _ = app_exit.emit(
-            "session://state",
-            StatePayload { session: sess_exit.clone(), state: state_of(&exit) },
-        );
-        let _ = app_exit.emit("session://exit", ExitPayload::new(sess_exit.clone(), &exit));
+        report_exit(&*events, &sess_exit, &exit);
     };
 
     // Never a replacement. A person who presses the same key twice, or a restore
@@ -2320,26 +2286,6 @@ pub fn resize_session(
     state.pty.resize(&session, cols, rows).map_err(session_io_error)
 }
 
-/// What `window://gone` carries: the window that has just been destroyed.
-///
-/// The main window keeps a picture of what every other window holds, and draws a
-/// detached workspace's row and its sessions from it. Nothing told it when a
-/// window went away, so that picture outlived the window: the row stayed marked
-/// as being elsewhere, could not be selected, and clicking it emitted into a
-/// label nothing answers to — a workspace that had been brought back was
-/// unreachable until the app restarted.
-#[derive(Clone, Serialize)]
-pub struct WindowGonePayload {
-    pub label: String,
-}
-
-/// What `session://owner` carries: a session and the window that now holds it.
-#[derive(Clone, Serialize)]
-pub struct OwnerPayload {
-    pub session: String,
-    pub owner: String,
-}
-
 /// Take a running session over, output and all.
 ///
 /// The receiving half of a workspace moving between windows. The order is the
@@ -2360,7 +2306,7 @@ pub struct OwnerPayload {
 /// against the scrollback it was handed rather than assuming a clean cut.
 #[tauri::command(async)]
 pub async fn claim_session(
-    app: AppHandle, window: tauri::WebviewWindow, state: State<'_, AppState>,
+    window: tauri::WebviewWindow, state: State<'_, AppState>,
     session: String, sink: Channel<Response>,
 ) -> Result<(), String> {
     // Refuse an id nothing is running under, rather than recording an owner for
@@ -2377,10 +2323,7 @@ pub async fn claim_session(
     // to own it and this is the message telling them so. A window compares the
     // owner against its own label; the one that matches has just asked for this
     // and ignores it.
-    let _ = app.emit(
-        "session://owner",
-        OwnerPayload { session, owner: window.label().to_string() },
-    );
+    state.events.session_owner(OwnerPayload { session, owner: window.label().to_string() });
     Ok(())
 }
 
@@ -2736,17 +2679,17 @@ pub fn usage_clear_observed(state: State<AppState>, provider: String) {
     state.usage.invalidate(&provider);
 }
 
-/// Called by main during setup to emit state changes coming from the listener.
+/// Pass on a state the listener heard from a session's hooks.
 ///
 /// `Ended` closes the session's journal record; `Done` deliberately does not.
 /// The agent finishing a turn and parking at the prompt leaves a tile the person
 /// can keep typing into, and the last thing it said is read at close time off
 /// the same transcript either way — see `run_journal::close`.
-pub fn emit_state(app: &AppHandle, session: String, state: crate::model::SessionState) {
+pub fn report_state(events: &dyn EventSink, session: String, state: crate::model::SessionState) {
     if state == crate::model::SessionState::Ended {
         crate::run_journal::close(&session, crate::runs::RunStatus::Ended);
     }
-    let _ = app.emit("session://state", StatePayload { session, state });
+    events.session_state(StatePayload { session, state });
 }
 
 /// Where the live sessions are working, as roots for the two sets below.
@@ -4963,6 +4906,22 @@ branch refs/heads/feature/y\n";
              poisoned mutex is fatal rather than survivable: {found:#?}. Use \
              `state.store()` and its five siblings — see `taken()`.",
         );
+    }
+
+    /// A tile settles on what it reads before it is told how the process went, and
+    /// a session the app stopped is not one that failed.
+    #[test]
+    fn an_exit_is_reported_as_a_state_and_then_an_outcome() {
+        use crate::events::recording::{Heard, Recorder};
+        let r = Recorder::default();
+        let exit = crate::pty::Exit { code: None, signal: Some("SIGHUP".into()), unknown: false };
+        super::report_exit(&r, "s", &exit);
+        assert_eq!(r.heard(), vec![
+            Heard::SessionState(StatePayload {
+                session: "s".into(), state: crate::model::SessionState::Ended,
+            }),
+            Heard::SessionExit(ExitPayload::new("s".into(), &exit)),
+        ]);
     }
 
     /// A synchronous `#[tauri::command]` runs on the main thread, and on Linux that
