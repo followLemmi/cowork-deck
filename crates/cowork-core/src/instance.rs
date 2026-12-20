@@ -35,21 +35,18 @@
 //! because the Windows form of "exclusive" is a handle opened with no sharing at
 //! all, and a file no other process may open cannot also be a message.
 //!
-//! # Where this runs
+//! # What is here, and what the shell does with it
 //!
-//! As a Tauri plugin rather than in `setup`. Plugins are initialised in
-//! `Builder::build`, and the windows declared in `tauri.conf.json` are created
-//! later, when the event loop reports ready — `RuntimeRunEvent::Ready`, in
-//! `tauri::app`. So a second launch that exits from here never puts a window on
-//! screen, and never reaches `run_journal::sweep_and_compact`, which would
-//! otherwise close the *live* instance's open runs on its way past.
+//! Taking the claim, leaving the address, and knocking on another holder's door.
+//! What a process does with the answer is its own decision: the app exits before
+//! it has a window (`single_instance.rs`), and a process with no window to bring
+//! forward leaves [`on_focus`] unset.
 
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
-use tauri::Manager;
 
 /// The file whose lock is the claim.
 const LOCK: &str = "instance.lock";
@@ -74,10 +71,10 @@ pub enum Claim {
 /// release the claim while the app is still running, so it is never dropped.
 static HELD: OnceLock<File> = OnceLock::new();
 
-/// The handle a focus request is served with. Set only by the instance that
-/// won the claim, which is why a request that arrives at a process holding
-/// nothing is a no-op rather than a panic.
-static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+/// What a focus request runs. Set only by the instance that won the claim, which
+/// is why a request that arrives at a process holding nothing is a no-op rather
+/// than a panic.
+static ON_FOCUS: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 /// How to reach the instance that holds the directory.
 ///
@@ -96,7 +93,7 @@ struct Address {
 ///
 /// An `Err` is neither of those: it means the question could not be asked —
 /// a directory that cannot be written, a filesystem with no lock to take. See
-/// [`plugin`] for what is done about that, and why.
+/// [`hold`] for what is done about that, and why.
 pub fn claim(dir: &Path) -> std::io::Result<Claim> {
     lock(&dir.join(LOCK))
 }
@@ -197,66 +194,49 @@ fn ask_to_focus(dir: &Path) -> Option<u32> {
     Some(addr.pid)
 }
 
-/// Serve a focus request: what a second launch asked for instead of starting.
-///
-/// The main window and not the pill — the pill is deliberately unfocusable
-/// (`focusable(false)`, see `main.rs`), and asking it for the keyboard would be
-/// asking for nothing. `unminimize` first, because a window in the dock is
-/// shown and focused without ever coming back out on its own.
-pub fn focus_requested() {
-    let Some(app) = APP.get() else { return };
-    let Some(win) = app.get_webview_window(crate::windows::MAIN) else { return };
-    let _ = win.unminimize();
-    let _ = win.show();
-    let _ = win.set_focus();
+/// Say how this process comes forward when a second launch asks it to. The first
+/// answer stands: there is one holder, and it says this once, at startup.
+pub fn on_focus(f: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_FOCUS.set(Box::new(f));
 }
 
-/// The guard, as the first plugin the app registers.
+/// Serve a focus request: what a second launch asked for instead of starting.
+pub fn focus_requested() {
+    if let Some(f) = ON_FOCUS.get() {
+        f();
+    }
+}
+
+/// What asking for the directory came to, for a process about to start on it.
+pub enum Held {
+    /// This process has it, until it exits.
+    Ours,
+    /// Another process has it and has been asked to come forward. The pid is the
+    /// one it left in its address, when it left one.
+    Theirs(Option<u32>),
+}
+
+/// Claim `dir` for the life of this process, or ask whoever holds it to come
+/// forward.
 ///
-/// **It fails open.** If the claim cannot be made at all — an unwritable config
-/// directory, a filesystem that has no lock to give — the app starts anyway. An
-/// app that refuses to launch because of its own guard is a worse defect than
-/// the one the guard prevents, and the failure it would replace is a git error
-/// on a five-minute schedule rather than lost work.
-pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri::plugin::Builder::new("single-instance")
-        .setup(|app, _api| {
-            let Ok(dir) = app.path().app_config_dir() else {
-                eprintln!("warning: no config directory, so nothing stops a second instance");
-                return Ok(());
-            };
-            let _ = std::fs::create_dir_all(&dir);
-            match claim(&dir) {
-                Ok(Claim::Held(file)) => {
-                    let _ = HELD.set(file);
-                    // Immediately, and before anything can read it: this
-                    // overwrites whatever a crashed instance left behind, so the
-                    // window in which a third launch could find a stale port is
-                    // as short as it can be made.
-                    write_address(&dir, None);
-                    let _ = APP.set(app.clone());
-                }
-                Ok(Claim::Taken) => {
-                    let who = ask_to_focus(&dir)
-                        .map(|pid| format!(" (pid {pid})"))
-                        .unwrap_or_default();
-                    eprintln!(
-                        "cowork-deck is already running for {}{who}; \
-                         asking that window to come forward instead of starting a second app.",
-                        dir.display()
-                    );
-                    // Nothing has been built yet — no window, no journal, no
-                    // sync loop — so there is nothing to unwind, and the lock
-                    // this process never took is not its to release.
-                    std::process::exit(0);
-                }
-                Err(e) => {
-                    eprintln!("warning: could not claim {} ({e}); starting anyway", dir.display());
-                }
-            }
-            Ok(())
-        })
-        .build()
+/// An `Err` means the claim could not be made at all — an unwritable config
+/// directory, a filesystem that has no lock to give. The caller should **start
+/// anyway**: an app that refuses to launch because of its own guard is a worse
+/// defect than the one the guard prevents, and the failure it would replace is a
+/// git error on a five-minute schedule rather than lost work.
+pub fn hold(dir: &Path) -> std::io::Result<Held> {
+    let _ = std::fs::create_dir_all(dir);
+    match claim(dir)? {
+        Claim::Held(file) => {
+            let _ = HELD.set(file);
+            // Immediately, and before anything can read it: this overwrites
+            // whatever a crashed instance left behind, so the window in which a
+            // third launch could find a stale port is as short as it can be made.
+            write_address(dir, None);
+            Ok(Held::Ours)
+        }
+        Claim::Taken => Ok(Held::Theirs(ask_to_focus(dir))),
+    }
 }
 
 #[cfg(test)]
@@ -327,6 +307,32 @@ mod tests {
     fn asking_an_unclaimed_directory_to_focus_reports_nobody() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(ask_to_focus(dir.path()), None);
+    }
+
+    /// A second launch is told who has the directory rather than given it, and
+    /// is not an error: the caller starts on an `Err` and must not start on this.
+    #[test]
+    fn holding_a_taken_directory_names_the_holder() {
+        let dir = tempfile::tempdir().unwrap();
+        let _first = claim(dir.path()).unwrap();
+        write_address(dir.path(), None);
+        match hold(dir.path()) {
+            Ok(Held::Theirs(pid)) => assert_eq!(pid, Some(std::process::id())),
+            Ok(Held::Ours) => panic!("the directory was already held"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    /// A process with no window says nothing to `on_focus`, and a second launch
+    /// knocking on it must not take it down.
+    #[test]
+    fn a_focus_request_reaches_whoever_asked_to_hear_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        focus_requested();
+        on_focus(|| { ASKED.fetch_add(1, Ordering::SeqCst); });
+        focus_requested();
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
     }
 
     /// Nothing published the port, so nothing is knocked on — the pid is still

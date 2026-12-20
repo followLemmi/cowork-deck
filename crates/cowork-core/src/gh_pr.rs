@@ -582,7 +582,7 @@ pub fn parse_pr_changed_files(json: &str) -> Result<u64, String> {
         .ok_or_else(|| "the count response named no pull request".to_string())
 }
 
-pub use cowork_deck::tasks::slug::slug;
+pub use crate::tasks::slug::slug;
 
 /// Where the worktree for a pull request lives: beside the workspace, never
 /// inside it.

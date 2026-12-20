@@ -2,7 +2,7 @@ use crate::model::{
     ScheduleRun, SessionEntry, Skill, TerminalLayout, UiState, UiStatePatch, Workspace,
 };
 use crate::runs::{fold_events, retain_recent, RunEvent, RunRecord, RUNS_PER_SKILL};
-use crate::windows::MAIN as MAIN_WINDOW;
+use crate::ownership::MAIN as MAIN_WINDOW;
 use std::path::PathBuf;
 
 /// Does this entry belong to `owner`?

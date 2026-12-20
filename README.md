@@ -495,7 +495,7 @@ npm run tauri build    # a release bundle for this platform
 **A second copy, side by side.** `npm run dev:instance` runs one more dev build beside the one already
 open — the usual shape being a change under review in a worktree while trunk keeps running. It moves
 the dev server off 1420 and, more importantly, gives that copy a config directory of its own: the
-single-instance claim is a lock on *that directory* (`src-tauri/src/instance.rs`), and two copies
+single-instance claim is a lock on *that directory* (`crates/cowork-core/src/instance.rs`), and two copies
 sharing one would share a store, a run journal and the repository the sync cycle commits. So the second
 copy starts with no workspaces and syncs nowhere, and its window title says which slot it is.
 
@@ -512,7 +512,7 @@ it is a `--config` merge for that one run: `tauri.conf.json` is untouched.
 ```bash
 npm test                                            # frontend (vitest)
 npm run contrast                                    # every colour pair the design claims
-cargo test --manifest-path src-tauri/Cargo.toml     # backend (Rust)
+cargo test --manifest-path src-tauri/Cargo.toml --workspace   # the core and the app (Rust)
 ```
 
 > In a fresh clone or worktree, run `npm install && npm run build && bash scripts/stage-sidecar.sh
@@ -521,12 +521,17 @@ cargo test --manifest-path src-tauri/Cargo.toml     # backend (Rust)
 > `--seed-only` writes an empty placeholder for each of the three, which is all a `cargo test` needs;
 > `npm run tauri dev` and `npm run tauri build` stage the real ones themselves.
 
+**The core is a crate of its own.** `crates/cowork-core` is everything the app does that is not a
+window: sessions, tasks, GitHub, schedules, memory and the store. `src-tauri` is the window over it, and
+the root of the workspace the two share. The core does not depend on Tauri, so `cargo test -p cowork-core
+--manifest-path src-tauri/Cargo.toml` needs none of the system packages above and no placeholders.
+
 **Two environment variables**, both optional: `COWORK_CLAUDE_PATH` pins a `claude` that is not on
 `PATH` (without it, and with none found, the app says so on startup), and `COWORK_GH_PATH` does the
 same for `gh`.
 
 **The memory sidecar** is a separate crate under `crates/cowork-memory`, with a target directory of
-its own outside any root `[workspace]`, so `npm run stage:memory` builds and stages it rather than the
+its own outside that workspace, so `npm run stage:memory` builds and stages it rather than the
 script the other two sidecars share. Its tests use a deterministic fake embedder; the ones needing the
 real model are `#[ignore]`d.
 

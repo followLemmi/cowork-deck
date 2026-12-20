@@ -46,9 +46,7 @@ fn field<'a>(head: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
-/// `pub`, not `pub(crate)`: `core::tracker` lives in the binary crate, which links
-/// this one through `use cowork_deck::tasks` (see `main.rs`), so `pub(crate)`
-/// here would not reach it. `core::tracker::rewrite_step` names a skipped card by
+/// Public because `core::tracker::rewrite_step` names a skipped card by
 /// this rule rather than keeping its own copy.
 pub fn file_name(path: &str) -> String {
     std::path::Path::new(path)

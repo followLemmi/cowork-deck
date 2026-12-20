@@ -16,7 +16,7 @@ nothing else, or that a subagent nobody asked about did most of the work, is to
 scroll a terminal back by hand.
 
 There are two places that answer could come from, and the cheap one is already
-built. `src-tauri/src/hooks.rs` installs `PreToolUse` and maps it to the
+built. `crates/cowork-core/src/hooks.rs` installs `PreToolUse` and maps it to the
 `working` state; the reporter is a few lines from carrying `tool_name` on the
 same event, and the deck would have a live tally for nothing.
 
@@ -52,7 +52,7 @@ prompt went.
 `copilot`, `opencode` and `codex` were all found on the machine this was decided
 on, and a read-only log reader is the only contract all four can satisfy.
 
-The contract is `ActivityReader` in `src-tauri/src/activity/`: `sources()` says
+The contract is `ActivityReader` in `crates/cowork-core/src/activity/`: `sources()` says
 where a session's logs are *now*, `fold()` turns one buffer into tallies, and
 `ReaderCapabilities` declares what the CLI's log can actually answer — in the
 manner of `ProviderCapabilities` in `tasks/provider.rs`, where "not supported" is

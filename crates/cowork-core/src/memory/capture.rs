@@ -1057,7 +1057,7 @@ mod tests {
     /// CLI accepts, and that a real reply parses.
     ///
     /// ```text
-    /// cargo test --manifest-path src-tauri/Cargo.toml \
+    /// cargo test --manifest-path src-tauri/Cargo.toml -p cowork-core \
     ///   memory::capture::tests::a_real_claude -- --ignored --nocapture
     /// ```
     #[test]

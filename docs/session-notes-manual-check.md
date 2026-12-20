@@ -14,7 +14,7 @@ Work through it and record the result in the pull request description.
 
 ## Before you start
 
-- [ ] `cargo test --manifest-path src-tauri/Cargo.toml` and `npx vitest run` are green.
+- [ ] `cargo test --manifest-path src-tauri/Cargo.toml --workspace` and `npx vitest run` are green.
 - [ ] `claude --version` answers from a login shell, and the app can find it — a
       session launches normally.
 - [ ] Note where your config directory is (**Settings → Files**). Everything below
@@ -27,7 +27,7 @@ Run it before touching the app, so a rejected flag is a line of output rather
 than a failed job:
 
 ```bash
-cargo test --manifest-path src-tauri/Cargo.toml \
+cargo test --manifest-path src-tauri/Cargo.toml -p cowork-core \
   memory::capture::tests::a_real_claude -- --ignored --nocapture
 ```
 

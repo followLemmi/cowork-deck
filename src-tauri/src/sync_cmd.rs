@@ -5,11 +5,11 @@
 //! app, and #276 exists to undo that. Nothing here adds to it.
 
 use crate::commands::AppState;
-use crate::core::Core;
-use crate::sync::activation::{self, Preflight, RepoState};
-use crate::sync::git::{self, Auth};
-use crate::sync::job::{self, SyncState};
-use crate::sync::{machine, manifest};
+use cowork_core::core::Core;
+use cowork_core::sync::activation::{self, Preflight, RepoState};
+use cowork_core::sync::git::{self, Auth};
+use cowork_core::sync::job::{self, SyncState};
+use cowork_core::sync::{machine, manifest};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::State;
@@ -50,7 +50,7 @@ pub fn sync_summary(state: State<AppState>) -> Result<SyncSummary, String> {
 /// Whether sync can be switched on, and under which accounts.
 #[tauri::command(async)]
 pub fn sync_preflight() -> Preflight {
-    activation::preflight_from(crate::gh::status())
+    activation::preflight_from(cowork_core::gh::status())
 }
 
 /// `gh` under one named account, without touching the active one.
@@ -61,7 +61,7 @@ struct AccountGh {
 }
 
 impl activation::Gh for AccountGh {
-    fn run(&self, account: &crate::gh::GhAccount, args: &[&str]) -> Result<String, String> {
+    fn run(&self, account: &cowork_core::gh::GhAccount, args: &[&str]) -> Result<String, String> {
         let mut cmd = std::process::Command::new(&self.program);
         cmd.args(args);
         if let Some(t) = &self.token {
@@ -73,23 +73,23 @@ impl activation::Gh for AccountGh {
         if let Some(p) = &self.path_env {
             cmd.env("PATH", p);
         }
-        let out = crate::which::output_with_deadline(cmd, std::time::Duration::from_secs(30))
+        let out = cowork_core::which::output_with_deadline(cmd, std::time::Duration::from_secs(30))
             .ok_or_else(|| "gh did not answer in time".to_string())?;
         if !out.status.success() {
-            return Err(crate::gh::redact(String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(cowork_core::gh::redact(String::from_utf8_lossy(&out.stderr).trim()));
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 }
 
 fn account_gh(host: &str, login: &str) -> Result<AccountGh, String> {
-    let resolved = crate::gh::which_gh().ok_or_else(|| "gh-not-found".to_string())?;
-    let token = crate::gh::token(host, login, std::time::Duration::from_secs(5)).ok();
+    let resolved = cowork_core::gh::which_gh().ok_or_else(|| "gh-not-found".to_string())?;
+    let token = cowork_core::gh::token(host, login, std::time::Duration::from_secs(5)).ok();
     Ok(AccountGh { program: resolved.program, path_env: resolved.path_env, token })
 }
 
-fn account(host: &str, login: &str) -> crate::gh::GhAccount {
-    crate::gh::GhAccount {
+fn account(host: &str, login: &str) -> cowork_core::gh::GhAccount {
+    cowork_core::gh::GhAccount {
         host: host.to_string(),
         login: login.to_string(),
         active: false,
@@ -198,7 +198,7 @@ pub fn sync_now(state: State<AppState>) -> Result<SyncState, String> {
 /// different order. Compared positionally that reads as a change, and the
 /// announcement then costs every window exactly the tree rebuild this comparison
 /// exists to avoid.
-fn ids(workspaces: &[crate::model::Workspace]) -> Vec<String> {
+fn ids(workspaces: &[cowork_core::model::Workspace]) -> Vec<String> {
     let mut out: Vec<String> = workspaces.iter().map(|w| w.id.clone()).collect();
     out.sort();
     out
@@ -246,8 +246,8 @@ fn announce_if_changed(core: &Core, before: &[String]) {
 /// A cycle plus the bookkeeping a person sees.
 pub fn run_once(
     root: &std::path::Path,
-    workspaces: &[crate::model::Workspace],
-    skills: &[crate::model::Skill],
+    workspaces: &[cowork_core::model::Workspace],
+    skills: &[cowork_core::model::Skill],
 ) -> SyncState {
     let mut st = SyncState::load(root);
     if !is_on(root) {
@@ -259,7 +259,7 @@ pub fn run_once(
     // which is half a feature that looks like a whole one.
     let m = machine::load_or_create(root);
     let workspaces = with_repos(root, workspaces);
-    if let Err(e) = crate::sync::publish::publish(root, &workspaces, skills, &m) {
+    if let Err(e) = cowork_core::sync::publish::publish(root, &workspaces, skills, &m) {
         eprintln!("warning: could not write the sync projection ({e})");
     }
 
@@ -300,8 +300,8 @@ pub fn run_once(
 /// keeps whether its schedule is switched on.
 fn adopt_into_store(
     root: &std::path::Path,
-    workspaces: &[crate::model::Workspace],
-    skills: &[crate::model::Skill],
+    workspaces: &[cowork_core::model::Workspace],
+    skills: &[cowork_core::model::Skill],
 ) {
     // Before anything is read: an answer somebody gave on the other machine is
     // a fact about this one's files too. Idempotent, so a merge already applied
@@ -309,7 +309,7 @@ fn adopt_into_store(
     // rewrite.
     apply_ledger(root);
 
-    let adopted = crate::sync::adopt::adopt(root, workspaces, skills);
+    let adopted = cowork_core::sync::adopt::adopt(root, workspaces, skills);
 
     for path in &adopted.unreadable {
         // Named rather than skipped: a record that quietly fails to arrive is
@@ -320,7 +320,7 @@ fn adopt_into_store(
     // Published by a machine that had not pulled the merge yet. Withdrawn here
     // rather than left, or the two machines take turns republishing it.
     for id in &adopted.withdrawn {
-        crate::sync::publish::forget_workspace(root, id);
+        cowork_core::sync::publish::forget_workspace(root, id);
     }
 
     // Nothing arrived at all — an empty repository, or a pull that changed only
@@ -337,12 +337,12 @@ fn adopt_into_store(
 
 fn write_merged(
     root: &std::path::Path,
-    adopted: &crate::sync::adopt::Adopted,
+    adopted: &cowork_core::sync::adopt::Adopted,
 ) -> std::io::Result<()> {
     // A `Store` of its own rather than the app's, and only because taking the
     // shared lock here would hold it across a write while the caller already
     // released it. Same directory, same files.
-    let store = crate::store::Store::new(root.to_path_buf());
+    let store = cowork_core::store::Store::new(root.to_path_buf());
     if !adopted.workspaces.is_empty() {
         store.save_workspaces(&adopted.workspaces)?;
     }
@@ -360,8 +360,8 @@ fn write_merged(
 /// each `apply` is a directory listing and a read of files that are almost
 /// always absent.
 fn apply_ledger(root: &std::path::Path) {
-    for m in crate::sync::identity::Ledger::load(root).merges {
-        let applied = crate::sync::identity::apply(root, &m.from, &m.into);
+    for m in cowork_core::sync::identity::Ledger::load(root).merges {
+        let applied = cowork_core::sync::identity::apply(root, &m.from, &m.into);
         if applied.notes > 0 || !applied.rewritten.is_empty() {
             eprintln!(
                 "sync: {} folded into {} ({} notes moved)",
@@ -383,11 +383,11 @@ fn apply_ledger(root: &std::path::Path) {
 /// will resolve it again.
 fn with_repos(
     root: &std::path::Path,
-    workspaces: &[crate::model::Workspace],
-) -> Vec<crate::model::Workspace> {
+    workspaces: &[cowork_core::model::Workspace],
+) -> Vec<cowork_core::model::Workspace> {
     let mut items = workspaces.to_vec();
-    if crate::sync::identity::refresh(&mut items) {
-        if let Err(e) = crate::store::Store::new(root.to_path_buf()).save_workspaces(&items) {
+    if cowork_core::sync::identity::refresh(&mut items) {
+        if let Err(e) = cowork_core::store::Store::new(root.to_path_buf()).save_workspaces(&items) {
             eprintln!("warning: could not remember what repository a workspace is ({e})");
         }
     }
@@ -407,9 +407,9 @@ fn token_for(root: &std::path::Path) -> Option<String> {
         .split('/')
         .next()?
         .to_string();
-    let status = crate::gh::status();
+    let status = cowork_core::gh::status();
     let acct = status.accounts.iter().find(|a| a.host == host)?;
-    crate::gh::token(&acct.host, &acct.login, std::time::Duration::from_secs(5)).ok()
+    cowork_core::gh::token(&acct.host, &acct.login, std::time::Duration::from_secs(5)).ok()
 }
 
 /// The loop. Never on the window's critical path: it starts detached, and the
@@ -439,7 +439,7 @@ pub fn spawn(core: std::sync::Arc<Core>) {
 
 /// What a person still has to answer after a pull.
 #[tauri::command(async)]
-pub fn sync_questions(state: State<AppState>) -> Result<Vec<crate::sync::adopt::Question>, String> {
+pub fn sync_questions(state: State<AppState>) -> Result<Vec<cowork_core::sync::adopt::Question>, String> {
     let root = root(&state)?;
     let (workspaces, skills) = {
         let store = state.store();
@@ -449,7 +449,7 @@ pub fn sync_questions(state: State<AppState>) -> Result<Vec<crate::sync::adopt::
     // rail asks, and on a machine that has just pulled for the first time the
     // cycle that would have filled the cache in may not have run yet.
     let workspaces = with_repos(&root, &workspaces);
-    Ok(crate::sync::adopt::adopt(&root, &workspaces, &skills).questions)
+    Ok(cowork_core::sync::adopt::adopt(&root, &workspaces, &skills).questions)
 }
 
 /// Two records are one project. Fold the arriving one into the local one.
@@ -468,7 +468,7 @@ pub fn sync_merge_workspaces(
     state: State<AppState>,
     from: String,
     into: String,
-) -> Result<Vec<crate::model::Workspace>, String> {
+) -> Result<Vec<cowork_core::model::Workspace>, String> {
     let merged = {
         let store = state.store();
         let root = store.dir.clone();
@@ -488,21 +488,21 @@ pub fn sync_merge_workspaces(
 /// for want of.
 pub fn merge_workspaces(
     root: &std::path::Path,
-    store: &crate::store::Store,
+    store: &cowork_core::store::Store,
     from: &str,
     into: &str,
-) -> Result<Vec<crate::model::Workspace>, String> {
+) -> Result<Vec<cowork_core::model::Workspace>, String> {
     if from == into {
         return Err("a workspace cannot be merged into itself".into());
     }
 
-    let mut ledger = crate::sync::identity::Ledger::load(root);
-    ledger.version = crate::sync::identity::LEDGER_VERSION;
+    let mut ledger = cowork_core::sync::identity::Ledger::load(root);
+    ledger.version = cowork_core::sync::identity::LEDGER_VERSION;
     ledger.record_merge(from, into, chrono::Utc::now().timestamp());
     ledger.save(root).map_err(|e| format!("could not record the answer: {e}"))?;
 
-    crate::sync::identity::apply(root, from, into);
-    crate::sync::publish::forget_workspace(root, from);
+    cowork_core::sync::identity::apply(root, from, into);
+    cowork_core::sync::publish::forget_workspace(root, from);
 
     let merged = fold_records(store.workspaces(), from, into);
     store.save_workspaces(&merged).map_err(|e| e.to_string())?;
@@ -513,12 +513,12 @@ pub fn merge_workspaces(
 /// something: the local record may be the one that has never been located here,
 /// and dropping the other's path would undo the merge the person just asked for.
 fn fold_records(
-    items: Vec<crate::model::Workspace>,
+    items: Vec<cowork_core::model::Workspace>,
     from: &str,
     into: &str,
-) -> Vec<crate::model::Workspace> {
+) -> Vec<cowork_core::model::Workspace> {
     let losing = items.iter().find(|w| w.id == from).cloned();
-    let mut out: Vec<crate::model::Workspace> = Vec::with_capacity(items.len());
+    let mut out: Vec<cowork_core::model::Workspace> = Vec::with_capacity(items.len());
     for w in items {
         if w.id == from {
             continue;
@@ -561,8 +561,8 @@ pub fn sync_keep_distinct(state: State<AppState>, a: String, b: String) -> Resul
 }
 
 pub fn keep_distinct(root: &std::path::Path, a: &str, b: &str) -> Result<(), String> {
-    let mut ledger = crate::sync::identity::Ledger::load(root);
-    ledger.version = crate::sync::identity::LEDGER_VERSION;
+    let mut ledger = cowork_core::sync::identity::Ledger::load(root);
+    ledger.version = cowork_core::sync::identity::LEDGER_VERSION;
     ledger.record_distinct(a, b);
     ledger.save(root).map_err(|e| format!("could not record the answer: {e}"))
 }
@@ -571,8 +571,8 @@ pub fn keep_distinct(root: &std::path::Path, a: &str, b: &str) -> Result<(), Str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Workspace;
-    use crate::sync::git;
+    use cowork_core::model::Workspace;
+    use cowork_core::sync::git;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -615,7 +615,7 @@ mod tests {
         for name in ["a", "b"] {
             let d = root.join(name);
             fs::create_dir_all(&d).unwrap();
-            fs::write(d.join(".gitignore"), crate::sync::manifest::gitignore()).unwrap();
+            fs::write(d.join(".gitignore"), cowork_core::sync::manifest::gitignore()).unwrap();
             git::init_with_remote(&d, &url).unwrap();
             for (k, v) in [("user.email", "t@example.com"), ("user.name", "T")] {
                 assert!(std::process::Command::new("git")
@@ -634,7 +634,7 @@ mod tests {
     }
 
     fn stored(dir: &Path) -> Vec<Workspace> {
-        crate::store::Store::new(dir.to_path_buf()).workspaces()
+        cowork_core::store::Store::new(dir.to_path_buf()).workspaces()
     }
 
     /// The upgrade path, end to end: a person who already has workspaces
@@ -643,7 +643,7 @@ mod tests {
     fn a_workspace_reaches_the_other_machine_and_lands_in_its_store() {
         let t = two_machines("adopt");
         let mine = vec![ws("ws-1", "cowork-deck", "/here/deck")];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
 
         assert_eq!(run_once(&t.a, &mine, &[]).fault, None, "switching sync on must just work");
         assert_eq!(run_once(&t.b, &[], &[]).fault, None);
@@ -662,7 +662,7 @@ mod tests {
     fn the_other_machines_record_survives_this_machines_next_cycle() {
         let t = two_machines("survive");
         let mine = vec![ws("ws-1", "deck", "/here/deck")];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
         run_once(&t.a, &mine, &[]);
 
         // B adopts it, then runs again with its own view of the world.
@@ -684,14 +684,14 @@ mod tests {
     fn adopting_never_blanks_a_path_this_machine_has_answered() {
         let t = two_machines("keeppath");
         let mine = vec![ws("ws-1", "deck", "/on/a/deck")];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
         run_once(&t.a, &mine, &[]);
 
         run_once(&t.b, &[], &[]);
         // The person points it at a folder here.
         let mut theirs = stored(&t.b);
         theirs[0].path = "/on/b/deck".into();
-        crate::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
+        cowork_core::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
 
         run_once(&t.b, &theirs, &[]);
         assert_eq!(stored(&t.b)[0].path, "/on/b/deck", "a pull must not undo the answer");
@@ -701,10 +701,10 @@ mod tests {
     fn a_workspace_deleted_here_is_withdrawn_rather_than_left_to_be_guessed() {
         let t = two_machines("delete");
         let mine = vec![ws("ws-1", "deck", "/here/deck"), ws("ws-2", "site", "/here/site")];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
         run_once(&t.a, &mine, &[]);
 
-        crate::sync::publish::forget_workspace(&t.a, "ws-2");
+        cowork_core::sync::publish::forget_workspace(&t.a, "ws-2");
         let left: Vec<Workspace> = mine.iter().filter(|w| w.id != "ws-2").cloned().collect();
         run_once(&t.a, &left, &[]);
 
@@ -732,12 +732,12 @@ mod tests {
         fs::write(p, format!("{line}\n")).unwrap();
     }
 
-    fn questions(dir: &Path) -> Vec<crate::sync::adopt::Question> {
-        crate::sync::adopt::adopt(dir, &stored(dir), &[]).questions
+    fn questions(dir: &Path) -> Vec<cowork_core::sync::adopt::Question> {
+        cowork_core::sync::adopt::adopt(dir, &stored(dir), &[]).questions
     }
 
     fn asks_about_duplicates(dir: &Path) -> bool {
-        questions(dir).iter().any(|q| matches!(q, crate::sync::adopt::Question::Duplicate { .. }))
+        questions(dir).iter().any(|q| matches!(q, cowork_core::sync::adopt::Question::Duplicate { .. }))
     }
 
     /// #348, end to end. Both machines already had the project — each added the
@@ -752,12 +752,12 @@ mod tests {
         let on_b = checkout(&t.root.join("proj-b"), "git@github.com:me/deck.git");
 
         let mine = vec![ws("ws-a", "deck", &on_a)];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
         facts(&t.a, "ws-a", "- a remembered this");
         run_once(&t.a, &mine, &[]);
 
         let theirs = vec![ws("ws-b", "deck", &on_b)];
-        crate::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
+        cowork_core::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
         facts(&t.b, "ws-b", "- b remembered that");
         run_once(&t.b, &theirs, &[]);
 
@@ -765,11 +765,11 @@ mod tests {
         let asked = questions(&t.b);
         let dupes: Vec<_> = asked
             .iter()
-            .filter(|q| matches!(q, crate::sync::adopt::Question::Duplicate { .. }))
+            .filter(|q| matches!(q, cowork_core::sync::adopt::Question::Duplicate { .. }))
             .collect();
         assert_eq!(dupes.len(), 1, "{asked:?}");
         assert!(
-            matches!(dupes[0], crate::sync::adopt::Question::Duplicate { arriving_id, local_id, .. }
+            matches!(dupes[0], cowork_core::sync::adopt::Question::Duplicate { arriving_id, local_id, .. }
                 if arriving_id == "ws-a" && local_id == "ws-b"),
             "{:?}",
             dupes[0]
@@ -777,7 +777,7 @@ mod tests {
         assert_eq!(stored(&t.b).len(), 2, "and both records are still here until it is answered");
 
         // Answered: same project.
-        merge_workspaces(&t.b, &crate::store::Store::new(t.b.clone()), "ws-a", "ws-b").unwrap();
+        merge_workspaces(&t.b, &cowork_core::store::Store::new(t.b.clone()), "ws-a", "ws-b").unwrap();
         let on_b_now = stored(&t.b);
         assert_eq!(on_b_now.len(), 1);
         assert_eq!(on_b_now[0].id, "ws-b");
@@ -819,11 +819,11 @@ mod tests {
         let on_b = checkout(&t.root.join("proj-b"), url);
 
         let mine = vec![ws("ws-a", "deck", &on_a)];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
         run_once(&t.a, &mine, &[]);
 
         let theirs = vec![ws("ws-b", "deck", &on_b)];
-        crate::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
+        cowork_core::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
         run_once(&t.b, &theirs, &[]);
         assert_eq!(questions(&t.b).len(), 1);
 
@@ -831,7 +831,7 @@ mod tests {
         assert!(!asks_about_duplicates(&t.b), "an answered question does not come back");
         assert_eq!(stored(&t.b).len(), 2, "and both workspaces stay");
         assert!(
-            questions(&t.b).iter().any(|q| matches!(q, crate::sync::adopt::Question::NeedsPath { .. })),
+            questions(&t.b).iter().any(|q| matches!(q, cowork_core::sync::adopt::Question::NeedsPath { .. })),
             "the other machine's workspace is a workspace here now, and needs locating"
         );
 
@@ -856,11 +856,11 @@ mod tests {
         fs::create_dir_all(&bare_b).unwrap();
 
         let mine = vec![ws("ws-a", "notes", bare_a.to_str().unwrap())];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
         run_once(&t.a, &mine, &[]);
 
         let theirs = vec![ws("ws-b", "notes", bare_b.to_str().unwrap())];
-        crate::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
+        cowork_core::store::Store::new(t.b.clone()).save_workspaces(&theirs).unwrap();
         run_once(&t.b, &theirs, &[]);
 
         assert!(!asks_about_duplicates(&t.b), "same name is not identity: {:?}", questions(&t.b));
@@ -874,7 +874,7 @@ mod tests {
         let t = two_machines("cache");
         let on_a = checkout(&t.root.join("proj-a"), "https://github.com/me/deck.git");
         let mine = vec![ws("ws-a", "deck", &on_a)];
-        crate::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
+        cowork_core::store::Store::new(t.a.clone()).save_workspaces(&mine).unwrap();
 
         run_once(&t.a, &mine, &[]);
         let saved = stored(&t.a);
@@ -884,7 +884,7 @@ mod tests {
 
         let mut again = saved;
         assert!(
-            !crate::sync::identity::refresh(&mut again),
+            !cowork_core::sync::identity::refresh(&mut again),
             "a second pass has nothing left to ask"
         );
     }

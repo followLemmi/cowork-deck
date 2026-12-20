@@ -35,11 +35,10 @@ mkdir -p src-tauri/binaries
 DEST="src-tauri/binaries/${BIN}-${TARGET_TRIPLE}${EXT}"
 
 # tauri-build's build.rs validates that every bundle.externalBin resource
-# already exists on disk, and it runs on *any* cargo build of this crate —
-# including the one below that produces just $BIN. Seed placeholders for ALL
-# sidecars listed in tauri.conf.json, not only the one being staged, or a
-# clean checkout deadlocks: staging the first sidecar fails on the missing
-# second one. Seed them executable too, so even the pre-build state is
+# already exists on disk, and it runs on *any* cargo build of the app's crate.
+# Seed placeholders for ALL sidecars listed in tauri.conf.json, not only the one
+# being staged, so that a clean checkout compiles whichever of them has been
+# built so far. Seed them executable too, so even the pre-build state is
 # correct (and so a stale placeholder left over from a failed run doesn't
 # masquerade as a valid, non-executable sidecar).
 # The list is read into a variable first: `set -e` aborts on a failed
@@ -63,7 +62,11 @@ fi
 
 # Building with an explicit --target keeps the output path deterministic
 # (target/<triple>/release) whether or not this is a cross-build.
-cargo build --release --bin "$BIN" --manifest-path src-tauri/Cargo.toml --target "$TARGET_TRIPLE"
+#
+# The helpers belong to the core crate, so this compiles neither Tauri nor the
+# app. The manifest is still src-tauri's: it is the workspace root, and its target
+# directory is where the binary lands.
+cargo build --release -p cowork-core --bin "$BIN" --manifest-path src-tauri/Cargo.toml --target "$TARGET_TRIPLE"
 
 # `cp` preserves the destination's existing mode rather than the source's, so
 # a placeholder staged as 0644 would stay 0644 forever even after the real

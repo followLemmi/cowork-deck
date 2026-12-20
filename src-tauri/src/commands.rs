@@ -46,17 +46,17 @@
 //! Adding a command that shells out and forgetting `(async)` reintroduces a
 //! frozen window, and it will not look like this file's fault from the frontend.
 
-use crate::core::auth::SessionAuth;
-use crate::core::github::IssueTotalsView;
-use crate::core::launch::{which_claude, LaunchRequest, ShellStart};
-use crate::core::platform::{self, HostPlatform};
-use crate::core::schedule::ScheduleView;
-use crate::core::sessions::CaptureOnClose;
-use crate::core::transcript::{self, SessionSnapshot};
-use crate::core::worktrees::WorktreeAdded;
-use crate::core::Core;
-use crate::gh;
-use crate::model::{
+use cowork_core::core::auth::SessionAuth;
+use cowork_core::core::github::IssueTotalsView;
+use cowork_core::core::launch::{which_claude, LaunchRequest, ShellStart};
+use cowork_core::core::platform::{self, HostPlatform};
+use cowork_core::core::schedule::ScheduleView;
+use cowork_core::core::sessions::CaptureOnClose;
+use cowork_core::core::transcript::{self, SessionSnapshot};
+use cowork_core::core::worktrees::WorktreeAdded;
+use cowork_core::core::Core;
+use cowork_core::gh;
+use cowork_core::model::{
     ConfigPaths, GitChanges, GitStatus, SessionEntry, Skill, UiState, UiStatePatch, Workspace,
 };
 use tauri::ipc::{Channel, Response};
@@ -138,7 +138,7 @@ pub fn list_runs(
     state: State<AppState>,
     workspace_id: Option<String>,
     skill_id: Option<String>,
-) -> Vec<crate::runs::RunRecord> {
+) -> Vec<cowork_core::runs::RunRecord> {
     state.core.list_runs(workspace_id, skill_id)
 }
 
@@ -186,7 +186,7 @@ pub fn pr_file_patch(
     workspace_id: String,
     number: u64,
     file_index: usize,
-) -> Result<crate::gh_pr::DiffFile, String> {
+) -> Result<cowork_core::gh_pr::DiffFile, String> {
     state.core.pr_file_patch(workspace_id, number, file_index)
 }
 
@@ -202,7 +202,7 @@ pub fn issue_totals(
 pub fn pr_list(
     state: State<AppState>,
     workspace_id: String,
-) -> Result<Vec<crate::gh_pr::PullRequest>, String> {
+) -> Result<Vec<cowork_core::gh_pr::PullRequest>, String> {
     state.core.pr_list(workspace_id)
 }
 
@@ -211,7 +211,7 @@ pub fn pr_detail(
     state: State<AppState>,
     workspace_id: String,
     number: u64,
-) -> Result<crate::gh_pr::PrDetail, String> {
+) -> Result<cowork_core::gh_pr::PrDetail, String> {
     state.core.pr_detail(workspace_id, number)
 }
 
@@ -220,7 +220,7 @@ pub fn pr_diff(
     state: State<AppState>,
     workspace_id: String,
     number: u64,
-) -> Result<crate::gh_pr::PrDiff, String> {
+) -> Result<cowork_core::gh_pr::PrDiff, String> {
     state.core.pr_diff(workspace_id, number)
 }
 
@@ -228,7 +228,7 @@ pub fn pr_diff(
 pub fn pr_merge_options(
     state: State<AppState>,
     workspace_id: String,
-) -> Result<crate::gh_pr::MergeOptions, String> {
+) -> Result<cowork_core::gh_pr::MergeOptions, String> {
     state.core.pr_merge_options(workspace_id)
 }
 
@@ -423,20 +423,20 @@ pub fn save_layout(
 }
 
 #[tauri::command]
-pub fn load_terminals(state: State<AppState>) -> crate::model::TerminalLayout {
+pub fn load_terminals(state: State<AppState>) -> cowork_core::model::TerminalLayout {
     state.core.terminals()
 }
 
 #[tauri::command]
-pub fn save_terminals(state: State<AppState>, layout: crate::model::TerminalLayout) -> Result<(), String> {
+pub fn save_terminals(state: State<AppState>, layout: cowork_core::model::TerminalLayout) -> Result<(), String> {
     state.core.save_terminals(&layout)
 }
 
 #[tauri::command(async)]
 pub async fn session_activity(
     state: State<'_, AppState>, session_ids: Vec<String>,
-) -> Result<std::collections::HashMap<String, crate::activity::model::ActivityRoll>, String> {
-    crate::activity::session_activity(&state, session_ids).await
+) -> Result<std::collections::HashMap<String, cowork_core::activity::model::ActivityRoll>, String> {
+    cowork_core::activity::session_activity(&state, session_ids).await
 }
 
 /// Quit, having been told to go ahead.
@@ -637,7 +637,7 @@ pub fn save_ui_state(state: State<AppState>, ui: UiStatePatch) -> Result<(), Str
 }
 
 #[tauri::command(async)]
-pub fn usage_snapshot(state: State<AppState>, force: bool) -> Vec<crate::usage::model::AiUsage> {
+pub fn usage_snapshot(state: State<AppState>, force: bool) -> Vec<cowork_core::usage::model::AiUsage> {
     state.core.usage_snapshot(force)
 }
 

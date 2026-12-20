@@ -2363,7 +2363,7 @@ mod tests {
     /// which is correct.
     #[test]
     fn the_page_sizes_agree_with_the_frontend() {
-        let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/issues.ts"))
+        let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/issues.ts"))
             .expect("src/issues.ts");
         let ts_const = |name: &str| -> usize {
             let at = ts
