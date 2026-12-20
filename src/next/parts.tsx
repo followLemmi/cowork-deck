@@ -5,6 +5,11 @@ import { STATUS_WORD, type Status } from "./model";
 const ICONS = {
   look: <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor" stroke="none" /></>,
   overview: <><path d="M2.5 4h11M2.5 8h11M2.5 12h6.5" /></>,
+  plus: <path d="M8 3.500v9M3.500 8h9" />,
+  send: <path d="M8 13V3.500M4 7.500l4-4 4 4" />,
+  stop: <rect x="4.500" y="4.500" width="7" height="7" rx="1.500" fill="currentColor" />,
+  chevron: <path d="m6 4 4 4-4 4" />,
+  bin: <path d="M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500" />,
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.200l2 1.3" /></>,
 };
 

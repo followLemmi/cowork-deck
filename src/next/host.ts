@@ -34,10 +34,17 @@ export interface Host {
   attach(heard: (heard: Heard) => void): Promise<Core>;
   /** Call a method of the daemon. Rejects with {@link CallFailed}. */
   call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
+  /** Show a page in the person's browser. Only for `http` and `https`. */
+  open(url: string): void;
 }
 
 /** The text of whatever was thrown: one of the two above, or a defect. */
 export function messageOf(why: unknown): string {
   if (typeof why === "object" && why !== null && "message" in why) return String(why.message);
   return String(why);
+}
+
+/** The `code` of a {@link CallFailed}, or null for anything else. */
+export function codeOf(why: unknown): string | null {
+  return typeof why === "object" && why !== null && "code" in why ? String(why.code) : null;
 }

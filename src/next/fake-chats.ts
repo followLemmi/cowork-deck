@@ -1,0 +1,206 @@
+/** The invented daemon's conversations. An agent in one answers whatever it is told,
+ *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
+ *  it write for a while. */
+import type { Ask, Head, Item } from "./chat";
+import type { Listed } from "./model";
+
+const MIN = 60_000;
+
+/** An item before it has a place. */
+type New = Item extends infer I ? (I extends Item ? Omit<I, "id"> : never) : never;
+
+const read = (file: string, output = "export async function settle(id: string, attempt = 1) {\n  const refund = await refunds.read(id);"): New =>
+  ({ kind: "tool", tool: "Read", input: { file_path: `/home/dev/work/relay/${file}` }, progress: "done", output });
+const ran = (command: string, output: string, progress: "done" | "failed" = "done"): New =>
+  ({ kind: "tool", tool: "Bash", input: { command, description: command }, progress, output });
+
+const ANSWER = `The retry is decided in \`settle.ts\`, and it looks at the **status** before the refund is read again.
+
+1. A refund settles while the first request is still open.
+2. The request times out, and \`shouldRetry\` sees the old status.
+3. The second request is refused by the bank, which is what support sees.
+
+\`\`\`ts
+if (shouldRetry(refund.status, attempt)) {
+  await settle(refund.id, attempt + 1);
+}
+\`\`\`
+
+| Attempt | Waits | Reads the status |
+|---|---|---|
+| 1 | 0 s | yes |
+| 2 | 30 s | no |
+
+Reading it again before each attempt would be enough. The [bank's guide](https://example.com/guide) asks for the same.`;
+
+const SETTLED: New[] = [
+  { kind: "person", text: "Why do we retry refunds that have already settled?" },
+  { kind: "text", text: "I'll look at where the retry is decided." },
+  read("src/settle.ts"), read("src/retry.ts"), read("src/bank/client.ts"),
+  ran("rg -n shouldRetry src", "src/retry.ts:12:export function shouldRetry(status, attempt) {\nsrc/settle.ts:41:  if (shouldRetry(refund.status, attempt)) {"),
+  ran("npm test", "This is a chat: it reads and changes nothing. Use plain commands that only read.", "failed"),
+  { kind: "subagent", title: "Find every place that settles a refund", agentType: "Explore", progress: "done", now: null, tokens: 37_249 },
+  { ...read("src/settle.ts"), parent: 7 },
+  { kind: "text", text: "Only `settle.ts` does.", parent: 7 },
+  { kind: "text", text: ANSWER },
+  { kind: "person", text: "Would that slow anything down?" },
+  { kind: "tool", tool: "AskUserQuestion", progress: "done", output: "", input: {
+    questions: [{ question: "Which of them matters to you?" }], answers: { "Which of them matters to you?": "The nightly run" },
+  } },
+  { kind: "text", text: "Not so that anybody would notice: one more read for each attempt, about 4 ms." },
+];
+
+const ASKS: New[] = [
+  { kind: "person", text: "Look up what the ticket says about the empty invoice." },
+  { kind: "text", text: "I can read it through the tracker's connection." },
+];
+
+const permission: Ask = {
+  id: "p1", item: null, tool: "mcp__tracker__get_issue", input: { key: "HAR-212" },
+  reason: "This uses a connected service.", by: null, canAlways: true,
+};
+const question: Ask = {
+  id: "q1", item: null, tool: "AskUserQuestion", reason: null, by: null, canAlways: false,
+  input: { questions: [{ question: "Which page do you mean?", options: [
+    { label: "Checkout", description: "Where the card is entered" }, { label: "Receipt", description: "What is shown after paying" },
+  ] }] },
+};
+
+interface Fake {
+  head: Head;
+  items: Item[];
+  /** An item's last change, by its place. */
+  revs: number[];
+  rev: number;
+  wake: Set<() => void>;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean) {
+  const all = new Map<string, Fake>();
+  const add = (title: string, workspaceId: string | null, minutes: number, items: New[], more: Partial<Head> = {}): Fake => {
+    const session = `chat${all.size}`;
+    const fake: Fake = {
+      head: {
+        session, title, workspaceId, cwd: `/home/dev/work/${workspaceId ?? "nowhere"}`, startedMs: Date.now() - minutes * MIN,
+        state: "done", busy: false, activity: null, stopping: false, asks: [], queue: [], held: false, ...more,
+      },
+      items: items.map((item, id) => ({ ...item, id }) as Item), revs: items.map((_, i) => i + 1), rev: items.length + 1, wake: new Set(),
+    };
+    all.set(session, fake);
+    return fake;
+  };
+  if (!empty) {
+    add("Why do we retry refunds that have already settled?", "relay", 35, SETTLED);
+    add("Look up what the ticket says about the empty invoice", "harbor", 6, ASKS, { state: "waitingInput", busy: true, asks: [permission] });
+    add("What broke last night?", null, 300, [
+      { kind: "person", text: "What broke last night?" }, { kind: "failure", text: "You've hit your session limit. It resets at 3 am." },
+    ], { state: "error", held: true, queue: [{ id: "w1", text: "And who was told?" }] });
+  }
+
+  const changed = (f: Fake, change: Partial<Head> = {}) => {
+    const before = f.head.state;
+    f.head = { ...f.head, ...change };
+    f.rev++;
+    for (const wake of f.wake) wake();
+    f.wake.clear();
+    if (before !== f.head.state) tell("session://state", { session: f.head.session, state: f.head.state });
+  };
+  const put = (f: Fake, item: New, id = f.items.length): number => {
+    f.items[id] = { ...item, id } as Item;
+    f.revs[id] = f.rev + 1;
+    changed(f);
+    return id;
+  };
+  const rest = (f: Fake, change: Partial<Head>) => {
+    clearTimeout(f.timer);
+    changed(f, { busy: false, stopping: false, activity: null, asks: [], ...change });
+    const [next, ...queue] = f.head.queue;
+    if (next && !f.head.held) {
+      changed(f, { queue });
+      begin(f, next.text);
+    }
+  };
+  const write = (f: Fake, text: string) => {
+    const id = put(f, { kind: "text", text: "" });
+    let at = 0;
+    changed(f, { activity: "writing" });
+    const more = () => {
+      at += 9;
+      put(f, { kind: "text", text: text.slice(0, at) }, id);
+      if (at < text.length) f.timer = setTimeout(more, 30);
+      else rest(f, { state: "done" });
+    };
+    f.timer = setTimeout(more, 30);
+  };
+  const begin = (f: Fake, text: string) => {
+    put(f, { kind: "person", text });
+    changed(f, { state: "working", busy: true, activity: "thinking", held: false });
+    f.timer = setTimeout(() => {
+      if (/ask/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: [question, permission] });
+      else write(f, /long/i.test(text) ? Array(12).fill(ANSWER).join("\n\n") : ANSWER);
+    }, 900);
+  };
+
+  const get = (session: unknown): Fake => {
+    const fake = all.get(String(session));
+    if (!fake) throw { code: "no-session", message: "no-session" };
+    return fake;
+  };
+  const take = (f: Fake, id: unknown) => {
+    const waiting = f.head.queue.find((q) => q.id === id);
+    if (!waiting) throw { code: "failed", message: "it has been sent already" };
+    changed(f, { queue: f.head.queue.filter((q) => q !== waiting) });
+    return waiting;
+  };
+  const methods: Record<string, (p: Record<string, unknown>) => unknown> = {
+    list_conversations: () => [...all.values()].map(({ head }): Listed => head),
+    async read_conversation({ session, since }) {
+      const f = get(session);
+      if (f.rev <= Number(since)) await new Promise<void>((r) => f.wake.add(r));
+      get(session);
+      return { ...f.head, items: f.items.filter((i) => f.revs[i.id] > Number(since)), rev: f.rev, more: false };
+    },
+    start_conversation({ workspaceId, text }) {
+      const f = add(String(text).split("\n")[0], (workspaceId as string) || null, 0, []);
+      begin(f, String(text));
+      tell("sessions://changed", null);
+      return f.head;
+    },
+    send_message({ session, text }) {
+      const f = get(session);
+      if (f.head.busy) changed(f, { held: false, queue: [...f.head.queue, { id: `w${f.rev}`, text: String(text) }] });
+      else begin(f, String(text));
+    },
+    send_queued_message({ session, message }) {
+      const f = get(session);
+      const { text } = take(f, message);
+      if (f.head.busy) methods.stop_conversation({ session });
+      begin(f, text);
+    },
+    unqueue_message: ({ session, message }) => take(get(session), message),
+    stop_conversation({ session }) {
+      const f = get(session);
+      put(f, { kind: "note", text: "Stopped." });
+      changed(f, { held: f.head.queue.length > 0 });
+      rest(f, { state: "idle" });
+    },
+    answer_conversation({ session, ask, reply }) {
+      const f = get(session);
+      const asks = f.head.asks.filter((a) => a.id !== ask);
+      const asked = f.head.asks.find((a) => a.id === ask);
+      const { answers } = reply as { answers?: Record<string, string> };
+      if (asked && answers) put(f, { kind: "tool", tool: asked.tool, input: { ...asked.input, answers }, progress: "done", output: "" });
+      changed(f, asks.length ? { asks } : { asks, state: "working", activity: "thinking" });
+      if (asks.length === 0) write(f, "Thank you. That is what I needed to know.");
+    },
+    remove_conversation({ session }) {
+      const f = get(session);
+      clearTimeout(f.timer);
+      all.delete(f.head.session);
+      changed(f);
+      tell("sessions://changed", null);
+    },
+  };
+  return methods;
+}

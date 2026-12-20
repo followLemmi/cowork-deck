@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../../src/next/App";
+import { Deck } from "../../src/next/deck";
+import { fakeHost } from "../../src/next/fake-host";
+
+let root: Root;
+let page: HTMLElement;
+
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  localStorage.clear();
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+});
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  vi.useRealTimers();
+});
+
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const button = (text: string, within: ParentNode = page) => {
+  const found = [...within.querySelectorAll("button")].find((b) => b.textContent?.includes(text) || b.ariaLabel === text);
+  if (!found) throw new Error(`no button ${text}`);
+  return found;
+};
+const click = async (text: string, within?: ParentNode) => {
+  act(() => button(text, within).click());
+  await wait(50);
+};
+const area = () => page.querySelector("textarea")!;
+/** As React hears a person type. */
+const type = (into: HTMLInputElement | HTMLTextAreaElement, text: string) => act(() => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(into), "value")!.set!.call(into, text);
+  into.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const press = async (key: string, more: KeyboardEventInit = {}) => {
+  act(() => { area().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more })); });
+  await wait(50);
+};
+const say = async (text: string) => {
+  type(area(), text);
+  await press("Enter");
+};
+const feed = () => page.querySelector(".feed")!.textContent;
+const asks = () => page.querySelectorAll(".ask");
+
+it("begins a chat in the workspace it was asked for in, and stays with it", async () => {
+  await click("New chat about harbor");
+  expect(page.querySelector("select")!.selectedOptions[0].textContent).toBe("harbor");
+  await say("What is in here?");
+  expect(page.querySelector("main h2")?.textContent).toBe("What is in here?");
+  expect(page.querySelector("main .place")?.textContent).toBe("harbor");
+  expect(feed()).toContain("Thinking");
+  await wait(5000);
+  expect(feed()).toContain("Reading it again before each attempt");
+  expect(area().value).toBe("");
+});
+
+it("sends with Enter alone, and not while a word is being composed", async () => {
+  await click("Why do we retry");
+  type(area(), "One");
+  await press("Enter", { shiftKey: true });
+  await press("Enter", { isComposing: true });
+  expect(area().value).toBe("One");
+  await press("Enter");
+  expect(area().value).toBe("");
+  expect(feed()).toContain("One");
+});
+
+it("keeps what is not sent yet while something else is looked at", async () => {
+  await click("Why do we retry");
+  type(area(), "Half a th");
+  await click("What broke last night");
+  expect(area().value).toBe("");
+  await click("Why do we retry");
+  expect(area().value).toBe("Half a th");
+  type(area(), "");
+});
+
+it("holds a message for the agent, and gives it back to be changed", async () => {
+  await click("Why do we retry");
+  await say("First");
+  await say("Second");
+  expect(page.querySelector(".queue")?.textContent).toContain("Second");
+  type(area(), "Third");
+  await click("Edit");
+  expect(page.querySelector(".queue")).toBeNull();
+  expect(area().value).toBe("Second\n\nThird");
+  type(area(), "");
+});
+
+it("stops the agent, and keeps what waits until it is told to send it", async () => {
+  await click("Why do we retry");
+  await say("First");
+  await say("Second");
+  await click("Stop", page.querySelector("main")!);
+  expect(feed()).toContain("Stopped.");
+  expect(page.querySelector('[aria-label="Stop"]')).toBeNull();
+  await click("Send now");
+  expect(page.querySelector(".queue")).toBeNull();
+  expect([...page.querySelectorAll(".me")].pop()?.textContent).toBe("Second");
+});
+
+it("answers what the agent asks", async () => {
+  await click("New chat");
+  await say("Please ask");
+  await wait(1000);
+  expect(asks()).toHaveLength(2);
+  expect(button("Answer").disabled).toBe(true);
+  act(() => asks()[0].querySelector<HTMLInputElement>("input[type=radio]")!.click());
+  expect(button("Answer").disabled).toBe(false);
+  // What is written instead goes before what was picked.
+  type(asks()[0].querySelector<HTMLInputElement>(".field")!, "Neither");
+  expect(asks()[0].querySelector("input:checked")).toBeNull();
+  await click("Answer");
+  expect(asks()).toHaveLength(1);
+  expect(page.querySelector(".answered dd")?.textContent).toBe("Neither");
+  await click("Allow once");
+  await wait(1000);
+  expect(asks()).toHaveLength(0);
+  expect(feed()).toContain("That is what I needed to know.");
+});
+
+it("deletes a chat at the second press, and goes back to the overview", async () => {
+  await click("What broke last night");
+  await click("Delete this chat");
+  expect(document.activeElement).toBe(button("Keep"));
+  await click("Keep");
+  await click("Delete this chat");
+  await click("Delete", page.querySelector(".sure")!);
+  await wait(400);
+  expect(page.textContent).not.toContain("What broke last night");
+  expect(page.querySelector("main h3")).not.toBeNull();
+});

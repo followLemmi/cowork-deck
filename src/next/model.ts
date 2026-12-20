@@ -31,6 +31,16 @@ export interface Info {
   exit: Exit | null;
 }
 
+/** A chat as `list_conversations` has it, apart from what only `chat.ts` reads. */
+export interface Listed {
+  session: string;
+  title: string;
+  workspaceId: string | null;
+  cwd: string;
+  startedMs: number;
+  state: Reported;
+}
+
 /** The part of a saved layout that names a session. */
 export interface Placed {
   sessionId: string;
@@ -55,6 +65,8 @@ export const STATUS_WORD: Record<Status, string> = {
 /** A session as it is shown. */
 export interface Session {
   id: string;
+  /** A chat is drawn here. The other kind runs in a terminal the old window has. */
+  kind: "chat" | "terminal";
   title: string;
   status: Status;
   /** The workspace it is in, when that still exists. */
@@ -96,6 +108,8 @@ export interface Known {
   sessions: Info[];
   placed: Placed[];
   titles: Record<string, string | null>;
+  /** `null` when the daemon is too old to have any. */
+  chats: Listed[] | null;
 }
 
 /** Every session worth showing, oldest first, so that a row keeps its place while
@@ -103,19 +117,32 @@ export interface Known {
 export function sessionsOf(known: Known): Session[] {
   const workspaces = new Map(known.workspaces.map((w) => [w.id, w]));
   const placed = new Map(known.placed.map((p) => [p.sessionId, p]));
-  return known.sessions
+  const workspace = (id: string | null) => workspaces.get(id ?? "") ?? null;
+  const terminals = known.sessions
     .filter((info) => info.kind !== "shell")
-    .sort((a, b) => a.startedMs - b.startedMs || a.session.localeCompare(b.session))
-    .map((info) => ({
+    .map((info): Session => ({
       id: info.session,
+      kind: "terminal",
       title: titleOf(info, placed.get(info.session), known.titles[info.session]),
       status: statusOf(info),
-      workspace: workspaces.get(info.workspaceId ?? "") ?? null,
+      workspace: workspace(info.workspaceId),
       cwd: info.cwd,
       startedMs: info.startedMs,
       scheduled: info.scheduledSkillId !== null,
       exit: info.exit,
     }));
+  const chats = (known.chats ?? []).map((c): Session => ({
+    id: c.session,
+    kind: "chat",
+    title: c.title,
+    status: statusOf({ state: c.state, exit: null }),
+    workspace: workspace(c.workspaceId),
+    cwd: c.cwd,
+    startedMs: c.startedMs,
+    scheduled: false,
+    exit: null,
+  }));
+  return [...terminals, ...chats].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
 }
 
 /** Sessions by what they need, without the empty groups. */

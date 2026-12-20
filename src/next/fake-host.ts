@@ -3,6 +3,7 @@
  *  `npm run dev`, then `/next.html`. `?fail=inUse` (or another kind of failure)
  *  shows that screen, `?empty` a deck with nothing in it, `?lose` a connection
  *  that breaks after a moment, `?old` a daemon of an earlier release. */
+import { fakeChats } from "./fake-chats";
 import type { Heard, Host, NotAttached } from "./host";
 import type { Info, Placed, Reported, Workspace } from "./model";
 
@@ -45,9 +46,12 @@ export function fakeHost(ask: URLSearchParams): Host {
     load_layout: placed,
     session_snapshots: {},
   };
+  let tell = (_: Heard) => {};
+  const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"));
   let losing = ask.has("lose");
   return {
     async attach(heard: (heard: Heard) => void) {
+      tell = heard;
       const fail = ask.get("fail") as NotAttached["kind"] | null;
       await new Promise((r) => setTimeout(r, 300));
       if (fail) throw { kind: fail, message: "What the daemon had to say about it." } satisfies NotAttached;
@@ -57,9 +61,13 @@ export function fakeHost(ask: URLSearchParams): Host {
       }
       return { version: "0.6.0", outdated: ask.has("old") };
     },
-    async call<T>(method: string) {
+    async call<T>(method: string, params: Record<string, unknown> = {}) {
+      if (method in chats) return structuredClone(await chats[method](params)) as T;
       if (!(method in answers)) throw { code: "unknown-method", message: `there is no method \`${method}\`` };
       return structuredClone(answers[method]) as T;
+    },
+    open(url) {
+      window.open(url, "_blank", "noreferrer");
     },
   };
 }

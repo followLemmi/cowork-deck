@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Deck, DeckState } from "./deck";
+import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
+import { OpenLink } from "./Markdown";
 import { sessionsOf } from "./model";
+import { NewChat } from "./NewChat";
 import { Overview } from "./Overview";
 import { Button, Mark } from "./parts";
 import { SessionPage } from "./SessionPage";
@@ -32,9 +35,14 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
   return null;
 }
 
+/** What is looked at. */
+export type Place = { at: "overview" } | { at: "session"; id: string } | { at: "new"; workspace: string | null };
+
+const OVERVIEW: Place = { at: "overview" };
+
 export function App({ deck }: { deck: Deck }) {
   const state = useSyncExternalStore(deck.watch, deck.read);
-  const [selected, select] = useState<string | null>(null);
+  const [place, go] = useState<Place>(OVERVIEW);
   const now = useNow();
   const { link, known } = state;
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);
@@ -46,16 +54,23 @@ export function App({ deck }: { deck: Deck }) {
       : <Connecting />;
   }
   // A session that was closed elsewhere leaves nothing to be on.
-  const current = sessions.find((s) => s.id === selected);
+  const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
+  const here = place.at === "session" && !current ? OVERVIEW : place;
+  const canChat = known.chats !== null;
   return (
+    <OpenLink value={deck.host.open}>
     <div className="shell">
-      <Sidebar workspaces={known.workspaces} sessions={sessions} selected={current?.id ?? null} select={select} />
+      <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} place={here} go={go} />
       <main className="stage">
-        {current
-          ? <SessionPage key={current.id} session={current} />
-          : <Overview sessions={sessions} hasWorkspaces={known.workspaces.length > 0} now={now} select={select} />}
+        {here.at === "new" ? (
+          <NewChat key={here.workspace} workspaces={known.workspaces} workspace={here.workspace}
+            start={async (workspaceId, text) => go({ at: "session", id: await deck.startChat(workspaceId, text) })} />
+        ) : current?.kind === "chat" ? <ChatPage key={current.id} chat={deck.chat(current.id)} session={current} />
+          : current ? <SessionPage key={current.id} session={current} />
+          : <Overview sessions={sessions} canChat={canChat} now={now} go={go} />}
         <Notice state={state} retry={() => void deck.refresh()} />
       </main>
     </div>
+    </OpenLink>
   );
 }
