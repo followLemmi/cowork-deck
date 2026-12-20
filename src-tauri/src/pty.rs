@@ -983,7 +983,7 @@ mod tests {
     /// The set the reachability roots are built from: a session that has moved is
     /// listed at the folder it moved TO, not the one it was spawned in (#508).
     ///
-    /// This is the half of `commands::session_dirs` that matters there. The other
+    /// This is the half of `Core::session_dirs` that matters there. The other
     /// half — the directory a Claude Code hook reports — always names the launch
     /// directory, which every workspace root already contains; a session that
     /// genuinely walks out of every workspace is one of these, so a root set

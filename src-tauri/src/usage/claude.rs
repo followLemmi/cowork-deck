@@ -79,7 +79,7 @@ impl UsageProvider for ClaudeUsage {
     }
 
     fn detect(&self) -> Detection {
-        match crate::commands::which_claude() {
+        match crate::core::launch::which_claude() {
             Some(_) => Detection::Present { version: None },
             None => Detection::Absent,
         }
@@ -90,7 +90,7 @@ impl UsageProvider for ClaudeUsage {
         // the time this runs — an upgrade that moves the binary, an uninstall.
         // Saying "not found on this machine" is worth more than a row of
         // unexplained unknowns.
-        if crate::commands::which_claude().is_none() {
+        if crate::core::launch::which_claude().is_none() {
             return Err(UsageError::NotDetected);
         }
 

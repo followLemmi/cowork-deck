@@ -194,7 +194,7 @@ pub fn result_text(stdout: &str) -> Option<String> {
 /// side effect nobody asked a limits screen for. The pattern is already used in
 /// this repository's own tests.
 pub fn ask_usage(deadline: Duration) -> Option<Reported> {
-    let r = crate::commands::which_claude()?;
+    let r = crate::core::launch::which_claude()?;
     let mut cmd = r.command();
     cmd.args([
         "--settings",
@@ -216,7 +216,7 @@ pub fn ask_usage(deadline: Duration) -> Option<Reported> {
 /// Who is signed in. `None` when `claude` could not be asked at all — which is
 /// different from "logged out", and the row says so differently.
 pub fn ask_auth(deadline: Duration) -> Option<Auth> {
-    let r = crate::commands::which_claude()?;
+    let r = crate::core::launch::which_claude()?;
     let mut cmd = r.command();
     cmd.args(["auth", "status", "--json"]);
     let out = crate::which::output_with_deadline(cmd, deadline)?;
