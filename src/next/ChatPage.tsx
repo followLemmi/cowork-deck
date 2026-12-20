@@ -7,7 +7,7 @@ import { addToDraft, Composer } from "./Composer";
 import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
 import { messageOf } from "./host";
-import type { Session, Standing, Task } from "./model";
+import type { Checked, Session, Standing, Task } from "./model";
 import { STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
 
@@ -80,6 +80,36 @@ function Branch({ standing: { branch, commits, uncommitted } }: { standing: Stan
   );
 }
 
+const took = (ms: number) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60_000)} min`);
+
+/** How the project's checks went last in a task's copy. What failed is open. */
+function Checks({ checked, running }: { checked: Checked | null | undefined; running: boolean }) {
+  if (running) return <p className="aside" role="status"><span>Running the project's checks</span></p>;
+  if (!checked) return null;
+  const failed = checked.ran.filter((r) => !r.ok).length;
+  const said = failed === 0 ? (checked.ran.length === 1 ? "The check passed" : `All ${checked.ran.length} checks passed`)
+    : `${failed} of ${checked.ran.length} check${checked.ran.length === 1 ? "" : "s"} failed`;
+  return (
+    <section className="checks" aria-label="Checks">
+      <h3><Mark status={failed ? "failed" : "finished"} label={false} />{said}</h3>
+      <ul>
+        {checked.ran.map((r, i) => (
+          <li key={i}>
+            <details open={!r.ok}>
+              <summary>
+                <Mark status={r.ok ? "finished" : "failed"} />
+                <span className="mono cut" title={r.command}>{r.command}</span>
+                <span className="dim">{took(r.ms)}</span>
+              </summary>
+              {r.tail ? <pre>{r.tail}</pre> : <p className="dim">It printed nothing.</p>}
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function ChatPage({ deck, session: s, canTask, go }: {
   deck: Deck;
   session: Session;
@@ -94,6 +124,12 @@ export function ChatPage({ deck, session: s, canTask, go }: {
     (left) => say(left.here ? `Done. Its copy stays, because it holds ${files(left.uncommitted)} not committed.` : null),
     (why) => say(messageOf(why)),
   );
+  const [checking, setChecking] = useState(false);
+  const check = (id: string) => {
+    setChecking(true);
+    say(null);
+    deck.checkTask(id).catch((why) => say(messageOf(why))).finally(() => setChecking(false));
+  };
   const { head, items, problem } = useSyncExternalStore(chat.watch, chat.read);
   const page = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -123,6 +159,9 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
         {standing && task?.copy.base && <Branch standing={standing} />}
         <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>
+        {task && standing?.here && !working && (
+          <Button look="edged" disabled={checking} title="Runs the checks in the project's recipe" onClick={() => check(task.id)}>Check</Button>
+        )}
         {task && s.status !== "done" && !working && <Button look="edged" title="Deletes its copy and keeps its branch" onClick={() => void finish(task.id)}>Mark done</Button>}
         {!task && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
         <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />
@@ -131,6 +170,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         <div className="feed" role="log" aria-busy={head?.busy}>
           <Blocks items={items} cwd={s.cwd} />
           {head && <Doing head={head} />}
+          {task && <Checks checked={task.checked} running={checking} />}
           {head?.asks.map((ask) => <AskCard key={ask.id} ask={ask} cwd={s.cwd} answer={(reply) => chat.answer(ask.id, reply)} />)}
           {said && <p className="aside" role="status"><span>{said}</span></p>}
           {problem && <p className="failure" role="alert"><Mark status="failed" label={false} />{problem}</p>}

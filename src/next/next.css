@@ -263,10 +263,32 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .sidebar h2 .cut { flex: 1; }
 .sidebar .add { width: 24px; height: 22px; margin: -2px -4px -2px 0; border-radius: 6px; opacity: 0; }
 .sidebar .add .icon { width: 13px; }
-.sidebar h2:hover .add, .sidebar .add:focus-visible { opacity: 1; }
+.sidebar h2:hover .add, .sidebar .add:focus-visible, .sidebar .add[aria-current] { opacity: 1; }
+.sidebar .add + .add { margin-left: -8px; }
 
 @media (max-width: 760px) {
   .session .bar .place, .branch { display: none; }
   .shell { grid-template-columns: 208px minmax(0, 1fr); }
   .line .place { display: none; }
 }
+
+/* --- a task's checks --- */
+
+.checks { border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); padding: 10px 14px; font-size: 13.5px; }
+.checks h3 { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.checks ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-top: 8px; }
+.checks summary { padding: 3px 0; }
+.checks summary .mono { flex: 0 1 auto; }
+.checks summary .dim { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.feed .checks pre { max-height: 320px; margin: 6px 0 8px 22px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.checks details > p { margin: 2px 0 6px 22px; }
+
+/* --- a recipe --- */
+
+.recipe .lead { margin-top: 6px; color: var(--mid); }
+.recipe form { display: grid; gap: 22px; margin-top: 26px; }
+.recipe .part { display: grid; gap: 4px; }
+.recipe .part .name { font-weight: 600; }
+.recipe textarea { margin-top: 6px; padding: 10px 12px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); resize: vertical; line-height: 1.6; outline: 0; }
+.recipe textarea:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.recipe .actions { display: flex; align-items: center; gap: 10px; }

@@ -10,6 +10,8 @@ interface Props {
   workspaces: Workspace[];
   sessions: Session[];
   canChat: boolean;
+  /** Tasks, and so recipes, are there. */
+  canTask: boolean;
   place: Place;
   go: (to: Place) => void;
 }
@@ -25,7 +27,7 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, canChat, place, go }: Props) {
+export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   const sessions = all.filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
@@ -64,6 +66,11 @@ export function Sidebar({ workspaces, sessions: all, canChat, place, go }: Props
               <h2 title={w.path} className={here.length ? "" : "empty"}>
                 <span className="swatch" style={{ background: w.color }} />
                 <span className="cut">{w.name}</span>
+                {canTask && w.path && (
+                  <Button className="square add" aria-label={`Recipe of ${w.name}`} title={`Recipe of ${w.name}`}
+                    aria-current={(place.at === "recipe" && place.workspace === w.id) || undefined}
+                    onClick={() => go({ at: "recipe", workspace: w.id })}><Icon name="recipe" /></Button>
+                )}
                 {canChat && w.path && (
                   <Button className="square add" aria-label={`New in ${w.name}`} title={`New in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
                 )}
