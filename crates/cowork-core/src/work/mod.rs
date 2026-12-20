@@ -11,9 +11,11 @@
 //! for long, so that a list of tasks never waits.
 
 pub mod copy;
+pub mod recipe;
 
 use crate::store::Store;
 use copy::Standing;
+use recipe::{Ran, Recipe};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -54,6 +56,30 @@ pub struct Task {
     /// The chat it came out of.
     pub chat: Option<String>,
     pub copy: Copy,
+    /// The copy's own port, in [`recipe::PORT`], so that two copies of a server do not
+    /// want the same one. Given when the copy is first made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// How the recipe's checks went last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<Checked>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checked {
+    pub at_ms: i64,
+    pub ran: Vec<Ran>,
+}
+
+/// What [`Tasks::take_up`] has to say.
+#[derive(Debug, Default, PartialEq)]
+pub struct Taken {
+    /// For the person, about a copy that was made.
+    pub note: Option<String>,
+    /// For the agent, about a setup that failed.
+    pub agent: Option<String>,
+    pub port: u16,
 }
 
 struct Entry {
@@ -119,28 +145,63 @@ impl Tasks {
         let taken: Vec<String> = all.values().map(|e| lock(&e.task).copy.path.clone()).collect();
         let copy = copy::plan(project, &title, &id, &taken)?;
         let started_ms = chrono::Utc::now().timestamp_millis();
-        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy };
+        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None };
         self.save(&task)?;
         all.insert(id, Entry::of(task.clone()));
         Ok(task)
     }
 
-    /// Somebody is to work on it: have its copy there, and have it open again if it
-    /// was finished. Says what a person should know of a copy that was made. Blocks.
-    pub fn take_up(&self, id: &str, env: &[(String, String)]) -> Result<Option<String>, String> {
+    /// Somebody is to work on it: have its copy there, made ready by `recipe` if it is
+    /// new, and have it open again if it was finished. Blocks, for as long as setup takes.
+    pub fn take_up(&self, id: &str, env: &[(String, String)], recipe: Option<&Recipe>) -> Result<Taken, String> {
         let entry = self.entry(id)?;
         let _hands = lock(&entry.hands);
         // It may have been removed while the hands were busy.
         self.entry(id)?;
         let mut task = lock(&entry.task).clone();
         let before = task.clone();
-        let said = copy::make(&mut task.copy, env)?;
+        if task.port.is_none() {
+            let taken: Vec<u16> = lock(&self.all).values().filter_map(|e| lock(&e.task).port).collect();
+            task.port = recipe::free_port(&taken);
+        }
+        let port = task.port.unwrap_or_default();
+        let mut taken = Taken { port, ..Taken::default() };
+        taken.note = copy::make(&mut task.copy, env)?;
         task.done_ms = None;
         if task != before {
             self.save(&task)?;
-            *lock(&entry.task) = task;
+            *lock(&entry.task) = task.clone();
         }
-        Ok(said)
+        if let (Some(_), Some(recipe)) = (&taken.note, recipe) {
+            let project = Path::new(&task.copy.project).join(&task.copy.inside);
+            let env = with_port(env, port);
+            let prepared = recipe::prepare(recipe, &project, Path::new(&task.copy.folder()), &env);
+            taken.note = [taken.note.take(), prepared.note].into_iter().flatten().reduce(|a, b| format!("{a} {b}"));
+            taken.agent = prepared.agent;
+        }
+        Ok(taken)
+    }
+
+    /// Run the recipe's checks in the task's copy, and note down how they went. Blocks,
+    /// and whoever is to remove the copy meanwhile waits.
+    pub fn check(&self, id: &str, recipe: &Recipe, env: &[(String, String)]) -> Result<Checked, String> {
+        let entry = self.entry(id)?;
+        let _hands = lock(&entry.hands);
+        let task = lock(&entry.task).clone();
+        if recipe.checks.is_empty() {
+            return Err("The project's recipe has no checks.".into());
+        }
+        if !Path::new(&task.copy.path).join(".git").exists() {
+            return Err("Its copy is not there.".into());
+        }
+        let ran = recipe::check(recipe, Path::new(&task.copy.folder()), &with_port(env, task.port.unwrap_or_default()));
+        let checked = Checked { at_ms: chrono::Utc::now().timestamp_millis(), ran };
+        // The record may have changed while they ran.
+        let mut task = lock(&entry.task).clone();
+        task.checked = Some(checked.clone());
+        self.save(&task)?;
+        *lock(&entry.task) = task;
+        Ok(checked)
     }
 
     pub fn look(&self, id: &str) -> Result<Standing, String> {
@@ -204,6 +265,15 @@ impl Tasks {
     }
 }
 
+/// `env` with a copy's port in it.
+pub fn with_port(env: &[(String, String)], port: u16) -> Vec<(String, String)> {
+    let mut env = env.to_vec();
+    if port != 0 {
+        env.push((recipe::PORT.into(), port.to_string()));
+    }
+    env
+}
+
 /// What [`Tasks::remove`] says when it was not meant.
 pub const UNCOMMITTED: &str = "Its copy has changes that are not committed.";
 
@@ -227,7 +297,7 @@ mod tests {
         let (dir, shop) = project();
         let all = tasks(dir.path());
         let task = all.add("Fix".into(), "w".into(), &shop.join("api"), None).unwrap();
-        assert!(all.take_up(&task.id, &[]).unwrap().is_some());
+        assert!(all.take_up(&task.id, &[], None).unwrap().note.is_some());
         let path = PathBuf::from(&task.copy.path);
         assert!(task.copy.folder().ends_with("shop-tasks/fix/api/"));
         run(&path, &["switch", "-q", "-c", "better"]);
@@ -241,7 +311,7 @@ mod tests {
 
         let again = tasks(dir.path());
         assert_eq!(again.list(), all.list());
-        again.take_up(&task.id, &[]).unwrap();
+        again.take_up(&task.id, &[], None).unwrap();
         assert!(path.join("b.txt").exists());
         assert_eq!(again.get(&task.id).unwrap().done_ms, None);
     }
@@ -252,7 +322,7 @@ mod tests {
         let all = tasks(dir.path());
         let add = |title: &str| {
             let task = all.add(title.into(), "w".into(), &shop, None).unwrap();
-            all.take_up(&task.id, &[]).unwrap();
+            all.take_up(&task.id, &[], None).unwrap();
             task
         };
         let branches = || run(&shop, &["branch", "--format=%(refname:short)"]);
@@ -270,7 +340,33 @@ mod tests {
         assert!(!Path::new(&some.copy.path).exists());
         assert_eq!(branches(), "some\ntrunk", "what was committed stays");
         assert!(all.list().is_empty() && tasks(dir.path()).list().is_empty());
-        assert!(all.take_up(&some.id, &[]).is_err());
+        assert!(all.take_up(&some.id, &[], None).is_err());
+    }
+
+    #[test]
+    fn a_copy_is_made_ready_by_the_recipe_and_checked() {
+        let (dir, shop) = project();
+        let all = tasks(dir.path());
+        let recipe = Recipe {
+            files: vec![],
+            setup: vec!["echo \"$COWORK_PORT\" > port".into()],
+            checks: vec!["test -f port".into(), "false".into()],
+        };
+        let task = all.add("Ready".into(), "w".into(), &shop.join("api"), None).unwrap();
+        assert!(all.check(&task.id, &recipe, &[]).unwrap_err().contains("not there"));
+        let taken = all.take_up(&task.id, &[], Some(&recipe)).unwrap();
+        assert!(taken.port > 0 && taken.agent.is_none());
+        let folder = PathBuf::from(all.get(&task.id).unwrap().copy.folder());
+        assert_eq!(std::fs::read_to_string(folder.join("port")).unwrap(), format!("{}\n", taken.port));
+        assert_eq!(all.take_up(&task.id, &[], Some(&recipe)).unwrap(), Taken { port: taken.port, ..Taken::default() }, "set up once");
+
+        let checked = all.check(&task.id, &recipe, &[]).unwrap();
+        assert_eq!(checked.ran.iter().map(|r| r.ok).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(tasks(dir.path()).get(&task.id).unwrap().checked, Some(checked));
+        assert!(all.check(&task.id, &Recipe::default(), &[]).unwrap_err().contains("no checks"));
+
+        let other = all.add("Other".into(), "w".into(), &shop, None).unwrap();
+        assert_ne!(all.take_up(&other.id, &[], None).unwrap().port, taken.port);
     }
 
     #[test]

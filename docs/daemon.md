@@ -136,8 +136,28 @@ in `crates/cowork-core/src/conversation/task.rs`. They recognise how an agent go
 open, and are no protection from a script that does them out of sight.
 
 Finishing a task deletes its copy and leaves its branch. A copy with changes that are not committed stays.
-The next message makes the copy again. Files git ignores, such as `.env` and `node_modules`, are not in a
-copy yet (#600).
+The next message makes the copy again.
+
+### Recipe
+
+A project's recipe says what a new copy needs that git does not carry, and how to tell whether the work is
+right. It has three lists, each relative to the workspace's folder:
+
+- **files**, such as `.env`, copied from the project into each new copy. A copy shares the disk's blocks
+  where the file system can, and a file already in the copy is left as it is.
+- **setup**, commands run in order in a new copy, up to the first that fails. The agent is told what that
+  one printed, and the conversation says it stopped.
+- **checks**, commands run in order whenever somebody asks (`check_task`), all of them whatever one says.
+  The agent is told them too. How they went last is kept with the task.
+
+A recipe runs commands on the host, so only one a person saved is run. `read_recipe` offers a draft read
+from the project's lockfiles, `package.json` scripts and ignored files for them to correct, and a recipe
+never comes from the repository itself. Each command runs with `sh -c` in a process session of its own,
+`CI=1`, the workspace's account and twenty minutes before it is stopped with everything it started.
+
+Each copy has a port of its own in `COWORK_PORT`, for its commands and its agent, so that two copies of a
+server do not want the same one. Recipes are in `<config>/recipes/<workspace>.json`. Services a project
+needs, such as a database in a container, are not in a recipe yet: they wait for the limits of #601.
 
 ## Schedules
 
