@@ -41,9 +41,9 @@ impl Core {
         let old = store
             .workspaces()
             .into_iter()
-            .map(crate::tasks_cmd::seed_previous_location)
+            .map(crate::core::tracker::seed_previous_location)
             .find(|w| w.id == ws.id);
-        let ws = crate::tasks_cmd::with_previous_location(old.as_ref(), ws);
+        let ws = crate::core::tracker::with_previous_location(old.as_ref(), ws);
         store.upsert_workspace(ws).map_err(|e| e.to_string())
     }
 

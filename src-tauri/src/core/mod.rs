@@ -11,6 +11,7 @@
 pub mod auth;
 pub mod launch;
 pub mod sessions;
+pub mod tracker;
 mod workspaces;
 
 use crate::events::Events;

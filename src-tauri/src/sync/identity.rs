@@ -33,7 +33,7 @@
 //! deck layout, terminal drawer and scenarios.
 //!
 //! Tracker cards need nothing: a board root is derived from the workspace's path
-//! and its name (`tasks_cmd::resolve_root`), never from its id, so cards for the
+//! and its name (`core::tracker::resolve_root`), never from its id, so cards for the
 //! surviving workspace are already where it will look.
 
 use crate::model::{Workspace, WorkspaceRepo};
