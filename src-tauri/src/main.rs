@@ -13,6 +13,7 @@ mod listener;
 mod memory;
 mod pty;
 mod commands;
+mod core;
 mod events;
 mod run_journal;
 mod runs;
@@ -33,7 +34,6 @@ use cowork_deck::tasks;
 use commands::AppState;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
@@ -262,40 +262,24 @@ fn main() {
             // which is a launch that quietly does nothing, not a second app.
             instance::publish_port(&dir, port);
 
-            let scheduler_ready = std::sync::Arc::new(tokio::sync::Notify::new());
-            // One flag, held by both the state and the Claude provider inside the
-            // registry, so a settings change reaches the provider without
-            // rebuilding it.
-            let reported_flag = std::sync::Arc::new(AtomicBool::new(
-                store.ui_state().usage_reported,
+            let core = std::sync::Arc::new(core::Core::new(
+                dir.clone(),
+                events.clone(),
+                core::Host {
+                    listener_port: port,
+                    reporter_path: reporter_path(),
+                    task_bin_path: task_bin_path(),
+                },
             ));
             app.manage(AppState {
-                events: events.clone(),
-                store: Mutex::new(store),
-                pty: pty::PtyManager::new(),
-                listener_port: port,
-                reporter_path: reporter_path(),
-                task_bin_path: task_bin_path(),
-                scheduler_ready: scheduler_ready.clone(),
-                watchers: std::sync::Arc::new(tasks::watch::TaskWatchers::new()),
-                gh_tokens: Mutex::new(std::collections::HashMap::new()),
-                gh_repos: Mutex::new(std::collections::HashMap::new()),
-                session_envs: Mutex::new(std::collections::HashMap::new()),
-                shells: Mutex::new(std::collections::HashSet::new()),
+                core: core.clone(),
                 quit_asked: AtomicBool::new(false),
-                issue_open_counts: Mutex::new(std::collections::HashMap::new()),
                 windows_ready: std::sync::Arc::new(windows::WindowReady::default()),
-                session_owners: ownership::SessionOwners::default(),
-                // On by default: it spends no quota and reads no credential (see
-                // `usage::reported`). The person's own setting is applied a moment
-                // later, once `ui_state.json` has been read — starting from the
-                // stored value would mean reading that file twice.
-                usage_reported: reported_flag.clone(),
-                usage: std::sync::Arc::new(usage::registry(reported_flag)),
             });
 
             // Scheduled scenarios: the backend decides *when* and emits
             // `schedule://fire`; the frontend launches the session.
+            let scheduler_ready = core.scheduler_ready.clone();
             tauri::async_runtime::spawn(async move {
                 scheduler::run(events, dir, scheduler_ready).await;
             });
@@ -304,7 +288,7 @@ fn main() {
             // detached thread and never awaited: the window opens and sessions
             // restore whether or not the network answers, which is the same rule
             // #35 set for memory generally — it stays off the launch path.
-            sync_cmd::spawn(handle.clone());
+            sync_cmd::spawn(core);
 
             // The status-area icon and the menu behind it. Put up here and never
             // taken down: the point of the surface is that it is there when the

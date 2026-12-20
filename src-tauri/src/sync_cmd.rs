@@ -5,13 +5,14 @@
 //! app, and #276 exists to undo that. Nothing here adds to it.
 
 use crate::commands::AppState;
+use crate::core::Core;
 use crate::sync::activation::{self, Preflight, RepoState};
 use crate::sync::git::{self, Auth};
 use crate::sync::job::{self, SyncState};
 use crate::sync::{machine, manifest};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{Manager, State};
+use tauri::State;
 
 /// The sync root is the config directory itself — repository root and memory
 /// root, one directory (ADR to follow in #319).
@@ -221,13 +222,13 @@ fn ids(workspaces: &[crate::model::Workspace]) -> Vec<String> {
 /// already did, and re-reading the list on every such tick would rebuild the
 /// tree — and with it the containers the deck's session rows live in — every five
 /// minutes for nothing.
-fn announce_if_changed(state: &AppState, before: &[String]) {
+fn announce_if_changed(core: &Core, before: &[String]) {
     // `try_workspaces`, not `workspaces`: a store that cannot be read has to be
     // able to say so. The best-effort read answers an unparseable file with an
     // empty list, and an empty list here is indistinguishable from "the pull
     // deleted every workspace" — which every pinned window answers by handing
     // its sessions back and closing. A fault must not be able to close windows.
-    let read = state.store().try_workspaces();
+    let read = core.store().try_workspaces();
     // Nothing to compare against says nothing. The alternative is announcing a
     // change that may not have happened, which costs every window a re-read.
     let after = match read {
@@ -238,7 +239,7 @@ fn announce_if_changed(state: &AppState, before: &[String]) {
         }
     };
     if after != before {
-        state.events.workspaces_changed();
+        core.events.workspaces_changed();
     }
 }
 
@@ -413,26 +414,24 @@ fn token_for(root: &std::path::Path) -> Option<String> {
 
 /// The loop. Never on the window's critical path: it starts detached, and the
 /// deck opens whether or not the network answers.
-pub fn spawn(app: tauri::AppHandle) {
+pub fn spawn(core: std::sync::Arc<Core>) {
     std::thread::spawn(move || {
-        let Ok(dir) = app.path().app_config_dir() else { return };
+        let dir = core.store().dir.clone();
         loop {
             // The store lock is taken and released around the read, never held
             // across the git calls: those take up to ten minutes, and holding
             // the shared mutex that long would stall the whole app.
-            if let Some(state) = app.try_state::<AppState>() {
-                let (workspaces, skills) = {
-                    let s = state.store();
-                    (s.workspaces(), s.skills())
-                };
-                let before = ids(&workspaces);
-                let st = run_once(&dir, &workspaces, &skills);
-                state.events.sync_state(st);
-                // What the cycle pulled may have taken a workspace with it. See
-                // `announce_if_changed`: this is the only moment anything in the
-                // app can notice.
-                announce_if_changed(&state, &before);
-            }
+            let (workspaces, skills) = {
+                let s = core.store();
+                (s.workspaces(), s.skills())
+            };
+            let before = ids(&workspaces);
+            let st = run_once(&dir, &workspaces, &skills);
+            core.events.sync_state(st);
+            // What the cycle pulled may have taken a workspace with it. See
+            // `announce_if_changed`: this is the only moment anything in the
+            // app can notice.
+            announce_if_changed(&core, &before);
             std::thread::sleep(job::TICK);
         }
     });

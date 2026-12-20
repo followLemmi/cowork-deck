@@ -46,70 +46,32 @@
 //! Adding a command that shells out and forgetting `(async)` reintroduces a
 //! frozen window, and it will not look like this file's fault from the frontend.
 
-use crate::events::{EventSink, Events, ExitPayload, OwnerPayload, StatePayload};
+use crate::core::Core;
+use crate::events::{EventSink, ExitPayload, OwnerPayload, StatePayload};
 use crate::gh;
 use crate::hooks::build_settings_json;
 use crate::model::{
     ConfigFile, ConfigPaths, GitChange, GitChanges, GitStatus, SessionEntry, SessionTokens, Skill,
     TokenUsage, UiState, UiStatePatch, Workspace, WorkspaceGithub,
 };
-use crate::pty::PtyManager;
 use crate::store::Store;
 use crate::which;
 use serde::Serialize;
-use std::sync::Mutex;
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, State};
 
+/// What the commands are given: the core, and what belongs to the windows over it.
+///
+/// Dereferences to the core, so a command reaches it as `state.pty` or
+/// `state.store()`. #276 moves the bodies that do so into `Core`, slice by slice.
 pub struct AppState {
-    /// Whoever is watching. The core says what happened and never how it is
-    /// carried — see `events`.
-    pub events: Events,
-    pub store: Mutex<Store>,
-    pub pty: PtyManager,
-    pub listener_port: u16,
-    pub reporter_path: String,
-    /// Absolute path to the `cowork_task` sidecar, handed to sessions via
-    /// COWORK_TASK_BIN.
-    pub task_bin_path: String,
-    /// Signalled once by the frontend (`scheduler_ready`) after it attaches its
-    /// `schedule://fire` listener, so the scheduler's first (catch-up) tick is
-    /// not emitted into the void.
-    pub scheduler_ready: std::sync::Arc<tokio::sync::Notify>,
-    /// Live directory watchers for configured tracker roots. Rebuilt via
-    /// `tasks_watch_sync` whenever the workspace set or its config changes.
-    pub watchers: std::sync::Arc<cowork_deck::tasks::watch::TaskWatchers>,
-    /// In-memory account tokens, keyed by (host, login). See `workspace_token`.
-    pub gh_tokens: Mutex<std::collections::HashMap<(String, String), String>>,
-    /// Per-workspace repository facts: `owner/name` and the default branch, as
-    /// `gh` resolved them from the workspace's folder. Resolved once per
-    /// workspace per app run — the same lifetime and the same "in memory only,
-    /// never persisted" rule as `gh_tokens` beside it — and cleared whenever a
-    /// workspace is saved, since its folder may now be a different repository.
-    pub gh_repos: Mutex<std::collections::HashMap<String, cowork_deck::tasks::gh_issues::RepoFacts>>,
-    /// Identity environments resolved ahead of a launch, keyed by workspace id.
-    /// Filled by `prepare_workspace` off the main thread and read by
-    /// `start_session`, which must stay synchronous — see `session_auth` and the
-    /// note at the top of this file. Same lifetime and the same "in memory only,
-    /// never persisted" rule as `gh_tokens`, whose token these entries carry;
-    /// cleared whenever a workspace is saved, since the binding may have changed.
-    pub session_envs: Mutex<std::collections::HashMap<String, AuthOutcome>>,
-    /// Live shell ids, for the cap in `start_shell_session`. Pruned against the
-    /// PTY manager on every open rather than maintained by every close: a set
-    /// that had to be kept in step from three call sites is a set that goes
-    /// stale, and the manager already knows the truth.
-    pub shells: Mutex<std::collections::HashSet<String>>,
+    pub core: std::sync::Arc<Core>,
     /// Whether the person has already been asked about live work on the way out.
     /// Set when the app refuses to quit and clears it again only when the answer
     /// comes back — so a second quit gesture goes through even if the window
     /// never answers, and the app can never become unquittable. See the exit
     /// handler in `main.rs`.
     pub quit_asked: std::sync::atomic::AtomicBool,
-    /// The open-issue count each GitHub workspace's board last saw, for the
-    /// sidebar badge. Written by `tasks_list`, read by `tasks_open_counts`, never
-    /// a network call. A workspace whose board has not been opened this run is
-    /// absent, and `WorkspacesPanel` already draws nothing for that.
-    pub issue_open_counts: Mutex<std::collections::HashMap<String, usize>>,
     /// Which windows have attached their listeners, and how to wait for one.
     ///
     /// The same problem `scheduler_ready` above solves for `schedule://fire`,
@@ -117,81 +79,12 @@ pub struct AppState {
     /// listener for that event is a silent no-op at both ends, so a window that
     /// has not announced itself is not spoken to. See `windows::WindowReady`.
     pub windows_ready: std::sync::Arc<crate::windows::WindowReady>,
-    /// Which window may write to which session. Claimed where a session is
-    /// spawned, cleared where one closes and where a window is destroyed, and
-    /// checked before every write and resize. See `ownership::SessionOwners`
-    /// for why the frontend cannot be the layer that decides this.
-    pub session_owners: crate::ownership::SessionOwners,
-    /// Whether the reported source of usage limits may be asked. Shared with the
-    /// Claude provider inside `usage`, so `save_ui_state` can flip it without
-    /// rebuilding the registry. See `UiState::usage_reported`.
-    pub usage_reported: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// What each connected AI has left, with a TTL cache in front of it. An
-    /// `Arc` because `usage_snapshot` hands it to a blocking task: the providers
-    /// spawn subprocesses, and none of that may happen on the runtime's own
-    /// threads.
-    pub usage: std::sync::Arc<crate::usage::registry::Registry>,
 }
 
-/// Take one of `AppState`'s locks, poisoned or not.
-///
-/// A poisoned mutex is one whose holder panicked while holding it. `lock()` then
-/// returns `Err` **forever**, so `lock().unwrap()` converts a single panic inside
-/// one command into a panic in every later command touching the same lock: the
-/// app is dead from the first fault rather than degraded by it. The store lock is
-/// the worst of them, because nearly every command takes it — a panic anywhere
-/// under `save_workspace` and the deck stops answering, including the commands
-/// that would let a person save their work and leave.
-///
-/// `PoisonError::into_inner` takes the guard anyway, and that is sound for these
-/// six specifically. None of them guards an invariant-carrying structure that can
-/// be observed mid-update: `Store` is a handle to a directory, re-reading and
-/// atomically rewriting whole JSON files (see `store.rs`), and the five caches
-/// beside it are maps whose worst reachable state is a stale or missing entry —
-/// each one already has a miss path, because each is empty on launch. A torn
-/// write is not observable through any of them, so carrying on with the data as
-/// it stands is strictly better than refusing to serve it.
-///
-/// Three styles used to coexist for the store lock alone: `unwrap()` in nineteen
-/// places, `map_err(|_| "store lock")` in six, `if let Ok` in four. The same fault
-/// was therefore fatal, an error message, or silence depending on which command
-/// met it first (#463).
-fn taken<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// The six locks in `AppState`, each reached by a method that cannot panic.
-///
-/// The fields stay `pub` because `main.rs` builds the state with a struct
-/// literal, so the accessors are a convention rather than a wall — and
-/// `no_state_lock_is_unwrapped` below is what makes the convention hold.
-impl AppState {
-    /// The store: workspaces, skills, layouts, the journal, `ui_state`.
-    pub fn store(&self) -> std::sync::MutexGuard<'_, Store> { taken(&self.store) }
-
-    /// Account tokens, in memory only. See `workspace_token`.
-    pub fn gh_tokens(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<(String, String), String>> {
-        taken(&self.gh_tokens)
-    }
-
-    /// Per-workspace repository facts, as `gh` resolved them.
-    pub fn gh_repos(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, cowork_deck::tasks::gh_issues::RepoFacts>> {
-        taken(&self.gh_repos)
-    }
-
-    /// Identity environments resolved ahead of a launch. See `session_auth`.
-    pub fn session_envs(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, AuthOutcome>> {
-        taken(&self.session_envs)
-    }
-
-    /// Live shell ids, for the cap in `start_shell_session`.
-    pub fn shells(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
-        taken(&self.shells)
-    }
-
-    /// The open-issue count each GitHub workspace's board last saw.
-    pub fn issue_open_counts(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, usize>> {
-        taken(&self.issue_open_counts)
+impl std::ops::Deref for AppState {
+    type Target = Core;
+    fn deref(&self) -> &Core {
+        &self.core
     }
 }
 
@@ -374,78 +267,29 @@ fn run_status_of(exit: &crate::pty::Exit) -> crate::runs::RunStatus {
     }
 }
 
-/// The workspace list, refusing rather than answering "none" for a file it
-/// cannot read.
-///
-/// It answered `Vec` until #369, on `read_vec`'s best-effort terms: an
-/// unparseable `workspaces.json` read as an empty list, which cost a stale
-/// sidebar and nothing else. It costs more now. A window pinned to a workspace
-/// closes itself when this call stops listing it, so an empty answer is a
-/// decision to hand the window's sessions back and go — and a fault has to be
-/// unable to make that decision. `try_workspaces` carries the difference; the
-/// frontend's `listWorkspaces` rejects, and every reader of it already has to
-/// survive an invoke that fails.
 #[tauri::command]
 pub fn list_workspaces(state: State<AppState>) -> Result<Vec<Workspace>, String> {
-    state.store().try_workspaces().map_err(|e| e.to_string())
+    state.core.workspaces()
 }
 #[tauri::command]
 pub fn save_workspace(state: State<AppState>, ws: Workspace) -> Result<Vec<Workspace>, String> {
-    // The binding may have just changed; a stale cached token would keep this
-    // workspace talking as the old account. The map holds a handful of entries,
-    // so clearing all of it costs nothing and precision buys nothing.
-    state.gh_tokens().clear();
-    // The resolved environment is the same binding one step further on: a
-    // workspace that now points at another account would otherwise keep handing
-    // new sessions the old account's token. This is the invalidation point the
-    // fork-time resolution never had.
-    state.session_envs().clear();
-    // A re-pointed folder is a different repository, and a re-sourced tracker is
-    // a different count. Both caches are keyed by workspace, so both would
-    // otherwise keep answering for the workspace this one used to be.
-    state.gh_repos().clear();
-    state.issue_open_counts().clear();
-    let store = state.store();
-    // Seeded the same way the tracker reads them, so a version 1 config's
-    // cards are not forgotten by the very save that bumps it to version 2.
-    let old = store
-        .workspaces()
-        .into_iter()
-        .map(crate::tasks_cmd::seed_previous_location)
-        .find(|w| w.id == ws.id);
-    let ws = crate::tasks_cmd::with_previous_location(old.as_ref(), ws);
-    store.upsert_workspace(ws).map_err(|e| e.to_string())
+    state.core.save_workspace(ws)
 }
 #[tauri::command]
 pub fn remove_workspace(state: State<AppState>, id: String) -> Result<Vec<Workspace>, String> {
-    let (left, dir) = {
-        let store = state.store();
-        (store.delete_workspace(&id).map_err(|e| e.to_string())?, store.dir.clone())
-    };
-    // Deletion is an event, and this is the moment it happens. Sync cannot work
-    // it out later by comparing the repository against the store: a record that
-    // arrived in a pull and has not been merged yet is indistinguishable from
-    // one deleted here, and guessing wrong deletes another machine's workspace.
-    // Its memory is deliberately left where it is.
-    crate::sync::publish::forget_workspace(&dir, &id);
-    Ok(left)
+    state.core.remove_workspace(&id)
 }
 #[tauri::command]
 pub fn list_skills(state: State<AppState>) -> Vec<Skill> {
-    state.store().skills()
+    state.core.skills()
 }
 #[tauri::command]
 pub fn save_skill(state: State<AppState>, sk: Skill) -> Result<Vec<Skill>, String> {
-    state.store().upsert_skill(sk).map_err(|e| e.to_string())
+    state.core.save_skill(sk)
 }
 #[tauri::command]
 pub fn remove_skill(state: State<AppState>, id: String) -> Result<Vec<Skill>, String> {
-    let (left, dir) = {
-        let store = state.store();
-        (store.delete_skill(&id).map_err(|e| e.to_string())?, store.dir.clone())
-    };
-    crate::sync::publish::forget_scenario(&dir, &id);
-    Ok(left)
+    state.core.remove_skill(&id)
 }
 
 /// Runtime schedule state for the UI. The backend owns this file; without a
@@ -2626,20 +2470,12 @@ pub fn save_layout(
 
 #[tauri::command]
 pub fn load_ui_state(state: State<AppState>) -> UiState {
-    state.store().ui_state()
+    state.core.ui_state()
 }
 
 #[tauri::command]
 pub fn save_ui_state(state: State<AppState>, ui: UiStatePatch) -> Result<(), String> {
-    // Applied to the live flag as well as written to the file, and in that order
-    // of importance: the registry holds this `Arc` and the providers read it on
-    // every fetch, so a person turning the reported source off has it off before
-    // the next poll rather than after the next launch.
-    if let Some(on) = ui.usage_reported {
-        state.usage_reported.store(on, std::sync::atomic::Ordering::Relaxed);
-        state.usage.invalidate("claude");
-    }
-    state.store().save_ui_state(&ui).map_err(|e| e.to_string())
+    state.core.save_ui_state(&ui)
 }
 
 /// How long the whole snapshot may take.
@@ -4380,7 +4216,7 @@ branch refs/heads/feature/y\n";
         assert!(!args.iter().any(|a| a == "--session-id"), "{args:?}");
     }
 
-    fn store_in_a_temp_dir() -> Mutex<Store> {
+    fn store_in_a_temp_dir() -> std::sync::Mutex<Store> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -4389,7 +4225,7 @@ branch refs/heads/feature/y\n";
             SEQ.fetch_add(1, Ordering::Relaxed),
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        Mutex::new(Store::new(dir))
+        std::sync::Mutex::new(Store::new(dir))
     }
 
     fn entry(session: &str, resume_id: Option<&str>) -> SessionEntry {
@@ -4860,53 +4696,6 @@ branch refs/heads/feature/y\n";
         "quit_cancelled",
         "host_platform",
     ];
-
-    /// Every `AppState` lock is taken through its accessor, and none of them
-    /// panics on a poisoned mutex.
-    ///
-    /// Scanned rather than trusted, because the failure is invisible until it
-    /// happens and total when it does: a poisoned mutex returns `Err` forever, so
-    /// one `lock().unwrap()` on the store turns a single panic into a dead app —
-    /// every later command that touches the store panics too, including the ones
-    /// that would let a person save and leave. Nineteen of them were there when
-    /// the audit found this (#463).
-    ///
-    /// A scan for the field name is the right shape here, unlike the allow-list
-    /// above: the fault is one expression, spelled the same way every time, and a
-    /// new command reaching for `state.store.lock()` is exactly what this must
-    /// catch. `taken()` itself is the one place that may call `lock()`, and it is
-    /// matched by its own definition rather than by a field.
-    #[test]
-    fn no_state_lock_is_unwrapped() {
-        const LOCKS: [&str; 6] =
-            ["store", "gh_tokens", "gh_repos", "session_envs", "shells", "issue_open_counts"];
-        let files = [
-            ("commands.rs", include_str!("commands.rs")),
-            ("tasks_cmd.rs", include_str!("tasks_cmd.rs")),
-            ("sync_cmd.rs", include_str!("sync_cmd.rs")),
-            ("activity/mod.rs", include_str!("activity/mod.rs")),
-        ];
-        let mut found = Vec::new();
-        for (name, src) in files {
-            for (i, line) in src.lines().enumerate() {
-                // This test's own source names the pattern it forbids.
-                if line.trim_start().starts_with("//") || line.contains("LOCKS") {
-                    continue;
-                }
-                for field in LOCKS {
-                    if line.contains(&format!(".{field}.lock()")) {
-                        found.push(format!("{name}:{} — {}", i + 1, line.trim()));
-                    }
-                }
-            }
-        }
-        assert!(
-            found.is_empty(),
-            "these take an AppState lock directly instead of through its accessor, so a \
-             poisoned mutex is fatal rather than survivable: {found:#?}. Use \
-             `state.store()` and its five siblings — see `taken()`.",
-        );
-    }
 
     /// A tile settles on what it reads before it is told how the process went, and
     /// a session the app stopped is not one that failed.
