@@ -1,0 +1,107 @@
+/** What an agent wrote, drawn from the parser's tokens.
+ *
+ *  Elements are made one by one and never out of a string of HTML, so there is
+ *  nothing to sanitise: HTML in the source comes out as the characters it is. An
+ *  image is a link, because loading one tells whoever it belongs to that it was
+ *  read. */
+import { lexer, type Token, type Tokens } from "marked";
+import { createContext, memo, useContext, type MouseEvent, type ReactNode } from "react";
+
+/** Opens a page in the person's browser. */
+export const OpenLink = createContext<(url: string) => void>(() => {});
+
+/** `raw` if it is a page on the web. What else it can be is a file, a script, or a
+ *  path relative to something nobody here knows. */
+export function webPage(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    return /^https?:$/.test(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function Link({ to, children }: { to: string; children: ReactNode }) {
+  const open = useContext(OpenLink);
+  const href = webPage(to);
+  if (!href) return <span className="mono">{children}</span>;
+  const click = (e: MouseEvent) => {
+    e.preventDefault();
+    if (e.button < 2) open(href);
+  };
+  return <a href={href} title={href} rel="noreferrer" onClick={click} onAuxClick={click}>{children}</a>;
+}
+
+function inline(tokens: Token[] | undefined, raw: string): ReactNode {
+  if (!tokens) return raw;
+  return tokens.map((t, i) => {
+    const inside = () => inline("tokens" in t ? t.tokens : undefined, "text" in t ? t.text : t.raw);
+    switch (t.type) {
+      case "strong": return <strong key={i}>{inside()}</strong>;
+      case "em": return <em key={i}>{inside()}</em>;
+      case "del": return <del key={i}>{inside()}</del>;
+      case "codespan": return <code key={i}>{t.text}</code>;
+      case "br": return <br key={i} />;
+      case "link": return <Link key={i} to={t.href}>{inside()}</Link>;
+      case "image": return <Link key={i} to={t.href}>{t.text || "Image"}</Link>;
+      default: return <span key={i}>{inside()}</span>;
+    }
+  });
+}
+
+function blocks(tokens: Token[]): ReactNode {
+  return tokens.map((token, i) => {
+    const t = token as Tokens.Generic;
+    switch (t.type) {
+      case "space": case "def": case "checkbox": return null;
+      case "heading": {
+        // The conversation's own title is the second level.
+        const H = `h${Math.min(6, t.depth + 2)}` as "h3";
+        return <H key={i}>{inline(t.tokens, t.raw)}</H>;
+      }
+      case "paragraph": return <p key={i}>{inline(t.tokens, t.raw)}</p>;
+      case "text": return <span key={i}>{inline(t.tokens, t.text)}</span>;
+      case "code": return <pre key={i} tabIndex={0}><code>{t.text}</code></pre>;
+      case "blockquote": return <blockquote key={i}>{blocks(t.tokens!)}</blockquote>;
+      case "hr": return <hr key={i} />;
+      case "list": {
+        const items = (t.items as Tokens.ListItem[]).map((item, n) => (
+          <li key={n} className={item.task ? "task" : undefined}>
+            {item.task && <input type="checkbox" checked={!!item.checked} disabled aria-label={item.checked ? "Done" : "Not done"} />}
+            {blocks(item.tokens)}
+          </li>
+        ));
+        return t.ordered ? <ol key={i} start={t.start || 1}>{items}</ol> : <ul key={i}>{items}</ul>;
+      }
+      case "table": {
+        const { header, rows } = t as unknown as Tokens.Table;
+        return (
+          <div key={i} className="table" tabIndex={0}>
+            <table>
+              <thead><tr>{header.map((c, n) => <th key={n} style={{ textAlign: c.align ?? undefined }}>{inline(c.tokens, c.text)}</th>)}</tr></thead>
+              <tbody>{rows.map((r, m) => (
+                <tr key={m}>{r.map((c, n) => <td key={n} style={{ textAlign: c.align ?? undefined }}>{inline(c.tokens, c.text)}</td>)}</tr>
+              ))}</tbody>
+            </table>
+          </div>
+        );
+      }
+      default: return <p key={i}>{t.raw.trim()}</p>;
+    }
+  });
+}
+
+/** A finished block keeps its element while the text after it grows. */
+const Part = memo(function Part({ raw }: { raw: string }) {
+  return <>{blocks(lexer(raw))}</>;
+});
+
+/** A link whose address is still being written is its words until then. */
+const HALF_LINK = /!?\[([^[\]\n]*)\]\([^\s()]*$/;
+
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const tokens = lexer(text.replace(HALF_LINK, "$1"));
+  // A link whose address stands elsewhere needs the whole text.
+  const whole = Object.keys(tokens.links).length > 0;
+  return <div className="md">{whole ? blocks(tokens) : tokens.map((t, i) => (t.type === "space" ? null : <Part key={i} raw={t.raw} />))}</div>;
+});

@@ -27,11 +27,12 @@ function daemon() {
       it.calls.push(method);
       const answer = {
         list_workspaces: [], list_sessions: { you: "c", sessions: [session(it.state)] },
-        load_layout: [], session_snapshots: { s1: { title: "A title" } },
+        load_layout: [], list_conversations: [], session_snapshots: { s1: { title: "A title" } },
       }[method];
       await it.before[method]?.();
       return answer as T;
     },
+    open() {},
   };
   return Object.assign(it, { host });
 }
