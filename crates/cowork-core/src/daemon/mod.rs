@@ -1,0 +1,175 @@
+//! `cowork-deckd`: a [`Core`] with no window, serving whoever attaches (ADR-0019).
+//!
+//! It owns the sessions, so they go on when the last client leaves. A client is a
+//! connection that speaks [`crate::wire`]; what it may call is the table in
+//! [`methods`].
+//!
+//! # Who may connect
+//!
+//! Whoever can open the socket, and that is the same user of this machine: it is in
+//! a directory nobody else can enter. Nothing is asked after that, because a program
+//! running as this user could start an agent without us. Another machine is to come
+//! in over ADR-0023, which settles who it is before a byte of this is spoken.
+//!
+//! # Who may type
+//!
+//! Every client may watch a session and one at a time may write to it, which is
+//! `ownership` with a connection where the app has a window. Whoever asks last gets
+//! it: there is one person behind all the clients, and the one they are typing in is
+//! the right one. A client that leaves lets go of what it held and ends nothing.
+
+mod methods;
+mod sessions;
+mod unattended;
+
+#[cfg(test)]
+mod tests;
+
+use crate::core::Core;
+use crate::events::{
+    EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, TasksChanged,
+};
+use crate::memory::ModelDownload;
+use crate::pty::LiveWork;
+use crate::sync::job::SyncState;
+use crate::wire::hello::Hello;
+use crate::wire::hub::Hub;
+use crate::wire::server;
+use sessions::Sessions;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+use tokio::net::{UnixListener, UnixStream};
+
+/// What the core tells the daemon: kept where it is state, sent on to the clients,
+/// and acted on where it is a schedule that came due.
+pub struct Ear {
+    hub: Hub,
+    sessions: Sessions,
+    due: Mutex<mpsc::Sender<FirePayload>>,
+}
+
+impl Ear {
+    /// And the runs that come due, in order, for [`Daemon::launch_due`].
+    pub fn new() -> (Arc<Ear>, mpsc::Receiver<FirePayload>) {
+        let (due, to_launch) = mpsc::channel();
+        (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due) }), to_launch)
+    }
+}
+
+impl EventSink for Ear {
+    // Kept before it is sent, so a client that reads the list after hearing of a
+    // change never reads the state from before it.
+    fn session_state(&self, e: StatePayload) {
+        self.sessions.note_state(&e);
+        self.hub.session_state(e);
+    }
+    fn session_exit(&self, e: ExitPayload) {
+        self.sessions.note_exit(&e);
+        self.hub.session_exit(e);
+    }
+    /// Not sent on: the daemon launches these itself, and a client that launched
+    /// one too would make it two. They hear of the run from `runs_changed`.
+    fn schedule_fire(&self, e: FirePayload) {
+        let _ = self.due.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(e);
+    }
+    fn session_owner(&self, e: OwnerPayload) { self.hub.session_owner(e) }
+    fn usage_changed(&self) { self.hub.usage_changed() }
+    fn tasks_changed(&self, e: TasksChanged) { self.hub.tasks_changed(e) }
+    fn runs_changed(&self, e: RunsChanged) { self.hub.runs_changed(e) }
+    fn schedule_broken(&self, why: String) { self.hub.schedule_broken(why) }
+    fn memory_changed(&self) { self.hub.memory_changed() }
+    fn memory_model(&self, e: ModelDownload) { self.hub.memory_model(e) }
+    fn sync_state(&self, e: SyncState) { self.hub.sync_state(e) }
+    fn workspaces_changed(&self) { self.hub.workspaces_changed() }
+    fn quit_blocked(&self, work: Vec<LiveWork>) { self.hub.quit_blocked(work) }
+}
+
+/// A core, the sessions it runs, and the clients on it.
+pub struct Daemon {
+    core: Arc<Core>,
+    ear: Arc<Ear>,
+    /// How many clients there have been, which is what the next one is named after.
+    clients: AtomicU64,
+}
+
+/// Where the socket is, under a config directory.
+pub fn socket(dir: &Path) -> PathBuf {
+    dir.join("run").join("deckd.sock")
+}
+
+/// Open the socket of `dir`. Only for the process that holds `dir`: it takes the
+/// place of whatever socket is there, which can then only be one left by a daemon
+/// that died.
+pub fn listen(dir: &Path) -> io::Result<UnixListener> {
+    let path = socket(dir);
+    let run = path.parent().expect("a socket is in a directory");
+    // The directory keeps others out rather than the socket's own mode, which could
+    // only be set after the socket was already there to connect to.
+    match std::fs::DirBuilder::new().mode(0o700).create(run) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => std::fs::set_permissions(run, std::fs::Permissions::from_mode(0o700))?,
+    }
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => UnixListener::bind(&path),
+    }
+}
+
+impl Daemon {
+    /// Over a core that reports to this `ear`.
+    pub fn new(core: Arc<Core>, ear: Arc<Ear>) -> Arc<Daemon> {
+        Arc::new(Daemon { core, ear, clients: AtomicU64::new(0) })
+    }
+
+    /// Serve everybody who connects. Never returns.
+    pub async fn serve(self: Arc<Daemon>, listener: UnixListener) {
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(self.clone().attend(stream));
+                }
+                Err(e) => {
+                    // Out of file descriptors, as a rule, and it passes. Without the
+                    // pause the loop would spend the machine on failing.
+                    eprintln!("warning: could not accept a client ({e})");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+
+    /// One client, from its greeting until it has gone.
+    async fn attend(self: Arc<Daemon>, stream: UnixStream) {
+        let conn = match server::accept(stream, &Hello::core(crate::version())).await {
+            Ok(conn) => conn,
+            Err(why) => {
+                eprintln!("warning: refused a client. {why}");
+                return;
+            }
+        };
+        // The name is ours and never the client's, so that none can speak as another.
+        let name = format!("client-{}", self.clients.fetch_add(1, Ordering::Relaxed) + 1);
+        // Before its first request is read, so nothing happens between the state it
+        // asks for and the changes it hears.
+        self.ear.hub.join(conn.peer());
+        conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone() })).await;
+        if !self.core.session_owners.release_window(&name).is_empty() {
+            self.ear.hub.sessions_changed();
+        }
+    }
+
+    /// End every session and leave what the next start needs. Takes a few seconds
+    /// when a process has to be made to stop.
+    pub fn stop(&self) {
+        // Before the sessions go: which conversation each one is in is learned from
+        // a hook and kept in memory, and the next start resumes by it (#199).
+        if let Err(e) = self.core.store().update_resume_ids(&crate::resume_ids::all()) {
+            eprintln!("warning: could not write the conversations to resume ({e})");
+        }
+        self.core.pty.kill_all();
+    }
+}

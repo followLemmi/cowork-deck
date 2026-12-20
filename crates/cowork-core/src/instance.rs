@@ -178,7 +178,7 @@ pub fn publish_port(dir: &Path, port: u16) {
 /// the lock and overwriting it) — in which case the worst that happens is one
 /// JSON line delivered to whatever now owns that port, and a launch that quietly
 /// does nothing instead of quietly starting a second app.
-fn ask_to_focus(dir: &Path) -> Option<u32> {
+pub fn ask_to_focus(dir: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(dir.join(ADDRESS)).ok()?;
     let addr: Address = serde_json::from_str(&text).ok()?;
     if let Some(port) = addr.port {
@@ -211,16 +211,16 @@ pub fn focus_requested() {
 pub enum Held {
     /// This process has it, until it exits.
     Ours,
-    /// Another process has it and has been asked to come forward. The pid is the
-    /// one it left in its address, when it left one.
-    Theirs(Option<u32>),
+    /// Another process has it. A person starting the app means "show me the one
+    /// that runs", which is [`ask_to_focus`]; a daemon its service manager started
+    /// means nothing of the kind, so asking is left to the caller.
+    Theirs,
 }
 
-/// Claim `dir` for the life of this process, or ask whoever holds it to come
-/// forward.
+/// Claim `dir` for the life of this process.
 ///
 /// An `Err` means the claim could not be made at all — an unwritable config
-/// directory, a filesystem that has no lock to give. The caller should **start
+/// directory, a filesystem that has no lock to give. The app should **start
 /// anyway**: an app that refuses to launch because of its own guard is a worse
 /// defect than the one the guard prevents, and the failure it would replace is a
 /// git error on a five-minute schedule rather than lost work.
@@ -235,7 +235,7 @@ pub fn hold(dir: &Path) -> std::io::Result<Held> {
             write_address(dir, None);
             Ok(Held::Ours)
         }
-        Claim::Taken => Ok(Held::Theirs(ask_to_focus(dir))),
+        Claim::Taken => Ok(Held::Theirs),
     }
 }
 
@@ -309,18 +309,13 @@ mod tests {
         assert_eq!(ask_to_focus(dir.path()), None);
     }
 
-    /// A second launch is told who has the directory rather than given it, and
-    /// is not an error: the caller starts on an `Err` and must not start on this.
+    /// A second launch is told that somebody has the directory, and that is
+    /// not an error: the caller starts on an `Err` and must not start on this.
     #[test]
-    fn holding_a_taken_directory_names_the_holder() {
+    fn holding_a_taken_directory_is_refused_and_not_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let _first = claim(dir.path()).unwrap();
-        write_address(dir.path(), None);
-        match hold(dir.path()) {
-            Ok(Held::Theirs(pid)) => assert_eq!(pid, Some(std::process::id())),
-            Ok(Held::Ours) => panic!("the directory was already held"),
-            Err(e) => panic!("{e}"),
-        }
+        assert!(matches!(hold(dir.path()), Ok(Held::Theirs)));
     }
 
     /// A process with no window says nothing to `on_focus`, and a second launch

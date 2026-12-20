@@ -267,6 +267,7 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
         let mut state = store.schedule_state();
         let mut soonest: Option<NaiveDateTime> = None;
         let mut changed = false;
+        let mut due = Vec::new();
 
         for sk in &skills {
             // Not scheduled right now — off, or the schedule was removed. Clear
@@ -302,7 +303,7 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
                 }
                 TickAction::Fire(occ) => {
                     let occurrence_ms = to_epoch_ms(occ);
-                    events.schedule_fire(FirePayload {
+                    due.push(FirePayload {
                         skill_id: sk.id.clone(),
                         workspace_id: resolve_workspace(sk.workspace_id.as_deref(), &workspaces),
                         occurrence_ms,
@@ -332,6 +333,11 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
         state.retain(|id, _| known.contains(id.as_str()));
         if state.len() != before { changed = true; }
 
+        // Written down first, said second. An answer is matched against the attempt
+        // in the file (`apply_ack`), and the daemon answers fast enough to arrive
+        // before it. And an attempt that could not be written down is not made:
+        // the next tick would owe it again, and a full disk would start an agent
+        // every thirty seconds.
         if changed {
             if let Err(e) = store.save_schedule_state(&state) {
                 // Not a warning: the map is re-read from disk every tick, so a
@@ -342,7 +348,12 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
                 events.schedule_broken(format!(
                     "Could not save schedule state ({e}). \
                      Until this is fixed, scheduled scenarios will not fire."));
+                due.clear();
             }
+        }
+
+        for fire in due {
+            events.schedule_fire(fire);
         }
 
         // Sleep until the soonest upcoming occurrence, capped so we re-evaluate
@@ -443,6 +454,45 @@ mod tests {
             }
             other => panic!("expected one fire, heard {other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The attempt is what stops an occurrence from being made twice. With a full
+    /// disk it cannot be written down, and an agent started on every tick would
+    /// cost a good deal more than a missed run.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_run_that_cannot_be_written_down_is_not_made() {
+        use crate::events::recording::{Heard, Recorder};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let store = Store::new(dir.clone());
+        store.save_workspaces(&[ws("a")]).unwrap();
+        let sk = skill("s", Some("a"), true);
+        let rule = fingerprint(&sk.schedule.as_ref().unwrap().preset);
+        store.save_skills(&[sk]).unwrap();
+        store.save_schedule_state(&std::collections::HashMap::from([("s".to_string(), ScheduleRun {
+            last_attempt: 1_700_000_000_000,
+            last_run: None,
+            last_outcome: None,
+            preset: Some(rule),
+            version: SCHEDULE_STATE_VERSION,
+        })])).unwrap();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+
+        let recorder = Arc::new(Recorder::default());
+        let ready = Arc::new(Notify::new());
+        ready.notify_one();
+        let task = tokio::spawn(run(recorder.clone(), dir.clone(), ready));
+        for _ in 0..100 {
+            if !recorder.heard().is_empty() { break }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        task.abort();
+        mode(0o700);
+        let heard = recorder.heard();
+        assert!(matches!(heard.as_slice(), [Heard::ScheduleBroken(_)]), "heard {heard:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
