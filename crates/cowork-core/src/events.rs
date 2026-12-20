@@ -30,6 +30,9 @@ pub mod names {
     pub const SESSION_STATE: &str = "session://state";
     pub const SESSION_EXIT: &str = "session://exit";
     pub const SESSION_OWNER: &str = "session://owner";
+    /// The list of sessions is not what it was, or who holds one of them. The
+    /// daemon's alone: a window knows what it started.
+    pub const SESSIONS_CHANGED: &str = "sessions://changed";
     pub const USAGE_CHANGED: &str = "usage://changed";
     pub const TASKS_CHANGED: &str = "tasks://changed";
     pub const RUNS_CHANGED: &str = "runs://changed";

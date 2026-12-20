@@ -1,0 +1,311 @@
+//! The daemon over a real socket, with real processes and no window.
+
+use super::*;
+use crate::core::Host;
+use crate::wire::client::{self, Arrival, Arrivals, Client};
+use crate::wire::message::Code;
+use serde_json::{json, Value};
+use std::future::Future;
+
+struct Deck {
+    daemon: Arc<Daemon>,
+    dir: tempfile::TempDir,
+}
+
+impl Drop for Deck {
+    fn drop(&mut self) {
+        self.daemon.core.pty.kill_all();
+    }
+}
+
+async fn deck() -> Deck {
+    let dir = tempfile::tempdir().unwrap();
+    let (ear, _due) = Ear::new();
+    let host = Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() };
+    let core = Arc::new(Core::new(dir.path().to_path_buf(), ear.clone(), host));
+    let daemon = Daemon::new(core, ear);
+    tokio::spawn(daemon.clone().serve(listen(dir.path()).unwrap()));
+    Deck { daemon, dir }
+}
+
+impl Deck {
+    async fn client(&self) -> (Client, Arrivals) {
+        let stream = UnixStream::connect(socket(self.dir.path())).await.unwrap();
+        let (client, arrivals, _) = client::connect(stream, &Hello::client("1")).await.unwrap();
+        (client, arrivals)
+    }
+}
+
+async fn run(client: &Client, session: &str, command: &str) {
+    let params = json!({ "session": session, "cwd": "/tmp", "command": command, "cols": 80, "rows": 24 });
+    client.call("start_command_session", params).await.unwrap();
+}
+
+async fn code(client: &Client, method: &str, params: Value) -> Code {
+    client.call(method, params).await.unwrap_err().code
+}
+
+/// What is said of `session` in the list, or null.
+async fn listed(client: &Client, session: &str) -> Value {
+    let all = client.call("list_sessions", Value::Null).await.unwrap();
+    all["sessions"].as_array().unwrap().iter().find(|s| s["session"] == session).cloned().unwrap_or_default()
+}
+
+async fn soon<T>(what: &str, f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), f).await.unwrap_or_else(|_| panic!("waited too long for {what}"))
+}
+
+/// Read until the output contains `text`, and say where it had got to.
+async fn until(arrivals: &mut Arrivals, text: &str) -> u64 {
+    let mut seen = Vec::new();
+    soon(text, async {
+        loop {
+            if let Arrival::Output { offset, bytes, .. } = arrivals.recv().await.expect("the connection is open") {
+                seen.extend_from_slice(&bytes);
+                if String::from_utf8_lossy(&seen).contains(text) {
+                    return offset + bytes.len() as u64;
+                }
+            }
+        }
+    })
+    .await
+}
+
+/// Everything a session printed.
+async fn to_the_end(arrivals: &mut Arrivals) -> String {
+    let mut all = Vec::new();
+    loop {
+        match arrivals.recv().await.unwrap() {
+            Arrival::Output { bytes, .. } => all.extend(bytes),
+            Arrival::OutputEnd { .. } => return String::from_utf8(all).unwrap(),
+            _ => {}
+        }
+    }
+}
+
+/// Two lists kept by hand would drift apart, and a command added to the app would be
+/// missing here until somebody's window said "unknown method".
+#[test]
+fn every_command_of_the_app_is_served_or_is_said_not_to_be() {
+    let main = include_str!("../../../../src-tauri/src/main.rs");
+    let list = main.split("generate_handler![").nth(1).unwrap().split(']').next().unwrap();
+    let app: Vec<&str> = list.split(',').filter_map(|c| c.trim().rsplit("::").next()).filter(|c| !c.is_empty()).collect();
+    assert!(app.len() > 80, "the list was not read: {app:?}");
+    let served = || methods::TABLE.iter().chain(methods::HERE);
+    for command in &app {
+        let (here, not) = (served().any(|m| m == command), methods::NOT_SERVED.contains(command));
+        assert!(here != not, "`{command}` has to be in exactly one of the two lists");
+    }
+    for name in served().chain(methods::NOT_SERVED) {
+        let own = ["list_sessions", "attach_session", "detach_session"].contains(name);
+        assert!(own || app.contains(name), "`{name}` is listed and the app has no such command");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_name_listed_is_one_the_daemon_knows() {
+    let deck = deck().await;
+    let (c, _a) = deck.client().await;
+    // Parameters of the wrong shape, so that nothing is run.
+    for name in methods::TABLE.iter().chain(methods::HERE) {
+        if let Err(e) = c.call(name, json!(7)).await {
+            assert_eq!(e.code, Code::BadParams, "{name}: {e}");
+        }
+    }
+    assert_eq!(code(&c, "no_such_thing", Value::Null).await, Code::UnknownMethod);
+}
+
+/// What the daemon is for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_outlives_the_client_that_started_it() {
+    let deck = deck().await;
+    let (first, mut heard) = deck.client().await;
+    run(&first, "s", "echo one; read x; echo got-$x; read y").await;
+    let seen = until(&mut heard, "one").await;
+    drop((first, heard));
+
+    let (c, mut heard) = deck.client().await;
+    soon("the first client to be let go of", async {
+        while !listed(&c, "s").await["owner"].is_null() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(listed(&c, "s").await["exit"], Value::Null);
+    // Watching is not holding.
+    c.call("attach_session", json!({ "session": "s", "offset": seen })).await.unwrap();
+    assert_eq!(code(&c, "write_session", json!({ "session": "s", "data": "x\n" })).await, Code::NoSession);
+
+    c.call("claim_session", json!({ "session": "s" })).await.unwrap();
+    c.call("write_session", json!({ "session": "s", "data": "two\n" })).await.unwrap();
+    until(&mut heard, "got-two").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn all_may_watch_a_session_and_the_last_to_ask_may_type() {
+    let deck = deck().await;
+    let ((a, mut a_heard), (b, mut b_heard)) = (deck.client().await, deck.client().await);
+    run(&a, "s", "while read x; do echo got-$x; done").await;
+    b.call("attach_session", json!({ "session": "s" })).await.unwrap();
+    a.call("write_session", json!({ "session": "s", "data": "one\n" })).await.unwrap();
+    until(&mut b_heard, "got-one").await;
+    assert_eq!(code(&b, "resize_session", json!({ "session": "s", "cols": 90, "rows": 30 })).await, Code::NotOwner);
+
+    b.call("claim_session", json!({ "session": "s" })).await.unwrap();
+    assert_eq!(code(&a, "write_session", json!({ "session": "s", "data": "no\n" })).await, Code::NotOwner);
+    b.call("write_session", json!({ "session": "s", "data": "two\n" })).await.unwrap();
+    // The one who lost it goes on seeing it, and has been told whose it is.
+    let you = b.call("list_sessions", Value::Null).await.unwrap()["you"].clone();
+    soon("the owner to be announced", async {
+        loop {
+            match a_heard.recv().await.unwrap() {
+                Arrival::Event { event, data } if event == "session://owner" => {
+                    assert_eq!(data, json!({ "session": "s", "owner": you }));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await;
+    until(&mut a_heard, "got-two").await;
+}
+
+/// A key typed at an agent that has hung must not take the connection with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_that_does_not_read_holds_up_nothing_but_itself() {
+    let deck = deck().await;
+    let (c, mut heard) = deck.client().await;
+    run(&c, "deaf", "stty raw -echo; echo ready; exec sleep 600").await;
+    until(&mut heard, "ready").await;
+    let key = json!({ "session": "deaf", "data": "x".repeat(64 * 1024) });
+    let refused = soon("the heap to be refused", async {
+        loop {
+            if let Err(e) = c.call("write_session", key.clone()).await {
+                break e;
+            }
+        }
+    })
+    .await;
+    assert!(refused.to_string().contains("not reading"), "{refused}");
+
+    run(&c, "other", "read x; echo got-$x").await;
+    c.call("write_session", json!({ "session": "other", "data": "one\n" })).await.unwrap();
+    until(&mut heard, "got-one").await;
+    soon("a close", c.call("close_session", json!({ "session": "deaf" }))).await.unwrap();
+    assert_eq!(listed(&c, "deaf").await, Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn input_arrives_in_the_order_it_was_typed() {
+    let deck = deck().await;
+    let (c, mut heard) = deck.client().await;
+    run(&c, "s", "stty -echo; echo ready; read x; echo got-$x-end").await;
+    until(&mut heard, "ready").await;
+    let typed: String = (0..300).map(|i| format!("{i}.")).collect();
+    let keys: Vec<String> = typed.chars().map(String::from).chain(["\n".to_string()]).collect();
+    // All of them at once, which is what fast typing over a slow link is.
+    let calls: Vec<_> = keys.iter().map(|k| c.call("write_session", json!({ "session": "s", "data": k }))).collect();
+    let mut calls: Vec<_> = calls.into_iter().map(Box::pin).collect();
+    soon("every key", std::future::poll_fn(|cx| {
+        calls.retain_mut(|f| f.as_mut().poll(cx).is_pending());
+        if calls.is_empty() { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+    }))
+    .await;
+    until(&mut heard, &format!("got-{typed}-end")).await;
+}
+
+/// An exit overtakes output on the wire, so the list says one thing and the end of
+/// the output another, and neither may be missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_that_has_ended_can_still_be_read() {
+    let deck = deck().await;
+    let (c, mut heard) = deck.client().await;
+    run(&c, "s", "seq 1 20000; exit 3").await;
+    let first = soon("the end", to_the_end(&mut heard)).await;
+    assert!(first.ends_with("19999\r\n20000\r\n"), "{:?}", &first[first.len() - 40..]);
+
+    let (late, mut late_heard) = deck.client().await;
+    soon("the exit", async {
+        while listed(&late, "s").await["exit"]["code"] != 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    late.call("attach_session", json!({ "session": "s" })).await.unwrap();
+    assert_eq!(soon("the end again", to_the_end(&mut late_heard)).await, first);
+    assert_eq!(code(&c, "write_session", json!({ "session": "s", "data": "x" })).await, Code::NoSession);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_fails_changes_nothing() {
+    let deck = deck().await;
+    let (c, mut heard) = deck.client().await;
+    run(&c, "s", "echo one; read x; echo got-$x").await;
+    let again = json!({ "session": "s", "cwd": "/tmp", "command": "echo two", "cols": 80, "rows": 24 });
+    assert_eq!(code(&c, "start_command_session", again).await, Code::Failed);
+    c.call("write_session", json!({ "session": "s", "data": "on\n" })).await.unwrap();
+    until(&mut heard, "got-on").await;
+
+    // An agent with nowhere to run, in place of one that is running.
+    let req = json!({ "req": {
+        "session": "s", "cwd": "", "cols": 80, "rows": 24, "resume": false, "replace": true,
+        "workspaceId": null, "initialPrompt": null, "taskId": null, "scenario": null,
+    } });
+    let refused = c.call("start_session", req.clone()).await.unwrap_err();
+    assert!(refused.to_string().starts_with("no-local-path"), "{refused}");
+    assert_eq!(listed(&c, "s").await["kind"], "command", "what was there is still there");
+
+    let mut fresh = req;
+    fresh["req"]["session"] = json!("fresh");
+    assert!(c.call("start_session", fresh).await.is_err());
+    assert_eq!(listed(&c, "fresh").await, Value::Null);
+}
+
+/// Nobody is left holding what a client started on its way out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_leaves_while_starting_holds_nothing() {
+    let deck = deck().await;
+    for i in 0..20 {
+        let (c, heard) = deck.client().await;
+        let session = format!("s{i}");
+        let params = json!({ "session": session, "cwd": "/tmp", "command": "read x", "cols": 80, "rows": 24 });
+        let _ = tokio::time::timeout(Duration::from_millis(i % 5), c.call("start_command_session", params)).await;
+        drop((c, heard));
+    }
+    let (c, _heard) = deck.client().await;
+    soon("every session to be let go of", async {
+        loop {
+            let all = c.call("list_sessions", Value::Null).await.unwrap();
+            if all["sessions"].as_array().unwrap().iter().all(|s| s["owner"].is_null()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+}
+
+/// Two windows and a phone may be open. What one does, the others have to draw.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_others_hear_that_the_list_changed() {
+    let deck = deck().await;
+    let ((a, _a), (_b, mut heard)) = (deck.client().await, deck.client().await);
+    run(&a, "s", "read x").await;
+    let changed = |e: &Arrival| matches!(e, Arrival::Event { event, .. } if event == "sessions://changed");
+    soon("the start", async { while !changed(&heard.recv().await.unwrap()) {} }).await;
+    a.call("close_session", json!({ "session": "s" })).await.unwrap();
+    soon("the close", async { while !changed(&heard.recv().await.unwrap()) {} }).await;
+}
+
+#[tokio::test]
+async fn the_socket_is_closed_to_others_and_a_dead_one_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("run")).unwrap();
+    drop(listen(dir.path()).unwrap());
+    assert!(socket(dir.path()).exists(), "what a daemon that was killed leaves");
+    let _second = listen(dir.path()).unwrap();
+    UnixStream::connect(socket(dir.path())).await.unwrap();
+    let mode = std::fs::metadata(dir.path().join("run")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}

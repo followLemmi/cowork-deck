@@ -8,7 +8,7 @@ mod single_instance;
 mod tauri_sink;
 mod tray;
 mod windows;
-use cowork_core::{core, events, helpers, instance, listener, memory, resume_ids, run_journal, scheduler, store, usage};
+use cowork_core::{boot, events, resume_ids};
 
 use commands::AppState;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -119,104 +119,11 @@ fn main() {
                     .into());
                 }
             };
-            let store = store::Store::new(dir.clone());
-
-            // A scheduled scenario now runs only in the workspace it is pinned
-            // to (#249). Schedules written before that rule may have no pin, so
-            // they acquire the stored active workspace — the very one the old
-            // fallback would have picked on this machine — before anything reads
-            // `skills.json`: the scheduler's first catch-up tick is one of those
-            // readers, and a schedule owed a run must not miss it over a pin the
-            // migration was going to give it a moment later.
-            scheduler::migrate_pins(&store);
-
-            // Before the listener, and long before the frontend can launch
-            // anything: a hook or a PTY exit arriving with the journal unwired
-            // would be a run nobody recorded. `sweep_and_compact` then closes
-            // whatever a crash left open — nothing has a live PTY behind it at
-            // this point, so every record still `running` is one of those.
-            run_journal::init(dir.clone(), events.clone());
-            run_journal::sweep_and_compact();
-
-            // Same reasoning one line up, for the same kind of fact: a limit
-            // observed before the last quit has to be back before the first
-            // snapshot is asked for, or the block opens saying "unknown" about
-            // something the app already knew. Records whose reset has passed are
-            // dropped on the way in.
-            usage::observed::restore(dir.clone(), chrono::Utc::now().timestamp_millis());
-
-            // And once more for the same reason, about the queue that carries
-            // the memory of a closed session. `recover_wrapup_queue` puts back
-            // whatever a crash left mid-job — sound only here, before the
-            // frontend can close a tile, because nothing has a job in flight at
-            // this point and so every `running` job on disk is one of those.
-            memory::init(dir.clone(), events.clone());
-            memory::recover_wrapup_queue();
-            // And then drain it, on a thread of its own. Whatever was queued
-            // before the last quit is summarised while the window opens rather
-            // than before it — #35 is explicit that memory stays off the session
-            // launch path, and a summary is worth none of that delay.
-            memory::spawn_drain();
-            // And bring the index up to date with whatever is already on disk —
-            // notes this machine wrote before the last quit, and notes that
-            // arrived from another machine through sync. Its own thread, guarded
-            // against overlapping the drain's own reindex.
-            memory::spawn_reindex();
-
-            // Start the status listener on the tokio runtime Tauri provides.
-            //
-            // A bind that fails is not fatal, and used to be (#463): a firewall
-            // or a security product that forbids a loopback listener took the
-            // whole app down with `expect("listener bind")`, on a machine where
-            // every terminal would have worked. Port 0 is the "no listener"
-            // value, and it degrades along a path the app already has — the
-            // reporter's `TcpStream::connect` to port 0 fails at once and it
-            // exits quietly, exactly as it does when the app is not running, so
-            // a tile's state label stays `idle` while the terminal under it is
-            // unaffected. That is the graceful degradation the README
-            // documents, reached by one more route.
-            let listener_events = events.clone();
-            let port = tauri::async_runtime::block_on(async move {
-                listener::start_listener(move |session, state| {
-                    core::sessions::report_state(&*listener_events, session, state);
-                })
-                .await
-            })
-            .unwrap_or_else(|e| {
-                eprintln!(
-                    "warning: could not listen on 127.0.0.1 ({e}). Sessions will run, but \
-                     nothing will report their state: every tile will read `idle`, \
-                     notifications and the waiting count will stay empty, and a session \
-                     will not be handed what memory has on its prompt.",
-                );
-                0
-            });
-            // And now the guard can say where to knock. Until this line the
-            // claim on the config directory names a pid and nothing else, so a
-            // second launch in the meantime exits without focusing anything —
-            // which is a launch that quietly does nothing, not a second app.
-            instance::publish_port(&dir, port);
-
-            let core = std::sync::Arc::new(core::Core::new(
-                dir.clone(),
-                events.clone(),
-                core::Host {
-                    listener_port: port,
-                    reporter_path: helpers::path("cowork_report").to_string_lossy().to_string(),
-                    task_bin_path: helpers::path("cowork_task").to_string_lossy().to_string(),
-                },
-            ));
+            let core = tauri::async_runtime::block_on(boot::start(dir, events));
             app.manage(AppState {
                 core: core.clone(),
                 quit_asked: AtomicBool::new(false),
                 windows_ready: std::sync::Arc::new(windows::WindowReady::default()),
-            });
-
-            // Scheduled scenarios: the backend decides *when* and emits
-            // `schedule://fire`; the frontend launches the session.
-            let scheduler_ready = core.scheduler_ready.clone();
-            tauri::async_runtime::spawn(async move {
-                scheduler::run(events, dir, scheduler_ready).await;
             });
 
             // Memory and configuration sync, if it has been switched on. A

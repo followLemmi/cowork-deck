@@ -526,6 +526,10 @@ window: sessions, tasks, GitHub, schedules, memory and the store. `src-tauri` is
 the root of the workspace the two share. The core does not depend on Tauri, so `cargo test -p cowork-core
 --manifest-path src-tauri/Cargo.toml` needs none of the system packages above and no placeholders.
 
+**And it runs without a window.** `cowork-deckd`, in the same crate, is that core as a daemon: sessions
+and schedules on a machine with no display. The app does not attach to it yet.
+[`docs/daemon.md`](docs/daemon.md) is how to install it, keep it running and update it.
+
 **Two environment variables**, both optional: `COWORK_CLAUDE_PATH` pins a `claude` that is not on
 `PATH` (without it, and with none found, the app says so on startup), and `COWORK_GH_PATH` does the
 same for `gh`.

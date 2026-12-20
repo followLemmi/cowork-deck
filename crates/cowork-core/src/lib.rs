@@ -2,15 +2,18 @@
 //! the files they live in.
 //!
 //! Two programs are built on this crate. The app in `src-tauri` puts windows over
-//! it, and `cowork-deckd` (#299) will serve the same [`core::Core`] to clients on
-//! a machine that may have no display. So nothing here may depend on Tauri or on
+//! it, and `cowork-deckd` serves the same [`core::Core`] to clients, on a machine
+//! that may have no display. So nothing here may depend on Tauri or on
 //! a window system, and the manifest is what enforces that.
 //!
 //! The two command-line helpers a session is given, `cowork_report` and
 //! `cowork_task`, live here too, because a session needs them wherever it runs.
 
 pub mod activity;
+pub mod boot;
 pub mod core;
+#[cfg(unix)]
+pub mod daemon;
 pub mod events;
 pub mod gh;
 pub mod gh_pr;
@@ -32,6 +35,34 @@ pub mod store;
 pub mod sync;
 pub mod tasks;
 pub mod transcripts;
+#[cfg(unix)]
+mod tty;
 pub mod usage;
 pub mod which;
 pub mod wire;
+
+/// The app's own description of itself: the one place its release and its identifier
+/// are written down.
+fn about() -> &'static serde_json::Value {
+    static ABOUT: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    ABOUT.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../src-tauri/tauri.conf.json")).expect("tauri.conf.json is JSON")
+    })
+}
+
+/// The release this was built from.
+pub fn version() -> &'static str {
+    about()["version"].as_str().expect("tauri.conf.json has a version")
+}
+
+/// Where the app keeps everything, worked out as Tauri works it out, for a program
+/// that has no Tauri to ask. `None` without a home directory.
+pub fn config_dir() -> Option<std::path::PathBuf> {
+    let set = |name| std::env::var_os(name).map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    let base = if cfg!(target_os = "macos") {
+        set("HOME")?.join("Library/Application Support")
+    } else {
+        set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?
+    };
+    Some(base.join(about()["identifier"].as_str().expect("tauri.conf.json has an identifier")))
+}

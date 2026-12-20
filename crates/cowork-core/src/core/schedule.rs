@@ -3,6 +3,9 @@
 use super::Core;
 use serde::Serialize;
 
+/// The outcome of a fire whose session was launched and did not start.
+pub const FAILED_TO_START: &str = "failed-to-start";
+
 /// Runtime schedule state for the UI. The backend owns this file; without a
 /// way to read it the frontend could only guess whether a schedule had ever
 /// run, and "last run" had nowhere to come from.
@@ -73,7 +76,9 @@ impl Core {
         // ack has been accepted. An ack `apply_ack` drops as stale or replayed is not
         // an event that happened twice, and a journal that disagreed with the gate
         // would report the same failed occurrence again on every retry.
-        if outcome != "launched" {
+        // Nor does one that failed while starting: that run was opened and closed in
+        // the journal by the launch itself, with the reason.
+        if outcome != "launched" && outcome != FAILED_TO_START {
             crate::run_journal::failed_to_launch(&skill_id, workspace_id.as_deref(), &outcome);
         }
         Ok(())

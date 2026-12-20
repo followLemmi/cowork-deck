@@ -24,6 +24,12 @@ impl Hub {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(peer);
     }
 
+    /// A session was started, closed or let go of. For a client to read the list
+    /// again, whoever did it.
+    pub fn sessions_changed(&self) {
+        self.all(names::SESSIONS_CHANGED, ());
+    }
+
     /// Under the lock throughout, so that every client hears events in one order.
     /// Queueing one never waits.
     fn all(&self, name: &str, data: impl Serialize) {
