@@ -7,6 +7,7 @@ use crate::wire::message::{Code, WireError};
 use crate::wire::output::OutputLog;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// How many bytes of input may wait for a process that is not reading any.
@@ -68,7 +69,11 @@ impl Drop for Entry {
 }
 
 #[derive(Default)]
-pub struct Sessions(Mutex<HashMap<String, Entry>>);
+pub struct Sessions {
+    all: Mutex<HashMap<String, Entry>>,
+    /// No more may be started. Only read and set while `all` is held.
+    closed: AtomicBool,
+}
 
 /// A session being started. Listed already, because its first output and even its
 /// exit can come before the call that started it returns; taken off again unless
@@ -106,7 +111,17 @@ fn no_session() -> WireError {
 
 impl Sessions {
     fn all(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.all.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Take no more sessions, unless one is running or being started.
+    pub fn close_if_idle(&self) -> bool {
+        let all = self.all();
+        let idle = all.values().all(|e| e.info.exit.is_some());
+        if idle {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        idle
     }
 
     /// List a session that is about to be started. `replace` says that one with this
@@ -120,6 +135,9 @@ impl Sessions {
             return Err(WireError::new(Code::BadParams, "a session's id is 1 to 255 bytes long"));
         }
         let mut all = self.all();
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(WireError::new(Code::Failed, "this cowork-deckd is being replaced by a newer one"));
+        }
         if !replace && all.contains_key(&session) {
             return Err(WireError::new(Code::Failed, format!("session {session} is already running")));
         }
