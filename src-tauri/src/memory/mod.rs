@@ -240,7 +240,6 @@ pub struct CaptureOffer {
 /// session that turns out to be empty costs a queue entry and no tokens. What
 /// this rules out is what would otherwise cost a *question* — a CLI whose log
 /// cannot be read at all, and a session the app never saw a log for.
-#[tauri::command]
 pub fn memory_capture_offer(session: String, cli_kind: Option<String>) -> CaptureOffer {
     let cli = crate::activity::model::CliKind::parse(cli_kind.as_deref().unwrap_or_default());
     if transcript::digester_for(cli).is_none() {
@@ -327,34 +326,29 @@ fn rooms_store() -> Result<rooms::Rooms, String> {
 /// Through `list`, which is what seeds the defaults on a corpus that has never
 /// had any — so opening the surface for the first time shows a usable set rather
 /// than an empty page with an Add button.
-#[tauri::command]
 pub fn memory_rooms() -> Vec<rooms::Room> {
     rooms_store().map(|r| r.list()).unwrap_or_default()
 }
 
 /// Declare a room, or change its description. Returns the name it was stored
 /// under, which is the slug of what was asked for.
-#[tauri::command]
 pub fn memory_save_room(name: String, description: String) -> Result<String, String> {
     rooms_store()?.save(&name, &description).map_err(|e| e.to_string())
 }
 
 /// Stop routing lessons to a room. **Its lessons stay on disk** — see
 /// [`rooms::Rooms::retire`] for why that is not negotiable.
-#[tauri::command]
 pub fn memory_retire_room(name: String) -> Result<bool, String> {
     rooms_store()?.retire(&name).map_err(|e| e.to_string())
 }
 
 /// Rename a room, moving its lessons with it. Refuses to merge into an existing
 /// one.
-#[tauri::command]
 pub fn memory_rename_room(from: String, to: String) -> Result<String, String> {
     rooms_store()?.rename(&from, &to).map_err(|e| e.to_string())
 }
 
 /// Forget the remembered answer, so the next close asks again.
-#[tauri::command]
 pub fn memory_forget_capture_answer() -> Result<(), String> {
     let Some(dir) = dir().get() else { return Err("memory is not wired up".to_string()) };
     crate::store::Store::new(dir.clone())
@@ -372,7 +366,6 @@ pub fn indexer() -> Option<sidecar::Sidecar> {
 /// The call that decides what the interface may offer, because it needs neither
 /// — see [`sidecar`]. A search returning nothing cannot tell "no matches" from
 /// "never indexed" from "no model", and this is what tells them apart.
-#[tauri::command]
 pub fn memory_status() -> Result<sidecar::Status, String> {
     indexer().ok_or_else(|| "memory is not wired up".to_string())?.status()
 }
@@ -382,7 +375,6 @@ pub fn memory_status() -> Result<sidecar::Status, String> {
 /// `workspace_id` scopes it: a workspace sees its own notes plus the global
 /// diaries, which is what makes a lesson from another project reachable from
 /// this one. Absent, it searches everything.
-#[tauri::command]
 pub fn memory_search(
     query: String,
     workspace_id: Option<String>,
@@ -423,7 +415,6 @@ pub fn search_scoped(
 /// Deliberately not called at launch. Warming costs 1.7 s and holds 1.6 GB, and
 /// paying that on every start charges every person who never searches — the same
 /// objection ADR-0003 and #35 made about the launch path.
-#[tauri::command]
 pub fn memory_warm() -> bool {
     let Some(indexer) = indexer() else { return false };
     if !indexer.is_staged() {
@@ -592,7 +583,6 @@ pub const MEMORY_INSTRUCTION: &str = "This deck keeps a searchable memory of wha
 /// search returns would be blank on every machine that has downloaded nothing,
 /// which is every machine at first run. This walks a layout [`corpus`] owns and
 /// reads no further into a file than its first heading.
-#[tauri::command]
 pub fn memory_notes() -> Result<Vec<corpus::Listed>, String> {
     let Some(root) = dir().get() else { return Err("memory is not wired up".to_string()) };
     Ok(corpus::Corpus::new(root.clone()).notes())
@@ -603,7 +593,6 @@ pub fn memory_notes() -> Result<Vec<corpus::Listed>, String> {
 /// What the "replace a fact" form picks from. Only the `[active]` ones: a
 /// superseded line's history is the point of keeping it (ADR-0004), and offering
 /// it again would mark a line that is already marked.
-#[tauri::command]
 pub fn memory_facts(workspace_id: String) -> Result<Vec<corpus::Fact>, String> {
     let Some(root) = dir().get() else { return Err("memory is not wired up".to_string()) };
     corpus::Corpus::new(root.clone()).active_facts(&workspace_id).map_err(|e| e.to_string())
@@ -615,7 +604,6 @@ pub fn memory_facts(workspace_id: String) -> Result<Vec<corpus::Fact>, String> {
 /// this takes one line of prose and not a shaped record: a form that let somebody
 /// type the marker would let somebody type it wrong, and `grep` is what reads
 /// this file.
-#[tauri::command]
 pub fn memory_add_fact(workspace_id: String, fact: String) -> Result<(), String> {
     let Some(root) = dir().get() else { return Err("memory is not wired up".to_string()) };
     if fact.trim().is_empty() {
@@ -638,7 +626,6 @@ pub fn memory_add_fact(workspace_id: String, fact: String) -> Result<(), String>
 /// `false` means nothing matched, which a caller should show rather than swallow:
 /// the file has moved under the form, and writing the replacement anyway would
 /// leave two active claims about the same thing.
-#[tauri::command]
 pub fn memory_supersede_fact(
     workspace_id: String,
     old: String,
@@ -662,7 +649,6 @@ pub fn memory_supersede_fact(
 /// The room is a parameter rather than a routing decision, and that is the whole
 /// difference from a capture: `capture` asks the model which room a lesson
 /// belongs in because nobody is there to ask. Here somebody is.
-#[tauri::command]
 pub fn memory_add_lesson(
     room: String,
     workspace: String,
@@ -695,7 +681,6 @@ pub fn memory_add_lesson(
 ///
 /// Returns the path it landed on, relative to the corpus root, so the caller can
 /// open the note it just wrote.
-#[tauri::command]
 pub fn memory_write_note(
     workspace_id: String,
     title: String,
@@ -735,7 +720,6 @@ pub fn memory_write_note(
 /// `## TL;DR` — both checked here rather than only in the interface that hides
 /// the button, because a command that trusted its caller would be one any window
 /// could ask to flatten a year of facts.
-#[tauri::command]
 pub fn memory_save_note(file: String, markdown: String) -> Result<(), String> {
     let Some(root) = dir().get() else { return Err("memory is not wired up".to_string()) };
     // The same containment check reading takes: canonicalised, then required to
@@ -823,7 +807,6 @@ pub struct Note {
 /// URL out of a pull request description" naming a file to run — so a note is
 /// read and rendered in the app rather than handed to whatever the system would
 /// launch.
-#[tauri::command]
 pub fn memory_read_note(file: String) -> Result<Note, String> {
     let Some(root) = dir().get() else { return Err("memory is not wired up".to_string()) };
     let real = note_under(root, &file)?;
@@ -903,7 +886,6 @@ fn emit_model(ev: ModelDownload) {
 /// load and still produce vectors, every search then returns plausible-looking
 /// nonsense, and nothing reports a fault. Verifying here is what turns that into
 /// a sentence at the moment somebody is looking.
-#[tauri::command]
 pub fn memory_download_model() -> bool {
     let Some(s) = indexer() else { return false };
     if !s.is_staged() {
@@ -986,7 +968,6 @@ pub fn memory_download_model() -> bool {
 /// Returns whether there was such a job to reopen. **It spends money**, the same
 /// as any capture, which is why the surface asking for it has to say so before
 /// the button rather than after — see `memory-jobs.ts`.
-#[tauri::command]
 pub fn memory_retry_job(job_id: String) -> Result<bool, String> {
     let q = wrapup_queue().ok_or_else(|| "memory is not wired up".to_string())?;
     let reopened = q.retry(&job_id).map_err(|e| e.to_string())?;
@@ -1003,7 +984,6 @@ pub fn memory_retry_job(job_id: String) -> Result<bool, String> {
 /// on it by the close path in Rust (#366) and taken off it by the runner (#365).
 /// A window that could enqueue would be a window that could enqueue a job for a
 /// session another window owns.
-#[tauri::command]
 pub fn memory_jobs() -> Vec<queue::WrapupJob> {
     wrapup_queue().map(|q| q.jobs()).unwrap_or_default()
 }
