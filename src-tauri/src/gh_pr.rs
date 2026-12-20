@@ -405,7 +405,7 @@ pub struct PrDiff {
     /// How many files the pull request touches, kept beside `files` rather than
     /// derived from its length — for the same reason `changed_files` is on
     /// `PrDetail`: `files` is a capped page, and a length would quietly disagree
-    /// with the repository. What fills it is `commands::pr_diff`'s job; a single
+    /// with the repository. What fills it is `Core::pr_diff`'s job; a single
     /// response only knows its own rows.
     pub total_files: u64,
 }
@@ -570,7 +570,7 @@ pub fn parse_pr_files_capped(json: &str, cap: usize) -> Result<PrDiff, String> {
 }
 
 /// Read the `changedFiles` count from the GraphQL query
-/// `commands::pr_changed_files_argv` sends.
+/// `core::github::pr_changed_files_argv` sends.
 pub fn parse_pr_changed_files(json: &str) -> Result<u64, String> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("gh returned unreadable JSON: {e}"))?;

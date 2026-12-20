@@ -3,7 +3,7 @@
 use super::auth::SessionAuth;
 use super::sessions::{report_exit, run_status_of};
 use super::Core;
-use crate::commands::repo_facts_for;
+use super::github::repo_facts_for;
 use crate::hooks::build_settings_json;
 use crate::store::Store;
 use crate::which;
