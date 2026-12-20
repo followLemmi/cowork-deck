@@ -9,9 +9,11 @@
 //! holds that.
 
 pub mod auth;
+pub mod github;
 pub mod launch;
 pub mod sessions;
 pub mod tracker;
+pub mod worktrees;
 mod workspaces;
 
 use crate::events::Events;

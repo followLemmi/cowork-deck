@@ -47,13 +47,15 @@
 //! frozen window, and it will not look like this file's fault from the frontend.
 
 use crate::core::auth::SessionAuth;
-use crate::core::launch::{no_local_path, which_claude, LaunchRequest, ShellStart};
+use crate::core::launch::{which_claude, LaunchRequest, ShellStart};
 use crate::core::sessions::CaptureOnClose;
+use crate::core::worktrees::WorktreeAdded;
+use crate::core::github::IssueTotalsView;
 use crate::core::Core;
 use crate::gh;
 use crate::model::{
     ConfigFile, ConfigPaths, GitChange, GitChanges, GitStatus, SessionEntry, SessionTokens, Skill,
-    TokenUsage, UiState, UiStatePatch, Workspace, WorkspaceGithub,
+    TokenUsage, UiState, UiStatePatch, Workspace,
 };
 use serde::Serialize;
 use tauri::ipc::{Channel, Response};
@@ -391,83 +393,6 @@ pub fn claude_available() -> bool {
     which_claude().is_some()
 }
 
-/// Cap on one page of pull requests. Named rather than inlined because the
-/// frontend prints "showing N of M" against it: a silently truncated list reads
-/// as a complete one.
-pub const PR_PAGE_LIMIT: usize = 50;
-
-/// `-R` rather than letting `gh` resolve the repository from `cwd`: this feature
-/// creates worktrees whose `origin` is related to but not identical with the
-/// workspace's, and a call that resolves from wherever it is standing is a call
-/// waiting to answer for the wrong repository (decision 11).
-pub fn pr_list_argv(repo: &str, limit: usize) -> Vec<String> {
-    vec![
-        "pr".into(),
-        "list".into(),
-        "--state".into(),
-        "open".into(),
-        "--limit".into(),
-        limit.to_string(),
-        "--json".into(),
-        crate::gh_pr::PR_LIST_FIELDS.into(),
-        "-R".into(),
-        repo.into(),
-    ]
-}
-
-/// One pull request's contents. Same `-R` discipline, same reason.
-pub fn pr_detail_argv(repo: &str, number: u64) -> Vec<String> {
-    vec![
-        "pr".into(),
-        "view".into(),
-        number.to_string(),
-        "--json".into(),
-        crate::gh_pr::PR_DETAIL_FIELDS.into(),
-        "-R".into(),
-        repo.into(),
-    ]
-}
-
-/// Cap on how many files of one diff cross IPC, named for the same reason
-/// `PR_PAGE_LIMIT` is: the drawer prints "showing N of M" against it, and a
-/// silently truncated file list reads as a complete one. A 900-file pull request
-/// has to say so rather than quietly stopping at 300.
-pub const PR_DIFF_FILE_LIMIT: usize = 300;
-
-/// One page of the files endpoint, and GitHub's own maximum for it. #151's 62
-/// files arrive in a single page at this size — the measurement the whole
-/// one-call design rests on.
-const PR_DIFF_PER_PAGE: usize = 100;
-
-/// One page of a pull request's changed files, with their patches.
-///
-/// `gh api` has no `-R`; the repository goes in the path instead, which is the
-/// same discipline `pr_list_argv` states, spelled the way this endpoint spells
-/// it. Explicit `page` rather than `--paginate` because the cap has to be ours:
-/// `--paginate` would fetch all 900 files of a 900-file pull request, patches
-/// included, before anything here got a chance to stop.
-pub fn pr_files_argv(repo: &str, number: u64, per_page: usize, page: usize) -> Vec<String> {
-    vec!["api".into(), format!("repos/{repo}/pulls/{number}/files?per_page={per_page}&page={page}")]
-}
-
-/// One file of a diff, on a page of its own, with no cap of ours applied.
-///
-/// **A page of one is the whole mechanism**, and it is measured rather than clever.
-/// GitHub zeroes a file's counts and drops its patch when the *response* hits a
-/// budget, so the fix for a file it declined to describe is to ask for a response
-/// small enough that it cannot. On #151 `tests/tasks.test.ts` is index 60: in the
-/// 62-file response it reads 0/0/0 with no patch, and at `per_page=1&page=61` it
-/// comes back 163/3 with a 193-line patch.
-///
-/// The same call answers the other refusal for free. A file over `PR_DIFF_LINE_CAP`
-/// was dropped by us and not by GitHub, so re-asking for it alone and parsing it
-/// uncapped is exactly "show anyway" — one mechanism serving both states, which is
-/// why no `uncapped_path` exemption was added to `pr_diff`. A path would not have
-/// worked as the key anyway: 2 of 549 measured responses name the same path twice.
-///
-/// It does **not** answer `TooLargeUpstream`, and that is measured too — #151's
-/// 5290-change plan has no patch at `per_page=1` either. The view offers no button
-/// there, because the bytes never existed to be fetched.
 #[tauri::command(async)]
 pub fn pr_file_patch(
     state: State<AppState>,
@@ -475,295 +400,15 @@ pub fn pr_file_patch(
     number: u64,
     file_index: usize,
 ) -> Result<crate::gh_pr::DiffFile, String> {
-    let repo = repo_facts_for(&state, &workspace_id)?.repo;
-    // The index in the accumulated list *is* the one-based page number of a
-    // one-per-page request. That equivalence is why the drawer keys files by index
-    // and never by path.
-    let argv = pr_files_argv(&repo, number, 1, file_index + 1);
-    let json = run_gh_for_workspace(&state, &workspace_id, &argv)?;
-    crate::gh_pr::parse_pr_files_capped(&json, usize::MAX)?
-        .files
-        .pop()
-        .ok_or_else(|| format!("the pull request has no file at position {}", file_index + 1))
+    state.core.pr_file_patch(workspace_id, number, file_index)
 }
 
-/// How many files GitHub says the pull request touches.
-///
-/// Exactly the shape and the reasoning of `issue_totals_argv`: a page shorter
-/// than the cap *is* the total, so this second call happens only when the pages
-/// ran out at `PR_DIFF_FILE_LIMIT` — which on a repository of ordinary pull
-/// requests is never. GraphQL rather than `pr view --json changedFiles` because
-/// the whole point is to move one integer, not a detail payload.
-const CHANGED_FILES_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) { changedFiles }
-  }
-}";
-
-pub fn pr_changed_files_argv(repo: &str, number: u64) -> Vec<String> {
-    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
-    vec![
-        "api".into(),
-        "graphql".into(),
-        "-F".into(),
-        format!("owner={owner}"),
-        "-F".into(),
-        format!("name={name}"),
-        "-F".into(),
-        format!("number={number}"),
-        "-f".into(),
-        format!("query={CHANGED_FILES_QUERY}"),
-    ]
-}
-
-/// Resolve the workspace's account token, caching it in memory.
-///
-/// The account feature deliberately keeps tokens out of the app: one is
-/// resolved at session start and lives only in the child's memory. Polling is
-/// why this cache exists — resolving on every tick would run `gh auth token`
-/// every few seconds, and a locked keyring is exactly the case the timeout was
-/// added for. So the cache is narrow: in memory only, keyed by host and login,
-/// never logged, never persisted, dropped when a binding changes.
-fn workspace_token(state: &Core, cfg: &WorkspaceGithub) -> Option<String> {
-    let key = (cfg.host.clone(), cfg.login.clone());
-    if let Some(t) = state.gh_tokens().get(&key) {
-        return Some(t.clone());
-    }
-    let t = gh::token(&cfg.host, &cfg.login, std::time::Duration::from_secs(5)).ok()?;
-    state.gh_tokens().insert(key, t.clone());
-    Some(t)
-}
-
-/// Everything a `gh` call in a workspace needs before it can be spawned.
-///
-/// A struct rather than the three-element tuple this started as: the tuple's
-/// type trips `clippy::type_complexity`, and the ceiling this plan works under
-/// allows neither a new warning nor an `allow` to hide one.
-struct GhInvocation {
-    /// The `gh` program itself.
-    path: String,
-    /// The workspace folder the call runs in — `gh` resolves the repository from
-    /// it, so it is not incidental.
-    cwd: String,
-    /// What decides which account the call speaks as.
-    env: Vec<(String, String)>,
-}
-
-/// Resolve that invocation. Factored out of the two runners below so the account
-/// resolution exists once and they can only differ in how they spawn.
-fn gh_invocation(
-    state: &Core,
-    workspace_id: &str,
-) -> Result<GhInvocation, String> {
-    // The store lock is taken and released before the token is resolved:
-    // `gh::token` blocks for up to five seconds, and holding the shared mutex
-    // that long would stall every other operation on the store.
-    let ws = {
-        let store = state.store();
-        store.workspaces().into_iter().find(|w| w.id == workspace_id)
-    }
-    .ok_or_else(|| "no such workspace".to_string())?;
-    let cfg = ws.github.clone().ok_or_else(|| "no-account".to_string())?;
-    let resolved = gh::which_gh().ok_or_else(|| "gh-not-found".to_string())?;
-    let token = workspace_token(state, &cfg);
-
-    let dir = state.noauth_dir();
-    let mut env = gh::session_env(&cfg, token.as_deref(), &dir.to_string_lossy());
-    // A gh resolved through the login shell was validated under that shell's
-    // PATH; every spawn of it must carry the same one.
-    if let Some(path_env) = &resolved.path_env {
-        env.push(("PATH".to_string(), path_env.clone()));
-    }
-
-    Ok(GhInvocation { path: resolved.program, cwd: ws.path.clone(), env })
-}
-
-/// `gh`'s own exit code for "authentication required" — the one status worth
-/// interpreting rather than merely reporting.
-const GH_EXIT_AUTH: i32 = 4;
-
-/// The message a failed `gh` leaves behind, out of its exit status and its stderr.
-///
-/// **Never empty, and that is why it exists.** `gh` killed by a signal, or a
-/// future `gh` that reports to stdout, leaves stderr blank; the bare
-/// `Err(redacted stderr)` this replaces then reached the board as
-/// `TaskError::Remote("")`, rendered as an error paragraph containing no words at
-/// all above a list the user had no way to tell was stale. Nothing downstream can
-/// rescue that, because there is no phrase to match — so the exit status, the one
-/// fact that always exists, is the fallback.
-///
-/// Exit 4 is `gh`'s "authentication required", and `no-account` is appended so
-/// `unavailableFrom` (`src/issues.ts:124`) resolves it to a screen that says what
-/// to do about it. The nearest of the three states rather than an exact one: it
-/// covers a workspace with no account bound, and this is a bound account whose
-/// credentials `gh` will not accept — but "Bind an account" is the right action
-/// for both, and the alternative is an unrecognised error.
-///
-/// **stderr is kept verbatim and the marker is appended, never substituted:**
-/// `unavailableFrom` matches with `includes`, which survives an added prefix or
-/// suffix but not a replaced body. The marker is bare for the same reason — it is
-/// a contract with that table, and prose around it invites a rewording that
-/// breaks the match.
-///
-/// Redaction happens here rather than at the two call sites, because this is the
-/// only place a failed `gh` becomes a message and therefore the only place that
-/// could forget.
-fn gh_failure(code: Option<i32>, stderr: &str) -> String {
-    let said = gh::redact(stderr.trim());
-    let mut msg = match (said.is_empty(), code) {
-        (false, _) => said,
-        (true, Some(c)) => format!("gh exited with code {c} and wrote no error"),
-        // No code at all: killed by a signal, so there is not even a number.
-        (true, None) => "gh was killed before it could write an error".to_string(),
-    };
-    if code == Some(GH_EXIT_AUTH) {
-        msg.push_str(" (no-account)");
-    }
-    msg
-}
-
-/// The one place a finished `gh` becomes a `Result`, shared by both runners.
-///
-/// **The exit code is read before stdout is**, and the order is load-bearing: a
-/// missing scope is exit 1 with nothing on stdout, so a parse-first runner would
-/// report a scope failure as unreadable JSON.
-fn gh_output(out: std::process::Output) -> Result<String, String> {
-    if !out.status.success() {
-        return Err(gh_failure(out.status.code(), &String::from_utf8_lossy(&out.stderr)));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
-}
-
-/// Run `gh` in the workspace's folder, under the workspace's account.
-///
-/// Every path out of here is redacted: `gh` is capable of echoing a token back
-/// in an error, and this and `gh_output` are the only places that decide what the
-/// frontend sees.
-pub(crate) fn run_gh_for_workspace(
-    state: &Core,
-    workspace_id: &str,
-    args: &[String],
-) -> Result<String, String> {
-    let GhInvocation { path, cwd, env } = gh_invocation(state, workspace_id)?;
-
-    let out = std::process::Command::new(&path)
-        .args(args)
-        .current_dir(&cwd)
-        .envs(env)
-        .output()
-        .map_err(|e| gh::redact(&e.to_string()))?;
-    gh_output(out)
-}
-
-/// `run_gh_for_workspace` with a body on stdin.
-///
-/// `Command::output()` sets stdin to null, so the existing runner cannot feed
-/// one — and `gh issue create` prompts interactively for a missing body, which
-/// in a child process is a hang waiting for the one case that reaches it. Same
-/// account resolution, same `cwd`, and — since both end on `gh_output` — the same
-/// redaction and the same check-the-exit-code-before-parsing rule by construction
-/// rather than by agreement; the only difference is the pipe.
-pub(crate) fn run_gh_with_stdin(
-    state: &Core,
-    workspace_id: &str,
-    args: &[String],
-    stdin_body: &str,
-) -> Result<String, String> {
-    let GhInvocation { path, cwd, env } = gh_invocation(state, workspace_id)?;
-
-    let mut child = std::process::Command::new(&path)
-        .args(args)
-        .current_dir(&cwd)
-        .envs(env)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| gh::redact(&e.to_string()))?;
-    // Best effort, and deliberately not fatal: gh may have exited already (an
-    // argument error, no credentials), and a BrokenPipe here would report that
-    // as a write failure instead of letting the real message through.
-    if let Some(mut sink) = child.stdin.take() {
-        use std::io::Write;
-        let _ = sink.write_all(stdin_body.as_bytes());
-    }
-    let out = child.wait_with_output().map_err(|e| gh::redact(&e.to_string()))?;
-    gh_output(out)
-}
-
-/// Split `gh api --include` output into the remaining GraphQL budget and the
-/// body. The budget is the proactive rate-limit signal of decision 9: the
-/// refusal's own text is unverified, so nothing matches on it.
-fn split_gh_response(out: &str) -> (Option<u64>, &str) {
-    let (head, body) = match out.split_once("\r\n\r\n") {
-        Some(p) => p,
-        None => match out.split_once("\n\n") {
-            Some(p) => p,
-            // No header block: the call was made without `--include`, or gh
-            // changed. The body is all of it, and there is no signal — which is
-            // `None`, never `0`: zero means exhausted and would raise the
-            // banner on every tick.
-            None => return (None, out),
-        },
-    };
-    let remaining = head.lines().find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.trim().eq_ignore_ascii_case("x-ratelimit-remaining").then(|| v.trim().parse().ok())?
-    });
-    (remaining, body)
-}
-
-pub fn issue_totals_argv_with_headers(repo: &str) -> Vec<String> {
-    let mut argv = cowork_deck::tasks::gh_issues::issue_totals_argv(repo);
-    argv.push("--include".into());
-    argv
-}
-
-/// `owner/name` and the default branch for a workspace, resolved once and
-/// cached. Not parsed out of `git remote get-url`: that is free but has to
-/// handle both SSH and HTTPS forms, and `gh`'s own answer is authoritative about
-/// which remote `gh` would have picked.
-pub(crate) fn repo_facts_for(
-    state: &Core,
-    workspace_id: &str,
-) -> Result<cowork_deck::tasks::gh_issues::RepoFacts, String> {
-    if let Some(f) = state.gh_repos().get(workspace_id).cloned() {
-        return Ok(f);
-    }
-    let json = run_gh_for_workspace(
-        state,
-        workspace_id,
-        &cowork_deck::tasks::gh_issues::repo_facts_argv(),
-    )?;
-    let facts = cowork_deck::tasks::gh_issues::parse_repo_facts(&json)?;
-    state.gh_repos().insert(workspace_id.to_string(), facts.clone());
-    Ok(facts)
-}
-
-/// How many issues the repository has, in both states. One GraphQL point, and
-/// the frontend only calls it when the open page came back full — a shorter page
-/// *is* the total.
 #[tauri::command(async)]
 pub fn issue_totals(
     state: State<AppState>,
     workspace_id: String,
 ) -> Result<IssueTotalsView, String> {
-    let facts = repo_facts_for(&state, &workspace_id)?;
-    let out =
-        run_gh_for_workspace(&state, &workspace_id, &issue_totals_argv_with_headers(&facts.repo))?;
-    let (remaining, body) = split_gh_response(&out);
-    let t = cowork_deck::tasks::gh_issues::parse_issue_totals(body)?;
-    Ok(IssueTotalsView { open: t.open, closed: t.closed, rate_remaining: remaining })
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IssueTotalsView {
-    pub open: u64,
-    pub closed: u64,
-    /// GraphQL points left this hour, from the response headers. `None` when the
-    /// headers said nothing — never `0`, which means exhausted.
-    pub rate_remaining: Option<u64>,
+    state.core.issue_totals(workspace_id)
 }
 
 #[tauri::command(async)]
@@ -771,89 +416,25 @@ pub fn pr_list(
     state: State<AppState>,
     workspace_id: String,
 ) -> Result<Vec<crate::gh_pr::PullRequest>, String> {
-    // One cached lookup on the first refresh of an app run, none thereafter.
-    let repo = repo_facts_for(&state, &workspace_id)?.repo;
-    let json = run_gh_for_workspace(&state, &workspace_id, &pr_list_argv(&repo, PR_PAGE_LIMIT))?;
-    crate::gh_pr::parse_pull_requests(&json)
+    state.core.pr_list(workspace_id)
 }
 
-/// What one pull request holds, for a row somebody opened.
-///
-/// Not part of the poll: the view fetches this once per expansion and keeps the
-/// answer, so a description does not travel every 15 s alongside the rows.
 #[tauri::command(async)]
 pub fn pr_detail(
     state: State<AppState>,
     workspace_id: String,
     number: u64,
 ) -> Result<crate::gh_pr::PrDetail, String> {
-    let repo = repo_facts_for(&state, &workspace_id)?.repo;
-    let json = run_gh_for_workspace(&state, &workspace_id, &pr_detail_argv(&repo, number))?;
-    crate::gh_pr::parse_pr_detail(&json)
+    state.core.pr_detail(workspace_id, number)
 }
 
-/// The whole diff of one pull request, in one call.
-///
-/// **`gh pr diff` cannot serve this.** GitHub caps that endpoint at 20,000 lines
-/// and answers HTTP 406 above it; this repository's own PR #151 is 19,854 patch
-/// lines *after* GitHub has already dropped its largest file, so the path fails
-/// on precisely the pull request the drawer exists for, and it fails at the
-/// moment of use. The files endpoint has no such cap and pages instead.
-///
-/// Stateless, exactly like `pr_detail`: fetch, parse, return, keep nothing. All
-/// 62 files of #151 arrive in one response, so serving one file per call would
-/// be 62 IPC round trips slicing a single fetch, each taking the `AppState`
-/// mutex — and it would need an eviction policy, a lifetime tied to the head
-/// commit, and a cache-miss error case existing only because of the
-/// optimisation. What makes handing over the lot affordable is
-/// `gh_pr::PR_DIFF_LINE_CAP`, applied before any of this is serialised.
 #[tauri::command(async)]
 pub fn pr_diff(
     state: State<AppState>,
     workspace_id: String,
     number: u64,
 ) -> Result<crate::gh_pr::PrDiff, String> {
-    let repo = repo_facts_for(&state, &workspace_id)?.repo;
-    let mut files: Vec<crate::gh_pr::DiffFile> = Vec::new();
-    let mut fetched: u64 = 0;
-    let mut page = 1;
-    // A page shorter than the one asked for *is* the end of the list — the rule
-    // `issue_totals_argv` states, and what makes the count below free in every
-    // ordinary case.
-    let mut full_page = true;
-    // Read off page one and kept, rather than overwritten per page. Later pages
-    // are served by separate requests and a push between them would give two
-    // different commits; the first is the one the bulk of what we return came
-    // from, and the head moving mid-fetch is what the staleness bar is for.
-    let mut head_ref_oid = String::new();
-    while full_page && files.len() < PR_DIFF_FILE_LIMIT {
-        let argv = pr_files_argv(&repo, number, PR_DIFF_PER_PAGE, page);
-        let json = run_gh_for_workspace(&state, &workspace_id, &argv)?;
-        let got = crate::gh_pr::parse_pr_files(&json)?;
-        if head_ref_oid.is_empty() {
-            head_ref_oid = got.head_ref_oid;
-        }
-        full_page = got.total_files as usize == PR_DIFF_PER_PAGE;
-        fetched += got.total_files;
-        files.extend(got.files);
-        page += 1;
-    }
-    files.truncate(PR_DIFF_FILE_LIMIT);
-
-    // Still full at the cap, so `fetched` is a floor and not a total. Asking
-    // GitHub for the real number is one small request on a path an ordinary pull
-    // request never reaches — and its failure is not this command's failure: a
-    // diff in hand beats throwing 300 files away over a count, so the floor
-    // stands in. It can only understate, which reads as "showing 300 of 300".
-    let total_files = if full_page {
-        run_gh_for_workspace(&state, &workspace_id, &pr_changed_files_argv(&repo, number))
-            .ok()
-            .and_then(|json| crate::gh_pr::parse_pr_changed_files(&json).ok())
-            .unwrap_or(fetched)
-    } else {
-        fetched
-    };
-    Ok(crate::gh_pr::PrDiff { head_ref_oid, files, total_files })
+    state.core.pr_diff(workspace_id, number)
 }
 
 #[tauri::command(async)]
@@ -861,45 +442,7 @@ pub fn pr_merge_options(
     state: State<AppState>,
     workspace_id: String,
 ) -> Result<crate::gh_pr::MergeOptions, String> {
-    let args: Vec<String> = vec![
-        "repo".into(),
-        "view".into(),
-        "--json".into(),
-        "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,\
-viewerDefaultMergeMethod,deleteBranchOnMerge"
-            .into(),
-    ];
-    let json = run_gh_for_workspace(&state, &workspace_id, &args)?;
-    crate::gh_pr::parse_merge_options(&json)
-}
-
-fn merge_strategy_flag(strategy: &str) -> Option<&'static str> {
-    match strategy {
-        "merge" => Some("--merge"),
-        "squash" => Some("--squash"),
-        "rebase" => Some("--rebase"),
-        _ => None,
-    }
-}
-
-pub fn pr_merge_argv(
-    number: u64,
-    strategy: &str,
-    head_oid: &str,
-    delete_branch: bool,
-) -> Vec<String> {
-    let mut argv: Vec<String> = vec!["pr".into(), "merge".into(), number.to_string()];
-    if let Some(flag) = merge_strategy_flag(strategy) {
-        argv.push(flag.into());
-    }
-    // Pins the merge to the commit the person actually read. gh fails if the
-    // head has moved, which is the outcome we want.
-    argv.push("--match-head-commit".into());
-    argv.push(head_oid.into());
-    if delete_branch {
-        argv.push("--delete-branch".into());
-    }
-    argv
+    state.core.pr_merge_options(workspace_id)
 }
 
 #[tauri::command(async)]
@@ -911,66 +454,19 @@ pub fn pr_merge(
     head_oid: String,
     delete_branch: bool,
 ) -> Result<(), String> {
-    if merge_strategy_flag(&strategy).is_none() {
-        return Err(format!("unknown merge strategy: {strategy}"));
-    }
-    run_gh_for_workspace(
-        &state,
-        &workspace_id,
-        &pr_merge_argv(number, &strategy, &head_oid, delete_branch),
-    )
-    .map(|_| ())
+    state.core.pr_merge(workspace_id, number, strategy, head_oid, delete_branch)
 }
 
 #[tauri::command(async)]
 pub fn pr_close(state: State<AppState>, workspace_id: String, number: u64) -> Result<(), String> {
-    let args: Vec<String> = vec!["pr".into(), "close".into(), number.to_string()];
-    run_gh_for_workspace(&state, &workspace_id, &args).map(|_| ())
+    state.core.pr_close(workspace_id, number)
 }
 
 #[tauri::command(async)]
 pub fn pr_reopen(state: State<AppState>, workspace_id: String, number: u64) -> Result<(), String> {
-    let args: Vec<String> = vec!["pr".into(), "reopen".into(), number.to_string()];
-    run_gh_for_workspace(&state, &workspace_id, &args).map(|_| ())
+    state.core.pr_reopen(workspace_id, number)
 }
 
-/// Whether a worktree holds no uncommitted work.
-///
-/// An error is not "clean": if `git status` cannot answer, the only safe
-/// reading is that we do not know, and we do not delete what we cannot inspect.
-fn worktree_is_clean(path: &std::path::Path) -> Result<bool, String> {
-    let out = std::process::Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().is_empty())
-}
-
-/// The path of the workspace a command names, or an error if there is no such
-/// workspace. The store lock is taken and released here and nowhere else, so no
-/// git process ever runs while it is held.
-fn workspace_path(state: &Core, workspace_id: &str) -> Result<String, String> {
-    let found = {
-        let store = state.store();
-        store.workspaces().into_iter().find(|w| w.id == workspace_id).map(|w| w.path)
-    };
-    // Empty is not the same as absent, and both are refused: a workspace that
-    // arrived over sync exists as a record while naming no folder here, and
-    // every caller of this — worktrees, git status, `gh` resolving from a
-    // directory — would otherwise run somewhere unspecified.
-    match found {
-        Some(p) if !p.trim().is_empty() => Ok(p),
-        Some(_) => Err(no_local_path(Some(workspace_id))),
-        None => Err("no such workspace".to_string()),
-    }
-}
-
-/// Where this pull request's worktree would live, and whether it is there.
-/// Read-only: the cleanup offer needs the path before it can name it.
 #[tauri::command(async)]
 pub fn pr_worktree_path(
     state: State<AppState>,
@@ -978,57 +474,7 @@ pub fn pr_worktree_path(
     number: u64,
     branch: String,
 ) -> Result<Option<String>, String> {
-    let ws_path = workspace_path(&state, &workspace_id)?;
-    let path = crate::gh_pr::worktree_path(&ws_path, number, &branch);
-    Ok(path.exists().then(|| path.to_string_lossy().to_string()))
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorktreeAdded {
-    pub path: String,
-    /// True when this is the directory an issue was already being worked in.
-    /// The tile's prompt says so: the same commits under two names would
-    /// otherwise read as two pieces of work.
-    pub reused: bool,
-}
-
-/// The worktree `pr_worktree_add` may reuse for a pull request on `branch`, out
-/// of `git worktree list --porcelain`.
-///
-/// `worktree_on_branch` answers a narrower question — which worktree is on this
-/// branch — and its first candidate is the workspace's **own working copy**,
-/// because that is the first block git prints. For the ordinary pull request,
-/// pushed from the workspace with its branch still checked out there, that block
-/// is the one that matches; handing it back opens a session in the workspace
-/// root beside every other live session there, which is the precise harm this
-/// command refuses `gh pr checkout` to avoid.
-///
-/// So reuse is limited to the two sibling directories this app creates worktrees
-/// in, which is also what makes it meaningful: the case reuse exists for is the
-/// worktree our own issue flow made on the issue's branch. A directory somebody
-/// created by hand is on the right branch and nothing else, and `reused: true`
-/// would tell the tile it is the same piece of work.
-fn reusable_worktree(
-    porcelain: &str,
-    branch: &str,
-    ws_path: &str,
-    number: u64,
-) -> Option<std::path::PathBuf> {
-    let found = crate::gh_pr::worktree_on_branch(porcelain, branch)?;
-    if found == std::path::Path::new(ws_path) {
-        return None;
-    }
-    // Built by the two functions that create them, so those names keep one
-    // source; only the parent is read, and `number` and `branch` reach no
-    // further than the leaf both of them discard.
-    let ours = [
-        crate::gh_pr::worktree_path(ws_path, number, branch),
-        cowork_deck::tasks::gh_issues::issue_worktree_path(ws_path, number, branch),
-    ];
-    ours.iter()
-        .any(|d| d.parent().is_some() && d.parent() == found.parent())
-        .then_some(found)
+    state.core.pr_worktree_path(workspace_id, number, branch)
 }
 
 #[tauri::command(async)]
@@ -1039,65 +485,7 @@ pub fn pr_worktree_add(
     branch: String,
     cross_repository: bool,
 ) -> Result<WorktreeAdded, String> {
-    let ws_path = workspace_path(&state, &workspace_id)?;
-
-    let path = crate::gh_pr::worktree_path(&ws_path, number, &branch);
-    // Already there from an earlier launch: hand it back rather than failing.
-    // The session that opens in it will see whatever state it was left in.
-    if path.exists() {
-        return Ok(WorktreeAdded { path: path.to_string_lossy().to_string(), reused: false });
-    }
-
-    // The ordinary path through the issues board produces a worktree on the
-    // issue's own branch before the pull request exists. Reuse it rather than
-    // fetching the same commits into a second directory under a second name.
-    // Never for a fork: the head is not a local branch there, and our own issue
-    // flow cannot have produced the first worktree anyway.
-    if !cross_repository {
-        let out = std::process::Command::new("git")
-            .args(["worktree", "list", "--porcelain"])
-            .current_dir(&ws_path)
-            .output();
-        // Best effort: a failure here means "no reuse", never "no worktree". One
-        // extra git invocation per launch is the cost of the choice.
-        if let Ok(out) = out {
-            if out.status.success() {
-                let listed = String::from_utf8_lossy(&out.stdout);
-                if let Some(found) = reusable_worktree(&listed, &branch, &ws_path, number) {
-                    return Ok(WorktreeAdded {
-                        path: found.to_string_lossy().to_string(),
-                        reused: true,
-                    });
-                }
-            }
-        }
-    }
-    std::fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
-
-    // Fetch the head into a local branch first, then attach a worktree to it.
-    // `gh pr checkout` is not used: it would move the branch inside the
-    // workspace's own working copy, under every live session there.
-    let local = format!("pr-{number}");
-    let refspec = format!("pull/{number}/head:{local}");
-    let fetch: Vec<String> = vec!["fetch".into(), "origin".into(), refspec, "--force".into()];
-    let out = std::process::Command::new("git")
-        .args(&fetch)
-        .current_dir(&ws_path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-
-    let out = std::process::Command::new("git")
-        .args(["worktree", "add", &path.to_string_lossy(), &local])
-        .current_dir(&ws_path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(WorktreeAdded { path: path.to_string_lossy().to_string(), reused: false })
+    state.core.pr_worktree_add(workspace_id, number, branch, cross_repository)
 }
 
 #[tauri::command(async)]
@@ -1107,68 +495,9 @@ pub fn pr_worktree_remove(
     number: u64,
     branch: String,
 ) -> Result<(), String> {
-    let ws_path = workspace_path(&state, &workspace_id)?;
-    let path = crate::gh_pr::worktree_path(&ws_path, number, &branch);
-    if !path.exists() {
-        return Ok(());
-    }
-    match worktree_is_clean(&path) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(format!(
-                "{} has uncommitted changes — nothing was removed",
-                path.to_string_lossy()
-            ))
-        }
-        Err(e) => {
-            return Err(format!(
-                "cannot tell whether {} is clean, so it was left alone: {e}",
-                path.to_string_lossy()
-            ))
-        }
-    }
-    let out = std::process::Command::new("git")
-        .args(["worktree", "remove", &path.to_string_lossy()])
-        .current_dir(&ws_path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(())
+    state.core.pr_worktree_remove(workspace_id, number, branch)
 }
 
-/// `git worktree add` for an issue branch. `base` is `Some` when the branch has
-/// to be created and `None` when it already exists.
-fn worktree_add_argv(path: &str, branch: &str, base: Option<&str>) -> Vec<String> {
-    let mut argv: Vec<String> = vec!["worktree".into(), "add".into()];
-    match base {
-        Some(default) => {
-            argv.push("-b".into());
-            argv.push(branch.into());
-            argv.push(path.into());
-            argv.push(format!("origin/{default}"));
-        }
-        None => {
-            argv.push(path.into());
-            argv.push(branch.into());
-        }
-    }
-    argv
-}
-
-fn branch_exists(ws_path: &str, branch: &str) -> bool {
-    std::process::Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
-        .current_dir(ws_path)
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-/// A worktree on a new branch off the repository's default branch, and the path
-/// to it. Beside the workspace, never inside it — see
-/// `gh_issues::issue_worktree_path` and BUG-026.
 #[tauri::command(async)]
 pub fn issue_worktree_add(
     state: State<AppState>,
@@ -1176,53 +505,9 @@ pub fn issue_worktree_add(
     number: u64,
     title: String,
 ) -> Result<String, String> {
-    let ws_path = workspace_path(&state, &workspace_id)?;
-    let path = cowork_deck::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
-    // Already there from an earlier launch: hand it back rather than failing, as
-    // `pr_worktree_add` does. The session that opens in it sees whatever state it
-    // was left in.
-    if path.exists() {
-        return Ok(path.to_string_lossy().to_string());
-    }
-    std::fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
-
-    let branch = cowork_deck::tasks::gh_issues::issue_branch(number, &title);
-    let base = if branch_exists(&ws_path, &branch) {
-        None
-    } else {
-        let facts = repo_facts_for(&state, &workspace_id)?;
-        if facts.default_branch.is_empty() {
-            return Err("this repository has no default branch to base an issue branch on".into());
-        }
-        // Fetched first, so a branch is not cut from a stale `origin/main`. The
-        // failure is surfaced rather than swallowed: the same choice
-        // `pr_worktree_add` makes about its own fetch.
-        let out = std::process::Command::new("git")
-            .args(["fetch", "origin", &facts.default_branch])
-            .current_dir(&ws_path)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-        }
-        Some(facts.default_branch)
-    };
-
-    let argv = worktree_add_argv(&path.to_string_lossy(), &branch, base.as_deref());
-    let out = std::process::Command::new("git")
-        .args(&argv)
-        .current_dir(&ws_path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(path.to_string_lossy().to_string())
+    state.core.issue_worktree_add(workspace_id, number, title)
 }
 
-/// Where this issue's worktree would live, and whether it is there. Read-only:
-/// the cleanup offer needs the path before it can name it. Same shape as
-/// `pr_worktree_path`, keyed by `(number, title)` rather than `(number, branch)`.
 #[tauri::command(async)]
 pub fn issue_worktree_path(
     state: State<AppState>,
@@ -1230,14 +515,9 @@ pub fn issue_worktree_path(
     number: u64,
     title: String,
 ) -> Result<Option<String>, String> {
-    let ws_path = workspace_path(&state, &workspace_id)?;
-    let path = cowork_deck::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
-    Ok(path.exists().then(|| path.to_string_lossy().to_string()))
+    state.core.issue_worktree_path(workspace_id, number, title)
 }
 
-/// Remove an issue's worktree, keeping all three of `pr_worktree_remove`'s
-/// guards: never remove what is not there, refuse while it is dirty, and refuse
-/// when cleanliness cannot be determined at all.
 #[tauri::command(async)]
 pub fn issue_worktree_remove(
     state: State<AppState>,
@@ -1245,36 +525,9 @@ pub fn issue_worktree_remove(
     number: u64,
     title: String,
 ) -> Result<(), String> {
-    let ws_path = workspace_path(&state, &workspace_id)?;
-    let path = cowork_deck::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
-    if !path.exists() {
-        return Ok(());
-    }
-    match worktree_is_clean(&path) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(format!(
-                "{} has uncommitted changes — nothing was removed",
-                path.to_string_lossy()
-            ))
-        }
-        Err(e) => {
-            return Err(format!(
-                "cannot tell whether {} is clean, so it was left alone: {e}",
-                path.to_string_lossy()
-            ))
-        }
-    }
-    let out = std::process::Command::new("git")
-        .args(["worktree", "remove", &path.to_string_lossy()])
-        .current_dir(&ws_path)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    Ok(())
+    state.core.issue_worktree_remove(workspace_id, number, title)
 }
+
 
 /// A window's output channel as the core sees it: somewhere to put bytes.
 ///
@@ -2487,168 +1740,6 @@ mod tests {
         assert!(err.contains("no longer there"), "{err}");
     }
 
-    /// A failed `gh` always says something.
-    ///
-    /// The empty case needs no unusual conditions — `gh` killed by a signal, or a
-    /// future `gh` that reports to stdout — and it used to return `Err("")`,
-    /// which the board turns into `TaskError::Remote("")`, "GitHub: ", and an
-    /// error paragraph containing no words at all above a list nothing said was
-    /// stale. Nothing downstream can rescue it, because there is no phrase to
-    /// match; the exit status is the one fact that always exists.
-    #[test]
-    fn a_failed_gh_always_says_something() {
-        for (code, stderr) in [
-            (Some(1), ""),
-            (Some(4), ""),
-            (Some(128), ""),
-            // Whitespace only: `trim` empties it, which is the same hole.
-            (Some(1), " \n "),
-            // No code at all — killed by a signal, and the case that has no
-            // number to fall back on either.
-            (None, ""),
-            (None, "\n"),
-        ] {
-            let msg = gh_failure(code, stderr);
-            assert!(!msg.trim().is_empty(), "{code:?} with {stderr:?} said nothing");
-            // And it says what happened, not merely *something*: the code is the
-            // only fact left, so it has to be in there when there is one.
-            if let Some(c) = code {
-                assert!(msg.contains(&c.to_string()), "{msg}");
-            }
-        }
-    }
-
-    /// stderr survives verbatim, because that is what the frontend matches on:
-    /// `unavailableFrom` (`src/issues.ts:124`) uses `includes`, which survives an
-    /// added prefix or suffix but not a replaced body.
-    #[test]
-    fn stderr_is_kept_verbatim_so_the_frontends_markers_still_match() {
-        for said in [
-            "gh: no git remotes found",
-            "fatal: not a git repository (or any of the parent directories): .git",
-            "none of the git remotes configured for this repository point to a known GitHub host",
-            "API rate limit exceeded for user ID 1234",
-        ] {
-            assert!(gh_failure(Some(1), said).contains(said), "{said}");
-        }
-    }
-
-    /// Exit 4 is `gh`'s own "authentication required", and it is the signal
-    /// `src/issues.ts` wanted and could not have while the status was dropped
-    /// here. The marker is appended, never substituted, so a stderr that names
-    /// something the table also knows is still readable.
-    #[test]
-    fn exit_four_is_reported_as_the_no_account_state() {
-        let msg = gh_failure(Some(4), "gh: To get started with GitHub CLI, please run: gh auth login");
-        assert!(msg.contains("no-account"), "{msg}");
-        assert!(msg.contains("gh auth login"), "the cause is still in it: {msg}");
-        // And only exit 4: every other status stays an ordinary error, which
-        // keeps the last good list on screen beside it.
-        for code in [Some(1), Some(2), Some(3), Some(128), None] {
-            let msg = gh_failure(code, "something else went wrong");
-            assert!(!msg.contains("no-account"), "{code:?} claimed an auth failure: {msg}");
-        }
-    }
-
-    /// The constraint the whole function exists inside: nothing from `gh` leaves
-    /// the backend unredacted, and there is exactly one place that can forget.
-    #[test]
-    fn a_token_echoed_back_by_gh_is_redacted_on_every_branch() {
-        assert!(!gh_failure(Some(1), "bad credentials: gho_secretvalue").contains("gho_secret"));
-        assert!(!gh_failure(Some(4), "token ghp_secretvalue rejected").contains("ghp_secret"));
-    }
-
-    /// The workspace: `/home/u/projects/cowork-deck`, its two sibling worktree
-    /// directories `…-issue/` and `…-pr/`. The first block is the workspace's own
-    /// working copy, because that is where `git worktree list --porcelain` puts
-    /// it, and `feature/x` is checked out there — a developer pushed the branch
-    /// from the workspace and opened a pull request, which is the ordinary case.
-    const WS: &str = "/home/u/projects/cowork-deck";
-    const REUSE_PORCELAIN: &str = "worktree /home/u/projects/cowork-deck\n\
-HEAD aaaa\n\
-branch refs/heads/feature/x\n\
-\n\
-worktree /home/u/projects/cowork-deck-issue/42-sidebar\n\
-HEAD bbbb\n\
-branch refs/heads/issue-42-sidebar\n\
-\n\
-worktree /home/u/projects/cowork-deck-pr/9-old\n\
-HEAD cccc\n\
-branch refs/heads/pr-9\n\
-\n\
-worktree /home/u/scratch/wip\n\
-HEAD dddd\n\
-branch refs/heads/feature/y\n";
-
-    /// Clicking ▶ on that pull request must not open a session in the workspace
-    /// root, alongside every other live session there. That is the precise harm
-    /// `pr_worktree_add` refuses `gh pr checkout` to avoid, and reuse walked
-    /// straight into it.
-    #[test]
-    fn the_workspaces_own_working_copy_is_never_reused() {
-        // The pure function is right, and stays right: that worktree really is
-        // on the branch. The judgement belongs to the caller.
-        assert_eq!(
-            crate::gh_pr::worktree_on_branch(REUSE_PORCELAIN, "feature/x"),
-            Some(WS.into()),
-        );
-        assert_eq!(reusable_worktree(REUSE_PORCELAIN, "feature/x", WS, 11), None);
-    }
-
-    /// Reuse exists for one situation: the worktree our own issue flow made on
-    /// the issue's branch. A directory somebody created by hand is on the right
-    /// branch and nothing else — the tile would call it "reused" and describe
-    /// work it knows nothing about.
-    #[test]
-    fn only_a_worktree_this_app_created_is_reused() {
-        assert_eq!(
-            reusable_worktree(REUSE_PORCELAIN, "issue-42-sidebar", WS, 11),
-            Some("/home/u/projects/cowork-deck-issue/42-sidebar".into()),
-        );
-        assert_eq!(
-            reusable_worktree(REUSE_PORCELAIN, "pr-9", WS, 11),
-            Some("/home/u/projects/cowork-deck-pr/9-old".into()),
-        );
-        assert_eq!(
-            reusable_worktree(REUSE_PORCELAIN, "feature/y", WS, 11),
-            None,
-            "/home/u/scratch/wip is on the branch and is not ours",
-        );
-    }
-
-    #[test]
-    fn a_branch_with_no_worktree_at_all_is_not_reused() {
-        assert_eq!(reusable_worktree(REUSE_PORCELAIN, "feature/none", WS, 11), None);
-    }
-
-    /// `reusable_worktree` compares parent directories and throws the leaves
-    /// away, which is what lets it build its two candidates from the functions
-    /// that create those directories instead of spelling `-pr` and `-issue` a
-    /// third time. It is sound only while the leaf is the only part the
-    /// title-or-branch argument decides. Nest either builder one level deeper and
-    /// the comparison silently changes meaning — reuse stops working, or starts
-    /// matching a directory it should not — with nothing to fail. These two fail.
-    ///
-    /// `assert_ne` on the whole path is half the invariant: the parents must
-    /// agree *because* the argument reaches no further than the leaf, not because
-    /// the builder ignores it.
-    #[test]
-    fn a_pull_request_worktrees_parent_does_not_depend_on_the_branch() {
-        let one = crate::gh_pr::worktree_path(WS, 11, "one");
-        let other = crate::gh_pr::worktree_path(WS, 11, "another");
-        assert_eq!(one.parent().expect("a parent"), other.parent().expect("a parent"));
-        assert_ne!(one, other, "the branch still reaches the leaf");
-    }
-
-    #[test]
-    fn an_issue_worktrees_parent_does_not_depend_on_the_title() {
-        use cowork_deck::tasks::gh_issues::issue_worktree_path;
-        let one = issue_worktree_path(WS, 11, "one");
-        let other = issue_worktree_path(WS, 11, "another");
-        assert_eq!(one.parent().expect("a parent"), other.parent().expect("a parent"));
-        assert_ne!(one, other, "the title still reaches the leaf");
-    }
-
     /// A turn as a transcript actually writes it: one line per content block,
     /// each repeating the same `message.usage`. The old fixture had two lines
     /// with no `message.id` and no repeats — a shape that does not occur — which
@@ -3045,184 +2136,6 @@ branch refs/heads/feature/y\n";
         assert_eq!(parse_os_release_id(""), None);
         // `ID_LIKE` must not win: `strip_prefix("ID=")` does not match it.
         assert_eq!(parse_os_release_id("ID_LIKE=debian\nID=pop\n").as_deref(), Some("pop"));
-    }
-
-    /// The argv is what decides which account and which repository answer, so
-    /// it is worth pinning even though the call itself needs the network.
-    #[test]
-    fn pr_list_argv_asks_for_open_prs_with_every_field() {
-        let argv = pr_list_argv("o/n", 50);
-        assert_eq!(argv[0], "pr");
-        assert_eq!(argv[1], "list");
-        assert!(argv.contains(&"--state".to_string()));
-        assert!(argv.contains(&"open".to_string()));
-        assert!(argv.contains(&"--limit".to_string()));
-        assert!(argv.contains(&"50".to_string()));
-        let json_at = argv.iter().position(|a| a == "--json").expect("--json");
-        assert_eq!(argv[json_at + 1], crate::gh_pr::PR_LIST_FIELDS);
-    }
-
-    /// Explicit rather than resolved from `cwd`. This feature creates worktrees
-    /// whose `origin` is related to but not identical with the workspace's, so a
-    /// command that resolves its repository from wherever it happens to be
-    /// standing is a command waiting to act on the wrong one.
-    #[test]
-    fn the_pr_list_call_names_its_repository() {
-        let argv = pr_list_argv("o/n", PR_PAGE_LIMIT);
-        let at = argv.iter().position(|a| a == "-R").expect("-R");
-        assert_eq!(argv[at + 1], "o/n");
-    }
-
-    /// `view <n>`, not `list -S <n>`: `-S` is a relevance-ranked full-text search
-    /// capped at `gh`'s own default, so on a busy repository the pull request
-    /// asked for is simply not in the answer — the same mistake an early draft of
-    /// `GhIssueProvider::resolve` made and records.
-    #[test]
-    fn the_pr_detail_call_names_its_number_its_fields_and_its_repository() {
-        let argv = pr_detail_argv("o/n", 7);
-        assert_eq!(argv[0], "pr");
-        assert_eq!(argv[1], "view");
-        assert_eq!(argv[2], "7");
-        let json_at = argv.iter().position(|a| a == "--json").expect("--json");
-        assert_eq!(argv[json_at + 1], crate::gh_pr::PR_DETAIL_FIELDS);
-        let repo_at = argv.iter().position(|a| a == "-R").expect("-R");
-        assert_eq!(argv[repo_at + 1], "o/n");
-        assert!(!argv.contains(&"-S".to_string()), "-S is a search, not a lookup");
-    }
-
-    /// The files endpoint, its page and its size all on the URL. `gh api` takes
-    /// no `-R`, so the repository being in the path is the same "never resolve
-    /// from `cwd`" discipline the other two argv builders state.
-    #[test]
-    fn the_diff_call_names_its_repository_its_number_and_its_page() {
-        let argv = pr_files_argv("o/n", 151, PR_DIFF_PER_PAGE, 2);
-        assert_eq!(argv[0], "api");
-        assert_eq!(argv[1], "repos/o/n/pulls/151/files?per_page=100&page=2");
-    }
-
-    /// `--paginate` would fetch every file of a 900-file pull request, patches
-    /// and all, before `PR_DIFF_FILE_LIMIT` got a chance to stop it. The cap is
-    /// only a cap if the paging is ours.
-    #[test]
-    fn the_diff_call_pages_itself_rather_than_letting_gh_do_it() {
-        let argv = pr_files_argv("o/n", 151, PR_DIFF_PER_PAGE, 1);
-        assert!(!argv.iter().any(|a| a == "--paginate"), "paging must stay under our cap");
-        assert!(PR_DIFF_FILE_LIMIT.is_multiple_of(PR_DIFF_PER_PAGE), "the cap must land on a page");
-    }
-
-    /// The count query is only reached when the file pages ran out at the cap,
-    /// so it must ask for the count and nothing else — a `files` field here
-    /// would refetch the payload the cap exists to bound.
-    #[test]
-    fn the_changed_files_query_moves_one_integer_and_names_its_pull_request() {
-        let argv = pr_changed_files_argv("o/n", 151);
-        assert_eq!(argv[0], "api");
-        assert_eq!(argv[1], "graphql");
-        assert!(argv.contains(&"owner=o".to_string()));
-        assert!(argv.contains(&"name=n".to_string()));
-        assert!(argv.contains(&"number=151".to_string()));
-        let q = argv.last().expect("query");
-        assert!(q.contains("changedFiles"));
-        assert!(!q.contains("files(") && !q.contains("patch"), "the payload stays out of it");
-    }
-
-    /// --match-head-commit is the whole safety story of this button: without it
-    /// the merge takes whatever is at the head now, not what was on screen.
-    #[test]
-    fn merge_argv_pins_the_head_commit() {
-        let argv = pr_merge_argv(7, "squash", "abc123", false);
-        assert_eq!(argv[0], "pr");
-        assert_eq!(argv[1], "merge");
-        assert_eq!(argv[2], "7");
-        assert!(argv.contains(&"--squash".to_string()));
-        let at = argv.iter().position(|a| a == "--match-head-commit").expect("pin");
-        assert_eq!(argv[at + 1], "abc123");
-        assert!(!argv.contains(&"--delete-branch".to_string()));
-    }
-
-    #[test]
-    fn merge_argv_maps_every_strategy_and_can_delete_the_branch() {
-        assert!(pr_merge_argv(1, "merge", "a", true).contains(&"--merge".to_string()));
-        assert!(pr_merge_argv(1, "rebase", "a", true).contains(&"--rebase".to_string()));
-        assert!(pr_merge_argv(1, "merge", "a", true).contains(&"--delete-branch".to_string()));
-    }
-
-    /// An unknown strategy must not silently become a merge commit.
-    #[test]
-    fn an_unknown_strategy_is_rejected() {
-        assert!(merge_strategy_flag("cherry-pick").is_none());
-    }
-
-    #[test]
-    fn a_dirty_worktree_is_never_removed() {
-        let dir = std::env::temp_dir().join(format!("cowork-wt-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        // Not a git repository at all: `git status` fails, which must read as
-        // "refuse", never as "clean, go ahead and delete".
-        let verdict = worktree_is_clean(&dir);
-        // Removed before the assertion so a failure cannot leak the directory.
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(verdict.is_err());
-    }
-
-    /// `gh api --include` prints the response headers, a blank line, then the
-    /// body. The remaining budget is read from the headers and the body is
-    /// handed on untouched — a parser that fed the whole thing to serde would
-    /// report a perfectly good response as unreadable JSON.
-    #[test]
-    fn headers_and_body_are_split_and_the_budget_is_read() {
-        let out = "HTTP/2.0 200 OK\r\nX-Ratelimit-Resource: graphql\r\n\
-                   X-Ratelimit-Remaining: 4873\r\n\r\n{\"data\":{}}";
-        let (remaining, body) = split_gh_response(out);
-        assert_eq!(remaining, Some(4873));
-        assert_eq!(body.trim(), "{\"data\":{}}");
-    }
-
-    /// Header names are case-insensitive on the wire and gh does not normalise
-    /// them; a match on one exact spelling would read as "no signal" forever.
-    #[test]
-    fn the_budget_header_is_matched_case_insensitively() {
-        let (remaining, _) = split_gh_response("x-ratelimit-remaining: 12\n\n{}");
-        assert_eq!(remaining, Some(12));
-    }
-
-    /// No headers at all — an older gh, or a call made without `--include`. The
-    /// body must survive and the signal must simply be absent, never zero: zero
-    /// means "exhausted" and would raise the banner on every tick.
-    #[test]
-    fn a_response_without_headers_keeps_its_body_and_reports_no_budget() {
-        let (remaining, body) = split_gh_response("{\"data\":{}}");
-        assert_eq!(remaining, None);
-        assert_eq!(body, "{\"data\":{}}");
-    }
-
-    /// The base is the repository's default branch, never the workspace's
-    /// current HEAD: the person may be sitting on a feature branch, and an issue
-    /// branch based on it would silently inherit unrelated work.
-    #[test]
-    fn a_new_issue_worktree_branches_off_the_remote_default() {
-        let argv = worktree_add_argv("/tmp/x-issue/42-t", "issue-42-t", Some("main"));
-        assert_eq!(&argv[0..2], &["worktree".to_string(), "add".to_string()]);
-        let at = argv.iter().position(|a| a == "-b").expect("-b");
-        assert_eq!(argv[at + 1], "issue-42-t");
-        assert_eq!(argv.last().unwrap(), "origin/main");
-    }
-
-    /// If the branch exists but the directory does not — a manual `rm -rf` — a
-    /// worktree is attached to the existing branch rather than created, or the
-    /// second launch dies where the first succeeded.
-    #[test]
-    fn an_existing_branch_is_attached_rather_than_recreated() {
-        let argv = worktree_add_argv("/tmp/x-issue/42-t", "issue-42-t", None);
-        assert!(!argv.iter().any(|a| a == "-b"), "an existing branch is not created again");
-        assert_eq!(argv.last().unwrap(), "issue-42-t");
-    }
-
-    #[test]
-    fn the_totals_call_asks_for_headers() {
-        let argv = issue_totals_argv_with_headers("o/n");
-        assert!(argv.iter().any(|a| a == "--include"), "the budget comes from the headers");
-        assert!(argv.iter().any(|a| a.starts_with("query=")));
     }
 
     /// Which commands are allowed to run on the thread that paints the window.

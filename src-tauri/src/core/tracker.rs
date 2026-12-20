@@ -392,10 +392,10 @@ fn provider_for<'a>(
             let id = ws.id.clone();
             let repo_id = id.clone();
             Ok(Box::new(crate::tasks::gh_issues::GhIssueProvider::new(
-                Box::new(move || crate::commands::repo_facts_for(state, &repo_id).map(|f| f.repo)),
+                Box::new(move || super::github::repo_facts_for(state, &repo_id).map(|f| f.repo)),
                 Box::new(move |argv, stdin| match stdin {
-                    Some(body) => crate::commands::run_gh_with_stdin(state, &id, argv, body),
-                    None => crate::commands::run_gh_for_workspace(state, &id, argv),
+                    Some(body) => super::github::run_gh_with_stdin(state, &id, argv, body),
+                    None => super::github::run_gh_for_workspace(state, &id, argv),
                 }),
             )))
         }
