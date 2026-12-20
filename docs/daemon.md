@@ -138,6 +138,23 @@ open, and are no protection from a script that does them out of sight.
 Finishing a task deletes its copy and leaves its branch. A copy with changes that are not committed stays.
 The next message makes the copy again.
 
+### Several agents
+
+A task has one agent by default. `add_agent{task, text}` sets another to work on it, in a copy of its own on
+a branch that starts from where the task's copy is. It is told it is one of several, to keep its branch, and
+to leave pushing and the pull request to the first agent.
+
+Whenever an agent on the task stops, and the first one is not at work, the daemon brings the others' new
+commits into the task's branch with `git merge-tree`, which needs no working tree and no model. The task's
+copy then only moves forward to the merge. If that agent has committed meanwhile, or has changes in the same
+files that are not committed, it waits for the next stop. Where both changed the same lines nothing changes:
+the first agent's conversation shows both sides as git left them, and the agent whose work it is is asked to
+settle it in its own branch. That is the only time a model is called for it. The merge that follows shows
+what the settled files became.
+
+Finishing a task removes the other agents' copies too, and their branches once everything on them is in the
+task's.
+
 ### Pull request
 
 Every minute the daemon asks GitHub, through the workspace's account, for the pull request of each task's

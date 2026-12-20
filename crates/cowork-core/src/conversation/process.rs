@@ -43,6 +43,9 @@ pub struct Launch {
     pub cwd: String,
     pub resume: Option<String>,
     pub task: Option<String>,
+    /// The copy of the task it works in, and which of its agents it is.
+    pub copy: String,
+    pub agent: Option<u32>,
 }
 
 impl Conversation {
@@ -74,14 +77,14 @@ impl Conversation {
         if let Some(id) = &launch.task {
             self.copying(&launch, true);
             let recipe = ws.and_then(|ws| self.shared.recipes.get(ws));
-            let taken = self.shared.tasks.take_up(id, &env, recipe.as_ref())?;
+            let taken = self.shared.tasks.take_up(id, &env, recipe.as_ref(), &launch.copy)?;
             if let Some(text) = taken.note {
                 self.with(|st| self.log(st).push(None, Body::Note { text }));
                 (self.shared.listed)();
             }
             self.copying(&launch, false);
             env = crate::work::with_port(&env, taken.port);
-            task = Some(claude::task_prompt(recipe.as_ref(), taken.port, taken.agent));
+            task = Some(claude::task_prompt(recipe.as_ref(), taken.port, taken.agent, launch.agent));
         }
         if !Path::new(&launch.cwd).is_dir() {
             return Err(format!("There is no folder {}.", launch.cwd));

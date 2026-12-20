@@ -69,6 +69,13 @@ export class Deck {
     return chat.session;
   };
 
+  /** Set another agent to work on a task, and say which conversation it is. */
+  readonly addAgent = async (task: string, text: string): Promise<string> => {
+    const chat = await this.host.call<Listed>("add_agent", { task, text });
+    await this.refresh();
+    return chat.session;
+  };
+
   readonly lookAtTask = (task: string) => this.host.call<Standing>("look_at_task", { task });
   /** Its copy is still there afterwards if something in it is not committed. */
   readonly finishTask = (task: string) => this.host.call<Standing>("finish_task", { task });

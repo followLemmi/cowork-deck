@@ -155,6 +155,9 @@ struct State {
     /// [`permit`] names it.
     allowed: HashSet<String>,
     removed: bool,
+    /// It works on a task and has stopped since anybody looked: another agent's work
+    /// may be brought into the task's branch now.
+    rested: bool,
     /// As last told to clients and to the disk.
     said: Option<Head>,
     saved: Option<Meta>,
@@ -375,8 +378,17 @@ fn tend(all: Weak<Conversations>) {
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let Some(all) = all.upgrade() else { return };
+        let mut rested = HashSet::new();
         for c in all.each() {
             c.tend(Instant::now());
+            let mut st = lock(&c.state);
+            if std::mem::take(&mut st.rested) {
+                rested.extend(st.meta.work.as_ref().map(|w| w.task.clone()));
+            }
+        }
+        for task in rested {
+            let all = all.clone();
+            std::thread::spawn(move || all.bring_in(&task));
         }
     }
 }
@@ -418,6 +430,7 @@ impl State {
             started_ms: self.meta.started_ms,
             state: self.shown(),
             task: self.meta.work.as_ref().map(|w| w.task.clone()),
+            agent: self.meta.work.as_ref().and_then(|w| w.agent),
         }
     }
 
@@ -468,6 +481,7 @@ impl Conversation {
                 idle: Instant::now(),
                 allowed: HashSet::new(),
                 removed: false,
+                rested: false,
                 said: None,
             }),
         })
@@ -679,6 +693,8 @@ impl Conversation {
             cwd: st.meta.cwd.clone(),
             resume: st.meta.runtime_session.clone(),
             task: st.meta.work.as_ref().map(|w| w.task.clone()),
+            copy: st.meta.work.as_ref().map(|w| w.copy.clone()).unwrap_or_default(),
+            agent: st.meta.work.as_ref().and_then(|w| w.agent),
         };
         st.child = Some(child);
         let this = self.clone();
@@ -710,6 +726,7 @@ impl Conversation {
 
     /// The main agent has finished, one way or another.
     fn over(&self, st: &mut State, stopped: bool, error: Option<String>) {
+        st.rested = st.meta.work.is_some();
         let stopped = st.stopping.take().is_some() || stopped;
         st.turn = false;
         st.owed = None;

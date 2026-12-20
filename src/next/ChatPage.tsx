@@ -171,15 +171,22 @@ export function ChatPage({ deck, session: s, canTask, go }: {
       <header className="bar glass">
         <h2 className="cut" title={s.title}>{s.title}</h2>
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
-        {standing && task?.copy.base && <Branch standing={standing} />}
-        {task?.pull && <PullChip pull={task.pull} />}
+        {s.agent ? <span className="agent">Agent {s.agent}</span> : <>
+          {standing && task?.copy.base && <Branch standing={standing} />}
+          {task?.pull && <PullChip pull={task.pull} />}
+        </>}
         <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>
-        {task && standing?.here && !working && (
-          <Button look="edged" disabled={checking} title="Runs the checks in the project's recipe" onClick={() => check(task.id)}>Check</Button>
-        )}
-        {task && s.status !== "done" && !working && <Button look="edged" title="Deletes its copy and keeps its branch" onClick={() => void finish(task.id)}>Mark done</Button>}
+        {task && !s.agent && <>
+          {standing?.here && !working && (
+            <Button look="edged" disabled={checking} title="Runs the checks in the project's recipe" onClick={() => check(task.id)}>Check</Button>
+          )}
+          {s.status !== "done" && !working && <Button look="edged" title="Deletes its copy and keeps its branch" onClick={() => void finish(task.id)}>Mark done</Button>}
+          {!task.doneMs && (
+            <Button className="square" aria-label="Add an agent" title="Add an agent, in a copy of its own" onClick={() => go({ at: "new", workspace: null, joining: s })}><Icon name="plus" /></Button>
+          )}
+        </>}
         {!task && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
-        <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />
+        {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
       </header>
       <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>

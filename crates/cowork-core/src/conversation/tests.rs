@@ -30,6 +30,16 @@ while read -r line; do
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       case "$line" in
         *'<chat>'*) say hello; over ;;
+        *conflict*)
+          b=$(printf '%s' "$line" | sed -n 's/.*Merge `\([^`]*\)`.*/\1/p')
+          g() { git -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
+          g merge -q "$b"; printf 'both\n' > shared.txt; g add -A; g commit -q -m settled
+          say settled; over ;;
+        *write-*)
+          w=$(printf '%s' "$line" | sed -n 's/.*write-\([a-z]*\).*/\1/p')
+          printf '%s\n' "$w" > "$w.txt"; printf '%s\n' "$w" > shared.txt
+          git add -A && git -c user.name=t -c user.email=t@t commit -q -m "$w" >/dev/null 2>&1
+          say wrote; over ;;
         *hang*) ;;
         *deaf*) trap '' TERM; while :; do sleep 1; done ;;
         *die*) echo "out of memory" >&2; exit 3 ;;
@@ -469,6 +479,46 @@ async fn a_pull_request_is_followed_without_a_model_and_merged_is_done() {
     assert!(rest(&c).await.iter().any(|s| s.contains("#9 was merged")));
     watch(pr("MERGED", "SUCCESS", 2)).await;
     assert_eq!(rest(&c).await.iter().filter(|s| s.contains("merged")).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_agents_end_in_one_branch_and_a_conflict_is_settled_by_the_one_whose_work_it_is() {
+    let (deck, _dir, shop) = Deck::with_project();
+    std::fs::write(shop.join("shared.txt"), "first\n").unwrap();
+    crate::work::copy::tests::commit(&shop, "shared");
+    let (main, task) = deck.task(None, "plain");
+    rest(&main).await;
+    let listed = deck.all.add_agent(&task.id, "write-beta".into()).unwrap();
+    assert_eq!(listed.agent, Some(2));
+    let second = deck.all.get(&listed.session).unwrap();
+    rest(&second).await;
+    assert!(deck.starts().last().unwrap().contains("You are agent 2"));
+    let helper = deck.all.tasks()[0].helpers[0].clone();
+    assert!(helper.copy.path.ends_with("shop-tasks/plain-agent-2"), "{helper:?}");
+
+    // Brought in when an agent stops, by git.
+    let merged = until(&main, "agent 2's work", |_, all| all.iter().any(|s| s.contains("Merge"))).await;
+    assert!(merged.iter().any(|s| s.contains("agent: 2") && s.contains("beta.txt") && s.contains("commit: Some")), "{merged:?}");
+    let copy = std::path::PathBuf::from(&task.copy.path);
+    assert_eq!(std::fs::read_to_string(copy.join("beta.txt")).unwrap(), "beta\n");
+    let told = deck.told().lines().count();
+
+    // Both change the same file: agent 2 is told, and settles it.
+    main.send("write-alpha".into(), false).unwrap();
+    rest(&main).await;
+    second.send("write-gamma".into(), false).unwrap();
+    let settled = until(&main, "the conflict to be settled", |_, all| all.iter().any(|s| s.contains("settled: Some"))).await;
+    assert!(settled.iter().any(|s| s.contains("conflict: Some") && s.contains("shared.txt") && s.contains("<<<<<<<")), "{settled:?}");
+    assert!(settled.iter().any(|s| s.contains("+both")), "{settled:?}");
+    assert_eq!(std::fs::read_to_string(copy.join("shared.txt")).unwrap(), "both\n");
+    // Agent 2 heard of it once, the first agent not at all.
+    assert_eq!(deck.told().lines().skip(told).filter(|l| l.contains("conflict")).count(), 1);
+
+    let all = deck.all.clone();
+    tokio::task::spawn_blocking(move || all.finish_task(&task.id)).await.unwrap().unwrap();
+    assert!(!std::path::Path::new(&helper.copy.path).exists());
+    let branches = crate::work::copy::tests::run(&shop, &["branch", "--format=%(refname:short)"]);
+    assert!(!branches.contains("plain-agent-2"), "all of it is in the task's branch: {branches}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

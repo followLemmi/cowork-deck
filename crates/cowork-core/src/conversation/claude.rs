@@ -25,8 +25,11 @@ const TASK: &str = "You work on a task, in a copy of the project that is yours a
 
 /// What an agent at work on a task is told: [`TASK`], and what the project's recipe
 /// says of its checks and port, and of a setup that failed.
-pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>) -> String {
-    let mut prompt = TASK.to_string();
+pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>, agent: Option<u32>) -> String {
+    let mut prompt = match agent {
+        None => TASK.to_string(),
+        Some(n) => HELPER.replace("{n}", &n.to_string()),
+    };
     if let Some(checks) = recipe.map(|r| &r.checks).filter(|c| !c.is_empty()) {
         let list = checks.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
         prompt.push_str(&format!("\n\nThe project decides whether work is right with these commands, run in this \
@@ -42,6 +45,15 @@ pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setu
     }
     prompt
 }
+
+/// What another agent on a task is told in place of [`TASK`].
+const HELPER: &str = "You are agent {n} on a task that other agents work on too. You work in a copy of the project \
+    that is yours alone, on a branch of your own. Commit as you get things done, the way this project does. Keep \
+    the branch's name, do not push it, and open no pull request: when you stop, cowork-deck brings your commits \
+    into the task's branch, and the task's first agent sees to the pull request. If your work conflicts with \
+    theirs you are told, and asked to settle it in your branch. Do not switch to another branch, and do not make \
+    further worktrees. You may do anything inside the copy. What reaches beyond it is put to the person when you \
+    try it.";
 
 /// How it is started, after the program's name. `task` is what one at work on a task
 /// is told, and a chat is `None`.
