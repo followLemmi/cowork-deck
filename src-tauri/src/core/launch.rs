@@ -396,19 +396,19 @@ impl Core {
         // Tracker environment, resolved from the workspace's configuration. Three
         // outcomes: a folder, a repository, or nothing at all.
         let (root, project, issue_repo) = match &ws {
-            Some(ws) => match crate::tasks_cmd::tracker_kind(ws) {
-                Some(crate::tasks_cmd::TrackerKind::Fs { root, creation }) => {
+            Some(ws) => match crate::core::tracker::tracker_kind(ws) {
+                Some(crate::core::tracker::TrackerKind::Fs { root, creation }) => {
                     // A project-kind root may not exist yet on a freshly configured
                     // workspace — create it now so the CLI the session is about to
                     // get has somewhere to write. Best-effort, as before.
-                    let _ = crate::tasks_cmd::ensure_root_if_ours(&root, &creation);
+                    let _ = crate::core::tracker::ensure_root_if_ours(&root, &creation);
                     (Some(root), ws.name.clone(), None)
                 }
                 // The repository is resolved the same way `pr_list` resolves it, and
                 // cached: a session launch must not spend a point rediscovering what
                 // the board already asked. A failure here is not fatal — the session
                 // starts without the tracker line rather than not at all.
-                Some(crate::tasks_cmd::TrackerKind::GitHub) => (
+                Some(crate::core::tracker::TrackerKind::GitHub) => (
                     None,
                     ws.name.clone(),
                     repo_facts_for(self, &ws.id).ok().map(|f| f.repo),
