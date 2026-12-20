@@ -11,7 +11,7 @@ use crate::sync::job::{self, SyncState};
 use crate::sync::{machine, manifest};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{Emitter, Manager, State};
+use tauri::{Manager, State};
 
 /// The sync root is the config directory itself — repository root and memory
 /// root, one directory (ADR to follow in #319).
@@ -176,7 +176,7 @@ pub fn sync_disconnect(state: State<AppState>) -> Result<(), String> {
 
 /// One cycle, on demand. The same call the loop makes.
 #[tauri::command(async)]
-pub fn sync_now(app: tauri::AppHandle, state: State<AppState>) -> Result<SyncState, String> {
+pub fn sync_now(state: State<AppState>) -> Result<SyncState, String> {
     let root = root(&state)?;
     let (workspaces, skills) = {
         let store = state.store();
@@ -184,7 +184,7 @@ pub fn sync_now(app: tauri::AppHandle, state: State<AppState>) -> Result<SyncSta
     };
     let before = ids(&workspaces);
     let st = run_once(&root, &workspaces, &skills);
-    announce_if_changed(&app, &before);
+    announce_if_changed(&state, &before);
     Ok(st)
 }
 
@@ -221,27 +221,24 @@ fn ids(workspaces: &[crate::model::Workspace]) -> Vec<String> {
 /// already did, and re-reading the list on every such tick would rebuild the
 /// tree — and with it the containers the deck's session rows live in — every five
 /// minutes for nothing.
-fn announce_if_changed(app: &tauri::AppHandle, before: &[String]) {
+fn announce_if_changed(state: &AppState, before: &[String]) {
     // `try_workspaces`, not `workspaces`: a store that cannot be read has to be
     // able to say so. The best-effort read answers an unparseable file with an
     // empty list, and an empty list here is indistinguishable from "the pull
     // deleted every workspace" — which every pinned window answers by handing
     // its sessions back and closing. A fault must not be able to close windows.
-    let after = app.try_state::<AppState>().and_then(|st| {
-        let store = st.store();
-        match store.try_workspaces() {
-            Ok(items) => Some(ids(&items)),
-            Err(e) => {
-                eprintln!("warning: sync could not re-read the workspace list ({e}); saying nothing");
-                None
-            }
-        }
-    });
+    let read = state.store().try_workspaces();
     // Nothing to compare against says nothing. The alternative is announcing a
     // change that may not have happened, which costs every window a re-read.
-    let Some(after) = after else { return };
+    let after = match read {
+        Ok(items) => ids(&items),
+        Err(e) => {
+            eprintln!("warning: sync could not re-read the workspace list ({e}); saying nothing");
+            return;
+        }
+    };
     if after != before {
-        let _ = app.emit("workspaces://changed", ());
+        state.events.workspaces_changed();
     }
 }
 
@@ -423,18 +420,18 @@ pub fn spawn(app: tauri::AppHandle) {
             // The store lock is taken and released around the read, never held
             // across the git calls: those take up to ten minutes, and holding
             // the shared mutex that long would stall the whole app.
-            let read = app.try_state::<AppState>().map(|st| {
-                let s = st.store();
-                (s.workspaces(), s.skills())
-            });
-            if let Some((workspaces, skills)) = read {
+            if let Some(state) = app.try_state::<AppState>() {
+                let (workspaces, skills) = {
+                    let s = state.store();
+                    (s.workspaces(), s.skills())
+                };
                 let before = ids(&workspaces);
                 let st = run_once(&dir, &workspaces, &skills);
-                let _ = app.emit("sync://state", &st);
+                state.events.sync_state(st);
                 // What the cycle pulled may have taken a workspace with it. See
                 // `announce_if_changed`: this is the only moment anything in the
                 // app can notice.
-                announce_if_changed(&app, &before);
+                announce_if_changed(&state, &before);
             }
             std::thread::sleep(job::TICK);
         }
@@ -469,7 +466,6 @@ pub fn sync_questions(state: State<AppState>) -> Result<Vec<crate::sync::adopt::
 /// it.
 #[tauri::command(async)]
 pub fn sync_merge_workspaces(
-    app: tauri::AppHandle,
     state: State<AppState>,
     from: String,
     into: String,
@@ -484,7 +480,7 @@ pub fn sync_merge_workspaces(
     // life. So the window has to be told, and this is the announcement it hears:
     // it hands its sessions back to the main window and closes, rather than
     // living on pinned to an id the store no longer has (#369).
-    let _ = app.emit("workspaces://changed", ());
+    state.events.workspaces_changed();
     Ok(merged)
 }
 

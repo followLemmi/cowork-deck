@@ -13,6 +13,7 @@ mod listener;
 mod memory;
 mod pty;
 mod commands;
+mod events;
 mod run_journal;
 mod runs;
 mod scheduler;
@@ -20,6 +21,7 @@ mod tasks_cmd;
 mod resume_ids;
 mod session_cwd;
 mod transcripts;
+mod tauri_sink;
 mod tray;
 mod usage;
 mod which;
@@ -32,7 +34,7 @@ use commands::AppState;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
 fn reporter_name() -> &'static str {
@@ -110,7 +112,7 @@ fn ready_to_quit(app: &tauri::AppHandle) -> bool {
     if state.quit_asked.swap(true, Ordering::SeqCst) {
         return true;
     }
-    let _ = app.emit("app://quit-blocked", work);
+    state.events.quit_blocked(work);
     false
 }
 
@@ -160,6 +162,8 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle().clone();
+            let events: events::Events =
+                std::sync::Arc::new(tauri_sink::TauriSink::new(handle.clone()));
 
             // Config dir for the store. Everything below is rooted here — the
             // store, the journal, the memory corpus, the single-instance claim
@@ -196,7 +200,7 @@ fn main() {
             // would be a run nobody recorded. `sweep_and_compact` then closes
             // whatever a crash left open — nothing has a live PTY behind it at
             // this point, so every record still `running` is one of those.
-            run_journal::init(dir.clone(), handle.clone());
+            run_journal::init(dir.clone(), events.clone());
             run_journal::sweep_and_compact();
 
             // Same reasoning one line up, for the same kind of fact: a limit
@@ -211,7 +215,7 @@ fn main() {
             // whatever a crash left mid-job — sound only here, before the
             // frontend can close a tile, because nothing has a job in flight at
             // this point and so every `running` job on disk is one of those.
-            memory::init(dir.clone(), handle.clone());
+            memory::init(dir.clone(), events.clone());
             memory::recover_wrapup_queue();
             // And then drain it, on a thread of its own. Whatever was queued
             // before the last quit is summarised while the window opens rather
@@ -236,10 +240,10 @@ fn main() {
             // a tile's state label stays `idle` while the terminal under it is
             // unaffected. That is the graceful degradation the README
             // documents, reached by one more route.
-            let handle_for_cb = handle.clone();
+            let listener_events = events.clone();
             let port = tauri::async_runtime::block_on(async move {
                 listener::start_listener(move |session, state| {
-                    commands::emit_state(&handle_for_cb, session, state);
+                    commands::report_state(&*listener_events, session, state);
                 })
                 .await
             })
@@ -266,6 +270,7 @@ fn main() {
                 store.ui_state().usage_reported,
             ));
             app.manage(AppState {
+                events: events.clone(),
                 store: Mutex::new(store),
                 pty: pty::PtyManager::new(),
                 listener_port: port,
@@ -291,9 +296,8 @@ fn main() {
 
             // Scheduled scenarios: the backend decides *when* and emits
             // `schedule://fire`; the frontend launches the session.
-            let sched_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                scheduler::run(sched_handle, dir, scheduler_ready).await;
+                scheduler::run(events, dir, scheduler_ready).await;
             });
 
             // Memory and configuration sync, if it has been switched on. A
@@ -357,10 +361,7 @@ fn main() {
                 // and also fires while the runtime tears everything down at quit,
                 // so a window that refused to close would be announced as gone
                 // while it is still on screen and still listening.
-                let _ = window.app_handle().emit(
-                    "window://gone",
-                    commands::WindowGonePayload { label: window.label().to_string() },
-                );
+                tauri_sink::window_gone(window.app_handle(), window.label());
                 // And when the window that has gone is the main one, the app goes
                 // with it. The runtime exits of its own accord only when the
                 // *last* window is destroyed, and a workspace window pulled out

@@ -16,6 +16,7 @@
 //! `AppState` exists, so its callback has nothing to write into. The store is
 //! rebuilt from the app directory per call, exactly as `scheduler::run` does it.
 
+use crate::events::{Events, RunsChanged};
 use crate::runs::{
     last_assistant_text, ResultSource, RunClosed, RunEvent, RunStarted, RunStatus, RunTrigger,
     RUN_JOURNAL_VERSION,
@@ -25,7 +26,6 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Emitter};
 
 /// What a launch says about the scenario behind it.
 ///
@@ -61,9 +61,9 @@ fn dir() -> &'static OnceLock<PathBuf> {
     &DIR
 }
 
-fn app() -> &'static OnceLock<AppHandle> {
-    static APP: OnceLock<AppHandle> = OnceLock::new();
-    &APP
+fn events() -> &'static OnceLock<Events> {
+    static EVENTS: OnceLock<Events> = OnceLock::new();
+    &EVENTS
 }
 
 /// The record a live session is currently in.
@@ -96,11 +96,11 @@ fn journalled_paths() -> &'static Mutex<HashMap<String, String>> {
     PATHS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Wire the journal to the app's directory and window. Called once, from
+/// Wire the journal to the app's directory and to whoever is watching. Called once, from
 /// `main`'s setup, before the frontend can launch anything.
-pub fn init(app_dir: PathBuf, handle: AppHandle) {
+pub fn init(app_dir: PathBuf, sink: Events) {
     let _ = dir().set(app_dir);
-    let _ = app().set(handle);
+    let _ = events().set(sink);
 }
 
 fn store() -> Option<Store> {
@@ -136,15 +136,9 @@ fn append(ev: RunEvent) {
 /// Tell the frontend something moved. Emitted on open and on close, following
 /// the `tasks://changed` precedent — deliberately not a polling timer.
 fn announce(skill_id: &str) {
-    if let Some(handle) = app().get() {
-        let _ = handle.emit("runs://changed", ChangedPayload { skill_id: skill_id.to_string() });
+    if let Some(events) = events().get() {
+        events.runs_changed(RunsChanged { skill_id: skill_id.to_string() });
     }
-}
-
-#[derive(Clone, serde::Serialize)]
-struct ChangedPayload {
-    #[serde(rename = "skillId")]
-    skill_id: String,
 }
 
 /// The branch a run started on, best effort.
