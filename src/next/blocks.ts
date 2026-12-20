@@ -3,7 +3,7 @@
 import type { Item, Of } from "./chat";
 
 export type Block =
-  | { kind: "item"; id: number; item: Of<"person" | "text" | "note" | "failure" | "other"> }
+  | { kind: "item"; id: number; item: Of<"person" | "text" | "note" | "failure" | "merge" | "other"> }
   | { kind: "steps"; id: number; steps: Of<"tool">[] }
   | { kind: "answered"; id: number; item: Of<"tool"> }
   | { kind: "subagent"; id: number; item: Of<"subagent">; inside: Item[] };

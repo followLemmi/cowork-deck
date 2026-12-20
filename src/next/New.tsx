@@ -16,14 +16,17 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
-export function New({ workspaces, workspace, chat, canTask, start }: {
+export function New({ workspaces, workspace, chat, joining, canTask, start, join }: {
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
   workspace: string | null;
   /** The chat a task is to come out of. */
   chat?: Session;
+  /** The task another agent is to join. */
+  joining?: Session;
   canTask: boolean;
   start: (what: Start, text: string) => Promise<unknown>;
+  join?: (task: string, text: string) => Promise<unknown>;
 }) {
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
@@ -34,6 +37,16 @@ export function New({ workspaces, workspace, chat, canTask, start }: {
   const draft = chat ? `task:${chat.id}` : "new";
   useState(() => { if (chat) addToDraft(draft, "Do what we agreed.", true); });
 
+  if (joining?.task && join) {
+    const id = joining.task.id;
+    return (
+      <div className="blank new">
+        <h2>Another agent on this task</h2>
+        <p>It works beside “{joining.title}” in a copy of its own. What it commits is brought into the task's branch whenever an agent stops, and if both changed the same lines, it is asked to settle that.</p>
+        <Composer id={`join:${id}`} placeholder="What should it do?" send={(text) => join(id, text)} />
+      </div>
+    );
+  }
   if (chat) {
     return (
       <div className="blank new">
