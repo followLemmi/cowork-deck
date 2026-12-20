@@ -194,7 +194,9 @@ fn output(content: &Value) -> Option<String> {
         }).collect::<Vec<_>>().join("\n"),
         _ => return None,
     };
-    (!all.is_empty()).then(|| cut(&all))
+    // How it introduces what our own hook said.
+    let all = all.strip_prefix("PreToolUse:").and_then(|a| a.split_once(" hook error: ")).map_or(&*all, |(_, why)| why);
+    (!all.is_empty()).then(|| cut(all))
 }
 
 impl Reader {
@@ -498,6 +500,7 @@ mod tests {
             "Explore: Count files in directory Done None", "person", "Bash Done true", "text The directory `",
             "Bash Failed true", "text The file count ", "text **The Keeper's ",
         ]);
+        assert!(matches!(&items[9], Body::Tool { output: Some(o), .. } if o == "This is a chat: it changes nothing."));
         let subagent = Some(5);
         assert_eq!(parents[5..10], [None, subagent, subagent, subagent, None]);
         let Body::Tool { input, .. } = &items[3] else { panic!() };

@@ -1,4 +1,4 @@
-/** One session. The conversation itself is #564. */
+/** A session that runs in a terminal, which is not shown here (ADR-0020). */
 import { exitWords, STATUS_WORD, type Session } from "./model";
 import { Mark } from "./parts";
 
@@ -18,7 +18,7 @@ export function SessionPage({ session: s }: { session: Session }) {
           <div><dt>Started</dt><dd>{when.format(s.startedMs)}{s.scheduled && ", by its schedule"}</dd></div>
           {s.exit && <div><dt>Ended</dt><dd>{exitWords(s.exit)}</dd></div>}
         </dl>
-        <p className="dim note">This window does not show conversations yet.</p>
+        <p className="dim note">It runs in a terminal, which this window does not show.</p>
       </div>
     </div>
   );

@@ -1,8 +1,9 @@
 /** What this window knows of the daemon, kept up to date, and the connection it
  *  comes by. React reads it through `useDeck`; nothing here needs React. */
+import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
-import { messageOf } from "./host";
-import type { Exit, Info, Known, Placed, Reported, Workspace } from "./model";
+import { codeOf, messageOf } from "./host";
+import type { Exit, Info, Known, Listed, Placed, Reported, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -31,6 +32,7 @@ export class Deck {
   private round = 0;
   private reading = false;
   private again = false;
+  private chats = new Map<string, Chat>();
 
   constructor(readonly host: Host) {}
 
@@ -39,6 +41,24 @@ export class Deck {
   readonly watch = (tell: () => void): (() => void) => {
     this.watchers.add(tell);
     return () => this.watchers.delete(tell);
+  };
+
+  /** The same one every time, so that going back to a chat finds it as it was left. */
+  readonly chat = (session: string): Chat => {
+    let chat = this.chats.get(session);
+    if (!chat) this.chats.set(session, (chat = new Chat(this.host, session)));
+    return chat;
+  };
+
+  /** Begin a chat, and say which. */
+  readonly startChat = async (workspaceId: string | null, text: string): Promise<string> => {
+    const chat = await this.host.call<Listed>("start_conversation", { workspaceId, text });
+    const { known } = this.state;
+    // Now rather than with the next reading, because it is about to be shown.
+    if (known && !known.chats?.some((c) => c.session === chat.session)) {
+      this.set({ known: { ...known, chats: [...(known.chats ?? []), chat] } });
+    }
+    return chat.session;
   };
 
   private set(change: Partial<DeckState>): void {
@@ -63,6 +83,7 @@ export class Deck {
       });
       if (round !== this.round || gone) return;
       this.set({ link: { at: "open", core } });
+      for (const chat of this.chats.values()) chat.restart();
       await this.refresh();
     } catch (why) {
       if (round === this.round) this.set({ link: { at: "failed", why: notAttached(why) } });
@@ -81,7 +102,8 @@ export class Deck {
     switch (heard.event) {
       case "session://state": {
         const { session, state } = heard.data as { session: string; state: Reported };
-        const before = this.state.known?.sessions.find((s) => s.session === session)?.state;
+        const { known } = this.state;
+        const before = [...(known?.sessions ?? []), ...(known?.chats ?? [])].find((s) => s.session === session)?.state;
         this.patch(session, { state });
         // A turn that ended is when a conversation gets its title.
         if (before !== state) void this.refresh();
@@ -103,8 +125,8 @@ export class Deck {
   private patch(session: string, change: Partial<Info>): void {
     const { known } = this.state;
     if (!known) return;
-    const sessions = known.sessions.map((s) => (s.session === session ? { ...s, ...change } : s));
-    this.set({ known: { ...known, sessions } });
+    const patched = <T extends { session: string }>(all: T[]) => all.map((s) => (s.session === session ? { ...s, ...change } : s));
+    this.set({ known: { ...known, sessions: patched(known.sessions), chats: known.chats && patched(known.chats) } });
   }
 
   /** Read everything again. An answer may be older than an event that came while
@@ -127,13 +149,17 @@ export class Deck {
     const round = this.round;
     const { host } = this;
     try {
-      const [workspaces, { sessions }, placed] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
+        host.call<Listed[]>("list_conversations").catch((why) => {
+          if (codeOf(why) === "unknown-method") return null;
+          throw why;
+        }),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {} }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);

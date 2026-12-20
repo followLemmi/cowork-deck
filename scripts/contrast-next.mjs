@@ -58,11 +58,13 @@ for (const theme of ["dark", "light"]) {
   // Where, over what, what is written there, and what is only drawn there.
   const cases = [
     ["the bare window", window, ["fg", "mid", "work"], []],
-    ["the stage", stage, ["fg", "mid", "dim", ...STATES], []],
+    ["the stage", stage, ["fg", "mid", "dim", "accent", ...STATES], []],
+    ["code and fields on the stage", on("hover", stage), ["fg", "mid", "accent", "err"], []],
     ["the solid stage", [c("solid")], ["fg", "mid", "dim", ...STATES], []],
     ["a sheet", sheet, ["fg", "mid", "dim"], STATES],
     ["a sheet, hovered", on("hover", sheet), ["fg", "mid", "dim"], STATES],
     ["a bar over a page", on("tint", page), ["fg", "mid", ...STATES], ["accent"]],
+    ["what waits in a bar", on("hover", on("tint", page)), ["fg", "mid"], []],
     ["a filled button", [c("accent-fill")], ["on-accent"], []],
     ...Object.entries(sides).flatMap(([where, under]) => [
       [where, under, ["fg", "mid", "dim", "wait"], [...STATES, "accent"]],

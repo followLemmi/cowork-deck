@@ -121,6 +121,7 @@ pub fn run(mut context: tauri::Context) {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_opener::init())
         .manage(Deck::default())
         .invoke_handler(tauri::generate_handler![deck_attach, deck_call])
         .run(context)
