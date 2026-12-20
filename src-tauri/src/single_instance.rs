@@ -39,8 +39,8 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                     let app = app.clone();
                     instance::on_focus(move || come_forward(&app));
                 }
-                Ok(Held::Theirs(pid)) => {
-                    let who = pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
+                Ok(Held::Theirs) => {
+                    let who = instance::ask_to_focus(&dir).map(|pid| format!(" (pid {pid})")).unwrap_or_default();
                     eprintln!(
                         "cowork-deck is already running for {}{who}; \
                          asking that window to come forward instead of starting a second app.",

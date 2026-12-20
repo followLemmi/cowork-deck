@@ -133,16 +133,23 @@ impl Core {
         // a session that does not exist and leaving the caller to build a panel for
         // it.
         self.pty.retarget(&session, sink).map_err(session_io_error)?;
-
         // After the retarget: if that failed there is nothing to own.
-        self.session_owners.claim(&session, holder);
+        self.take_over(holder, session);
+        Ok(())
+    }
 
+    /// Make `holder` the one who may write to this session, and say so to everybody.
+    ///
+    /// Where the output goes is another matter: a window is the only place it goes,
+    /// so it takes both at once (`claim_session`), while the daemon sends it to
+    /// every client that asked.
+    pub fn take_over(&self, holder: &str, session: String) {
+        self.session_owners.claim(&session, holder);
         // Global rather than aimed at the source, because the source is whoever used
         // to own it and this is the message telling them so. A window compares the
         // owner against its own label; the one that matches has just asked for this
         // and ignores it.
         self.events.session_owner(OwnerPayload { session, owner: holder.to_string() });
-        Ok(())
     }
 
     /// End a session and forget everything that was kept under its id.

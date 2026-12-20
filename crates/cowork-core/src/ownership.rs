@@ -90,6 +90,11 @@ impl SessionOwners {
         }
     }
 
+    /// Who holds `session`, when anybody does.
+    pub fn holder(&self, session: &str) -> Option<String> {
+        self.owners.lock().unwrap().get(session).cloned()
+    }
+
     /// Forget one session, because it closed.
     pub fn release(&self, session: &str) {
         self.owners.lock().unwrap().remove(session);

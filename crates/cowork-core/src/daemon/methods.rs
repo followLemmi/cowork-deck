@@ -1,0 +1,394 @@
+//! What a client may call, by name.
+//!
+//! The names and the parameters are those of the app's commands, so a frontend that
+//! calls one calls the other. [`NOT_SERVED`] is what the app has and this does not,
+//! and a test holds the two lists to the app's. What only the daemon has is
+//! `list_sessions`, `attach_session` and `detach_session`.
+//!
+//! # `now` and `work`
+//!
+//! `now` runs in the order the calls were sent and holds up the connection while it
+//! does, so it is for what is quick and for what must not swap: two saves of one
+//! layout, two keys. `work` is everything that starts a process, touches the network
+//! or reads more than a small file. It runs on a thread of its own, beside the rest.
+//!
+//! Starting a session is `work`, so a client waits for the answer before it types.
+
+use super::sessions::{Info, Kind, Writer};
+use super::Daemon;
+use crate::core::launch::{which_claude, LaunchRequest};
+use crate::core::sessions::CaptureOnClose;
+use crate::core::{tracker, transcript};
+use crate::ownership::MAIN;
+use crate::wire::message::{Code, WireError};
+use crate::wire::output::OutputLog;
+use crate::wire::server::{Answer, Peer, Service};
+use crate::{activity, gh, memory};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+/// The app's commands that stay the app's.
+#[cfg(test)]
+pub const NOT_SERVED: &[&str] = &[
+    // Windows, the tray, and quitting them.
+    "window_ready", "open_workspace_window", "quit_confirmed", "quit_cancelled",
+    "tray_update", "tray_resize", "tray_activate",
+    // Opens a file manager in front of whoever sits at the core's machine, which is
+    // not where the client is.
+    "reveal_path",
+    // In the core's greeting.
+    "host_platform",
+    // The daemon launches what comes due and answers for it itself.
+    "scheduler_ready", "schedule_ack",
+    // Sync through a git repository is not carried over: #594 takes its place.
+    "sync_summary", "sync_preflight", "sync_probe", "sync_create", "sync_connect",
+    "sync_disconnect", "sync_now", "sync_questions", "sync_merge_workspaces",
+    "sync_keep_distinct",
+];
+
+/// The daemon, as one client calls into it.
+pub struct Attached {
+    pub daemon: Arc<Daemon>,
+    /// Which client. See [`Daemon::attend`].
+    pub name: String,
+}
+
+fn read<P: DeserializeOwned>(params: Value) -> Result<P, WireError> {
+    serde_json::from_value(params).map_err(|e| WireError::new(Code::BadParams, e.to_string()))
+}
+
+fn answer<T: Serialize>(result: Result<T, impl Into<WireError>>) -> Result<Value, WireError> {
+    let value = result.map_err(Into::into)?;
+    serde_json::to_value(value).map_err(|e| WireError::new(Code::Failed, e.to_string()))
+}
+
+fn now<T: Serialize>(result: Result<T, impl Into<WireError>>) -> Answer {
+    let answer = answer(result);
+    Box::pin(async move { answer })
+}
+
+fn work<T: Serialize, E: Into<WireError>>(f: impl FnOnce() -> Result<T, E> + Send + 'static) -> Answer {
+    Box::pin(async move {
+        match tokio::task::spawn_blocking(move || answer(f())).await {
+            Ok(answer) => answer,
+            // It panicked, and the server says which method that was.
+            Err(e) => std::panic::resume_unwind(e.into_panic()),
+        }
+    })
+}
+
+/// For a method that cannot fail.
+fn ok<T>(value: T) -> Result<T, String> {
+    Ok(value)
+}
+
+/// The table. Each line is a name, its parameters and the call.
+macro_rules! table {
+    ($core:ident; $( $how:ident $name:ident ( $($arg:ident : $ty:ty),* ) => $call:expr; )*) => {
+        /// The names in the table.
+        #[cfg(test)]
+        pub const TABLE: &[&str] = &[$(stringify!($name)),*];
+
+        fn from_table($core: Arc<crate::core::Core>, method: &str, params: Value) -> Result<Answer, WireError> {
+            match method {
+                $(stringify!($name) => {
+                    #[derive(Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Params { $($arg: $ty),* }
+                    let Params { $($arg),* } = read(params)?;
+                    Ok(table!(@$how $call))
+                })*
+                _ => Err(WireError::new(Code::UnknownMethod, format!("there is no method `{method}`"))),
+            }
+        }
+    };
+    (@now $call:expr) => { now($call) };
+    (@work $call:expr) => { work(move || $call) };
+}
+
+table! { core;
+    now list_workspaces() => core.workspaces();
+    now save_workspace(ws: crate::model::Workspace) => core.save_workspace(ws);
+    now remove_workspace(id: String) => core.remove_workspace(&id);
+    now list_skills() => ok(core.skills());
+    now save_skill(sk: crate::model::Skill) => core.save_skill(sk);
+    now remove_skill(id: String) => core.remove_skill(&id);
+    now load_layout(window: Option<String>) => ok(core.layout(window.as_deref().unwrap_or(MAIN)));
+    now save_layout(window: Option<String>, sessions: Vec<crate::model::SessionEntry>) =>
+        core.save_layout(window.as_deref().unwrap_or(MAIN), sessions);
+    now load_terminals() => ok(core.terminals());
+    now save_terminals(layout: crate::model::TerminalLayout) => core.save_terminals(&layout);
+    now load_ui_state() => ok(core.ui_state());
+    now save_ui_state(ui: crate::model::UiStatePatch) => core.save_ui_state(&ui);
+    now load_schedule_state() => ok(core.load_schedule_state());
+
+    work list_runs(workspace_id: Option<String>, skill_id: Option<String>) =>
+        ok(core.list_runs(workspace_id, skill_id));
+    work delete_skill_history(skill_id: String, workspace_id: Option<String>) =>
+        core.delete_skill_history(skill_id, workspace_id);
+
+    work claude_available() => ok(which_claude().is_some());
+    work prepare_workspace(workspace_id: String) => ok(core.prepare_workspace(&workspace_id));
+    work session_jobs(session: String) => ok(core.session_jobs(&session));
+    work session_cwds(sessions: Vec<String>) => ok(core.session_cwds(sessions));
+    work usage_snapshot(force: bool) => ok(core.usage_snapshot(force));
+    work usage_clear_observed(provider: String) => { core.usage_clear_observed(provider); ok(()) };
+
+    work config_paths() => ok(core.config_paths());
+    work git_status(cwd: String) => ok(core.git_status(cwd));
+    work git_changes(cwd: String) => ok(core.git_changes(cwd));
+    work worktree_files(cwd: String) => ok(core.worktree_files(cwd));
+
+    work gh_status() => ok(gh::status());
+    work pr_list(workspace_id: String) => core.pr_list(workspace_id);
+    work pr_detail(workspace_id: String, number: u64) => core.pr_detail(workspace_id, number);
+    work pr_diff(workspace_id: String, number: u64) => core.pr_diff(workspace_id, number);
+    work pr_file_patch(workspace_id: String, number: u64, file_index: usize) =>
+        core.pr_file_patch(workspace_id, number, file_index);
+    work pr_merge_options(workspace_id: String) => core.pr_merge_options(workspace_id);
+    work pr_merge(workspace_id: String, number: u64, strategy: String, head_oid: String, delete_branch: bool) =>
+        core.pr_merge(workspace_id, number, strategy, head_oid, delete_branch);
+    work pr_close(workspace_id: String, number: u64) => core.pr_close(workspace_id, number);
+    work pr_reopen(workspace_id: String, number: u64) => core.pr_reopen(workspace_id, number);
+    work pr_worktree_path(workspace_id: String, number: u64, branch: String) =>
+        core.pr_worktree_path(workspace_id, number, branch);
+    work pr_worktree_add(workspace_id: String, number: u64, branch: String, cross_repository: bool) =>
+        core.pr_worktree_add(workspace_id, number, branch, cross_repository);
+    work pr_worktree_remove(workspace_id: String, number: u64, branch: String) =>
+        core.pr_worktree_remove(workspace_id, number, branch);
+    work issue_totals(workspace_id: String) => core.issue_totals(workspace_id);
+    work issue_worktree_add(workspace_id: String, number: u64, title: String) =>
+        core.issue_worktree_add(workspace_id, number, title);
+    work issue_worktree_path(workspace_id: String, number: u64, title: String) =>
+        core.issue_worktree_path(workspace_id, number, title);
+    work issue_worktree_remove(workspace_id: String, number: u64, title: String) =>
+        core.issue_worktree_remove(workspace_id, number, title);
+
+    work tasks_list(workspace_id: String, limit: Option<usize>) => core.tasks_list(workspace_id, limit);
+    work tasks_create(workspace_id: String, draft: tracker::TaskDraftInput) => core.tasks_create(workspace_id, draft);
+    work tasks_resolve(workspace_id: String, id: String) => core.tasks_resolve(workspace_id, id);
+    work tasks_update(workspace_id: String, id: String, patch: crate::tasks::provider::TaskPatch) =>
+        core.tasks_update(workspace_id, id, patch);
+    work tasks_capabilities(workspace_id: String) => core.tasks_capabilities(workspace_id);
+    work tasks_open_counts() => core.tasks_open_counts();
+    work tasks_watch_sync() => core.tasks_watch_sync();
+    work tasks_migration_status(workspace_id: String) => core.tasks_migration_status(workspace_id);
+    work tasks_migrate(workspace_id: String) => core.tasks_migrate(workspace_id);
+    work tasks_migration_dismiss(workspace_id: String) => core.tasks_migration_dismiss(workspace_id);
+    work tracker_root_preview(workspace_name: String, picked_path: String) =>
+        ok(tracker::tracker_root_preview(workspace_name, picked_path));
+    work tracker_open_count(workspace_id: String) => core.tracker_open_count(workspace_id);
+    work board_config_save(workspace_id: String, config: crate::tasks::board::BoardConfig) =>
+        core.board_config_save(workspace_id, config);
+    work board_step_rewrite(
+        workspace_id: String, from: crate::tasks::board::StepId, to: crate::tasks::board::StepId,
+        config: crate::tasks::board::BoardConfig
+    ) => core.board_step_rewrite(workspace_id, from, to, config);
+    work board_step_usage(workspace_id: String) => core.board_step_usage(workspace_id);
+
+    work memory_jobs() => ok(memory::memory_jobs());
+    work memory_retry_job(job_id: String) => memory::memory_retry_job(job_id);
+    work memory_capture_offer(session: String, cli_kind: Option<String>) =>
+        ok(memory::memory_capture_offer(session, cli_kind));
+    work memory_status() => memory::memory_status();
+    work memory_search(query: String, workspace_id: Option<String>, top: Option<usize>) =>
+        memory::memory_search(query, workspace_id, top);
+    work memory_read_note(file: String) => memory::memory_read_note(file);
+    work memory_notes() => memory::memory_notes();
+    work memory_facts(workspace_id: String) => memory::memory_facts(workspace_id);
+    work memory_add_fact(workspace_id: String, fact: String) => memory::memory_add_fact(workspace_id, fact);
+    work memory_supersede_fact(workspace_id: String, old: String, replacement: String) =>
+        memory::memory_supersede_fact(workspace_id, old, replacement);
+    work memory_add_lesson(
+        room: String, workspace: String, severity: String, category: String, what: String, avoid: String
+    ) => memory::memory_add_lesson(room, workspace, severity, category, what, avoid);
+    work memory_write_note(workspace_id: String, title: String, tldr: String, body: String) =>
+        memory::memory_write_note(workspace_id, title, tldr, body);
+    work memory_save_note(file: String, markdown: String) => memory::memory_save_note(file, markdown);
+    work memory_warm() => ok(memory::memory_warm());
+    work memory_download_model() => ok(memory::memory_download_model());
+    work memory_rooms() => ok(memory::memory_rooms());
+    work memory_save_room(name: String, description: String) => memory::memory_save_room(name, description);
+    work memory_retire_room(name: String) => memory::memory_retire_room(name);
+    work memory_rename_room(from: String, to: String) => memory::memory_rename_room(from, to);
+    work memory_forget_capture_answer() => memory::memory_forget_capture_answer();
+}
+
+/// The names [`Attached::call`] answers itself, because they need to know who asks
+/// or are not a plain call.
+#[cfg(test)]
+pub const HERE: &[&str] = &[
+    "list_sessions", "attach_session", "detach_session",
+    "start_session", "start_command_session", "start_shell_session",
+    "write_session", "resize_session", "claim_session", "close_session",
+    "session_activity", "session_snapshots",
+];
+
+#[derive(Deserialize)]
+struct One {
+    session: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Many {
+    session_ids: Vec<String>,
+}
+
+impl Service for Attached {
+    fn call(&self, peer: &Peer, method: &str, params: Value) -> Answer {
+        // No parameters may be said as none at all.
+        let params = if params.is_null() { json!({}) } else { params };
+        self.begin(peer, method, params).unwrap_or_else(|e| now(Err::<(), _>(e)))
+    }
+}
+
+impl Attached {
+    fn begin(&self, peer: &Peer, method: &str, params: Value) -> Result<Answer, WireError> {
+        let (daemon, name) = (self.daemon.clone(), self.name.clone());
+        let (core, sessions) = (&self.daemon.core, &self.daemon.ear.sessions);
+        Ok(match method {
+            // `you` is the name this client goes by in `owner` and in `session://owner`.
+            "list_sessions" => {
+                let list: Vec<Value> = sessions.list().iter().map(|info| {
+                    let mut v = json!(info);
+                    v["owner"] = json!(core.session_owners.holder(&info.session));
+                    v
+                }).collect();
+                now(ok(json!({ "you": name, "sessions": list })))
+            }
+
+            // From `offset` on, or from the oldest byte kept. A client that was away
+            // says how far it had got.
+            "attach_session" => {
+                #[derive(Deserialize)]
+                struct P { session: String, #[serde(default)] offset: u64 }
+                let p: P = read(params)?;
+                peer.attach(&p.session, sessions.log(&p.session)?, p.offset);
+                now(ok(()))
+            }
+            "detach_session" => {
+                peer.detach(&read::<One>(params)?.session);
+                now(ok(()))
+            }
+
+            "start_session" => {
+                #[derive(Deserialize)]
+                struct P { req: LaunchRequest }
+                let P { req } = read(params)?;
+                let info = Info::new(&req.session, Kind::Agent, &req.cwd, req.workspace_id.as_deref());
+                let replace = req.replace;
+                self.start(peer, info, replace, move |sink| daemon.core.start_session(&name, req, sink))
+            }
+            "start_command_session" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { session: String, cwd: String, workspace_id: Option<String>, command: String, cols: u16, rows: u16 }
+                let p: P = read(params)?;
+                let info = Info::new(&p.session, Kind::Command, &p.cwd, p.workspace_id.as_deref());
+                self.start(peer, info, false, move |sink| {
+                    daemon.core.start_command_session(&name, p.session, p.cwd, p.command, p.cols, p.rows, sink)
+                })
+            }
+            "start_shell_session" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { session: String, cwd: String, workspace_id: Option<String>, cols: u16, rows: u16 }
+                let p: P = read(params)?;
+                let info = Info::new(&p.session, Kind::Shell, &p.cwd, p.workspace_id.as_deref());
+                self.start(peer, info, false, move |sink| {
+                    daemon.core.start_shell_session(&name, p.session, p.cwd, p.workspace_id, p.cols, p.rows, sink)
+                })
+            }
+
+            // Answered when the input has been taken, not when the process has read
+            // it, which may be never. See `sessions::Input`.
+            "write_session" => {
+                #[derive(Deserialize)]
+                struct P { session: String, data: String }
+                let P { session, data } = read(params)?;
+                core.session_owners.check(&session, &name).map_err(|r| r.as_str().to_string())?;
+                now(sessions.input(&session)?.push(data.into_bytes(), move |bytes| {
+                    daemon.core.pty.write(&session, bytes).map_err(|e| e.to_string())
+                }))
+            }
+            "resize_session" => {
+                #[derive(Deserialize)]
+                struct P { session: String, cols: u16, rows: u16 }
+                let p: P = read(params)?;
+                now(core.resize_session(&name, &p.session, p.cols, p.rows))
+            }
+            "claim_session" => {
+                let One { session } = read(params)?;
+                sessions.log(&session)?;
+                core.take_over(&name, session);
+                now(ok(()))
+            }
+            "close_session" => {
+                #[derive(Deserialize)]
+                struct P { session: String, capture: Option<CaptureOnClose> }
+                let p: P = read(params)?;
+                work(move || {
+                    daemon.close(&p.session, p.capture);
+                    ok(())
+                })
+            }
+
+            "session_activity" => {
+                let ids = read::<Many>(params)?.session_ids;
+                Box::pin(async move { answer(activity::session_activity(&daemon.core, ids).await) })
+            }
+            "session_snapshots" => {
+                let ids = read::<Many>(params)?.session_ids;
+                Box::pin(async move { answer(ok(transcript::session_snapshots(ids).await)) })
+            }
+
+            _ => from_table(core.clone(), method, params)?,
+        })
+    }
+
+    /// Start a session for this client: it may type, and it is sent the output.
+    fn start<T: Serialize + 'static>(
+        &self, peer: &Peer, info: Info, replace: bool,
+        launch: impl FnOnce(Sink) -> Result<T, String> + Send + 'static,
+    ) -> Answer {
+        let (daemon, name, peer) = (self.daemon.clone(), self.name.clone(), peer.clone());
+        work(move || {
+            let session = info.session.clone();
+            let (started, log) = daemon.start(info, replace, launch)?;
+            peer.attach(&session, log, 0);
+            // It left while this was starting, and what it held was let go of before
+            // it held this.
+            if !peer.is_open() {
+                daemon.core.session_owners.release_window(&name);
+            }
+            Ok::<_, WireError>(started)
+        })
+    }
+}
+
+/// Where a session's output goes.
+pub type Sink = Box<dyn Fn(Vec<u8>) + Send + Sync>;
+
+impl Daemon {
+    /// Start a session and list it.
+    pub(super) fn start<T>(
+        &self, info: Info, replace: bool, launch: impl FnOnce(Sink) -> Result<T, String>,
+    ) -> Result<(T, Arc<OutputLog>), WireError> {
+        let survived = |session: &str| self.core.pty.is_live(session);
+        let (starting, to): (_, Writer) = self.ear.sessions.begin(info, replace, &survived)?;
+        let started = launch(Box::new(move |bytes| to.write(&bytes)))?;
+        let log = starting.done();
+        self.ear.hub.sessions_changed();
+        Ok((started, log))
+    }
+
+    /// End a session and take it off the list.
+    pub(super) fn close(&self, session: &str, capture: Option<CaptureOnClose>) {
+        self.core.close_session(session, capture);
+        self.ear.sessions.remove(session);
+        self.ear.hub.sessions_changed();
+    }
+}

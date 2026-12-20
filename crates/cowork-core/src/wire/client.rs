@@ -16,9 +16,6 @@ use tokio::sync::{mpsc, oneshot};
 /// the end that knows how to skip, sees a slow client.
 const UNREAD: usize = 64;
 
-/// How many requests may wait to be written.
-const UNSENT: usize = 64;
-
 /// Something that came without being asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Arrival {
@@ -46,7 +43,10 @@ type Waiting = Arc<Mutex<Option<Callers>>>;
 /// Calls into a core. Clones share the connection, and it closes with the last.
 #[derive(Clone)]
 pub struct Client {
-    out: mpsc::Sender<Vec<u8>>,
+    /// With no limit of its own. Waiting for room here would let calls go out in
+    /// the order their callers were woken and not the order they were made, and every
+    /// request in it has a caller waiting for the answer, which is limit enough.
+    out: mpsc::UnboundedSender<Vec<u8>>,
     /// Who is waiting for which answer; `None` once no answer can come.
     waiting: Waiting,
     next: Arc<AtomicU64>,
@@ -66,7 +66,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let core = hello::exchange(&mut stream, me).await?;
-    let (out, to_write) = mpsc::channel(UNSENT);
+    let (out, to_write) = mpsc::unbounded_channel();
     let (arrived, arrivals) = mpsc::channel(UNREAD);
     let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
     let client = Client { out, waiting: waiting.clone(), next: Default::default() };
@@ -99,18 +99,18 @@ impl Client {
             let why = format!("the request is {} bytes, and the most is {}", frame.len(), frame::MAX);
             return Err(WireError::new(Code::TooLarge, why));
         }
-        let slot = self.out.reserve().await.map_err(|_| closed())?;
+        // Nothing is waited for between the first poll and here, or the order is lost.
         let (tell, answer) = oneshot::channel();
         match lock(&self.waiting).as_mut() {
             Some(waiting) => waiting.insert(id, tell),
             None => return Err(closed()),
         };
-        slot.send(frame);
+        self.out.send(frame).map_err(|_| closed())?;
         answer.await.unwrap_or_else(|_| Err(closed()))
     }
 }
 
-async fn write_requests<W: AsyncWrite + Unpin>(mut to: W, mut frames: mpsc::Receiver<Vec<u8>>) -> io::Result<()> {
+async fn write_requests<W: AsyncWrite + Unpin>(mut to: W, mut frames: mpsc::UnboundedReceiver<Vec<u8>>) -> io::Result<()> {
     while let Some(frame) = frames.recv().await {
         to.write_all(&frame).await?;
         to.flush().await?;

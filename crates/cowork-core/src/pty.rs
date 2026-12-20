@@ -237,6 +237,22 @@ impl Default for PtyManager {
     }
 }
 
+type Ends = (Box<dyn Read + Send>, Box<dyn Write + Send>);
+
+/// What to read a session's output from and write its input to. See `tty` for why
+/// these are not the ones `portable_pty` offers.
+#[cfg(unix)]
+fn ends(master: &dyn MasterPty, live: &Arc<AtomicBool>) -> std::io::Result<Ends> {
+    let fd = master.as_raw_fd().ok_or_else(|| to_io("this pty has no descriptor"))?;
+    let (reader, writer) = crate::tty::ends(fd, Arc::clone(live))?;
+    Ok((Box::new(reader), Box::new(writer)))
+}
+
+#[cfg(not(unix))]
+fn ends(master: &dyn MasterPty, _live: &Arc<AtomicBool>) -> std::io::Result<Ends> {
+    Ok((master.try_clone_reader().map_err(to_io)?, master.take_writer().map_err(to_io)?))
+}
+
 impl PtyManager {
     pub fn new() -> PtyManager {
         PtyManager { sessions: Arc::new(Mutex::new(HashMap::new())) }
@@ -332,17 +348,15 @@ impl PtyManager {
         let mut child = pair.slave.spawn_command(cmd).map_err(to_io)?;
         let pid = child.process_id();
         let killer = child.clone_killer();
-        let mut reader = pair.master.try_clone_reader().map_err(to_io)?;
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
-            Arc::new(Mutex::new(pair.master.take_writer().map_err(to_io)?));
-
         let live = Arc::new(AtomicBool::new(true));
+        let (mut reader, writer) = ends(&*pair.master, &live)?;
+        let writer = Arc::new(Mutex::new(writer));
 
         // Reader thread: stream output until EOF, or until this generation is
         // over. It does nothing but read and hand off, so a slow consumer can
         // never stall the pty and make the child block on its own stdout.
         //
-        // The handle it reads is a `try_clone_reader()` **dup**, so dropping the
+        // The handle it reads is a **dup**, so dropping the
         // master does not close the pty and a `read()` blocked on a surviving
         // orphan never returns 0. What actually ends this thread is `kill`
         // emptying the process session, which closes the last slave and turns
@@ -373,7 +387,15 @@ impl PtyManager {
         let live_out = Arc::clone(&live);
         let sink: Sink = Arc::new(Mutex::new(Arc::new(on_output)));
         let sink_out = Arc::clone(&sink);
-        std::thread::spawn(move || coalesce(rx, COALESCE_WINDOW, live_out, sink_out));
+        std::thread::spawn(move || {
+            coalesce(rx, COALESCE_WINDOW, live_out, Arc::clone(&sink_out));
+            // There is no more output, so whoever it went to is let go of. Being
+            // dropped is how a callback learns that: the process's exit says
+            // something else, since what it printed may still be on its way here.
+            let done: Arc<dyn Fn(Vec<u8>) + Send + Sync> = Arc::new(|_| {});
+            let gone = std::mem::replace(&mut *sink_out.lock().unwrap(), done);
+            drop(gone);
+        });
 
         // Waiter thread: report what became of the process.
         //
@@ -981,6 +1003,30 @@ mod tests {
 
     /// An id the manager does not hold has no directory — which is what a caller
     /// falls back to the launch path on, so it must be `None` and not a guess.
+    /// Linux leaves a blocked write waiting for ever when the process it was for is
+    /// killed, and the thread with it.
+    #[cfg(unix)]
+    #[test]
+    fn killing_a_process_that_does_not_read_frees_whoever_is_writing_to_it() {
+        let mgr = PtyManager::new();
+        let (tx, rx) = mpsc::channel();
+        spawn_sh(
+            &mgr, "s-deaf", "stty raw -echo; printf ready; exec sleep 600", false,
+            move |b| { let _ = tx.send(b); }, |_| {},
+        ).unwrap();
+        assert!(wait_for(&rx, "ready").contains("ready"));
+
+        let (done_tx, done) = mpsc::channel();
+        let writing = mgr.clone();
+        std::thread::spawn(move || {
+            let _ = done_tx.send(writing.write("s-deaf", &vec![b'x'; 1024 * 1024]));
+        });
+        assert!(done.recv_timeout(Duration::from_millis(500)).is_err(), "it was read after all");
+        mgr.kill("s-deaf");
+        let ended = done.recv_timeout(Duration::from_secs(5)).expect("the write is still waiting");
+        assert!(ended.is_err(), "what was not read cannot have been written");
+    }
+
     #[test]
     fn a_session_that_is_not_there_has_no_directory() {
         assert_eq!(PtyManager::new().cwd("nobody"), None);
