@@ -90,6 +90,7 @@ struct Shared {
     core: Arc<Core>,
     disk: Disk,
     tasks: Tasks,
+    recipes: crate::work::recipe::Recipes,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
     /// No new work is taken. Set and read under the lock on `Conversations::all`
@@ -194,6 +195,7 @@ impl Conversations {
             core,
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
+            recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
             #[cfg(test)]
