@@ -202,7 +202,8 @@ async fn input_arrives_in_the_order_it_was_typed() {
     let (c, mut heard) = deck.client().await;
     run(&c, "s", "stty -echo; echo ready; read x; echo got-$x-end").await;
     until(&mut heard, "ready").await;
-    let typed: String = (0..300).map(|i| format!("{i}.")).collect();
+    // Many at once, and still under the 1024 bytes macOS takes in a line.
+    let typed: String = (0..200).map(|i| format!("{i}.")).collect();
     let keys: Vec<String> = typed.chars().map(String::from).chain(["\n".to_string()]).collect();
     // All of them at once, which is what fast typing over a slow link is.
     let calls: Vec<_> = keys.iter().map(|k| c.call("write_session", json!({ "session": "s", "data": k }))).collect();
