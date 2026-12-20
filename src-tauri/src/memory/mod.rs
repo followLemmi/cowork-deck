@@ -34,10 +34,10 @@ pub mod sidecar;
 pub mod transcript;
 pub mod when;
 
+use crate::events::Events;
 use queue::Queue;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use tauri::{AppHandle, Emitter};
 
 /// The config directory, set once from `main`'s setup.
 ///
@@ -50,9 +50,9 @@ fn dir() -> &'static OnceLock<PathBuf> {
     &DIR
 }
 
-fn app() -> &'static OnceLock<AppHandle> {
-    static APP: OnceLock<AppHandle> = OnceLock::new();
-    &APP
+fn events() -> &'static OnceLock<Events> {
+    static EVENTS: OnceLock<Events> = OnceLock::new();
+    &EVENTS
 }
 
 /// The wrapup queue, or `None` before [`init`].
@@ -60,11 +60,11 @@ pub fn wrapup_queue() -> Option<Queue> {
     dir().get().map(|d| Queue::new(d.clone()))
 }
 
-/// Wire memory to the app's directory and window. Called once, from `main`'s
+/// Wire memory to the app's directory and to whoever is watching. Called once, from `main`'s
 /// setup, before the frontend can close anything.
-pub fn init(app_dir: PathBuf, handle: AppHandle) {
+pub fn init(app_dir: PathBuf, sink: Events) {
     let _ = dir().set(app_dir);
-    let _ = app().set(handle);
+    let _ = events().set(sink);
 }
 
 /// Startup: clear every `running` claim a dead process left behind, and prune.
@@ -209,8 +209,8 @@ fn drain_now() {
 /// Tell the frontend the queue moved, following the `runs://changed`
 /// precedent — deliberately not a polling timer.
 pub fn announce() {
-    if let Some(handle) = app().get() {
-        let _ = handle.emit("memory://changed", ());
+    if let Some(events) = events().get() {
+        events.memory_changed();
     }
 }
 
@@ -884,8 +884,8 @@ fn downloading() -> &'static std::sync::atomic::AtomicBool {
 }
 
 fn emit_model(ev: ModelDownload) {
-    if let Some(handle) = app().get() {
-        let _ = handle.emit("memory://model", ev);
+    if let Some(events) = events().get() {
+        events.memory_model(ev);
     }
 }
 

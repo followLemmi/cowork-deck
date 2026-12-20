@@ -1,9 +1,9 @@
+use crate::events::{Events, FirePayload};
 use crate::model::{ScheduleRun, SchedulePreset, Skill, Workspace, SCHEDULE_STATE_VERSION};
 use crate::store::Store;
 use chrono::{Datelike, Duration, NaiveDateTime, Timelike};
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
 
 /// Wall-clock `h:m` on the day of `base`. Hour/minute are clamped into range:
@@ -55,26 +55,6 @@ pub fn prev_occurrence(preset: &SchedulePreset, now: NaiveDateTime) -> NaiveDate
             b
         }
     }
-}
-
-#[derive(Clone, serde::Serialize)]
-struct FirePayload {
-    #[serde(rename = "skillId")]
-    skill_id: String,
-    /// Which workspace the run belongs in, resolved here (`resolve_workspace`)
-    /// rather than left to the frontend. `None` when the scenario's pin names
-    /// no workspace that exists: the fire still goes out, so the refusal is
-    /// journalled as `no-workspace` instead of the schedule going quiet.
-    #[serde(rename = "workspaceId")]
-    workspace_id: Option<String>,
-    /// The occurrence being fired for. The frontend echoes it back through
-    /// `schedule_ack` so a late or duplicated ack cannot stamp the wrong run.
-    #[serde(rename = "occurrenceMs")]
-    occurrence_ms: i64,
-    /// True when this fire is making up for a missed occurrence, so the tile
-    /// can say why it appeared at a time nobody scheduled.
-    #[serde(rename = "catchUp")]
-    catch_up: bool,
 }
 
 /// What one tick owes a single scenario.
@@ -250,11 +230,11 @@ pub fn apply_ack(
 /// wake up this often so system sleep, a clock change or DST is picked up.
 const TICK_CAP: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Backend scheduler loop. Waits for the frontend to signal readiness (so the
-/// `schedule://fire` listener is attached and startup catch-up isn't lost),
+/// Backend scheduler loop. Waits for somebody to signal readiness (so a
+/// `schedule_fire` has a listener and startup catch-up isn't lost),
 /// then re-evaluates all enabled schedules each tick. Reads skills fresh every
 /// tick from disk so user edits are picked up. Writes only `schedule_state.json`.
-pub async fn run(app: AppHandle, dir: PathBuf, ready: Arc<Notify>) {
+pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
     ready.notified().await;
     loop {
         let now = chrono::Local::now().naive_local();
@@ -322,7 +302,7 @@ pub async fn run(app: AppHandle, dir: PathBuf, ready: Arc<Notify>) {
                 }
                 TickAction::Fire(occ) => {
                     let occurrence_ms = to_epoch_ms(occ);
-                    let _ = app.emit("schedule://fire", FirePayload {
+                    events.schedule_fire(FirePayload {
                         skill_id: sk.id.clone(),
                         workspace_id: resolve_workspace(sk.workspace_id.as_deref(), &workspaces),
                         occurrence_ms,
@@ -359,7 +339,7 @@ pub async fn run(app: AppHandle, dir: PathBuf, ready: Arc<Notify>) {
                 // nothing ever fires. That is the feature being down, and it
                 // has to reach the user rather than stderr nobody reads.
                 eprintln!("error: failed to save schedule_state.json ({e})");
-                let _ = app.emit("schedule://broken", format!(
+                events.schedule_broken(format!(
                     "Could not save schedule state ({e}). \
                      Until this is fixed, scheduled scenarios will not fire."));
             }
@@ -418,6 +398,52 @@ mod tests {
         d.push(format!("{:?}-{}", std::time::SystemTime::now(), SEQ.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// The readiness handshake, driven with no window in sight. A scenario is
+    /// owed a run from before launch; until somebody says they are listening
+    /// nothing may be said, and after that the owed run must still be there. It
+    /// is attempted once, so an event into the void is a run lost for good.
+    #[tokio::test]
+    async fn an_owed_run_waits_for_a_listener_and_is_then_fired_once() {
+        use crate::events::recording::{Heard, Recorder};
+        let dir = tmp();
+        let store = Store::new(dir.clone());
+        store.save_workspaces(&[ws("a")]).unwrap();
+        let sk = skill("s", Some("a"), true);
+        let preset = sk.schedule.as_ref().unwrap().preset.clone();
+        let owed = prev_occurrence(&preset, chrono::Local::now().naive_local());
+        store.save_skills(&[sk]).unwrap();
+        store.save_schedule_state(&std::collections::HashMap::from([("s".to_string(), ScheduleRun {
+            last_attempt: to_epoch_ms(owed - Duration::days(1)),
+            last_run: None,
+            last_outcome: None,
+            preset: Some(fingerprint(&preset)),
+            version: SCHEDULE_STATE_VERSION,
+        })])).unwrap();
+
+        let recorder = Arc::new(Recorder::default());
+        let ready = Arc::new(Notify::new());
+        let task = tokio::spawn(run(recorder.clone(), dir.clone(), ready.clone()));
+        let pause = std::time::Duration::from_millis(50);
+        tokio::time::sleep(pause).await;
+        assert_eq!(recorder.heard(), vec![], "spoken before anybody was listening");
+
+        ready.notify_one();
+        for _ in 0..100 {
+            if !recorder.heard().is_empty() { break }
+            tokio::time::sleep(pause).await;
+        }
+        task.abort();
+        match recorder.heard().as_slice() {
+            [Heard::ScheduleFire(f)] => {
+                assert_eq!(f.skill_id, "s");
+                assert_eq!(f.workspace_id.as_deref(), Some("a"));
+                assert_eq!(f.occurrence_ms, to_epoch_ms(owed));
+            }
+            other => panic!("expected one fire, heard {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The pin, and only the pin. Under the old rule this returned the active

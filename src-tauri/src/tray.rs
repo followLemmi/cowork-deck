@@ -27,7 +27,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 use tauri::image::Image;
 use tauri::tray::{TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Rect, Runtime};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Rect, Runtime};
 
 use crate::windows;
 
@@ -108,14 +108,6 @@ pub struct TrayPanel {
     pub tooltip: String,
     /// Sessions waiting for input, for the dock badge.
     pub waiting: i64,
-}
-
-/// What a click on a row is reported as. The menu's half of the routing — the
-/// panel window emits `tray://action` for itself, in the webview.
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, Serialize)]
-struct TrayAction {
-    action: String,
 }
 
 /* --- The panel window ----------------------------------------------------- */
@@ -253,7 +245,7 @@ fn toggle_panel<R: Runtime>(app: &AppHandle<R>, anchor: Rect) {
     // Ask the deck for a fresh report. It sends one every few seconds anyway;
     // this is so the panel is right at the instant it opens rather than up to a
     // tick stale, which is exactly the moment somebody is reading it.
-    let _ = app.emit_to(windows::MAIN, "tray://ask", ());
+    crate::tauri_sink::tray_ask(app);
 }
 
 /// Take it down, and start the re-open guard.
@@ -378,11 +370,7 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, event: tauri::menu::MenuEvent) {
         QUIT_ID => app.exit(0),
         id => {
             let Some(action) = action_of(id) else { return };
-            let _ = app.emit_to(
-                windows::MAIN,
-                "tray://action",
-                TrayAction { action: action.to_string() },
-            );
+            crate::tauri_sink::tray_action(app, action);
         }
     }
 }
