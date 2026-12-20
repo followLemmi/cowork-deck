@@ -35,9 +35,11 @@ already on Tailscale works through SSH at its Tailscale address.
 - A paired client can run commands on the host. Pairing is therefore shown
   plainly, revocable on the host, and revoked live connections close at once.
 - iroh's public relays promise no uptime and passed 1 Mbit/s in our test. That
-  carries a conversation, not a remote browser or a large file. Two relays of
-  our own are needed as soon as either must work between networks with no direct
-  path, not only for a public release.
+  carries a conversation, not a remote browser or a large file. We run a relay of
+  our own from the first step, not only for a public release.
+- **Our relay is a Cloudflare Durable Object** that speaks iroh's relay protocol.
+  It costs no server to look after. It is private: a device needs a shared token and
+  must prove it holds its key. A public release needs more than one such object.
 - A relay sees addresses, timing and volume, though not content.
 - A person can use this with no cloud account.
 
@@ -62,6 +64,12 @@ added delay. Not yet measured between two real networks or on macOS.
   typing delay from 0.1 s to 9 s. A 64 KiB stream window held it near 0.5 s.
 - **Losing the relay in use took 20 s to recover**, since the host must first
   move to another. A direct connection did not notice.
+- **The Cloudflare relay passed 62 Mbit/s**, also when only TCP 443 was let out,
+  with iroh unchanged.
+- **It has no UDP, so a device must learn its public address elsewhere**, or there is
+  no direct path. Listed side by side, iroh chose a public relay over ours. Asking a
+  public one briefly and then removing it worked and took 0.4 s. It must be repeated
+  after each network change.
 - **The allow list works as decided.** An unknown key is refused, and removing a
   device closed its live connection within a second.
 
