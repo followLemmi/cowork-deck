@@ -160,6 +160,26 @@ it("begins a task in a copy of its own", async () => {
   expect(button("Mark done")).toBeTruthy();
 });
 
+it("begins a task from an open issue, named after it and linked to it", async () => {
+  await click("New in atlas");
+  await wait(50);
+  const issue = page.querySelector<HTMLSelectElement>('select[aria-label="Issue"]')!;
+  expect([...issue.options].map((o) => o.textContent)).toEqual(["no issue", "#204 Links to a renamed note break silently", "#201 Importing a vault twice duplicates its tags"]);
+  act(() => { issue.value = "201"; issue.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(area().value).toBe("Do what the issue asks.");
+  await press("Enter");
+  expect(page.querySelector("main h2")?.textContent).toBe("Importing a vault twice duplicates its tags");
+  expect(feed()).toContain("The work of issue #201.");
+  const link = page.querySelector<HTMLAnchorElement>(".bar .issue a")!;
+  expect([link.textContent, link.getAttribute("href")]).toEqual(["Issue #201", "https://github.com/acme/atlas/issues/201"]);
+});
+
+it("offers no issues where the tracker has none", async () => {
+  await click("New in harbor");
+  await wait(50);
+  expect(page.querySelector('select[aria-label="Issue"]')).toBeNull();
+});
+
 it("makes a chat a task, and leaves the chat", async () => {
   await click("Why do we retry");
   await click("Make a task");
@@ -239,7 +259,7 @@ it("puts what a pull request waits for to the person, with one thing to do", asy
 
   await click("Index notes by their headings");
   expect(bar()).toContain("#212checks passed");
-  expect(page.querySelector(".bar a")!.getAttribute("href")).toBe("https://github.com/acme/atlas/pull/212");
+  expect(page.querySelector(".bar .pull:not(.issue) a")!.getAttribute("href")).toBe("https://github.com/acme/atlas/pull/212");
 });
 
 it("adds an agent to a task, shows it under the task, and what became of its work", async () => {

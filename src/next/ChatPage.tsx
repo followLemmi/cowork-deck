@@ -8,7 +8,8 @@ import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
 import { Link } from "./Markdown";
 import { messageOf } from "./host";
-import type { Checked, Pull, Session, Standing, Task } from "./model";
+import type { Checked, Issue, Pull, Session, Standing, Task } from "./model";
+import { issueName } from "./New";
 import { STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
 
@@ -84,6 +85,12 @@ function Branch({ standing: { branch, commits, uncommitted } }: { standing: Stan
 const CHECKS: Record<Pull["checks"]["kind"], string> = { none: "", running: "checks running", passed: "checks passed", failed: "checks failed" };
 
 /** Its pull request: where it is, and the one thing about it worth a glance. */
+/** The issue a task is the work of. */
+function IssueChip({ issue }: { issue: Issue }) {
+  const name = `Issue ${issueName(issue)}`;
+  return <span className="pull issue" title={issue.title}>{issue.url ? <Link to={issue.url}>{name}</Link> : name}</span>;
+}
+
 function PullChip({ pull }: { pull: Pull }) {
   const how = pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : pull.conflicts ? "conflicts" : CHECKS[pull.checks.kind];
   const bad = pull.state === "OPEN" && (pull.conflicts || pull.checks.kind === "failed");
@@ -173,6 +180,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
         {s.agent ? <span className="agent">Agent {s.agent}</span> : <>
           {standing && task?.copy.base && <Branch standing={standing} />}
+          {task?.issue && <IssueChip issue={task.issue} />}
           {task?.pull && <PullChip pull={task.pull} />}
         </>}
         <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>

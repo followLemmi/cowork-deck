@@ -63,8 +63,17 @@ export interface Task {
   pull?: Pull | null;
   /** What it waits for a person to decide, until they say something in it. */
   waiting?: Waiting | null;
+  /** The issue in the project's tracker it is the work of. */
+  issue?: Issue | null;
   /** Its other agents, each in a copy of its own. */
   helpers?: { agent: number; copy: { path: string; branch: string } }[];
+}
+
+/** An issue in a project's tracker, as a task names it. `id` is a number on GitHub. */
+export interface Issue {
+  id: string;
+  title: string;
+  url?: string | null;
 }
 
 /** `ChecksSummary` in the core. */

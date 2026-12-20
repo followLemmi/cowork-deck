@@ -56,7 +56,7 @@ pub const OWN: &[&str] = &[
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
-    "read_recipe", "save_recipe",
+    "read_recipe", "save_recipe", "list_issues",
 ];
 
 /// The daemon, as one client calls into it.
@@ -238,7 +238,7 @@ pub const HERE: &[&str] = &[
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
-    "read_recipe", "save_recipe",
+    "read_recipe", "save_recipe", "list_issues",
 ];
 
 #[derive(Deserialize)]
@@ -423,9 +423,14 @@ impl Attached {
             "start_task" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
-                struct P { #[serde(default)] workspace_id: Option<String>, #[serde(default)] chat: Option<String>, text: String }
+                struct P {
+                    #[serde(default)] workspace_id: Option<String>,
+                    #[serde(default)] chat: Option<String>,
+                    #[serde(default)] issue: Option<String>,
+                    text: String,
+                }
                 let p: P = read(params)?;
-                work(move || daemon.conversations.start_task(p.workspace_id, p.chat, p.text))
+                work(move || daemon.conversations.start_task(p.workspace_id, p.chat, p.issue, p.text))
             }
             "look_at_task" => {
                 let OneTask { task } = read(params)?;
@@ -450,6 +455,13 @@ impl Attached {
             "check_task" => {
                 let OneTask { task } = read(params)?;
                 work(move || daemon.conversations.check_task(&task))
+            }
+            "list_issues" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.issues(&p.workspace_id))
             }
             "read_recipe" => {
                 #[derive(Deserialize)]

@@ -7,12 +7,14 @@ use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
 use crate::work::recipe::Recipe;
-use crate::work::{watch, Checked, Joined, Task};
+use crate::work::{watch, Checked, Issue, Joined, Task};
 use std::path::Path;
 use std::sync::Arc;
 
 /// How much of a chat a task is told, from its end. Some ten thousand tokens.
 const CARRIED: usize = 32 * 1024;
+
+const FROM_ISSUE: &str = "This task is the work of an issue in the project's tracker. What it says:";
 
 const FROM_CHAT: &str = "This task comes out of a chat the person had with an agent. That agent could change \
     nothing; you can. What was said in it, oldest first:";
@@ -23,8 +25,9 @@ impl Conversations {
     }
 
     /// Begin a task in a workspace, or out of a chat and then in the chat's. The chat
-    /// stays as it is. Runs git.
-    pub fn start_task(&self, workspace_id: Option<String>, chat: Option<String>, text: String) -> Result<Listed, WireError> {
+    /// stays as it is. With `issue`, the work of that issue in the workspace's
+    /// tracker, which the task is named after and the agent is told. Runs git.
+    pub fn start_task(&self, workspace_id: Option<String>, chat: Option<String>, issue: Option<String>, text: String) -> Result<Listed, WireError> {
         let text = something(text)?;
         let chat = chat.map(|c| self.get(&c)).transpose()?;
         let (title, workspace_id) = match &chat {
@@ -40,11 +43,28 @@ impl Conversations {
         let workspace_id = workspace_id.ok_or_else(|| failed("a task needs a workspace to change"))?;
         let project = self.folder(&workspace_id)?;
         self.shared.open_for_work()?;
+        // Read before anything is made: an issue that cannot be read leaves nothing behind.
+        let card = issue.map(|id| self.shared.core.tasks_resolve(workspace_id.clone(), id)).transpose().map_err(failed)?;
+        let title = card.as_ref().map_or(title, |c| c.title.clone());
+        let mut told = Vec::new();
+        if let Some(card) = &card {
+            told.push(issue_told(card));
+        }
+        if let Some(c) = &chat {
+            told.push(format!("{FROM_CHAT}\n\n<chat>\n{}\n</chat>", c.told()));
+        }
         let from = chat.as_ref().map(|c| c.session());
         let task = self.shared.tasks.add(title.clone(), workspace_id.clone(), Path::new(&project), from).map_err(failed)?;
+        if let Some(card) = &card {
+            self.shared.tasks.link_issue(&task.id, issue_of(card)).map_err(failed)?;
+        }
+        let note = match &card {
+            Some(card) => Some(format!("The work of issue {}.", issue_name(&card.id, &card.path))),
+            None => chat.as_ref().map(|_| format!("Goes on from the chat “{title}”.")),
+        };
         let begun = self.begin(Beginning {
-            note: chat.as_ref().map(|_| format!("Goes on from the chat “{title}”.")),
-            told: chat.map(|c| format!("{FROM_CHAT}\n\n<chat>\n{}\n</chat>", c.told())).unwrap_or_default(),
+            note,
+            told: told.join("\n\n"),
             title,
             workspace_id: Some(workspace_id),
             cwd: task.copy.folder(),
@@ -56,6 +76,13 @@ impl Conversations {
             let _ = self.shared.tasks.remove(&task.id, false, || Ok(()));
         }
         begun
+    }
+
+    /// The open issues in a workspace's tracker, which a task can be begun from.
+    /// Asks the tracker, `gh` for one on GitHub.
+    pub fn issues(&self, workspace_id: &str) -> Result<Vec<Issue>, WireError> {
+        let cards = self.shared.core.tasks_list(workspace_id.to_string(), None).map_err(failed)?;
+        Ok(cards.into_iter().filter(|c| c.resolved.is_none()).map(|c| issue_of(&c)).collect())
     }
 
     /// Set another agent to work on a task, in a copy of its own. Its commits are
@@ -229,6 +256,28 @@ impl Conversations {
     }
 }
 
+/// A card as a task names it: its web address only if it has one.
+fn issue_of(card: &crate::tasks::model::Task) -> Issue {
+    let url = card.path.starts_with("https://").then(|| card.path.clone());
+    Issue { id: card.id.clone(), title: card.title.clone(), url }
+}
+
+/// What an agent is told of the issue its task is the work of. A GitHub issue is
+/// closed by the pull request that names it, so the agent is asked to.
+fn issue_told(card: &crate::tasks::model::Task) -> String {
+    let closes = if card.path.starts_with("https://github.com/") {
+        format!("\n\nWhen you open a pull request for it, write `Closes #{}` in its description.", card.id)
+    } else {
+        String::new()
+    };
+    format!("{FROM_ISSUE}\n\n<issue id=\"{}\">\n{}\n\n{}\n</issue>{closes}", card.id, card.title, card.body.trim())
+}
+
+/// How an issue is called: `#12` where it has a number, else as it is.
+fn issue_name(id: &str, path: &str) -> String {
+    if path.starts_with("https://") && id.chars().all(|c| c.is_ascii_digit()) { format!("#{id}") } else { id.to_string() }
+}
+
 /// A recipe, and whether a person saved it or it is only a draft.
 #[derive(Debug, serde::Serialize)]
 pub struct Saved {
@@ -259,5 +308,31 @@ impl Conversation {
         }
         said.reverse();
         said.join("\n\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(id: &str, path: &str) -> crate::tasks::model::Task {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": "Coupon", "kind": "task", "status": "todo", "project": "Shop",
+            "created": "2026-12-21", "resolved": null, "origin": "human", "session": null,
+            "body": "It drops.\n", "path": path, "damaged": null,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_github_issue_is_closed_by_the_pull_request_and_called_by_its_number() {
+        let gh = card("12", "https://github.com/o/r/issues/12");
+        assert!(issue_told(&gh).ends_with("<issue id=\"12\">\nCoupon\n\nIt drops.\n</issue>\n\nWhen you open a pull request for it, write `Closes #12` in its description."));
+        assert_eq!(issue_name(&gh.id, &gh.path), "#12");
+        let jira = card("SHOP-7", "https://acme.atlassian.net/browse/SHOP-7");
+        assert!(!issue_told(&jira).contains("Closes"));
+        assert_eq!(issue_name(&jira.id, &jira.path), "SHOP-7");
+        let file = card("coupon", "/home/me/cards/coupon.md");
+        assert_eq!(issue_name(&file.id, &file.path), "coupon");
     }
 }
