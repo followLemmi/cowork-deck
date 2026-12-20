@@ -4,7 +4,7 @@
 //! What it sends becomes items in the [`Log`], and whatever calls for more than
 //! that comes back as [`Heard`].
 
-use super::chat::{self, Verdict};
+use super::chat::Verdict;
 use super::log::Log;
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
@@ -15,15 +15,23 @@ const GATE: &str = "gate";
 
 const CHAT: &str = "This is a chat. You may read and discuss the code but not change anything.";
 
+const TASK: &str = "You work on a task, in a copy of the project that is yours alone, on a branch of its own. \
+    The person works elsewhere and sees only what you commit and what you write here. Commit as you get things \
+    done, the way this project does. The branch has a provisional name: before your first commit, rename it to \
+    say what the task is, the way this project names branches. Do not switch to another one, and do not make \
+    further worktrees. You may do anything inside the copy. What reaches beyond it, such as pushing, pull \
+    requests, containers, databases and connected services, is put to the person when you try it, so try it \
+    only when it is wanted.";
+
 /// How it is started, after the program's name.
-pub fn args(memory: Vec<String>, settings: Option<String>, resume: Option<&str>) -> Vec<String> {
+pub fn args(task: bool, memory: Vec<String>, settings: Option<String>, resume: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
         "--permission-mode", "default",
     ].map(String::from).into();
     // Only the last of two such prompts is taken, so they go in one.
-    let mut prompt = CHAT.to_string();
+    let mut prompt = if task { TASK } else { CHAT }.to_string();
     let mut memory = memory.into_iter();
     while let Some(arg) = memory.next() {
         if arg == "--append-system-prompt" {
@@ -435,9 +443,7 @@ impl Reader {
                         Body::Subagent { title, .. } => Some(title.clone()),
                         _ => None,
                     }),
-                    // Ours is remembered here, and the rest by Claude Code.
-                    can_always: matches!(chat::may(&tool, &r["input"]), Verdict::Ask(_))
-                        || always.as_array().is_some_and(|a| !a.is_empty()),
+                    can_always: always.as_array().is_some_and(|a| !a.is_empty()),
                     always: for_now(always),
                     tool,
                 })
@@ -569,7 +575,7 @@ mod tests {
     #[test]
     fn the_two_prompts_are_one_and_nothing_is_taken_for_a_server() {
         let memory = ["--mcp-config", "{}", "--append-system-prompt", "Remember."].map(String::from).to_vec();
-        let args = args(memory, None, Some("abc"));
+        let args = args(false, memory, None, Some("abc"));
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         let at = args.iter().position(|a| a == "--append-system-prompt").unwrap();
         assert!(args[at + 1].contains(CHAT) && args[at + 1].contains("Remember."));
