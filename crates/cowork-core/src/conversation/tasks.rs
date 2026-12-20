@@ -6,7 +6,8 @@ use super::{failed, lock, process, something, title_of, Beginning, Conversation,
 use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
-use crate::work::Task;
+use crate::work::recipe::Recipe;
+use crate::work::{Checked, Task};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -78,6 +79,32 @@ impl Conversations {
         Ok(())
     }
 
+    /// Run the checks of the task's project in its copy. Blocks for as long as they take.
+    pub fn check_task(&self, id: &str) -> Result<Checked, WireError> {
+        let task = self.shared.tasks.get(id).map_err(failed)?;
+        let recipe = self.shared.recipes.get(&task.workspace_id).unwrap_or_default();
+        let (_, env) = self.shared.core.agent_command(Some(&task.workspace_id));
+        let checked = self.shared.tasks.check(id, &recipe, &env).map_err(failed);
+        (self.shared.listed)();
+        checked
+    }
+
+    /// The recipe a person saved for a workspace, or one drafted from its folder for
+    /// them to correct, which is not run until they save it.
+    pub fn recipe(&self, workspace_id: &str) -> Result<Saved, WireError> {
+        if let Some(recipe) = self.shared.recipes.get(workspace_id) {
+            return Ok(Saved { recipe, saved: true });
+        }
+        let folder = self.folder(workspace_id)?;
+        Ok(Saved { recipe: crate::work::recipe::draft(Path::new(&folder)), saved: false })
+    }
+
+    /// Save a workspace's recipe as the person has it, or forget it with `None`.
+    pub fn save_recipe(&self, workspace_id: &str, recipe: Option<Recipe>) -> Result<(), WireError> {
+        self.folder(workspace_id)?;
+        self.shared.recipes.save(workspace_id, recipe).map_err(failed)
+    }
+
     fn on_task(&self, id: &str) -> Vec<Arc<Conversation>> {
         let on = |c: &Arc<Conversation>| lock(&c.state).meta.work.as_ref().is_some_and(|w| w.task == id);
         self.each().into_iter().filter(on).collect()
@@ -102,6 +129,13 @@ impl Conversations {
         process::end(pids.collect());
         Ok(())
     }
+}
+
+/// A recipe, and whether a person saved it or it is only a draft.
+#[derive(Debug, serde::Serialize)]
+pub struct Saved {
+    pub recipe: Recipe,
+    pub saved: bool,
 }
 
 impl Conversation {
