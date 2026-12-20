@@ -137,8 +137,8 @@ it("answers what the agent asks", async () => {
 it("deletes a chat at the second press, and goes back to the overview", async () => {
   await click("What broke last night");
   await click("Delete this chat");
-  expect(document.activeElement).toBe(button("Keep"));
-  await click("Keep");
+  expect(document.activeElement).toBe(button("Keep", page.querySelector(".sure")!));
+  await click("Keep", page.querySelector(".sure")!);
   await click("Delete this chat");
   await click("Delete", page.querySelector(".sure")!);
   await wait(400);
@@ -223,4 +223,21 @@ it("drafts a recipe that nothing runs until it is saved, and checks a task by it
   await click("Recipe of relay");
   await click("Forget it");
   expect(page.querySelector("main")!.textContent).toContain("Forgotten");
+});
+
+it("puts what a pull request waits for to the person, with one thing to do", async () => {
+  await click("Keep the order of imported notes");
+  expect(bar()).toContain("#208checks failed");
+  expect(page.querySelector(".bar .word")!.textContent).toBe("Needs you");
+  const waiting = page.querySelector(".waiting")!;
+  expect(waiting.textContent).toContain("Checks failed on #208: test (macos).");
+  await click("Fix it", waiting);
+  expect(feed()).toContain("The checks of pull request #208 failed");
+  await wait(5000);
+  expect(page.querySelector(".waiting")).toBeNull();
+  expect(page.querySelector(".bar .word")!.textContent).toBe("In review");
+
+  await click("Index notes by their headings");
+  expect(bar()).toContain("#212checks passed");
+  expect(page.querySelector(".bar a")!.getAttribute("href")).toBe("https://github.com/acme/atlas/pull/212");
 });

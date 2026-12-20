@@ -420,6 +420,58 @@ async fn a_saved_recipe_makes_a_copy_ready_and_checks_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_pull_request_is_followed_without_a_model_and_merged_is_done() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let (c, task) = deck.task(None, "where am I");
+    rest(&c).await;
+    let pr = |state: &str, conclusion: &str, comments: usize| {
+        let comments: Vec<_> = (0..comments).map(|_| serde_json::json!({ "author": { "login": "ann" } })).collect();
+        serde_json::json!([{ "number": 9, "url": "https://github.com/o/r/pull/9", "state": state, "author": { "login": "me" },
+            "headRefOid": "abc", "mergeable": "MERGEABLE", "comments": comments, "reviews": [],
+            "statusCheckRollup": [{ "__typename": "CheckRun", "name": "rust", "status": "COMPLETED", "conclusion": conclusion }] }]).to_string()
+    };
+    let now = Arc::new(Mutex::new(String::from("[]")));
+    let watch = |json: String| {
+        *now.lock().unwrap() = json;
+        let (all, now, branch) = (deck.all.clone(), now.clone(), task.copy.branch.clone());
+        async move {
+            tokio::task::spawn_blocking(move || all.watch_pulls(&|_, b| {
+                assert_eq!(b, branch, "the branch it is on now");
+                Ok(now.lock().unwrap().clone())
+            })).await.unwrap()
+        }
+    };
+    let get = || deck.all.tasks().into_iter().find(|t| t.id == task.id).unwrap();
+
+    watch("[]".into()).await;
+    assert_eq!(get().pull, None);
+    watch(pr("OPEN", "SUCCESS", 0)).await;
+    assert_eq!(get().pull.unwrap().number, 9);
+    assert!(rest(&c).await.iter().any(|s| s.contains("Pull request #9 is open")));
+    assert_eq!(get().waiting, None);
+
+    watch(pr("OPEN", "FAILURE", 0)).await;
+    let waiting = get().waiting.unwrap();
+    assert_eq!((waiting.text.as_str(), waiting.action.as_str()), ("Checks failed on #9: rust.", "Fix it"));
+    watch(pr("OPEN", "FAILURE", 0)).await;
+    assert_eq!(rest(&c).await.iter().filter(|s| s.contains("Checks failed")).count(), 1, "once");
+
+    c.send(waiting.ask, false).unwrap();
+    rest(&c).await;
+    assert_eq!(get().waiting, None, "the person took it up");
+
+    watch(pr("OPEN", "SUCCESS", 2)).await;
+    assert_eq!(get().waiting.unwrap().action, "Answer");
+    watch(pr("MERGED", "SUCCESS", 2)).await;
+    let done = get();
+    assert!(done.done_ms.is_some() && done.waiting.is_none());
+    assert!(!shop.with_file_name("shop-tasks").exists(), "its copy went");
+    assert!(rest(&c).await.iter().any(|s| s.contains("#9 was merged")));
+    watch(pr("MERGED", "SUCCESS", 2)).await;
+    assert_eq!(rest(&c).await.iter().filter(|s| s.contains("merged")).count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_task_at_work_is_not_finished_but_can_be_removed() {
     let (deck, _dir, shop) = Deck::with_project();
     let (c, task) = deck.task(None, "hang");
