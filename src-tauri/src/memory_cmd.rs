@@ -1,6 +1,6 @@
 //! Memory, as the window reaches it. The work and the docs are in `memory`.
 
-use crate::memory::{self, corpus, queue, rooms, sidecar, CaptureOffer, Note};
+use cowork_core::memory::{self, corpus, queue, rooms, sidecar, CaptureOffer, Note};
 
 #[tauri::command]
 pub fn memory_capture_offer(session: String, cli_kind: Option<String>) -> CaptureOffer {

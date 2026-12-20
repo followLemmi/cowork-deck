@@ -6,9 +6,9 @@
 #
 # Not scripts/stage-sidecar.sh, and the difference is the crate rather than the
 # staging: cowork_memory lives in crates/cowork-memory with a target directory
-# of its own, deliberately outside any root [workspace] — one would move
-# src-tauri's target directory and break stage-reporter.sh. That script builds
-# from src-tauri/Cargo.toml and has no way to reach this crate. Everything after
+# of its own, deliberately outside the workspace src-tauri is the root of: it
+# brings ONNX Runtime, and nothing else here should wait for that. The other
+# script builds from src-tauri/Cargo.toml and has no way to reach this crate. Everything after
 # the build is deliberately identical to it.
 set -euo pipefail
 

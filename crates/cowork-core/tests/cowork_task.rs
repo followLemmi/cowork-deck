@@ -13,7 +13,7 @@ const DEFAULT_BOARD: &str = r#"{"steps":[{"id":"open","label":"open"},
 /// or the directory is deleted before the test ever touches it.
 fn tempdir_with_board(json: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(cowork_deck::tasks::board::BOARD_FILE), json).unwrap();
+    std::fs::write(dir.path().join(cowork_core::tasks::board::BOARD_FILE), json).unwrap();
     dir
 }
 
@@ -132,7 +132,7 @@ fn an_unconfigured_kind_is_refused_and_a_configured_one_is_accepted() {
 
     let listing_chore = tempfile::tempdir().unwrap();
     std::fs::write(
-        listing_chore.path().join(cowork_deck::tasks::board::BOARD_FILE),
+        listing_chore.path().join(cowork_core::tasks::board::BOARD_FILE),
         r#"{"steps":[{"id":"todo","label":"To do"},{"id":"done","label":"Done","terminal":true}],
             "kinds":[{"id":"chore","label":"Chore"}]}"#,
     )
@@ -228,7 +228,7 @@ fn status_needs_both_an_id_and_a_step() {
 #[test]
 fn steps_warns_on_stderr_when_board_json_is_unusable_but_still_lists_the_fallback() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(cowork_deck::tasks::board::BOARD_FILE), "not json").unwrap();
+    std::fs::write(dir.path().join(cowork_core::tasks::board::BOARD_FILE), "not json").unwrap();
 
     let out = run(&dir, &["steps"]).expect("still lists the fallback board");
     assert_eq!(out.lines().collect::<Vec<_>>(), vec!["open", "done (terminal)"]);

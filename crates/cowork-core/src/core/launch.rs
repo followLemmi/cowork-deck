@@ -14,7 +14,7 @@ use serde::Serialize;
 /// probes run at most once per process; `start_session` reads the cache.
 static CLAUDE_CACHE: std::sync::OnceLock<which::Resolution> = std::sync::OnceLock::new();
 
-pub(crate) fn which_claude() -> Option<which::Resolution> {
+pub fn which_claude() -> Option<which::Resolution> {
     // Respect an explicit override, else run the shared discovery: PATH,
     // known install dirs, login shell. An npm/nvm-installed claude is a
     // `#!/usr/bin/env node` script, which is why the resolution's captured

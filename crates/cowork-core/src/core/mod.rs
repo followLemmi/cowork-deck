@@ -5,8 +5,7 @@
 //! tells the outside world things through [`Events`] and is told things by method
 //! calls. A `#[tauri::command]` unwraps its state and makes one such call.
 //!
-//! Nothing under `core/` may name `tauri`. `the_core_does_not_know_tauri` below
-//! holds that.
+//! This crate does not depend on Tauri, so the compiler holds that.
 
 pub mod auth;
 pub mod files;
@@ -45,7 +44,7 @@ pub struct Core {
     pub scheduler_ready: std::sync::Arc<tokio::sync::Notify>,
     /// Live directory watchers for configured tracker roots. Rebuilt via
     /// `tasks_watch_sync` whenever the workspace set or its config changes.
-    pub watchers: std::sync::Arc<cowork_deck::tasks::watch::TaskWatchers>,
+    pub watchers: std::sync::Arc<crate::tasks::watch::TaskWatchers>,
     /// In-memory account tokens, keyed by (host, login). See `workspace_token`.
     gh_tokens: Mutex<std::collections::HashMap<(String, String), String>>,
     /// Per-workspace repository facts: `owner/name` and the default branch, as
@@ -53,7 +52,7 @@ pub struct Core {
     /// workspace per app run — the same lifetime and the same "in memory only,
     /// never persisted" rule as `gh_tokens` beside it — and cleared whenever a
     /// workspace is saved, since its folder may now be a different repository.
-    gh_repos: Mutex<std::collections::HashMap<String, cowork_deck::tasks::gh_issues::RepoFacts>>,
+    gh_repos: Mutex<std::collections::HashMap<String, crate::tasks::gh_issues::RepoFacts>>,
     /// Identity environments resolved ahead of a launch, keyed by workspace id.
     /// Filled by `prepare_workspace` off the main thread and read by
     /// `start_session`, which must stay synchronous — see `session_auth` and the
@@ -116,7 +115,7 @@ impl Core {
             reporter_path: host.reporter_path,
             task_bin_path: host.task_bin_path,
             scheduler_ready: Default::default(),
-            watchers: std::sync::Arc::new(cowork_deck::tasks::watch::TaskWatchers::new()),
+            watchers: std::sync::Arc::new(crate::tasks::watch::TaskWatchers::new()),
             gh_tokens: Default::default(),
             gh_repos: Default::default(),
             session_envs: Default::default(),
@@ -169,7 +168,7 @@ impl Core {
     }
 
     /// Per-workspace repository facts, as `gh` resolved them.
-    pub fn gh_repos(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, cowork_deck::tasks::gh_issues::RepoFacts>> {
+    pub fn gh_repos(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, crate::tasks::gh_issues::RepoFacts>> {
         taken(&self.gh_repos)
     }
 
@@ -230,16 +229,8 @@ pub(crate) mod tests {
         found
     }
 
-    // The patterns below are spelled in two halves so that a scan of this file
-    // does not find the test itself.
-
-    /// The point of the module, and nothing in the compiler says so while the
-    /// core still lives in a crate that depends on Tauri.
-    #[test]
-    fn the_core_does_not_know_tauri() {
-        let found = lines_with(concat!("tauri", "::"));
-        assert!(found.is_empty(), "the core names Tauri: {found:#?}");
-    }
+    // The pattern below is spelled in two halves so that a scan of this file does
+    // not find the test itself.
 
     /// One `lock().unwrap()` on the store turns a single panic into a dead app:
     /// a poisoned mutex returns `Err` forever, so every later call that touches

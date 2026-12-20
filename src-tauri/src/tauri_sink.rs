@@ -8,12 +8,12 @@
 //! An emit that fails is dropped. It fails when there is no webview left to
 //! tell, and there is nothing to do about that but carry on.
 
-use crate::events::{
+use cowork_core::events::{
     EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, TasksChanged,
 };
-use crate::memory::ModelDownload;
-use crate::pty::LiveWork;
-use crate::sync::job::SyncState;
+use cowork_core::memory::ModelDownload;
+use cowork_core::pty::LiveWork;
+use cowork_core::sync::job::SyncState;
 use crate::windows;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
