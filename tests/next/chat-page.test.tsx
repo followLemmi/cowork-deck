@@ -241,3 +241,28 @@ it("puts what a pull request waits for to the person, with one thing to do", asy
   expect(bar()).toContain("#212checks passed");
   expect(page.querySelector(".bar a")!.getAttribute("href")).toBe("https://github.com/acme/atlas/pull/212");
 });
+
+it("adds an agent to a task, shows it under the task, and what became of its work", async () => {
+  await click("Index notes by their headings");
+  const merges = [...page.querySelectorAll(".merge")];
+  expect(merges.map((m) => m.querySelector(".cut")!.textContent)).toEqual([
+    "Brought in the work of agent 2: tests/headings.test.ts, tests/fixtures/deep.md",
+    "The work of agent 2 conflicts in src/index.ts. Agent 2 is settling it.",
+    "Brought in the work of agent 2: src/index.ts, and the conflict settled",
+  ]);
+  expect((merges[1] as HTMLDetailsElement).open).toBe(true);
+  expect(merges[1].querySelector("pre")!.textContent).toContain("<<<<<<< index-headings");
+  expect(merges[2].querySelector("pre")!.textContent).toContain('+    .normalize("NFC").trim().toLowerCase();');
+
+  const nav = () => [...page.querySelectorAll("nav li")].map((li) => `${li.className}:${li.textContent}`);
+  expect(nav()).toContain("sub:Write tests for nested headings2");
+  expect(nav().indexOf("sub:Write tests for nested headings2")).toBe(nav().findIndex((r) => r.includes("Index notes")) + 1);
+
+  await click("Add an agent");
+  expect(page.querySelector("main h2")?.textContent).toBe("Another agent on this task");
+  await say("Measure the index on a large vault");
+  expect(bar()).toContain("Agent 3");
+  expect(bar()).not.toContain("Mark done");
+  expect(page.querySelector(".bar [aria-label^='Delete']")).toBeNull();
+  expect(nav()).toContain("sub:Measure the index on a large vault3");
+});

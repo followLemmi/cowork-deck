@@ -116,7 +116,24 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     add("Why do we retry refunds that have already settled?", "relay", 35, SETTLED);
     const pull = (number: number, more: Partial<Pull> = {}): Pull =>
       ({ number, url: `https://github.com/acme/atlas/pull/${number}`, state: "OPEN", checks: { kind: "passed", total: 3 }, failed: [], conflicts: false, ...more });
-    add("Index notes by their headings", "atlas", 90, MADE, { task: addTask("Index notes by their headings", "atlas", 90, "index-headings", 3, 0, { pull: pull(212) }) });
+    const index = addTask("Index notes by their headings", "atlas", 90, "index-headings", 3, 0, {
+      pull: pull(212),
+      helpers: [{ agent: 2, copy: { path: "/home/dev/work/atlas-tasks/index-headings-agent-2", branch: "index-headings-agent-2" } }],
+    });
+    add("Index notes by their headings", "atlas", 90, [
+      ...MADE,
+      { kind: "merge", agent: 2, files: ["tests/headings.test.ts", "tests/fixtures/deep.md"], commit: "4f1c2a9e", conflict: null, settled: null },
+      { kind: "merge", agent: 2, files: ["src/index.ts"], commit: null, settled: null,
+        conflict: "src/index.ts\n  const key = heading.text\n<<<<<<< index-headings\n    .trim().toLowerCase();\n=======\n    .normalize(\"NFC\").trim();\n>>>>>>> index-headings-agent-2\n  return key;" },
+      { kind: "merge", agent: 2, files: ["src/index.ts"], commit: "9b07d31c", conflict: null,
+        settled: "--- a/src/index.ts\n+++ b/src/index.ts\n@@ -12,3 +12,3 @@\n   const key = heading.text\n-    .trim().toLowerCase();\n+    .normalize(\"NFC\").trim().toLowerCase();\n   return key;" },
+    ], { task: index });
+    add("Write tests for nested headings", "atlas", 60, [
+      { kind: "note", text: "Agent 2 on “Index notes by their headings”, in a copy of its own." },
+      { kind: "person", text: "Write tests for nested headings" },
+      { kind: "text", text: "Added six cases, deepest first. They pass." },
+      { kind: "note", text: "Brought into the task's branch." },
+    ], { task: index, agent: 2 });
     add("Keep the order of imported notes", "atlas", 140, MADE, {
       task: addTask("Keep the order of imported notes", "atlas", 140, "keep-import-order", 2, 0, {
         pull: pull(208, { checks: { kind: "failed", failed: 1, total: 3 }, failed: ["test (macos)"] }),
@@ -212,6 +229,15 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       t.standing.here = t.standing.uncommitted > 0;
       tell("sessions://changed", null);
       return t.standing;
+    },
+    add_agent({ task, text }) {
+      const t = tasks.get(String(task))!;
+      const agent = (t.helpers?.length ?? 0) + 2;
+      t.helpers = [...(t.helpers ?? []), { agent, copy: { path: `${t.copy.path}-agent-${agent}`, branch: `${t.copy.branch}-agent-${agent}` } }];
+      const f = add(String(text).split("\n")[0], t.workspaceId, 0, [{ kind: "note", text: `Agent ${agent} on “${t.title}”, in a copy of its own.` }], { task: t.id, agent });
+      begin(f, String(text), "copying");
+      tell("sessions://changed", null);
+      return f.head;
     },
     check_task({ task }) {
       const t = tasks.get(String(task))!;

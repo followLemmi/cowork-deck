@@ -70,6 +70,39 @@ pub struct Task {
     /// What it waits for a person to decide, until they say something in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<watch::Waiting>,
+    /// The other agents at work on it, each in a copy of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<Helper>,
+}
+
+/// Another agent on a task. Its commits are brought into the task's branch by
+/// [`Tasks::bring_in`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Helper {
+    /// Its number. The task's first agent is 1.
+    pub agent: u32,
+    pub copy: Copy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// The files its work last conflicted in, until it is brought in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflict: Vec<String>,
+}
+
+/// What [`Tasks::bring_in`] did with one agent's work.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Joined {
+    Merged { agent: u32, commit: String, files: Vec<String>, settled: Option<String> },
+    /// Said once for the same files.
+    Conflict { agent: u32, files: Vec<String>, shown: String },
+}
+
+/// Which copy of a task.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Which {
+    Main,
+    Helper(u32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -152,46 +185,114 @@ impl Tasks {
         let taken: Vec<String> = all.values().map(|e| lock(&e.task).copy.path.clone()).collect();
         let copy = copy::plan(project, &title, &id, &taken)?;
         let started_ms = chrono::Utc::now().timestamp_millis();
-        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None };
+        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None, helpers: Vec::new() };
         self.save(&task)?;
         all.insert(id, Entry::of(task.clone()));
         Ok(task)
     }
 
-    /// Somebody is to work on it: have its copy there, made ready by `recipe` if it is
-    /// new, and have it open again if it was finished. Blocks, for as long as setup takes.
-    pub fn take_up(&self, id: &str, env: &[(String, String)], recipe: Option<&Recipe>) -> Result<Taken, String> {
+    /// Somebody is to work on it in the copy at `at`: have that there, made ready by
+    /// `recipe` if it is new, and have the task open again if it was finished. Another
+    /// agent's copy starts from the task's, which is made first. Blocks, for as long
+    /// as setup takes.
+    pub fn take_up(&self, id: &str, env: &[(String, String)], recipe: Option<&Recipe>, at: &str) -> Result<Taken, String> {
         let entry = self.entry(id)?;
         let _hands = lock(&entry.hands);
         // It may have been removed while the hands were busy.
-        self.entry(id)?;
-        let mut task = lock(&entry.task).clone();
-        let before = task.clone();
-        if task.port.is_none() {
-            let taken: Vec<u16> = lock(&self.all).values().filter_map(|e| lock(&e.task).port).collect();
-            task.port = recipe::free_port(&taken);
+        let task = self.get(id)?;
+        let main = self.ready(id, Which::Main, env, recipe)?;
+        if task.copy.path == at {
+            return Ok(main);
         }
-        let port = task.port.unwrap_or_default();
-        let mut taken = Taken { port, ..Taken::default() };
-        taken.note = copy::make(&mut task.copy, env)?;
-        task.done_ms = None;
-        if task != before {
-            // Only what is changed here: the record may have changed while the copy was made.
-            let (copy, port) = (task.copy.clone(), task.port);
+        let helper = task.helpers.iter().find(|h| h.copy.path == at).ok_or_else(gone)?;
+        self.ready(id, Which::Helper(helper.agent), env, recipe)
+    }
+
+    /// One copy of a task, made if it is not there. The hands are held.
+    fn ready(&self, id: &str, which: Which, env: &[(String, String)], recipe: Option<&Recipe>) -> Result<Taken, String> {
+        let task = self.get(id)?;
+        let (mut copy, mut port) = match which {
+            Which::Main => (task.copy.clone(), task.port),
+            Which::Helper(n) => task.helpers.iter().find(|h| h.agent == n).map(|h| (h.copy.clone(), h.port)).ok_or_else(gone)?,
+        };
+        let (before, port_before) = (copy.clone(), port);
+        if port.is_none() {
+            let taken: Vec<u16> = self.list().iter()
+                .flat_map(|t| std::iter::once(t.port).chain(t.helpers.iter().map(|h| h.port)).flatten()).collect();
+            port = recipe::free_port(&taken);
+        }
+        let mut taken = Taken { port: port.unwrap_or_default(), ..Taken::default() };
+        taken.note = match which {
+            Which::Main => copy::make(&mut copy, env)?,
+            Which::Helper(_) => copy::make_beside(&mut copy, &task.copy)?,
+        };
+        if copy != before || port != port_before || task.done_ms.is_some() {
+            let made = copy.clone();
             self.change(id, |t| {
-                t.copy = copy;
-                t.port = port;
+                match which {
+                    Which::Main => (t.copy, t.port) = (made, port),
+                    Which::Helper(n) => {
+                        if let Some(h) = t.helpers.iter_mut().find(|h| h.agent == n) {
+                            (h.copy, h.port) = (made, port);
+                        }
+                    }
+                }
                 t.done_ms = None;
             })?;
         }
         if let (Some(_), Some(recipe)) = (&taken.note, recipe) {
-            let project = Path::new(&task.copy.project).join(&task.copy.inside);
-            let env = with_port(env, port);
-            let prepared = recipe::prepare(recipe, &project, Path::new(&task.copy.folder()), &env);
+            let project = Path::new(&copy.project).join(&copy.inside);
+            let env = with_port(env, taken.port);
+            let prepared = recipe::prepare(recipe, &project, Path::new(&copy.folder()), &env);
             taken.note = [taken.note.take(), prepared.note].into_iter().flatten().reduce(|a, b| format!("{a} {b}"));
             taken.agent = prepared.agent;
         }
         Ok(taken)
+    }
+
+    /// Note down another agent for a task. Its copy is made when it is to work.
+    pub fn add_helper(&self, id: &str) -> Result<Helper, String> {
+        // One at a time, as in `add`.
+        let all = lock(&self.all);
+        let entry = all.get(id).cloned().ok_or_else(gone)?;
+        let taken: Vec<String> = all.values().flat_map(|e| {
+            let t = lock(&e.task);
+            std::iter::once(t.copy.path.clone()).chain(t.helpers.iter().map(|h| h.copy.path.clone())).collect::<Vec<_>>()
+        }).collect();
+        drop(all);
+        let task = lock(&entry.task).clone();
+        let agent = task.helpers.iter().map(|h| h.agent).max().unwrap_or(1) + 1;
+        let helper = Helper { agent, copy: copy::plan_beside(&task.copy, agent, &taken), port: None, conflict: Vec::new() };
+        let added = helper.clone();
+        self.change(id, |t| t.helpers.push(added))?;
+        Ok(helper)
+    }
+
+    /// Bring what the other agents committed into the task's branch, by git alone.
+    /// What conflicts is said once for the same files, and changes nothing.
+    pub fn bring_in(&self, id: &str) -> Result<Vec<Joined>, String> {
+        let entry = self.entry(id)?;
+        let _hands = lock(&entry.hands);
+        let task = self.get(id)?;
+        let mut done = Vec::new();
+        for helper in &task.helpers {
+            let n = helper.agent;
+            let message = format!("Bring in the work of agent {n}\n\n{}", task.title);
+            match copy::bring_in(&task.copy, &helper.copy, &message)? {
+                copy::Brought::Merged { commit, files } => {
+                    let settled = (!helper.conflict.is_empty()).then(|| copy::settled(&task.copy, &commit, &helper.conflict));
+                    self.change(id, |t| t.helpers.iter_mut().filter(|h| h.agent == n).for_each(|h| h.conflict.clear()))?;
+                    done.push(Joined::Merged { agent: n, commit, files, settled });
+                }
+                copy::Brought::Conflict { files, shown } if files != helper.conflict => {
+                    let noted = files.clone();
+                    self.change(id, |t| t.helpers.iter_mut().filter(|h| h.agent == n).for_each(|h| h.conflict = noted.clone()))?;
+                    done.push(Joined::Conflict { agent: n, files, shown });
+                }
+                _ => {}
+            }
+        }
+        Ok(done)
     }
 
     /// Run the recipe's checks in the task's copy, and note down how they went. Blocks,
@@ -269,6 +370,17 @@ impl Tasks {
             copy::remove(&copy)?;
             standing.here = false;
         }
+        // The other agents' copies go the same way, and their branches once all of
+        // them is in the task's.
+        for helper in self.get(id)?.helpers {
+            let mut theirs = helper.copy;
+            let Ok(standing) = copy::look(&theirs) else { continue };
+            theirs.branch = standing.branch;
+            if standing.uncommitted == 0 {
+                copy::remove(&theirs)?;
+                copy::drop_merged(&theirs, &format!("refs/heads/{}", copy.branch))?;
+            }
+        }
         Ok(standing)
     }
 
@@ -278,24 +390,32 @@ impl Tasks {
     pub fn remove(&self, id: &str, meant: bool, free: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         let entry = self.entry(id)?;
         let _hands = lock(&entry.hands);
-        let mut copy = lock(&entry.task).copy.clone();
+        let task = lock(&entry.task).clone();
+        let copies: Vec<Copy> = std::iter::once(task.copy.clone()).chain(task.helpers.iter().map(|h| h.copy.clone())).collect();
         // A project that is gone holds nothing that could be lost.
-        let there = Path::new(&copy.project).is_dir();
-        let look = || match copy::look(&copy)? {
+        let there = Path::new(&task.copy.project).is_dir();
+        let look = || copies.iter().map(|c| match copy::look(c)? {
             standing if standing.uncommitted > 0 && !meant => Err(UNCOMMITTED.to_string()),
             standing => Ok(standing),
-        };
+        }).collect::<Result<Vec<_>, String>>();
         if there {
             look()?;
         }
         free()?;
         if there {
             // Once more, now that nobody adds to it.
-            let standing = look()?;
-            copy.branch = standing.branch;
-            copy::remove(&copy)?;
-            if standing.commits == 0 && copy.base.is_some() {
-                copy::drop_branch(&copy)?;
+            let standings = look()?;
+            let main = &standings[0];
+            for (i, (copy, standing)) in copies.into_iter().zip(&standings).enumerate() {
+                let copy = Copy { branch: standing.branch.clone(), ..copy };
+                copy::remove(&copy)?;
+                if i == 0 && standing.commits == 0 && copy.base.is_some() {
+                    copy::drop_branch(&copy)?;
+                } else if i > 0 {
+                    // What is in the task's branch, or in no branch of its own.
+                    let into = if main.commits == 0 { copy.base.clone().unwrap_or_default() } else { format!("refs/heads/{}", main.branch) };
+                    if standing.commits == 0 { copy::drop_branch(&copy)?; } else { copy::drop_merged(&copy, &into)?; }
+                }
             }
         }
         match std::fs::remove_file(self.path(id)) {
@@ -339,7 +459,7 @@ mod tests {
         let (dir, shop) = project();
         let all = tasks(dir.path());
         let task = all.add("Fix".into(), "w".into(), &shop.join("api"), None).unwrap();
-        assert!(all.take_up(&task.id, &[], None).unwrap().note.is_some());
+        assert!(all.take_up(&task.id, &[], None, &task.copy.path).unwrap().note.is_some());
         let path = PathBuf::from(&task.copy.path);
         assert!(task.copy.folder().ends_with("shop-tasks/fix/api/"));
         run(&path, &["switch", "-q", "-c", "better"]);
@@ -353,7 +473,7 @@ mod tests {
 
         let again = tasks(dir.path());
         assert_eq!(again.list(), all.list());
-        again.take_up(&task.id, &[], None).unwrap();
+        again.take_up(&task.id, &[], None, &task.copy.path).unwrap();
         assert!(path.join("b.txt").exists());
         assert_eq!(again.get(&task.id).unwrap().done_ms, None);
     }
@@ -364,7 +484,7 @@ mod tests {
         let all = tasks(dir.path());
         let add = |title: &str| {
             let task = all.add(title.into(), "w".into(), &shop, None).unwrap();
-            all.take_up(&task.id, &[], None).unwrap();
+            all.take_up(&task.id, &[], None, &task.copy.path).unwrap();
             task
         };
         let branches = || run(&shop, &["branch", "--format=%(refname:short)"]);
@@ -382,7 +502,7 @@ mod tests {
         assert!(!Path::new(&some.copy.path).exists());
         assert_eq!(branches(), "some\ntrunk", "what was committed stays");
         assert!(all.list().is_empty() && tasks(dir.path()).list().is_empty());
-        assert!(all.take_up(&some.id, &[], None).is_err());
+        assert!(all.take_up(&some.id, &[], None, &some.copy.path).is_err());
     }
 
     #[test]
@@ -396,11 +516,11 @@ mod tests {
         };
         let task = all.add("Ready".into(), "w".into(), &shop.join("api"), None).unwrap();
         assert!(all.check(&task.id, &recipe, &[]).unwrap_err().contains("not there"));
-        let taken = all.take_up(&task.id, &[], Some(&recipe)).unwrap();
+        let taken = all.take_up(&task.id, &[], Some(&recipe), &task.copy.path).unwrap();
         assert!(taken.port > 0 && taken.agent.is_none());
         let folder = PathBuf::from(all.get(&task.id).unwrap().copy.folder());
         assert_eq!(std::fs::read_to_string(folder.join("port")).unwrap(), format!("{}\n", taken.port));
-        assert_eq!(all.take_up(&task.id, &[], Some(&recipe)).unwrap(), Taken { port: taken.port, ..Taken::default() }, "set up once");
+        assert_eq!(all.take_up(&task.id, &[], Some(&recipe), &task.copy.path).unwrap(), Taken { port: taken.port, ..Taken::default() }, "set up once");
 
         let checked = all.check(&task.id, &recipe, &[]).unwrap();
         assert_eq!(checked.ran.iter().map(|r| r.ok).collect::<Vec<_>>(), [true, false]);
@@ -408,7 +528,7 @@ mod tests {
         assert!(all.check(&task.id, &Recipe::default(), &[]).unwrap_err().contains("no checks"));
 
         let other = all.add("Other".into(), "w".into(), &shop, None).unwrap();
-        assert_ne!(all.take_up(&other.id, &[], None).unwrap().port, taken.port);
+        assert_ne!(all.take_up(&other.id, &[], None, &other.copy.path).unwrap().port, taken.port);
     }
 
     #[test]

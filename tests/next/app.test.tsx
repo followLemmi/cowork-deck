@@ -42,7 +42,7 @@ const headings = () => [...page.querySelectorAll("main h3")].map((h) => h.textCo
 
 it("opens on what needs a person", async () => {
   await open();
-  expect(headings()).toEqual(["Needs you3", "Failed2", "Working3", "In review1", "Finished4", "Idle2", "Done1"]);
+  expect(headings()).toEqual(["Needs you3", "Failed2", "Working3", "In review1", "Finished5", "Idle2", "Done1"]);
   expect(page.querySelector(".count")?.textContent).toBe("5");
 });
 

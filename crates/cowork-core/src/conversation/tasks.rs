@@ -7,7 +7,7 @@ use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
 use crate::work::recipe::Recipe;
-use crate::work::{watch, Checked, Task};
+use crate::work::{watch, Checked, Joined, Task};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -48,7 +48,7 @@ impl Conversations {
             title,
             workspace_id: Some(workspace_id),
             cwd: task.copy.folder(),
-            work: Some(Work { task: task.id.clone(), copy: task.copy.path }),
+            work: Some(Work { task: task.id.clone(), copy: task.copy.path, agent: None }),
             text,
         });
         if begun.is_err() {
@@ -56,6 +56,70 @@ impl Conversations {
             let _ = self.shared.tasks.remove(&task.id, false, || Ok(()));
         }
         begun
+    }
+
+    /// Set another agent to work on a task, in a copy of its own. Its commits are
+    /// brought into the task's branch each time an agent on the task stops.
+    pub fn add_agent(&self, id: &str, text: String) -> Result<Listed, WireError> {
+        let text = something(text)?;
+        let task = self.shared.tasks.get(id).map_err(failed)?;
+        self.shared.open_for_work()?;
+        let helper = self.shared.tasks.add_helper(id).map_err(failed)?;
+        let n = helper.agent;
+        self.begin(Beginning {
+            note: Some(format!("Agent {n} on “{}”, in a copy of its own.", task.title)),
+            told: String::new(),
+            title: title_of(&text),
+            workspace_id: Some(task.workspace_id),
+            cwd: helper.copy.folder(),
+            work: Some(Work { task: id.to_string(), copy: helper.copy.path, agent: Some(n) }),
+            text,
+        })
+    }
+
+    /// Bring what a task's other agents committed into its branch, and say how it went
+    /// in the first agent's conversation. Not while that agent is at work: it stops
+    /// some time, and this is tried again then. A conflict is put to the agent whose
+    /// work it is, which is the only time a model is called for it.
+    pub(super) fn bring_in(&self, id: &str) {
+        let Ok(task) = self.shared.tasks.get(id) else { return };
+        if task.helpers.is_empty() {
+            return;
+        }
+        let all = self.on_task(id);
+        let agent = |n: Option<u32>| all.iter().find(|c| lock(&c.state).meta.work.as_ref().is_some_and(|w| w.agent == n)).cloned();
+        let Some(main) = agent(None) else { return };
+        if matches!(lock(&main.state).shown(), SessionState::Working | SessionState::WaitingInput) {
+            return;
+        }
+        let brought = match self.shared.tasks.bring_in(id) {
+            Ok(brought) => brought,
+            Err(why) => {
+                main.with(|st| main.log(st).push(None, Body::Note { text: format!("The other agents' work could not be brought in: {why}") }));
+                return;
+            }
+        };
+        for into in brought {
+            match into {
+                Joined::Merged { agent: n, commit, files, settled } => {
+                    main.with(|st| main.log(st).push(None, Body::Merge { agent: n, files, commit: Some(commit), conflict: None, settled }));
+                    if let Some(c) = agent(Some(n)) {
+                        c.with(|st| c.log(st).push(None, Body::Note { text: "Brought into the task's branch.".into() }));
+                    }
+                }
+                Joined::Conflict { agent: n, files, shown } => {
+                    let list = files.join(", ");
+                    main.with(|st| main.log(st).push(None, Body::Merge { agent: n, files, commit: None, conflict: Some(shown), settled: None }));
+                    if let Some(c) = agent(Some(n)) {
+                        let ours = crate::work::copy::look(&task.copy).map_or_else(|_| task.copy.branch.clone(), |s| s.branch);
+                        let _ = c.send(format!("cowork-deck: your commits conflict with the task's branch in {list}. Merge \
+                            `{ours}` into your branch, settle the conflict so that both sides' intent survives, and commit. \
+                            Your work is brought in when you stop."), false);
+                    }
+                }
+            }
+        }
+        (self.shared.listed)();
     }
 
     pub fn look_at_task(&self, id: &str) -> Result<Standing, WireError> {

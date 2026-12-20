@@ -41,6 +41,8 @@ export interface Listed {
   state: Reported;
   /** The task it works on. An older daemon has none and does not say so. */
   task?: string | null;
+  /** Which of the task's agents it is, if not the first. */
+  agent?: number | null;
 }
 
 /** `Task` in the core's `work`. */
@@ -61,6 +63,8 @@ export interface Task {
   pull?: Pull | null;
   /** What it waits for a person to decide, until they say something in it. */
   waiting?: Waiting | null;
+  /** Its other agents, each in a copy of its own. */
+  helpers?: { agent: number; copy: { path: string; branch: string } }[];
 }
 
 /** `ChecksSummary` in the core. */
@@ -155,6 +159,8 @@ export interface Session {
   exit: Exit | null;
   /** What it works on. A chat works on nothing. */
   task: Task | null;
+  /** Which of the task's agents it is, if not the first. */
+  agent: number | null;
 }
 
 /** How a process ended outranks what it was doing: the last word of an agent that
@@ -213,11 +219,15 @@ export function sessionsOf(known: Known): Session[] {
       scheduled: info.scheduledSkillId !== null,
       exit: info.exit,
       task: null,
+      agent: null,
     }));
   const tasks = new Map(known.tasks?.map((t) => [t.id, t]));
   const chats = (known.chats ?? []).map((c): Session => {
     const task = tasks.get(c.task ?? "") ?? null;
-    const status = taskStatus(task, statusOf({ state: c.state, exit: null }));
+    const agent = c.agent ?? null;
+    // What its pull request waits for is the first agent's to see to.
+    const turn = statusOf({ state: c.state, exit: null });
+    const status = !agent ? taskStatus(task, turn) : task?.doneMs && turn !== "working" && turn !== "needsYou" ? "done" : turn;
     return {
       id: c.session,
       kind: "chat",
@@ -229,6 +239,7 @@ export function sessionsOf(known: Known): Session[] {
       scheduled: false,
       exit: null,
       task,
+      agent,
     };
   });
   return [...terminals, ...chats].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));

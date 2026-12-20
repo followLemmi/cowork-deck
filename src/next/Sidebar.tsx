@@ -32,15 +32,20 @@ export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go
   const sessions = all.filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
   const elsewhere = sessions.filter((s) => !s.workspace);
+  // Another agent on a task is shown under the task's first.
+  const helpers = (s: Session) => (s.task && !s.agent ? sessions.filter((h) => h.agent && h.task?.id === s.task!.id) : []);
   const row = (s: Session) => (
-    <li key={s.id}>
+    <li key={s.id} className={s.agent ? "sub" : undefined}>
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
         <span className="cut" title={s.title}>{s.title}</span>
         {s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
+        {s.agent && <span className="kind dim" title={`Agent ${s.agent}`}>{s.agent}</span>}
       </button>
     </li>
   );
+  const rows = (list: Session[]) => list.filter((s) => !s.agent || !list.some((m) => !m.agent && m.task?.id === s.task?.id))
+    .flatMap((s) => [row(s), ...helpers(s).map(row)]);
   return (
     <aside className="sidebar glass">
       <header>
@@ -75,14 +80,14 @@ export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go
                   <Button className="square add" aria-label={`New in ${w.name}`} title={`New in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
                 )}
               </h2>
-              {here.length > 0 && <ul>{here.map(row)}</ul>}
+              {here.length > 0 && <ul>{rows(here)}</ul>}
             </section>
           );
         })}
         {elsewhere.length > 0 && (
           <section aria-label="Without a workspace">
             <h2><span className="swatch none" /><span className="cut">Without a workspace</span></h2>
-            <ul>{elsewhere.map(row)}</ul>
+            <ul>{rows(elsewhere)}</ul>
           </section>
         )}
       </nav>

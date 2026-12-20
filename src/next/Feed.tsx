@@ -79,12 +79,36 @@ const Subagent = memo(function Subagent({ item, inside, cwd }: { item: Of<"subag
   );
 }, (a, b) => a.cwd === b.cwd && a.item === b.item && alike(a.inside, b.inside));
 
+const few = (files: string[]) => (files.length <= 3 ? files.join(", ") : `${files.slice(0, 2).join(", ")} and ${files.length - 2} more`);
+
+/** Another agent's work, brought into the task's branch or in conflict with it. */
+function Merge({ item }: { item: Of<"merge"> }) {
+  const n = `agent ${item.agent}`;
+  if (item.conflict) {
+    return (
+      <details className="merge sheet" open>
+        <summary><Mark status="needsYou" label={false} /><span className="cut">The work of {n} conflicts in {few(item.files)}. {item.agent === 1 ? "" : `Agent ${item.agent} is settling it.`}</span><Icon name="chevron" /></summary>
+        <pre tabIndex={0}>{item.conflict}</pre>
+      </details>
+    );
+  }
+  const what = `Brought in the work of ${n}${item.files.length ? `: ${few(item.files)}` : ""}`;
+  if (!item.settled) return <p className="merge line"><Icon name="branch" /><span className="cut" title={item.files.join("\n")}>{what}</span>{item.commit && <span className="mono dim">{item.commit.slice(0, 7)}</span>}</p>;
+  return (
+    <details className="merge sheet">
+      <summary><Mark status="finished" label={false} /><span className="cut">{what}, and the conflict settled</span>{item.commit && <span className="mono dim">{item.commit.slice(0, 7)}</span>}<Icon name="chevron" /></summary>
+      <pre tabIndex={0}>{item.settled}</pre>
+    </details>
+  );
+}
+
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
     case "person": return <div className="me">{item.text}</div>;
     case "text": return <Markdown text={item.text} />;
     case "note": return <p className="aside"><span>{item.text}</span></p>;
     case "failure": return <p className="failure"><Mark status="failed" />{item.text}</p>;
+    case "merge": return <Merge item={item} />;
     case "other": return (
       <details className="steps">
         <summary><Icon name="chevron" /><span className="cut">Something this version does not know: {item.name}</span></summary>

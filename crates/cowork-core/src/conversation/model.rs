@@ -38,6 +38,17 @@ pub enum Body {
     },
     /// Something that happened to the conversation and not in it.
     Note { text: String },
+    /// Another agent's work, brought into the task's branch or in conflict with it.
+    Merge {
+        agent: u32,
+        files: Vec<String>,
+        /// The merge, when there was one.
+        commit: Option<String>,
+        /// Both sides, as git left them, when there was a conflict.
+        conflict: Option<String>,
+        /// What the merge that ended a conflict made of the files, as a diff.
+        settled: Option<String>,
+    },
     Failure { text: String },
     /// What the runtime sent and nothing here knows. Kept, so that a newer runtime
     /// is seen to say something this cannot show.
@@ -119,6 +130,9 @@ pub struct Listed {
     pub state: SessionState,
     /// The task it works on, or `None` for a chat.
     pub task: Option<String>,
+    /// Which of the task's agents it is, if not the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<u32>,
 }
 
 /// Cut a text to what is kept, between two characters.
