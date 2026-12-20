@@ -243,7 +243,7 @@ fn main() {
             let listener_events = events.clone();
             let port = tauri::async_runtime::block_on(async move {
                 listener::start_listener(move |session, state| {
-                    commands::report_state(&*listener_events, session, state);
+                    core::sessions::report_state(&*listener_events, session, state);
                 })
                 .await
             })

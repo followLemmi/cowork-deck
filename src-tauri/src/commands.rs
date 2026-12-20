@@ -46,16 +46,15 @@
 //! Adding a command that shells out and forgetting `(async)` reintroduces a
 //! frozen window, and it will not look like this file's fault from the frontend.
 
+use crate::core::auth::SessionAuth;
+use crate::core::launch::{no_local_path, which_claude, LaunchRequest, ShellStart};
+use crate::core::sessions::CaptureOnClose;
 use crate::core::Core;
-use crate::events::{EventSink, ExitPayload, OwnerPayload, StatePayload};
 use crate::gh;
-use crate::hooks::build_settings_json;
 use crate::model::{
     ConfigFile, ConfigPaths, GitChange, GitChanges, GitStatus, SessionEntry, SessionTokens, Skill,
     TokenUsage, UiState, UiStatePatch, Workspace, WorkspaceGithub,
 };
-use crate::store::Store;
-use crate::which;
 use serde::Serialize;
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, State};
@@ -85,185 +84,6 @@ impl std::ops::Deref for AppState {
     type Target = Core;
     fn deref(&self) -> &Core {
         &self.core
-    }
-}
-
-/// Build the argv (after the program name) for launching an interactive claude
-/// session. First launch pins our own session id via `--session-id`; restart/
-/// restore resumes a conversation via `--resume` (no prompt — context already
-/// lives in the resumed session).
-///
-/// `resume` names the conversation rather than merely asking for one, and that
-/// is deliberate: it used to be a `bool`, and the id it resumed was
-/// `session_id` — the id the deck launched with, which stops naming the
-/// conversation the person is in the moment they type `/clear` (#199). A caller
-/// that has to state the id cannot reintroduce that by omission. See
-/// [`resume_target`] for where the id comes from.
-pub fn build_claude_args(
-    settings_json: &str,
-    initial_prompt: &Option<String>,
-    session_id: &str,
-    resume: Option<&str>,
-    memory: &[String],
-) -> Vec<String> {
-    let mut args = vec!["--settings".to_string(), settings_json.to_string()];
-    // Before the branch, so memory reaches **both** launch paths. Added inside
-    // one of them, a session that survived a restart would quietly lose its
-    // memory — and a restored tile is exactly the long-running session most
-    // likely to want it.
-    //
-    // Position also matters for a second, sharper reason. `--mcp-config` is
-    // **variadic** — `<configs...>` — so it keeps consuming arguments until one
-    // starts with a dash. Measured: `claude --mcp-config '<json>' mcp list` fails
-    // with "MCP config file not found: mcp" and "…: list", having swallowed both.
-    // On a first launch the initial prompt is a *positional* argument, so memory
-    // placed after `--session-id <id>` would have `--mcp-config` eat the prompt.
-    // Here it is followed by `--session-id` or `--resume`, both flags, so the
-    // variadic stops where it should. `no_positional_follows_the_mcp_config`
-    // pins that.
-    args.extend_from_slice(memory);
-    if let Some(conversation) = resume {
-        args.push("--resume".to_string());
-        args.push(conversation.to_string());
-    } else {
-        args.push("--session-id".to_string());
-        args.push(session_id.to_string());
-        if let Some(p) = initial_prompt {
-            args.push(p.clone());
-        }
-    }
-    args
-}
-
-/// Which conversation a restart or a restore should resume, for a tile the deck
-/// knows as `session`.
-///
-/// Three sources, in this order, and each one covers a case the next cannot:
-///
-/// 1. [`crate::resume_ids`] — what a hook reported during **this** app run. The
-///    freshest answer, and the only one that is right for a `/clear` followed by
-///    a ⟳ before the frontend's next poll tick has persisted anything.
-/// 2. `resume_id` on the layout entry — the only copy that survives a restart,
-///    and so the answer on the auto-restore path, where the map above is empty
-///    for the whole of a restored tile's life until its first hook arrives.
-/// 3. The launch id itself, which is what a session that has never been cleared
-///    means, and what every layout written before the field existed says.
-///
-/// Resolved here rather than passed in from the frontend, and that is the point:
-/// a caller that forgot to pass it would resume the pre-`/clear` conversation
-/// with **nothing failing** — the launch id still names a real, resumable
-/// conversation. That is #199 exactly, and it is not a mistake a second caller
-/// should be able to make. The same reasoning put transcript recording inside
-/// the listener rather than behind a callback.
-///
-/// The id is not checked against the transcripts on disk. A `--resume` naming a
-/// conversation that has been deleted fails visibly — the tile goes to `error`
-/// and offers ⟳ — whereas quietly falling back to the launch id is the silent
-/// wrong answer this whole issue is about.
-///
-/// The layout is read best-effort all the same, and that is a decision rather
-/// than an oversight. `layout()` reads an unparseable `sessions.json` as an
-/// empty one, so a file damaged *while the app runs* would send a cleared tile
-/// back to its launch id without a word — the failure above, by another route.
-/// Refusing instead would mean no session restarts at all while the file is
-/// damaged, uncleared ones included, and those are the great majority and would
-/// all have been right. A tile that loses one `/clear` is the smaller harm than
-/// a deck that will not restart anything, so this reads what it can get.
-fn resume_target(store: &Store, session: &str) -> String {
-    if let Some(current) = crate::resume_ids::get(session) {
-        return current;
-    }
-    // Takes the store rather than the mutex, and the caller passes
-    // `&state.store()` — so the guard is a temporary, dropped at the end of that
-    // statement rather than held into the launch. See the note at the top of
-    // this file about what `start_session` may and may not do. It used to take
-    // the mutex and `lock().ok()`, which meant a poisoned lock fell back to the
-    // launch id silently: after a `/clear` that is the conversation the person
-    // just left, resumed on purpose (#463).
-    //
-    // Every window's entries, not this window's: a session that was handed to
-    // another deck is owned by that one, and the id it should resume is a fact
-    // about the conversation rather than about who is showing it.
-    store
-        .layout()
-        .into_iter()
-        .find(|e| e.session_id == session)
-        .and_then(|e| e.resume_id)
-        .filter(|id| !id.trim().is_empty())
-        .unwrap_or_else(|| session.to_string())
-}
-
-/// Environment a session needs to file its own tickets. When the workspace has
-/// no tracker, the tracker vars are omitted entirely rather than set to an
-/// empty string — the CLI then fails loudly instead of writing somewhere
-/// arbitrary, and the agent has no empty path to misread. `COWORK_TASK_ID` is
-/// the exception: it is pushed unconditionally, same as `COWORK_SESSION`,
-/// because the hooks that key off it need to know a card is linked even when
-/// the workspace's tracker is unreachable.
-///
-/// The GitHub half is two variables and no folder. `COWORK_ISSUE_REPO` exists
-/// for one reason: without it `guard`'s no-card branch goes silent, and that
-/// branch is the only thing telling a *plainly started* session that this
-/// workspace has a tracker at all — the launch prompt is built on the launch
-/// path alone. Losing it would quietly kill the "found a side problem, file a
-/// ticket" convention in every GitHub workspace. `COWORK_ISSUE_NUMBER` is the
-/// analogue of `COWORK_TASK_ID` and is set only on the launch-from-an-issue path.
-pub fn session_env(
-    root: Option<&std::path::Path>,
-    project: &str,
-    task_bin: &str,
-    session: &str,
-    task_id: Option<&str>,
-    issue_repo: Option<&str>,
-    issue_number: Option<&str>,
-) -> Vec<(String, String)> {
-    let mut env = vec![("COWORK_SESSION".to_string(), session.to_string())];
-    if let Some(root) = root {
-        env.push(("COWORK_TASKS_DIR".to_string(), root.to_string_lossy().to_string()));
-        env.push(("COWORK_PROJECT".to_string(), project.to_string()));
-        env.push(("COWORK_TASK_BIN".to_string(), task_bin.to_string()));
-    }
-    // The hooks in hooks.rs find the card through this. Set on resume too:
-    // a restored session that lost it would silently stop being reminded.
-    if let Some(id) = task_id {
-        env.push(("COWORK_TASK_ID".to_string(), id.to_string()));
-    }
-    if let Some(repo) = issue_repo {
-        env.push(("COWORK_ISSUE_REPO".to_string(), repo.to_string()));
-    }
-    if let Some(n) = issue_number {
-        env.push(("COWORK_ISSUE_NUMBER".to_string(), n.to_string()));
-    }
-    env
-}
-
-/// The tile's two-state summary of an outcome that now has more than two.
-///
-/// A signalled process is `Ended`, not `Error`: it did not fail, it was stopped —
-/// by this app at shutdown, by the person, or by the system. Reading "error" on
-/// a tile the app itself hung up is the exact confusion this payload exists to
-/// end. A failed `wait()` is `Error`, because not knowing is not success.
-fn state_of(exit: &crate::pty::Exit) -> crate::model::SessionState {
-    if exit.ok() || exit.signalled() {
-        crate::model::SessionState::Ended
-    } else {
-        crate::model::SessionState::Error
-    }
-}
-
-/// Say that a session's process is gone: what its tile should read, then how it
-/// went. In that order, which is the order the frontend has always had them in.
-fn report_exit(events: &dyn EventSink, session: &str, exit: &crate::pty::Exit) {
-    events.session_state(StatePayload { session: session.to_string(), state: state_of(exit) });
-    events.session_exit(ExitPayload::new(session.to_string(), exit));
-}
-
-/// The same judgement for the run journal, which records one of two outcomes.
-fn run_status_of(exit: &crate::pty::Exit) -> crate::runs::RunStatus {
-    if exit.ok() || exit.signalled() {
-        crate::runs::RunStatus::Ended
-    } else {
-        crate::runs::RunStatus::Error
     }
 }
 
@@ -571,204 +391,6 @@ pub fn claude_available() -> bool {
     which_claude().is_some()
 }
 
-/// Successful discoveries only — a miss stays retryable so installing claude
-/// and pressing "try again" works without restarting the app. The expensive
-/// probes run at most once per process; `start_session` reads the cache.
-static CLAUDE_CACHE: std::sync::OnceLock<which::Resolution> = std::sync::OnceLock::new();
-
-pub(crate) fn which_claude() -> Option<which::Resolution> {
-    // Respect an explicit override, else run the shared discovery: PATH,
-    // known install dirs, login shell. An npm/nvm-installed claude is a
-    // `#!/usr/bin/env node` script, which is why the resolution's captured
-    // PATH matters to the session that runs it (see `which::Resolution`).
-    if let Ok(p) = std::env::var("COWORK_CLAUDE_PATH") {
-        if !p.is_empty() {
-            return Some(which::Resolution { program: p, path_env: None });
-        }
-    }
-    if let Some(hit) = CLAUDE_CACHE.get() {
-        return Some(hit.clone());
-    }
-    let names: &[&str] = if cfg!(windows) { &["claude.cmd", "claude"] } else { &["claude"] };
-    // Native installer, `claude migrate-installer`, and common npm setups.
-    let mut candidates = which::under_home(if cfg!(windows) {
-        &[".local/bin/claude.exe", ".bun/bin/claude.exe", ".volta/bin/claude.exe"]
-    } else {
-        &[".local/bin/claude", ".claude/local/claude", ".npm-global/bin/claude", ".volta/bin/claude", ".bun/bin/claude"]
-    });
-    if cfg!(windows) {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            candidates.push(format!("{appdata}\\npm\\claude.cmd"));
-        }
-    } else {
-        candidates.push("/opt/homebrew/bin/claude".to_string());
-        candidates.push("/usr/local/bin/claude".to_string());
-    }
-    let found = which::discover(names, &candidates, &which::version_runs)?;
-    Some(CLAUDE_CACHE.get_or_init(|| found).clone())
-}
-
-/// What the front end learns about a started session's account. There is no token
-/// here and there cannot be — the login, and where something went wrong, the
-/// reason.
-#[derive(Debug, Clone, Serialize)]
-pub struct SessionAuth {
-    pub account: Option<String>,
-    pub degraded: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct AuthOutcome {
-    pub env: Vec<(String, String)>,
-    pub auth: SessionAuth,
-}
-
-/// Resolve a workspace's binding into a session's environment. A failed resolve
-/// does NOT block the launch: the session starts degraded (see `gh::session_env`)
-/// and the reason travels to the front end for the badge on the tile.
-///
-/// Takes the config already extracted rather than `State`, deliberately:
-/// `gh::token` blocks for up to its timeout, and the store's mutex must not be
-/// held for that long.
-pub fn resolve_session_auth(
-    cfg: Option<&WorkspaceGithub>,
-    noauth_dir: &str,
-    timeout: std::time::Duration,
-) -> AuthOutcome {
-    let cfg = match cfg {
-        Some(c) => c,
-        None => {
-            return AuthOutcome {
-                env: Vec::new(),
-                auth: SessionAuth { account: None, degraded: None },
-            }
-        }
-    };
-    match gh::token(&cfg.host, &cfg.login, timeout) {
-        Ok(t) => AuthOutcome {
-            env: gh::session_env(cfg, Some(&t), noauth_dir),
-            auth: SessionAuth { account: Some(cfg.login.clone()), degraded: None },
-        },
-        Err(reason) => AuthOutcome {
-            env: gh::session_env(cfg, None, noauth_dir),
-            auth: SessionAuth { account: Some(cfg.login.clone()), degraded: Some(reason) },
-        },
-    }
-}
-
-/// The empty directory a degraded session's `gh` is pointed at, so that it says
-/// "you are not logged in" instead of quietly working as whichever account
-/// happens to be globally active.
-///
-/// **Read-only, and that is the feature.** "You are not logged in" is precisely
-/// the message that makes a person run `gh auth login`, and with `GH_CONFIG_DIR`
-/// pointing here that login would write a real `hosts.yml` into a directory
-/// every degraded session of every workspace shares — from then on, all of them
-/// silently authenticate as that account. That inverts the invariant the whole
-/// per-workspace binding rests on (see the head of `gh.rs`: the app never
-/// changes global `gh` state). Unwritable, the login fails loudly and nothing
-/// becomes app-wide by accident.
-///
-/// The permission is re-applied on every call rather than only at creation: an
-/// installation that already has the directory from an older build gets it
-/// fixed, and a failed login cannot leave it writable behind itself.
-fn noauth_dir(state: &State<AppState>) -> std::path::PathBuf {
-    let dir = state.store().dir.join("gh-noauth");
-    let _ = std::fs::create_dir_all(&dir);
-    harden_noauth_dir(&dir);
-    dir
-}
-
-/// `r-x` for the owner and nothing for anyone else: `gh` must be able to look
-/// and find nothing, and must not be able to write.
-#[cfg(unix)]
-fn harden_noauth_dir(dir: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500));
-}
-
-/// Windows has no equivalent one-liner — denying writes means an ACL edit
-/// through the API. The degraded session there keeps the older, weaker promise:
-/// `GIT_TERMINAL_PROMPT=0` still stops git soliciting a credential, and a
-/// `gh auth login` still has to be typed deliberately.
-#[cfg(not(unix))]
-fn harden_noauth_dir(_dir: &std::path::Path) {}
-
-/// The workspace's identity environment, taken from the cache that
-/// `prepare_workspace` fills off the main thread.
-///
-/// A miss still resolves here, synchronously, because a session that starts
-/// with the wrong identity is worse than a session that starts slowly — the
-/// cache is a de-risking, not a contract. What it costs when it misses is what
-/// this used to cost every time: up to five seconds on the thread that paints
-/// the window.
-///
-/// Successful resolutions only. A degraded outcome — a locked keyring, a `gh`
-/// that timed out — stays out of the cache, so unlocking the keyring does not
-/// require restarting the app. Same rule as `which_gh`'s discovery cache, for
-/// the same reason.
-fn session_auth(
-    state: &State<AppState>,
-    workspace_id: Option<&str>,
-    github: Option<&WorkspaceGithub>,
-) -> AuthOutcome {
-    if let Some(id) = workspace_id {
-        let hit = state.session_envs().get(id).cloned();
-        if let Some(outcome) = hit {
-            return outcome;
-        }
-    }
-    let dir = noauth_dir(state);
-    let outcome =
-        resolve_session_auth(github, &dir.to_string_lossy(), std::time::Duration::from_secs(5));
-    if let (Some(id), None) = (workspace_id, outcome.auth.degraded.as_ref()) {
-        state.session_envs().insert(id.to_string(), outcome.clone());
-    }
-    outcome
-}
-
-/// Resolve everything a session launch would otherwise block on, off the thread
-/// that paints the window, and remember it.
-///
-/// Called when a workspace becomes the active one and before each launch, so
-/// that `start_session` — which stays synchronous because ordering with
-/// `write_session` is the feature — finds its environment already resolved
-/// instead of shelling out to `gh` and to the login shell while the window is
-/// frozen. Everything that can block is warmed here: the account binding,
-/// `claude`'s own discovery, which probes install directories and may run the
-/// login shell, and the login shell's PATH, which the session needs whatever
-/// that discovery found.
-///
-/// Returns what the binding resolved to, so a caller that wants to show the
-/// account badge before the session exists can.
-#[tauri::command(async)]
-pub fn prepare_workspace(state: State<AppState>, workspace_id: String) -> SessionAuth {
-    // Warms `CLAUDE_CACHE`; the result is read again, from the cache, by the
-    // launch itself.
-    let _ = which_claude();
-    // And the session's PATH, which the launch now asks for on every route
-    // rather than only after a login-shell discovery — so without this the
-    // first launch pays up to five seconds for a login shell on a path
-    // somebody is watching.
-    let _ = which::login_path();
-    let github = {
-        let store = state.store();
-        store.workspaces().into_iter().find(|w| w.id == workspace_id).and_then(|w| w.github)
-    };
-    session_auth(&state, Some(&workspace_id), github.as_ref()).auth
-}
-
-/// The sentence a workspace with no folder on this machine gets.
-///
-/// A marker the frontend can match on, the way `unavailableFrom` matches the
-/// `gh` states, plus prose for anywhere that only shows the text.
-pub fn no_local_path(workspace_id: Option<&str>) -> String {
-    let _ = workspace_id;
-    "no-local-path: this workspace has no folder on this machine yet. \
-     Point it at one before starting a session here."
-        .to_string()
-}
-
 /// Cap on one page of pull requests. Named rather than inlined because the
 /// frontend prints "showing N of M" against it: a silently truncated list reads
 /// as a complete one.
@@ -902,7 +524,7 @@ pub fn pr_changed_files_argv(repo: &str, number: u64) -> Vec<String> {
 /// every few seconds, and a locked keyring is exactly the case the timeout was
 /// added for. So the cache is narrow: in memory only, keyed by host and login,
 /// never logged, never persisted, dropped when a binding changes.
-fn workspace_token(state: &State<AppState>, cfg: &WorkspaceGithub) -> Option<String> {
+fn workspace_token(state: &Core, cfg: &WorkspaceGithub) -> Option<String> {
     let key = (cfg.host.clone(), cfg.login.clone());
     if let Some(t) = state.gh_tokens().get(&key) {
         return Some(t.clone());
@@ -930,7 +552,7 @@ struct GhInvocation {
 /// Resolve that invocation. Factored out of the two runners below so the account
 /// resolution exists once and they can only differ in how they spawn.
 fn gh_invocation(
-    state: &State<AppState>,
+    state: &Core,
     workspace_id: &str,
 ) -> Result<GhInvocation, String> {
     // The store lock is taken and released before the token is resolved:
@@ -945,7 +567,7 @@ fn gh_invocation(
     let resolved = gh::which_gh().ok_or_else(|| "gh-not-found".to_string())?;
     let token = workspace_token(state, &cfg);
 
-    let dir = noauth_dir(state);
+    let dir = state.noauth_dir();
     let mut env = gh::session_env(&cfg, token.as_deref(), &dir.to_string_lossy());
     // A gh resolved through the login shell was validated under that shell's
     // PATH; every spawn of it must carry the same one.
@@ -1018,7 +640,7 @@ fn gh_output(out: std::process::Output) -> Result<String, String> {
 /// in an error, and this and `gh_output` are the only places that decide what the
 /// frontend sees.
 pub(crate) fn run_gh_for_workspace(
-    state: &State<AppState>,
+    state: &Core,
     workspace_id: &str,
     args: &[String],
 ) -> Result<String, String> {
@@ -1042,7 +664,7 @@ pub(crate) fn run_gh_for_workspace(
 /// redaction and the same check-the-exit-code-before-parsing rule by construction
 /// rather than by agreement; the only difference is the pipe.
 pub(crate) fn run_gh_with_stdin(
-    state: &State<AppState>,
+    state: &Core,
     workspace_id: &str,
     args: &[String],
     stdin_body: &str,
@@ -1102,7 +724,7 @@ pub fn issue_totals_argv_with_headers(repo: &str) -> Vec<String> {
 /// handle both SSH and HTTPS forms, and `gh`'s own answer is authoritative about
 /// which remote `gh` would have picked.
 pub(crate) fn repo_facts_for(
-    state: &State<AppState>,
+    state: &Core,
     workspace_id: &str,
 ) -> Result<cowork_deck::tasks::gh_issues::RepoFacts, String> {
     if let Some(f) = state.gh_repos().get(workspace_id).cloned() {
@@ -1331,7 +953,7 @@ fn worktree_is_clean(path: &std::path::Path) -> Result<bool, String> {
 /// The path of the workspace a command names, or an error if there is no such
 /// workspace. The store lock is taken and released here and nowhere else, so no
 /// git process ever runs while it is held.
-fn workspace_path(state: &State<AppState>, workspace_id: &str) -> Result<String, String> {
+fn workspace_path(state: &Core, workspace_id: &str) -> Result<String, String> {
     let found = {
         let store = state.store();
         store.workspaces().into_iter().find(|w| w.id == workspace_id).map(|w| w.path)
@@ -1654,589 +1276,120 @@ pub fn issue_worktree_remove(
     Ok(())
 }
 
-/// Everything the frontend supplies to launch a `claude` session.
+/// A window's output channel as the core sees it: somewhere to put bytes.
 ///
-/// A struct rather than fourteen parameters, which is what this was (#463). The
-/// arity was not the whole objection: at that width a caller passing `cols` where
-/// `rows` belongs, or a `bool` into the wrong one of two, compiles — and both
-/// pairs are adjacent here. Named fields on one side and named properties on the
-/// other remove the class.
+/// A per-session `Channel` rather than a broadcast `app.emit`, and the
+/// difference is not tidiness. `emit` builds a JS source string with the
+/// payload embedded as a JSON literal and runs it through
+/// `WKWebView.evaluateJavaScript` — which meant every chunk of terminal
+/// output was base64'd (+33%), pasted into JavaScript source, parsed by the
+/// JS parser, `atob`'d, and walked a byte at a time by a `Uint8Array.from`
+/// callback, all on the one thread that also has to deliver keystrokes.
 ///
-/// The three things NOT in here are the ones the frontend does not send: the
-/// window, the state, and the output channel. `sink` in
-/// particular has to stay a parameter of its own — Tauri gives a `Channel` its
-/// identity from the payload, and burying it in a struct is not a shape it
-/// deserialises.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LaunchRequest {
-    pub session: String,
-    pub cwd: String,
-    pub workspace_id: Option<String>,
-    pub initial_prompt: Option<String>,
-    /// Set when the session is launched from (or restored with) a tracker card —
-    /// see `session_env`.
-    pub task_id: Option<String>,
-    pub cols: u16,
-    pub rows: u16,
-    pub resume: bool,
-    /// Set when this launch comes from a scenario, by any route. Absent for a
-    /// card, an issue, a pull request or a bare "+ session" — the journal answers
-    /// "what did my scenarios do", not "what did I run yesterday".
-    pub scenario: Option<crate::run_journal::ScenarioLaunch>,
-    /// Deliberately replacing a process that is still live under this id — the
-    /// restart button, and nothing else. Left false, a launch into an id that is
-    /// already running is refused rather than silently killing what is there; see
-    /// `PtyManager::spawn`.
-    pub replace: bool,
+/// A channel carrying `Response::new(bytes)` sends `InvokeResponseBody::Raw`,
+/// which Tauri hands over the custom protocol as binary once a message
+/// clears 1KB (`tauri::ipc::channel::MAX_RAW_DIRECT_EXECUTE_THRESHOLD`) —
+/// no base64, no JS parse of the payload, no per-byte callback. Ordering is
+/// preserved by the index the JS `Channel` reorders on, so the byte stream
+/// stays intact across a glyph split by a batch boundary.
+fn into_sink(channel: Channel<Response>) -> impl Fn(Vec<u8>) + Send + Sync + 'static {
+    move |bytes| {
+        let _ = channel.send(Response::new(bytes));
+    }
 }
+
+#[tauri::command(async)]
+pub fn prepare_workspace(state: State<AppState>, workspace_id: String) -> SessionAuth {
+    state.core.prepare_workspace(&workspace_id)
+}
+
+// `window` in the commands below is supplied by the runtime rather than passed by
+// the caller, so a webview cannot act as another window by naming its label.
 
 #[tauri::command]
 pub fn start_session(
-    window: tauri::WebviewWindow,
-    state: State<AppState>,
-    req: LaunchRequest,
-    // Where this session's pty output goes.
-    //
-    // A per-session `Channel` rather than a broadcast `app.emit`, and the
-    // difference is not tidiness. `emit` builds a JS source string with the
-    // payload embedded as a JSON literal and runs it through
-    // `WKWebView.evaluateJavaScript` — which meant every chunk of terminal
-    // output was base64'd (+33%), pasted into JavaScript source, parsed by the
-    // JS parser, `atob`'d, and walked a byte at a time by a `Uint8Array.from`
-    // callback, all on the one thread that also has to deliver keystrokes.
-    //
-    // A channel carrying `Response::new(bytes)` sends `InvokeResponseBody::Raw`,
-    // which Tauri hands over the custom protocol as binary once a message
-    // clears 1KB (`tauri::ipc::channel::MAX_RAW_DIRECT_EXECUTE_THRESHOLD`) —
-    // no base64, no JS parse of the payload, no per-byte callback. Ordering is
-    // preserved by the index the JS `Channel` reorders on, so the byte stream
-    // stays intact across a glyph split by a batch boundary.
-    sink: Channel<Response>,
+    window: tauri::WebviewWindow, state: State<AppState>, req: LaunchRequest, sink: Channel<Response>,
 ) -> Result<SessionAuth, String> {
-    let LaunchRequest {
-        session,
-        cwd,
-        workspace_id,
-        initial_prompt,
-        task_id,
-        cols,
-        rows,
-        resume,
-        scenario,
-        replace,
-    } = req;
-    // A workspace that arrived over sync has no folder on this machine until
-    // somebody says where it is (#316). Everything downstream — the pty's
-    // working directory, worktrees, `gh` resolving a repository from where it
-    // stands — assumes this names a directory that exists. Refused here with a
-    // sentence, because the alternative is a shell in an unspecified directory
-    // and a failure three layers further in.
-    if cwd.trim().is_empty() {
-        return Err(no_local_path(workspace_id.as_deref()));
-    }
-    let resolved = which_claude().ok_or_else(|| "claude-not-found".to_string())?;
-    let program = resolved.program;
-    let settings = build_settings_json(
-        &state.reporter_path,
-        state.listener_port,
-        &session,
-        &state.task_bin_path,
-        workspace_id.as_deref(),
-    );
-    // Off the store lock and off any network: `session_args` stats one file and
-    // formats a JSON string. #35's rule that memory stays off the session launch
-    // path is about the *index* and the model, neither of which is touched here.
-    let memory = crate::memory::session_args(workspace_id.as_deref());
-    // The conversation, not merely the fact that there is one to resume: after a
-    // `/clear` the launch id names the conversation the person left, and
-    // resuming it succeeds — see `resume_target` (#199).
-    let resuming = resume.then(|| resume_target(&state.store(), &session));
-    let args = build_claude_args(
-        &settings, &initial_prompt, &session, resuming.as_deref(), &memory,
-    );
-
-    // The store lock is taken and released BEFORE the token is resolved:
-    // `gh::token` blocks for up to five seconds, and holding the shared mutex
-    // that long would stall every other store operation behind it.
-    let ws = match workspace_id.as_deref() {
-        Some(id) => {
-            let store = state.store();
-            store.workspaces().into_iter().find(|w| w.id == id)
-        }
-        None => None,
-    };
-
-    // Tracker environment, resolved from the workspace's configuration. Three
-    // outcomes: a folder, a repository, or nothing at all.
-    let (root, project, issue_repo) = match &ws {
-        Some(ws) => match crate::tasks_cmd::tracker_kind(ws) {
-            Some(crate::tasks_cmd::TrackerKind::Fs { root, creation }) => {
-                // A project-kind root may not exist yet on a freshly configured
-                // workspace — create it now so the CLI the session is about to
-                // get has somewhere to write. Best-effort, as before.
-                let _ = crate::tasks_cmd::ensure_root_if_ours(&root, &creation);
-                (Some(root), ws.name.clone(), None)
-            }
-            // The repository is resolved the same way `pr_list` resolves it, and
-            // cached: a session launch must not spend a point rediscovering what
-            // the board already asked. A failure here is not fatal — the session
-            // starts without the tracker line rather than not at all.
-            Some(crate::tasks_cmd::TrackerKind::GitHub) => (
-                None,
-                ws.name.clone(),
-                repo_facts_for(&state, &ws.id).ok().map(|f| f.repo),
-            ),
-            None => (None, ws.name.clone(), None),
-        },
-        None => (None, String::new(), None),
-    };
-    let mut env = session_env(
-        root.as_deref(), &project, &state.task_bin_path, &session, task_id.as_deref(),
-        issue_repo.as_deref(),
-        // For a GitHub workspace a card id *is* the issue number, so no new
-        // parameter is threaded through this already 10-argument command.
-        issue_repo.as_ref().and(task_id.as_deref()),
-    );
-
-    // The GitHub account's environment goes on top of the tracker's: the two
-    // key sets do not overlap, and the session gets both.
-    let outcome =
-        session_auth(&state, workspace_id.as_deref(), ws.and_then(|w| w.github).as_ref());
-    env.extend(outcome.env.clone());
-
-    // Hand the session the login shell's PATH. Not only for a claude that is
-    // really an `env node` script — which dies instantly under the app's
-    // launchd-minimal environment — but for everything claude then spawns:
-    // stdio MCP servers (`npx ...`, `#!/usr/bin/env node` shims), hooks, the
-    // Bash tool. All of them resolve through PATH, and under launchd's
-    // `/usr/bin:/bin:/usr/sbin:/sbin` none of them is found (#332).
-    //
-    // The resolution's own PATH wins where there is one, so a claude found
-    // *through* the login shell keeps the exact environment it was validated
-    // under. `login_path` covers every other route, which is all the routes
-    // that captured nothing: a natively installed claude (a self-contained
-    // binary, so it passes `--version` under launchd's PATH and never reaches
-    // the login-shell stage) and `COWORK_CLAUDE_PATH`. That last one is a
-    // deliberate change — the override names a binary, not an environment.
-    if let Some(path_env) = resolved.path_env.or_else(which::login_path) {
-        env.push(("PATH".to_string(), path_env));
-    }
-
-    // Read on the way past, not instead of: the terminal gets every byte, and
-    // this is a copy taken from the same batch. It is here rather than in the
-    // frontend because the PTY is the only place these bytes are still whole —
-    // xterm has consumed them by the time anything in `src/` could look.
-    //
-    // Only on a `claude` session, and deliberately not on a shell or command
-    // tile: "limit reached" from a build script is not this account's budget, and
-    // a parser that refuses to guess is worth more than the coverage.
-    let sess_watch = session.clone();
-    let watch_events = state.events.clone();
-    let on_output = move |bytes: Vec<u8>| {
-        let now = chrono::Utc::now().timestamp_millis();
-        if crate::usage::observed::note_output(&sess_watch, &bytes, now) {
-            // Something the cache cannot know has just happened. The frontend
-            // answers this by re-reading with `force`, which is why nothing here
-            // needs a route to `AppState`.
-            watch_events.usage_changed();
-        }
-        let _ = sink.send(Response::new(bytes));
-    };
-
-    let events = state.events.clone();
-    let sess_exit = session.clone();
-    let on_exit = move |exit: crate::pty::Exit| {
-        // The record closes here rather than on the frontend's say-so: a
-        // scheduled run's tile may have no window to report from, and the
-        // process dying is the fact the journal is about.
-        crate::run_journal::close(&sess_exit, run_status_of(&exit));
-        report_exit(&*events, &sess_exit, &exit);
-    };
-
-    // Before the spawn, because `pty.spawn` starts the waiter thread that calls
-    // `on_exit` before it returns: a process that dies on the spot — a rejected
-    // `--resume`, a shim that refuses — would otherwise fire `on_exit` while the
-    // record did not yet exist, and nothing would ever close it. A launch that
-    // never happened is closed below instead of going unrecorded, which is the
-    // more useful of the two silences: "the schedule fired and died instantly" is
-    // exactly what somebody opens a history to find out.
-    if let Some(launch) = &scenario {
-        crate::run_journal::open(
-            &session, launch, &cwd, workspace_id.as_deref(), initial_prompt.as_deref(),
-        );
-    }
-    if let Err(e) = state.pty
-        .spawn(&session, &program, &args, &cwd, cols, rows, &env, replace, on_output, on_exit)
-    {
-        let e = e.to_string();
-        crate::run_journal::failed_to_start(&session, &e);
-        return Err(e);
-    }
-    // After the spawn, so a session that failed to start leaves no owner behind
-    // for a later id collision to inherit. The window that started a session
-    // owns it until it hands it on.
-    state.session_owners.claim(&session, window.label());
-    Ok(outcome.auth)
+    state.core.start_session(window.label(), req, into_sink(sink))
 }
 
-/// Run one arbitrary command in a PTY tile.
-///
-/// The command is typed by the person and shown to them in full before it runs
-/// — the `gh` install form is where this is used — so the app never executes
-/// anything privileged unseen. Claude Code's hooks are not injected here: this is
-/// an ordinary terminal rather than an agent session, and its state is read from
-/// the process exiting and nothing else.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn start_command_session(
-    window: tauri::WebviewWindow,
-    state: State<AppState>,
-    session: String,
-    cwd: String,
-    command: String,
-    cols: u16,
-    rows: u16,
-    // Same binary path as `start_session`'s — see the note there.
-    sink: Channel<Response>,
+    window: tauri::WebviewWindow, state: State<AppState>,
+    session: String, cwd: String, command: String, cols: u16, rows: u16, sink: Channel<Response>,
 ) -> Result<(), String> {
-    let (program, args) = if cfg!(windows) {
-        ("cmd".to_string(), vec!["/C".to_string(), command])
-    } else {
-        ("sh".to_string(), vec!["-lc".to_string(), command])
-    };
-
-    let on_output = move |bytes: Vec<u8>| {
-        let _ = sink.send(Response::new(bytes));
-    };
-
-    let events = state.events.clone();
-    let sess_exit = session.clone();
-    let on_exit = move |exit: crate::pty::Exit| {
-        report_exit(&*events, &sess_exit, &exit);
-    };
-
-    // Never a replacement: a command tile's id is minted for it and used once,
-    // and this command offers no restart. An id that is somehow already live is
-    // a double-launch, which is exactly what the refusal is for.
-    state
-        .pty
-        .spawn(&session, &program, &args, &cwd, cols, rows, &[], false, on_output, on_exit)
-        .map_err(|e| e.to_string())?;
-    state.session_owners.claim(&session, window.label());
-    Ok(())
+    state.core.start_command_session(window.label(), session, cwd, command, cols, rows, into_sink(sink))
 }
 
-/// How many shells may be open at once.
-///
-/// Not a guess about how many a person wants — eight tabs is already more than a
-/// tab strip reads well at — but a backstop. Every other spawn in this app is
-/// one gesture, one process; the drawer is the first surface where "open a
-/// terminal" is cheap enough to hold down by accident, and a shell is the most
-/// expensive child the app has.
-const MAX_SHELLS: usize = 8;
-
-/// What the drawer needs to write its banner line.
-///
-/// The branch is deliberately absent: reading it means running `git`, and this
-/// command is on the thread that paints the window. The drawer already has
-/// `git_status`, which carries `(async)`, so it asks for the branch itself and
-/// composes the line. Everything here is already in memory.
-#[derive(Serialize)]
-pub struct ShellStart {
-    /// The account this shell's `gh` will act as, and why not when it cannot.
-    pub auth: SessionAuth,
-    /// The git identity the shell carries in its environment, as
-    /// `Name <email>` — or `None` when the workspace injects none and the
-    /// shell inherits whatever `~/.gitconfig` says.
-    ///
-    /// This exists because a person cannot otherwise *check* it: `GIT_AUTHOR_*`
-    /// in the environment outranks the config, and `git config user.email`
-    /// reports the config — so the honest answer is only available from the side
-    /// that set it.
-    pub identity: Option<String>,
-    /// The program the shell actually is, for the tab's name.
-    pub program: String,
-}
-
-/// The person's own shell, as an interactive terminal would start it.
-///
-/// `$SHELL` rather than a fixed program: this is the shell they configured, and
-/// an app that silently gave them bash when they use fish would be lying about
-/// what it opened. A login shell on macOS, plain elsewhere, which is what
-/// Terminal.app and gnome-terminal respectively do — and on macOS it is load-
-/// bearing rather than cosmetic, because an .app launched from the Dock
-/// inherits launchd's minimal `PATH` and a non-login shell would keep it.
-fn user_shell() -> (String, Vec<String>) {
-    #[cfg(windows)]
-    {
-        let ps = "powershell.exe".to_string();
-        (std::env::var("COMSPEC").unwrap_or(ps), Vec::new())
-    }
-    #[cfg(not(windows))]
-    {
-        let shell = std::env::var("SHELL")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| {
-                if std::path::Path::new("/bin/bash").exists() { "/bin/bash" } else { "/bin/sh" }
-                    .to_string()
-            });
-        let args = if cfg!(target_os = "macos") { vec!["-l".to_string()] } else { Vec::new() };
-        (shell, args)
-    }
-}
-
-/// The last segment of a shell's path — `zsh`, not `/bin/zsh` — for a tab label.
-fn shell_name(program: &str) -> String {
-    program
-        .rsplit(['/', '\\'])
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(program)
-        .trim_end_matches(".exe")
-        .to_string()
-}
-
-/// Open an interactive shell on a pty.
-///
-/// Synchronous and ordered like the other session commands, and it can afford to
-/// be: the account binding is already resolved (`prepare_workspace`), and
-/// nothing here shells out. The three guards are the ones an ordinary shell
-/// needs and `claude` never did — a person opens these, closes them, and opens
-/// them again, which is exactly the traffic that finds a race.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn start_shell_session(
-    window: tauri::WebviewWindow,
-    state: State<AppState>,
-    session: String,
-    cwd: String,
-    workspace_id: Option<String>,
-    cols: u16,
-    rows: u16,
-    // Same binary path as `start_session`'s — see the note there.
+    window: tauri::WebviewWindow, state: State<AppState>,
+    session: String, cwd: String, workspace_id: Option<String>, cols: u16, rows: u16,
     sink: Channel<Response>,
 ) -> Result<ShellStart, String> {
-    // Ids the manager no longer holds are closed tabs; they must not count
-    // toward the cap, and pruning here means no bookkeeping anywhere else.
-    {
-        let mut shells = state.shells();
-        shells.retain(|id| state.pty.is_live(id));
-        if !shells.contains(&session) && shells.len() >= MAX_SHELLS {
-            return Err(format!("terminal-limit:{MAX_SHELLS}"));
-        }
-    }
-
-    let ws = match workspace_id.as_deref() {
-        Some(id) => {
-            let store = state.store();
-            store.workspaces().into_iter().find(|w| w.id == id)
-        }
-        None => None,
-    };
-    let github = ws.and_then(|w| w.github);
-    let outcome = session_auth(&state, workspace_id.as_deref(), github.as_ref());
-    let identity = git_identity(&outcome.env);
-
-    let (program, args) = user_shell();
-
-    let on_output = move |bytes: Vec<u8>| {
-        let _ = sink.send(Response::new(bytes));
-    };
-
-    let events = state.events.clone();
-    let sess_exit = session.clone();
-    let on_exit = move |exit: crate::pty::Exit| {
-        report_exit(&*events, &sess_exit, &exit);
-    };
-
-    // Never a replacement. A person who presses the same key twice, or a restore
-    // that raced a manual open, must not silently kill a shell that is running
-    // something — refusing is the whole point of the guard.
-    state
-        .pty
-        .spawn(&session, &program, &args, &cwd, cols, rows, &outcome.env, false, on_output, on_exit)
-        .map_err(|e| e.to_string())?;
-
-    state.session_owners.claim(&session, window.label());
-    state.shells().insert(session);
-    Ok(ShellStart { auth: outcome.auth, identity, program: shell_name(&program) })
+    state.core.start_shell_session(window.label(), session, cwd, workspace_id, cols, rows, into_sink(sink))
 }
 
-/// `Name <email>` out of a resolved session environment, when it carries both.
-///
-/// Reads the environment rather than the workspace configuration on purpose: the
-/// environment is what the shell will actually be given, and if the two ever
-/// disagree the banner must say what is true rather than what was intended.
-fn git_identity(env: &[(String, String)]) -> Option<String> {
-    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-    match (get("GIT_AUTHOR_NAME"), get("GIT_AUTHOR_EMAIL")) {
-        (Some(n), Some(e)) => Some(format!("{n} <{e}>")),
-        (Some(n), None) => Some(n.to_string()),
-        (None, Some(e)) => Some(e.to_string()),
-        (None, None) => None,
-    }
-}
-
-/// How many jobs a session is running right now.
-///
-/// What the close confirmation asks. A shell has no hooks and therefore no state
-/// of its own to read — the tile chip says `idle` whether the shell is at a
-/// prompt or halfway through a release build — so the only honest answer comes
-/// from the process table.
-#[tauri::command(async)]
-pub fn session_jobs(state: State<AppState>, session: String) -> usize {
-    state.pty.jobs(&session)
-}
-
-#[tauri::command]
-pub fn load_terminals(state: State<AppState>) -> crate::model::TerminalLayout {
-    state.store().terminals()
-}
-
-#[tauri::command]
-pub fn save_terminals(
-    state: State<AppState>,
-    layout: crate::model::TerminalLayout,
-) -> Result<(), String> {
-    state.store().save_terminals(&layout).map_err(|e| e.to_string())
-}
-
-/// Input for a session, from the window that owns it.
-///
-/// `window` comes from the runtime, so there is no token to pass and no call
-/// site to change — `src/broadcast.ts` included. The refusals are named rather
-/// than described: `not-owner` tells a window it is stale and should dispose,
-/// `no-session` says the session is gone, which for a keystroke arriving just
-/// after a close is ordinary. Both used to be `Ok(())`, which is exactly why a
-/// stale window could never detect itself.
 #[tauri::command]
 pub fn write_session(
     window: tauri::WebviewWindow, state: State<AppState>, session: String, data: String,
 ) -> Result<(), String> {
-    state.session_owners.check(&session, window.label()).map_err(|r| r.as_str().to_string())?;
-    state.pty.write(&session, data.as_bytes()).map_err(session_io_error)
+    state.core.write_session(window.label(), &session, &data)
 }
-/// A new geometry for a session, from the window that owns it.
-///
-/// The ownership check is what keeps a resize that was in flight across the IPC
-/// boundary when ownership changed from reaching the child: without it the
-/// process gets a SIGWINCH for a geometry no visible window has, and an Ink
-/// application repaints at the wrong width.
+
 #[tauri::command]
 pub fn resize_session(
     window: tauri::WebviewWindow, state: State<AppState>, session: String, cols: u16, rows: u16,
 ) -> Result<(), String> {
-    state.session_owners.check(&session, window.label()).map_err(|r| r.as_str().to_string())?;
-    state.pty.resize(&session, cols, rows).map_err(session_io_error)
+    state.core.resize_session(window.label(), &session, cols, rows)
 }
 
-/// Take a running session over, output and all.
-///
-/// The receiving half of a workspace moving between windows. The order is the
-/// whole design and it is not negotiable: **the receiving window becomes
-/// authoritative before the source gives anything up.** By the time this
-/// returns, the new window owns the session, its output arrives there, and every
-/// write from the old window is refused (#240) — so the source can dispose
-/// whenever it notices, and losing that race costs nothing.
-///
-/// It spawns nothing. `start_session` with `resume: true` would run
-/// `claude --resume` against a PTY that is still alive, which is a second agent
-/// on one conversation — the defect this whole epic starts from.
-///
-/// `sink` is a fresh output channel belonging to the calling window;
-/// `PtyManager::retarget` swaps it in under the same lock the reader takes, so a
-/// batch goes wholly to one window or wholly to the other. One already in flight
-/// lands in the source, which is why the caller reconciles what it buffered
-/// against the scrollback it was handed rather than assuming a clean cut.
 #[tauri::command(async)]
 pub async fn claim_session(
-    window: tauri::WebviewWindow, state: State<'_, AppState>,
-    session: String, sink: Channel<Response>,
+    window: tauri::WebviewWindow, state: State<'_, AppState>, session: String, sink: Channel<Response>,
 ) -> Result<(), String> {
-    // Refuse an id nothing is running under, rather than recording an owner for
-    // a session that does not exist and leaving the caller to build a panel for
-    // it.
-    state.pty.retarget(&session, move |bytes: Vec<u8>| {
-        let _ = sink.send(Response::new(bytes));
-    }).map_err(session_io_error)?;
-
-    // After the retarget: if that failed there is nothing to own.
-    state.session_owners.claim(&session, window.label());
-
-    // Global rather than aimed at the source, because the source is whoever used
-    // to own it and this is the message telling them so. A window compares the
-    // owner against its own label; the one that matches has just asked for this
-    // and ignores it.
-    state.events.session_owner(OwnerPayload { session, owner: window.label().to_string() });
-    Ok(())
+    state.core.claim_session(window.label(), session, into_sink(sink))
 }
 
-/// Name the one io error the frontend has to recognise, and pass every other
-/// through as it reads.
-///
-/// A session the manager no longer holds is `NotFound`, and that is a race
-/// between a keystroke and a close rather than a fault. Anything else reached
-/// the PTY and failed there, which is worth its own words.
-fn session_io_error(e: std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        crate::ownership::NO_SESSION.to_string()
-    } else {
-        e.to_string()
-    }
-}
 #[tauri::command]
-pub fn close_session(
-    state: State<AppState>,
-    session: String,
-    capture: Option<CaptureOnClose>,
-) {
-    // First of all, and it is a parameter of this command rather than a call the
-    // frontend makes beforehand for exactly that reason. The note needs the
-    // transcript path, `transcripts::forget` below takes it away, and an ordering
-    // that lives inside one function cannot be got wrong by a caller — the same
-    // reasoning as the `run_journal::close` line under it, one step earlier.
-    if let Some(c) = capture {
-        crate::memory::enqueue_on_close(&session, &c.workspace_id, c.cli_kind, c.session_name);
-    }
-    // Before the kill, so the result is read off the transcript this session was
-    // still reporting. `run_journal::close` takes the record out of its own map,
-    // so the PTY's `on_exit` arriving a moment later finds nothing to close and
-    // cannot overwrite `ended` with an exit code nobody asked for.
-    crate::run_journal::close(&session, crate::runs::RunStatus::Ended);
-    state.pty.kill(&session);
-    state.session_owners.release(&session);
-    crate::transcripts::forget(&session);
-    // And which conversation it was in, for the same reason: the id belongs to a
-    // tile that is gone, and the next session to be given this id is a different
-    // conversation entirely.
-    crate::resume_ids::forget(&session);
-    // And where it was working, which is the same reason once more — plus one of
-    // its own: a directory left behind here is a directory `git_roots` goes on
-    // letting through, and the reachable set should shrink when a session ends.
-    crate::session_cwd::forget(&session);
-    // The trailing output buffer, for the same reason the transcript goes: a
-    // tile that is gone should not contribute a half-drawn banner to whatever
-    // reuses its id.
-    crate::usage::observed::forget(&session);
+pub fn close_session(state: State<AppState>, session: String, capture: Option<CaptureOnClose>) {
+    state.core.close_session(&session, capture)
 }
 
-/// A closing session's note, when the person has agreed to one.
-///
-/// `Option<CaptureOnClose>` on `close_session` rather than a flag, because the
-/// three fields are meaningless apart: a consent with no workspace has nowhere
-/// to file the note, and one with no CLI cannot say which reader understands the
-/// log. Absent means "close it and write nothing", which is what every close
-/// before #366 meant.
-#[derive(Debug, Clone, serde::Deserialize)]
-pub struct CaptureOnClose {
-    #[serde(rename = "workspaceId")]
-    pub workspace_id: String,
-    #[serde(rename = "cliKind", default)]
-    pub cli_kind: Option<String>,
-    /// What the tile was called, so a failed job can name something a person
-    /// recognises rather than an id.
-    #[serde(rename = "sessionName", default)]
-    pub session_name: Option<String>,
+#[tauri::command(async)]
+pub fn session_jobs(state: State<AppState>, session: String) -> usize {
+    state.core.session_jobs(&session)
+}
+
+#[tauri::command(async)]
+pub fn session_cwds(
+    state: State<'_, AppState>, sessions: Vec<String>,
+) -> std::collections::HashMap<String, String> {
+    state.core.session_cwds(sessions)
+}
+
+#[tauri::command]
+pub fn load_layout(window: tauri::WebviewWindow, state: State<AppState>) -> Vec<SessionEntry> {
+    state.core.layout(window.label())
+}
+
+#[tauri::command]
+pub fn save_layout(
+    window: tauri::WebviewWindow, state: State<AppState>, sessions: Vec<SessionEntry>,
+) -> Result<(), String> {
+    state.core.save_layout(window.label(), sessions)
+}
+
+#[tauri::command]
+pub fn load_terminals(state: State<AppState>) -> crate::model::TerminalLayout {
+    state.core.terminals()
+}
+
+#[tauri::command]
+pub fn save_terminals(state: State<AppState>, layout: crate::model::TerminalLayout) -> Result<(), String> {
+    state.core.save_terminals(&layout)
 }
 
 /// Quit, having been told to go ahead.
@@ -2426,48 +1579,6 @@ fn fit_to_display(window: &tauri::WebviewWindow) {
     }
 }
 
-/// The tiles this window should restore, and nobody else's.
-///
-/// `window` is supplied by the runtime rather than passed by the caller, so a
-/// webview cannot ask for another window's tiles by naming a label — the same
-/// reason it stamps the owner on the way out. `invoke("load_layout")` in
-/// `src/ipc.ts` is unchanged and stays that way.
-#[tauri::command]
-pub fn load_layout(window: tauri::WebviewWindow, state: State<AppState>) -> Vec<SessionEntry> {
-    state.store().layout_for(window.label())
-}
-
-/// Write this window's tiles into `sessions.json` without disturbing another
-/// window's. See `Store::save_layout` for what the merge holds and why a
-/// failed read refuses rather than truncating.
-///
-/// The conversation each session is in is taken from [`crate::resume_ids`] and
-/// not from the caller, wherever this app run has learned one. The frontend does
-/// send it — it reads it off the poll tick and keeps it on the tile — but the
-/// backend is the one that knows, and two saves in the same tick used to be able
-/// to lose it: `persistLayout` serialises the tiles it can see at the moment it
-/// is called, so a save fired for tile A carried tile B's fork as still absent,
-/// and if that save landed last the id was gone from the file with nothing left
-/// to notice — the in-memory copy already matched, so nothing would write it
-/// again (#199). Taking it from the map instead makes every save carry the
-/// freshest answer, whatever order they arrive in.
-///
-/// What the caller sent still stands where the map has nothing: a restored tile
-/// carries its fork from the layout for the whole of its life until its first
-/// hook arrives, and that copy is the only one there is.
-#[tauri::command]
-pub fn save_layout(
-    window: tauri::WebviewWindow, state: State<AppState>, mut sessions: Vec<SessionEntry>,
-) -> Result<(), String> {
-    for entry in sessions.iter_mut() {
-        if let Some(current) = crate::resume_ids::get(&entry.session_id) {
-            entry.resume_id = Some(current);
-        }
-    }
-    let store = state.store();
-    store.save_layout(window.label(), &sessions).map_err(|e| e.to_string())
-}
-
 #[tauri::command]
 pub fn load_ui_state(state: State<AppState>) -> UiState {
     state.core.ui_state()
@@ -2515,42 +1626,6 @@ pub fn usage_clear_observed(state: State<AppState>, provider: String) {
     state.usage.invalidate(&provider);
 }
 
-/// Pass on a state the listener heard from a session's hooks.
-///
-/// `Ended` closes the session's journal record; `Done` deliberately does not.
-/// The agent finishing a turn and parking at the prompt leaves a tile the person
-/// can keep typing into, and the last thing it said is read at close time off
-/// the same transcript either way — see `run_journal::close`.
-pub fn report_state(events: &dyn EventSink, session: String, state: crate::model::SessionState) {
-    if state == crate::model::SessionState::Ended {
-        crate::run_journal::close(&session, crate::runs::RunStatus::Ended);
-    }
-    events.session_state(StatePayload { session, state });
-}
-
-/// Where the live sessions are working, as roots for the two sets below.
-///
-/// **Both of `session_cwds`' sources, and it has to be both.** A hook's reported
-/// directory is only half the answer: Claude Code pins its working directory, so
-/// that half always names the directory the session was launched in — which every
-/// workspace root already contains. The half that can name a folder outside every
-/// workspace is the other one, the leader's directory read from the OS, because
-/// that is the source for the sessions that genuinely move: a `command` tile, and
-/// a `codex`, `copilot` or `opencode` session, none of which emit a Claude Code
-/// hook. Deriving these roots from the reported half alone would therefore admit
-/// exactly the paths that needed no admitting and refuse the ones #508 is about —
-/// the display would follow its session and then be unable to read where it had
-/// followed it to.
-///
-/// Duplicates are not filtered: `Roots::contains` asks whether any root contains
-/// the path, so a repeated root costs one comparison and changes no answer.
-fn session_dirs(state: &AppState) -> Vec<String> {
-    let mut dirs: Vec<String> =
-        crate::session_cwd::all().into_iter().map(|(_, dir)| dir).collect();
-    dirs.extend(state.pty.cwds());
-    dirs
-}
-
 /// The directories a path from the frontend may name, derived from the store and
 /// from where the live sessions say they are.
 ///
@@ -2569,54 +1644,23 @@ fn session_dirs(state: &AppState) -> Vec<String> {
 /// webview can add to it. The webview can *name* such a path; only a running
 /// process can make one exist, and it stops being a root when that session
 /// closes (`close_session`).
-fn git_roots(state: &AppState) -> crate::reachable::Roots {
+fn git_roots(state: &Core) -> crate::reachable::Roots {
     let store = state.store();
     let workspaces = store.workspaces();
     let mut roots = crate::reachable::Roots::worktrees(workspaces.iter().map(|w| w.path.as_str()));
-    roots.add(session_dirs(state));
+    roots.add(state.session_dirs());
     roots
 }
 
-fn revealable_roots(state: &AppState) -> crate::reachable::Roots {
+fn revealable_roots(state: &Core) -> crate::reachable::Roots {
     let store = state.store();
     let workspaces = store.workspaces();
     let mut roots = crate::reachable::Roots::revealable(
         workspaces.iter().map(|w| w.path.as_str()),
         &store.dir,
     );
-    roots.add(session_dirs(state));
+    roots.add(state.session_dirs());
     roots
-}
-
-/// Where each of these sessions is working now, for the displays that used to
-/// read the launch directory forever (#508).
-///
-/// One command for the whole deck rather than one per tile, because the caller is
-/// the poll: a tick already asks one question about every session
-/// (`session_snapshots`) and one per unique directory (`git_status`), and this
-/// rides the same tick. Neither source costs a process — a hook's answer is a map
-/// lookup, and the OS read is a `readlink` — so the tick grows by a lookup per
-/// tile and not by a spawn.
-///
-/// **The order of the two sources is the answer to "whose directory".** A hook's
-/// `cwd` is the session's own statement and wins whenever there is one; the
-/// leader's directory read from the OS answers for a session with no hooks to
-/// report anything. A session that has neither is simply absent from the map,
-/// which is how the frontend is told to keep using the launch path rather than
-/// being handed a guess. See `crate::session_cwd` for what each source can and
-/// cannot see.
-#[tauri::command(async)]
-pub fn session_cwds(
-    state: State<'_, AppState>,
-    sessions: Vec<String>,
-) -> std::collections::HashMap<String, String> {
-    sessions
-        .into_iter()
-        .filter_map(|id| {
-            let dir = crate::session_cwd::get(&id).or_else(|| state.pty.cwd(&id))?;
-            Some((id, dir))
-        })
-        .collect()
 }
 
 #[tauri::command(async)]
@@ -3399,21 +2443,6 @@ mod change_tests {
 }
 
 #[cfg(test)]
-mod path_guard_tests {
-    use super::no_local_path;
-
-    /// The marker is what the frontend matches on, the way `unavailableFrom`
-    /// matches the `gh` states — so it is bare and stays at the front, and the
-    /// prose after it can be reworded without breaking the match.
-    #[test]
-    fn the_sentence_carries_a_marker_and_says_what_to_do() {
-        let m = no_local_path(Some("ws-1"));
-        assert!(m.starts_with("no-local-path:"), "{m}");
-        assert!(m.to_lowercase().contains("point it at one"), "{m}");
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3456,47 +2485,6 @@ mod tests {
         let err = reveal_file("/nowhere/at/all/missing.jsonl")
             .expect_err("a missing transcript must not reach the file manager");
         assert!(err.contains("no longer there"), "{err}");
-    }
-
-    #[test]
-    fn session_env_carries_tracker_paths_when_configured() {
-        let root = std::path::PathBuf::from("/home/u/vault/Tasks");
-        let env = session_env(Some(&root), "cowork-deck", "/opt/cowork_task", "sess-9", None, None, None);
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        assert_eq!(get("COWORK_TASKS_DIR"), Some("/home/u/vault/Tasks"));
-        assert_eq!(get("COWORK_PROJECT"), Some("cowork-deck"));
-        assert_eq!(get("COWORK_TASK_BIN"), Some("/opt/cowork_task"));
-        assert_eq!(get("COWORK_SESSION"), Some("sess-9"));
-    }
-
-    #[test]
-    fn session_env_omits_tracker_vars_when_not_configured() {
-        // Otherwise the agent would see an empty path and start guessing.
-        let env = session_env(None, "cowork-deck", "/opt/cowork_task", "sess-9", None, None, None);
-        assert!(env.iter().all(|(n, _)| n != "COWORK_TASKS_DIR"));
-        assert!(env.iter().all(|(n, _)| n != "COWORK_TASK_BIN"));
-    }
-
-    #[test]
-    fn a_session_launched_from_a_card_carries_its_id() {
-        let root = std::path::PathBuf::from("/home/u/vault/Tasks");
-        let env = session_env(
-            Some(&root), "cowork-deck", "/opt/cowork_task", "sess-9", Some("01K1CARD"), None, None,
-        );
-        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
-        assert_eq!(get("COWORK_TASK_ID"), Some("01K1CARD"));
-    }
-
-    #[test]
-    fn a_session_launched_without_a_card_carries_no_card_id() {
-        // The guard reads its absence as "nothing to demand" and allows.
-        let root = std::path::PathBuf::from("/home/u/vault/Tasks");
-        let env = session_env(Some(&root), "cowork-deck", "/opt/cowork_task", "sess-9", None, None, None);
-        assert!(env.iter().all(|(n, _)| n != "COWORK_TASK_ID"));
-    }
-
-    fn value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
-        env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
 
     /// A failed `gh` always says something.
@@ -3568,77 +2556,6 @@ mod tests {
     fn a_token_echoed_back_by_gh_is_redacted_on_every_branch() {
         assert!(!gh_failure(Some(1), "bad credentials: gho_secretvalue").contains("gho_secret"));
         assert!(!gh_failure(Some(4), "token ghp_secretvalue rejected").contains("ghp_secret"));
-    }
-
-    /// The leak test, written as an assertion about what is *missing*, because
-    /// that is the failure mode. With no `COWORK_TASK_BIN` the agent has no path
-    /// to the sidecar; with no `COWORK_TASKS_DIR` every subcommand fails loudly
-    /// at `run()`'s env check for anyone who finds it anyway.
-    #[test]
-    fn a_github_session_is_told_nothing_about_files_or_the_sidecar() {
-        let env = session_env(
-            None, "cowork-deck", "/opt/cowork_task", "sess-1", None,
-            Some("followLemmi/cowork-deck"), None,
-        );
-        for k in ["COWORK_TASKS_DIR", "COWORK_PROJECT", "COWORK_TASK_BIN"] {
-            assert!(value(&env, k).is_none(), "{k} must not be set for a github workspace");
-        }
-        assert_eq!(value(&env, "COWORK_ISSUE_REPO"), Some("followLemmi/cowork-deck"));
-        assert!(value(&env, "COWORK_ISSUE_NUMBER").is_none(), "no issue on a plain launch");
-        // And no value anywhere names a folder of ours.
-        assert!(
-            !env.iter().any(|(_, v)| v.contains("cowork-deck-tasks") || v.contains("board.json")),
-            "{env:?}",
-        );
-    }
-
-    /// The analogue of `COWORK_TASK_ID`, set only on the launch-from-an-issue
-    /// path — which is the same path, since for a GitHub workspace a card id *is*
-    /// the issue number.
-    #[test]
-    fn an_issue_launch_names_the_issue() {
-        let env = session_env(
-            None, "cowork-deck", "/opt/cowork_task", "sess-1", Some("42"),
-            Some("followLemmi/cowork-deck"), Some("42"),
-        );
-        assert_eq!(value(&env, "COWORK_ISSUE_NUMBER"), Some("42"));
-        // Still pushed, for the reason its own comment gives: the hooks that key
-        // off it need to know a card is linked. Inert here — `guard` dispatches
-        // on COWORK_ISSUE_REPO before it ever reads this — and consistent, which
-        // is what the assertion pins.
-        assert_eq!(value(&env, "COWORK_TASK_ID"), Some("42"));
-    }
-
-    /// The file workspace's environment is unchanged, in both directions: this
-    /// is the test that would fail if the new branch were reached by mistake.
-    #[test]
-    fn a_file_session_is_told_nothing_about_github() {
-        let env = session_env(
-            Some(std::path::Path::new("/home/u/vault/cowork-deck-tasks/deck")),
-            "deck", "/opt/cowork_task", "sess-1", Some("01ABC"), None, None,
-        );
-        assert_eq!(value(&env, "COWORK_TASKS_DIR"), Some("/home/u/vault/cowork-deck-tasks/deck"));
-        assert_eq!(value(&env, "COWORK_PROJECT"), Some("deck"));
-        assert_eq!(value(&env, "COWORK_TASK_BIN"), Some("/opt/cowork_task"));
-        for k in ["COWORK_ISSUE_REPO", "COWORK_ISSUE_NUMBER"] {
-            assert!(value(&env, k).is_none(), "{k} must not be set for a file workspace");
-        }
-    }
-
-    /// Neither set of arguments gets both. A contradictory environment is the
-    /// state that should never occur, and this pins the half of that which
-    /// `session_env` decides: given a root and no repository, or a repository and
-    /// no root, the two variable groups do not leak into each other. Whether a
-    /// real caller can ever pass both is not visible from here — the arguments
-    /// are seven hand-written values, not a workspace.
-    #[test]
-    fn the_two_tracker_environments_are_never_both_present() {
-        let file = session_env(
-            Some(std::path::Path::new("/r")), "deck", "/b", "s", None, None, None,
-        );
-        let gh = session_env(None, "deck", "/b", "s", None, Some("o/n"), None);
-        assert!(value(&file, "COWORK_ISSUE_REPO").is_none());
-        assert!(value(&gh, "COWORK_TASKS_DIR").is_none());
     }
 
     /// The workspace: `/home/u/projects/cowork-deck`, its two sibling worktree
@@ -4092,215 +3009,6 @@ branch refs/heads/feature/y\n";
     }
 
     #[test]
-    fn builds_claude_args_first_launch_with_session_id_and_prompt() {
-        let args = build_claude_args("{\"hooks\":{}}", &Some("collect email report".into()), "sess-1", None, &[]);
-        assert_eq!(args, vec![
-            "--settings".to_string(), "{\"hooks\":{}}".to_string(),
-            "--session-id".to_string(), "sess-1".to_string(),
-            "collect email report".to_string(),
-        ]);
-    }
-
-    #[test]
-    fn builds_claude_args_first_launch_without_prompt() {
-        let args = build_claude_args("{}", &None, "sess-1", None, &[]);
-        assert_eq!(args, vec![
-            "--settings".to_string(), "{}".to_string(),
-            "--session-id".to_string(), "sess-1".to_string(),
-        ]);
-    }
-
-    /// The failure this ordering exists to prevent: memory added inside one
-    /// branch means a session that survived a restart quietly loses it, and a
-    /// restored tile is the long-running session most likely to want it.
-    #[test]
-    fn memory_reaches_both_launch_paths() {
-        let memory = vec![
-            "--mcp-config".to_string(),
-            "{\"mcpServers\":{}}".to_string(),
-            "--append-system-prompt".to_string(),
-            "consult it".to_string(),
-        ];
-        for resume in [None, Some("sess-1")] {
-            let args = build_claude_args("{}", &Some("p".into()), "sess-1", resume, &memory);
-            assert!(args.iter().any(|a| a == "--mcp-config"), "resume={resume:?}: {args:?}");
-            assert!(
-                args.iter().any(|a| a == "--append-system-prompt"),
-                "resume={resume:?}: {args:?}",
-            );
-        }
-    }
-
-    /// The hazard the placement exists to avoid, asserted rather than reasoned
-    /// about. `--mcp-config` takes `<configs...>` and keeps consuming arguments
-    /// until one starts with a dash — measured against the real CLI, which read
-    /// `mcp` and `list` as two more config paths and failed. The initial prompt is
-    /// positional, so a `--mcp-config` immediately in front of it would lose the
-    /// prompt into the flag.
-    #[test]
-    fn no_positional_follows_the_mcp_config() {
-        let memory = vec![
-            "--mcp-config".to_string(),
-            "{\"mcpServers\":{}}".to_string(),
-            "--append-system-prompt".to_string(),
-            "consult it".to_string(),
-        ];
-        for resume in [None, Some("sess-1")] {
-            let args =
-                build_claude_args("{}", &Some("a prompt".into()), "sess-1", resume, &memory);
-            let at = args.iter().position(|a| a == "--mcp-config").expect("the flag");
-            // One value, then something that stops the variadic.
-            let after = args.get(at + 2).map(String::as_str);
-            assert!(
-                after.is_none_or(|a| a.starts_with('-')),
-                "resume={resume:?}: {after:?} would be eaten by --mcp-config in {args:?}",
-            );
-        }
-    }
-
-    /// A build with no sidecar staged adds nothing, so the launch is exactly what
-    /// it was before memory existed — no empty flag, no `--mcp-config {}`.
-    #[test]
-    fn no_memory_to_offer_adds_no_arguments() {
-        let with = build_claude_args("{}", &None, "sess-1", None, &[]);
-        assert_eq!(with, vec!["--settings", "{}", "--session-id", "sess-1"]);
-    }
-
-    /// `--settings` stays first. It carries the hooks, and the reporter's own
-    /// tests read that position.
-    #[test]
-    fn the_settings_stay_where_they_were() {
-        let args = build_claude_args("{\"hooks\":{}}", &None, "s", None, &["--x".to_string()]);
-        assert_eq!(args[0], "--settings");
-        assert_eq!(args[1], "{\"hooks\":{}}");
-    }
-
-    /// The prompt is the last argument on a first launch — it is positional, and
-    /// a flag appended after it would be read as part of it.
-    #[test]
-    fn the_prompt_stays_last_with_memory_in_front_of_it() {
-        let args = build_claude_args(
-            "{}",
-            &Some("collect the report".into()),
-            "s",
-            None,
-            &["--mcp-config".to_string(), "{}".to_string()],
-        );
-        assert_eq!(args.last().unwrap(), "collect the report");
-    }
-
-    #[test]
-    fn builds_claude_args_resume_uses_resume_flag_and_ignores_prompt() {
-        let args = build_claude_args("{}", &Some("ignored".into()), "sess-1", Some("sess-1"), &[]);
-        assert_eq!(args, vec![
-            "--settings".to_string(), "{}".to_string(),
-            "--resume".to_string(), "sess-1".to_string(),
-        ]);
-    }
-
-    /// #199, at the one line that decides it. A cleared session's tile is still
-    /// `sess-1` — its pty key, its `COWORK_SESSION`, the key its hooks are
-    /// attributed by — but the conversation it is in is a different id, and that
-    /// is what `--resume` must name. The old signature took a `bool` and could
-    /// only ever resume `session_id`, which succeeds and brings back the
-    /// conversation the person cleared away.
-    #[test]
-    fn a_cleared_session_resumes_the_conversation_it_is_in_not_its_launch_id() {
-        let args = build_claude_args("{}", &None, "sess-1", Some("after-the-clear"), &[]);
-        assert_eq!(args, vec![
-            "--settings".to_string(), "{}".to_string(),
-            "--resume".to_string(), "after-the-clear".to_string(),
-        ]);
-        assert!(!args.iter().any(|a| a == "sess-1"), "the launch id is not resumed: {args:?}");
-        // And it is still not pinned: `--session-id` belongs to a first launch.
-        assert!(!args.iter().any(|a| a == "--session-id"), "{args:?}");
-    }
-
-    fn store_in_a_temp_dir() -> std::sync::Mutex<Store> {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static SEQ: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "cowork-resume-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed),
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::sync::Mutex::new(Store::new(dir))
-    }
-
-    fn entry(session: &str, resume_id: Option<&str>) -> SessionEntry {
-        SessionEntry {
-            session_id: session.to_string(),
-            cwd: "/tmp".to_string(),
-            name: "session".to_string(),
-            workspace_id: None,
-            task_id: None,
-            scheduled_skill_id: None,
-            user_name: None,
-            name_kind: None,
-            skill_id: None,
-            run_id: None,
-            owner: None,
-            cli_kind: None,
-            resume_id: resume_id.map(str::to_string),
-        }
-    }
-
-    /// A session that has never been cleared resumes itself, which is every
-    /// session before #199 and the great majority after it.
-    #[test]
-    fn resume_target_falls_back_to_the_launch_id() {
-        let store = store_in_a_temp_dir();
-        assert_eq!(resume_target(&store.lock().unwrap(), "t-plain"), "t-plain");
-        // Including one whose layout entry exists and says nothing.
-        store.lock().unwrap().save_layout("main", &[entry("t-stored-none", None)]).unwrap();
-        assert_eq!(resume_target(&store.lock().unwrap(), "t-stored-none"), "t-stored-none");
-    }
-
-    /// The auto-restore path: the app has been closed and reopened, so nothing
-    /// is in memory and the layout entry is the only copy of the fact left.
-    #[test]
-    fn resume_target_reads_the_layout_when_nothing_is_in_memory() {
-        let store = store_in_a_temp_dir();
-        store
-            .lock()
-            .unwrap()
-            .save_layout("main", &[entry("t-restored", Some("conversation-2"))])
-            .unwrap();
-        assert_eq!(resume_target(&store.lock().unwrap(), "t-restored"), "conversation-2");
-    }
-
-    /// A `/clear` followed by a ⟳ before the poll tick has persisted anything —
-    /// what a hook reported during this app run outranks the file, which may be
-    /// one conversation behind.
-    #[test]
-    fn resume_target_prefers_what_a_hook_reported_over_the_layout() {
-        let store = store_in_a_temp_dir();
-        store
-            .lock()
-            .unwrap()
-            .save_layout("main", &[entry("t-live", Some("conversation-2"))])
-            .unwrap();
-        crate::resume_ids::record("t-live", "conversation-3");
-        assert_eq!(resume_target(&store.lock().unwrap(), "t-live"), "conversation-3");
-        crate::resume_ids::forget("t-live");
-    }
-
-    /// A blank field is the launch id, not a `--resume ""`. Nothing this app
-    /// writes produces one, and a hand-edited or half-written `sessions.json`
-    /// should cost a tile its `/clear` rather than its launch.
-    #[test]
-    fn resume_target_ignores_a_blank_stored_id() {
-        let store = store_in_a_temp_dir();
-        store
-            .lock()
-            .unwrap()
-            .save_layout("main", &[entry("t-blank", Some("   "))])
-            .unwrap();
-        assert_eq!(resume_target(&store.lock().unwrap(), "t-blank"), "t-blank");
-    }
-
-    #[test]
     fn git_status_reports_branch_and_dirty() {
         use std::process::Command;
         let dir = std::env::temp_dir().join(format!("cowork-git-{}-{:?}", std::process::id(), std::time::SystemTime::now()));
@@ -4446,139 +3154,6 @@ branch refs/heads/feature/y\n";
     }
 
     #[test]
-    fn no_binding_means_no_env_and_no_badge() {
-        let outcome = resolve_session_auth(None, "/tmp/noauth", std::time::Duration::from_secs(5));
-        assert!(outcome.env.is_empty());
-        assert_eq!(outcome.auth.account, None);
-        assert_eq!(outcome.auth.degraded, None);
-    }
-
-    #[test]
-    fn binding_to_an_unknown_account_degrades_but_keeps_identity() {
-        let cfg = WorkspaceGithub {
-            host: "github.com".into(),
-            login: "definitely-not-a-real-account-xyz".into(),
-            git_name: Some("Evgeny".into()),
-            git_email: None,
-            ssh_key: None,
-        };
-        let outcome =
-            resolve_session_auth(Some(&cfg), "/tmp/noauth", std::time::Duration::from_secs(5));
-        assert_eq!(outcome.auth.account.as_deref(), Some("definitely-not-a-real-account-xyz"));
-        assert!(outcome.auth.degraded.is_some(), "a degraded launch must carry its reason");
-        let keys: Vec<&str> = outcome.env.iter().map(|(k, _)| k.as_str()).collect();
-        assert!(keys.contains(&"GH_CONFIG_DIR"), "a degraded launch must point gh at an empty config");
-        assert!(keys.contains(&"GIT_AUTHOR_NAME"), "the identity is known without a token");
-        assert!(!keys.contains(&"GH_TOKEN"), "GH_TOKEN must not be set when there is no token");
-    }
-
-    /// A tab is labelled with the shell, not with the path to it.
-    #[test]
-    fn a_shell_is_named_by_what_it_is_called() {
-        assert_eq!(shell_name("/bin/zsh"), "zsh");
-        assert_eq!(shell_name("/opt/homebrew/bin/fish"), "fish");
-        assert_eq!(shell_name("bash"), "bash");
-        assert_eq!(shell_name(r"C:\Windows\System32\cmd.exe"), "cmd");
-        // Nothing useful to shorten: better the whole string than an empty tab.
-        assert_eq!(shell_name("/"), "/");
-    }
-
-    /// The banner's whole reason for existing: `GIT_AUTHOR_*` in the environment
-    /// outranks `.git/config`, so `git config user.email` reports the value that
-    /// does **not** win. The only side that can answer honestly is the one that
-    /// set the variable, which is why this reads the environment rather than the
-    /// workspace's configuration.
-    #[test]
-    fn the_banner_names_the_identity_the_shell_will_actually_commit_as() {
-        let env = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
-            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
-        };
-        assert_eq!(
-            git_identity(&env(&[
-                ("GIT_AUTHOR_NAME", "Evgeny"),
-                ("GIT_AUTHOR_EMAIL", "e@example.com"),
-            ])),
-            Some("Evgeny <e@example.com>".to_string()),
-        );
-        // Half a binding is still worth naming.
-        assert_eq!(git_identity(&env(&[("GIT_AUTHOR_NAME", "Evgeny")])), Some("Evgeny".into()));
-        assert_eq!(git_identity(&env(&[("GIT_AUTHOR_EMAIL", "e@x")])), Some("e@x".into()));
-        // Nothing injected: the shell inherits `~/.gitconfig`, and claiming an
-        // identity the app did not set would be the same lie in reverse.
-        assert_eq!(git_identity(&env(&[("GH_TOKEN", "gho_x")])), None);
-    }
-
-    /// A shell the person did not configure is still a shell, and a dead tab
-    /// would be worse than the wrong prompt.
-    #[test]
-    fn there_is_always_a_shell_to_open() {
-        let (program, _args) = user_shell();
-        assert!(!program.trim().is_empty());
-    }
-
-    /// The reason the exit payload had to grow: with one boolean, a session the
-    /// app hung up at shutdown reported itself as an error, indistinguishable
-    /// from a command that failed. It was stopped, not broken — and a tile that
-    /// says "error" about the app's own teardown is a bug report waiting to be
-    /// filed against nothing.
-    #[test]
-    fn a_stopped_session_is_ended_and_a_failed_one_is_an_error() {
-        let signalled = crate::pty::Exit {
-            code: None,
-            signal: Some("Hangup".into()),
-            unknown: false,
-        };
-        assert_eq!(state_of(&signalled), crate::model::SessionState::Ended);
-        assert_eq!(run_status_of(&signalled), crate::runs::RunStatus::Ended);
-
-        let failed = crate::pty::Exit { code: Some(1), signal: None, unknown: false };
-        assert_eq!(state_of(&failed), crate::model::SessionState::Error);
-        assert_eq!(run_status_of(&failed), crate::runs::RunStatus::Error);
-
-        let clean = crate::pty::Exit { code: Some(0), signal: None, unknown: false };
-        assert_eq!(state_of(&clean), crate::model::SessionState::Ended);
-
-        // Not knowing is not success. It was `false` before, which happened to
-        // be right for the wrong reason — the same `false` as `exit 1`.
-        let unknown = crate::pty::Exit { code: None, signal: None, unknown: true };
-        assert_eq!(state_of(&unknown), crate::model::SessionState::Error);
-    }
-
-    /// "You are not logged in" is exactly the message that makes a person run
-    /// `gh auth login`, and this is the directory that login would write into —
-    /// one directory shared by every degraded session of every workspace. A
-    /// writable one turns the app's own honest degradation into app-wide global
-    /// state, which is the inverse of the invariant the whole per-workspace
-    /// binding rests on.
-    #[cfg(unix)]
-    #[test]
-    fn a_login_cannot_write_into_the_shared_no_auth_directory() {
-        use std::os::unix::fs::PermissionsExt;
-        // Permission bits do not apply to root, so there is nothing to assert
-        // in a container that runs as it.
-        if unsafe { libc::geteuid() } == 0 {
-            eprintln!("skipped: running as root, where the mode bits do not bind");
-            return;
-        }
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("gh-noauth");
-        std::fs::create_dir_all(&dir).unwrap();
-        harden_noauth_dir(&dir);
-
-        assert_eq!(
-            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
-            0o500,
-            "the no-auth directory must be readable and not writable",
-        );
-        assert!(
-            std::fs::write(dir.join("hosts.yml"), "github.com:\n").is_err(),
-            "a `gh auth login` could write credentials into the shared directory",
-        );
-        // Handed back so the temporary directory can be cleaned up.
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-
-    #[test]
     fn a_dirty_worktree_is_never_removed() {
         let dir = std::env::temp_dir().join(format!("cowork-wt-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -4696,22 +3271,6 @@ branch refs/heads/feature/y\n";
         "quit_cancelled",
         "host_platform",
     ];
-
-    /// A tile settles on what it reads before it is told how the process went, and
-    /// a session the app stopped is not one that failed.
-    #[test]
-    fn an_exit_is_reported_as_a_state_and_then_an_outcome() {
-        use crate::events::recording::{Heard, Recorder};
-        let r = Recorder::default();
-        let exit = crate::pty::Exit { code: None, signal: Some("SIGHUP".into()), unknown: false };
-        super::report_exit(&r, "s", &exit);
-        assert_eq!(r.heard(), vec![
-            Heard::SessionState(StatePayload {
-                session: "s".into(), state: crate::model::SessionState::Ended,
-            }),
-            Heard::SessionExit(ExitPayload::new("s".into(), &exit)),
-        ]);
-    }
 
     /// A synchronous `#[tauri::command]` runs on the main thread, and on Linux that
     /// is the thread painting the WebView — so one that shells out freezes the
