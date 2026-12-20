@@ -70,6 +70,10 @@ impl Log {
         self.items.last().map(|(item, _)| &item.body)
     }
 
+    pub fn all(&self) -> impl DoubleEndedIterator<Item = &Item> {
+        self.items.iter().map(|(item, _)| item)
+    }
+
     /// What changed after `since`, oldest change first, and how far that gets.
     pub fn after(&self, since: u64) -> (Vec<&Item>, u64) {
         let mut changed: Vec<_> = self.items.iter().filter(|(_, rev)| *rev > since).collect();

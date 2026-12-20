@@ -55,6 +55,7 @@ pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
+    "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task",
 ];
 
 /// The daemon, as one client calls into it.
@@ -235,11 +236,17 @@ pub const HERE: &[&str] = &[
     "session_activity", "session_snapshots",
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
+    "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task",
 ];
 
 #[derive(Deserialize)]
 struct One {
     session: String,
+}
+
+#[derive(Deserialize)]
+struct OneTask {
+    task: String,
 }
 
 /// A message that waits in a conversation.
@@ -408,6 +415,29 @@ impl Attached {
             "remove_conversation" => {
                 let One { session } = read(params)?;
                 work(move || daemon.conversations.remove(&session))
+            }
+
+            "list_tasks" => now(ok(self.daemon.conversations.tasks())),
+            "start_task" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { #[serde(default)] workspace_id: Option<String>, #[serde(default)] chat: Option<String>, text: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.start_task(p.workspace_id, p.chat, p.text))
+            }
+            "look_at_task" => {
+                let OneTask { task } = read(params)?;
+                work(move || daemon.conversations.look_at_task(&task))
+            }
+            "finish_task" => {
+                let OneTask { task } = read(params)?;
+                work(move || daemon.conversations.finish_task(&task))
+            }
+            "remove_task" => {
+                #[derive(Deserialize)]
+                struct P { task: String, #[serde(default)] meant: bool }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.remove_task(&p.task, p.meant))
             }
 
             _ => from_table(core.clone(), method, params)?,

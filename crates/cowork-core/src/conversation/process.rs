@@ -1,5 +1,6 @@
 //! The agent's process: started, fed, listened to and ended.
 
+use super::model::{Activity, Body};
 use super::{claude, lock, Conversation};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -41,6 +42,7 @@ pub struct Launch {
     pub workspace_id: Option<String>,
     pub cwd: String,
     pub resume: Option<String>,
+    pub task: Option<String>,
 }
 
 impl Conversation {
@@ -51,19 +53,40 @@ impl Conversation {
         self.ended(number, why);
     }
 
+    /// Say that the copy is being made, or not any more. Not for one that is there.
+    fn copying(&self, launch: &Launch, begins: bool) {
+        if begins && Path::new(&launch.cwd).is_dir() {
+            return;
+        }
+        self.with(|st| {
+            if st.child.as_ref().is_some_and(|c| c.number == launch.number) {
+                st.activity = Some(if begins { Activity::Copying } else { Activity::Starting });
+            }
+        });
+    }
+
     /// How it ended, or why it did not start.
     fn spawn(self: &Arc<Self>, launch: Launch, input: mpsc::Receiver<Value>) -> Result<String, String> {
-        if !Path::new(&launch.cwd).is_dir() {
-            return Err(format!("There is no folder {}.", launch.cwd));
-        }
         let core = &self.shared.core;
         let ws = launch.workspace_id.as_deref();
         let (program, env) = core.agent_command(ws);
+        if let Some(task) = &launch.task {
+            self.copying(&launch, true);
+            let said = self.shared.tasks.take_up(task, &env)?;
+            if let Some(text) = said {
+                self.with(|st| self.log(st).push(None, Body::Note { text }));
+                (self.shared.listed)();
+            }
+            self.copying(&launch, false);
+        }
+        if !Path::new(&launch.cwd).is_dir() {
+            return Err(format!("There is no folder {}.", launch.cwd));
+        }
         #[cfg(test)]
         let program = self.shared.program.clone().or(program);
         let program = program.ok_or("Claude Code was not found on this machine.")?;
         let session = self.session();
-        let args = claude::args(crate::memory::session_args(ws), recall(core, &session, ws), launch.resume.as_deref());
+        let args = claude::args(launch.task.is_some(), crate::memory::session_args(ws), recall(core, &session, ws), launch.resume.as_deref());
 
         let mut command = Command::new(program);
         command.args(args).envs(env).current_dir(&launch.cwd);

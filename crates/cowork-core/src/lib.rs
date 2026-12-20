@@ -42,6 +42,8 @@ mod tty;
 pub mod usage;
 pub mod which;
 pub mod wire;
+#[cfg(unix)]
+pub mod work;
 
 /// The app's own description of itself: the one place its release and its identifier
 /// are written down.
