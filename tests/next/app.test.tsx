@@ -1,0 +1,98 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../../src/next/App";
+import { Deck } from "../../src/next/deck";
+import { fakeHost } from "../../src/next/fake-host";
+
+let root: Root;
+let page: HTMLElement;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  localStorage.clear();
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  vi.useRealTimers();
+});
+
+async function open(ask = ""): Promise<void> {
+  const deck = new Deck(fakeHost(new URLSearchParams(ask)));
+  act(() => root.render(<App deck={deck} />));
+  expect(page.textContent).toBe("Connecting");
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+}
+
+const button = (text: string) => {
+  const found = [...page.querySelectorAll("button")].find((b) => b.textContent?.includes(text) || b.ariaLabel === text);
+  if (!found) throw new Error(`no button ${text}`);
+  return found;
+};
+const click = (text: string) => act(() => button(text).click());
+const headings = () => [...page.querySelectorAll("main h3")].map((h) => h.textContent);
+
+it("opens on what needs a person", async () => {
+  await open();
+  expect(headings()).toEqual(["Needs you1", "Failed1", "Working3", "Finished2", "Idle2"]);
+  expect(page.querySelector(".count")?.textContent).toBe("2");
+});
+
+it("goes to a session and back", async () => {
+  await open();
+  click("Flaky timer in CI");
+  expect(page.querySelector("main h2")?.textContent).toBe("Flaky timer in CI");
+  expect(page.querySelector("main")?.textContent).toContain("Ended with code 101");
+  expect(page.querySelectorAll("nav [aria-current]")).toHaveLength(1);
+  click("Overview");
+  expect(headings()).toHaveLength(5);
+});
+
+it("walks the list with the arrows, and stops at its ends", async () => {
+  await open();
+  const rows = [...page.querySelectorAll<HTMLElement>("nav .row")];
+  const press = (key: string) => act(() => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+  rows[0].focus();
+  press("ArrowUp");
+  expect(document.activeElement).toBe(rows[0]);
+  press("ArrowDown");
+  press("ArrowDown");
+  expect(document.activeElement).toBe(rows[2]);
+});
+
+it("says what to do about a connection that cannot be made", async () => {
+  await open("fail=inUse");
+  expect(page.querySelector("h1")?.textContent).toBe("cowork-deck is already open");
+  expect(button("Try again")).toBeTruthy();
+});
+
+it("keeps everything in sight while a lost connection is made again", async () => {
+  await open("lose");
+  await act(() => vi.advanceTimersByTimeAsync(1500));
+  expect(page.querySelector(".notice")?.textContent).toContain("Connection lost");
+  expect(headings()).toHaveLength(5);
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(page.querySelector(".notice")).toBeNull();
+});
+
+it("has the window look as chosen, and remembers it", async () => {
+  await open();
+  click("Appearance");
+  click("Light");
+  click("Solid");
+  expect(document.documentElement.dataset).toMatchObject({ theme: "light", glass: "off" });
+  expect(JSON.parse(localStorage.getItem("cowork.appearance")!)).toEqual({ theme: "light", glass: false });
+  act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+  expect(page.querySelector(".menu")).toBeNull();
+  expect(document.activeElement).toBe(button("Appearance"));
+});

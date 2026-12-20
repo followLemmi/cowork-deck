@@ -1,0 +1,43 @@
+/** What the interface stands on: one connection to one daemon.
+ *
+ *  Everything in `src/next` is written against this and nothing else, so that the
+ *  same interface can reach another machine's daemon, or run in a browser. The app's
+ *  implementation is `tauri-host.ts`, the only module here that may import Tauri
+ *  (ADR-0021); `tests/next/host.test.ts` holds the rest to that. */
+
+/** What the daemon said about itself when it was greeted. */
+export interface Core {
+  version: string;
+  /** It is of another release and goes on running for the sake of its sessions. */
+  outdated: boolean;
+}
+
+/** What the daemon sends unasked. `closed` is the last thing a connection says. */
+export type Heard =
+  | { kind: "event"; event: string; data: unknown }
+  | { kind: "closed" };
+
+/** Why there is no connection. `message` is for a person. */
+export interface NotAttached {
+  kind: "version" | "refused" | "inUse" | "didNotStart";
+  message: string;
+}
+
+/** Why a call came to nothing. `message` is for a person, `code` is for matching. */
+export interface CallFailed {
+  code: string;
+  message: string;
+}
+
+export interface Host {
+  /** Connect, or connect anew. Rejects with {@link NotAttached}. */
+  attach(heard: (heard: Heard) => void): Promise<Core>;
+  /** Call a method of the daemon. Rejects with {@link CallFailed}. */
+  call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
+}
+
+/** The text of whatever was thrown: one of the two above, or a defect. */
+export function messageOf(why: unknown): string {
+  if (typeof why === "object" && why !== null && "message" in why) return String(why.message);
+  return String(why);
+}

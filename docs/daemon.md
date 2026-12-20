@@ -5,8 +5,9 @@ and memory, with nothing on screen. It runs on a machine nobody is logged in to,
 goes on when the last client leaves. [ADR-0019](adr/0019-the-core-is-a-daemon-and-the-window-is-a-client.md)
 is why it exists.
 
-**What it does not do yet.** The app does not attach to it: the window still carries a core of its own.
-Until it does, the two take turns on one config directory, and whichever starts second is refused. So
+**What it does not do yet.** The app does not attach to it: its window still carries a core of its own.
+The new window, `cowork-deck --next`, does, and starts a daemon when none is running. Until that one
+replaces the app, the app and the daemon take turns on one config directory, and whichever starts second is refused. So
 with the daemon running, the app exits at once and shows nothing. The daemon listens on this machine
 only (a socket in the config directory), and it does not run the git sync cycle.
 

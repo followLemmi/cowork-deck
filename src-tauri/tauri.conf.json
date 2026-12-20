@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
-    "beforeDevCommand": "npm run stage:reporter && npm run stage:task && npm run stage:memory && npm run dev",
-    "beforeBuildCommand": "npm run build && npm run stage:reporter && npm run stage:task && npm run stage:memory"
+    "beforeDevCommand": "npm run stage:reporter && npm run stage:task && npm run stage:memory && npm run stage:daemon && npm run dev",
+    "beforeBuildCommand": "npm run build && npm run stage:reporter && npm run stage:task && npm run stage:memory && npm run stage:daemon"
   },
   "app": {
     "macOSPrivateApi": true,
@@ -48,7 +48,8 @@
     "externalBin": [
       "binaries/cowork_report",
       "binaries/cowork_task",
-      "binaries/cowork_memory"
+      "binaries/cowork_memory",
+      "binaries/cowork-deckd"
     ],
     "linux": {
       "deb": {
