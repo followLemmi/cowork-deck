@@ -6,6 +6,7 @@ import { OpenLink } from "./Markdown";
 import { sessionsOf, type Session } from "./model";
 import { New } from "./New";
 import { Overview } from "./Overview";
+import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
 import { SessionPage } from "./SessionPage";
 import { Sidebar } from "./Sidebar";
@@ -36,7 +37,11 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 }
 
 /** What is looked at. */
-export type Place = { at: "overview" } | { at: "session"; id: string } | { at: "new"; workspace: string | null; chat?: Session };
+export type Place =
+  | { at: "overview" }
+  | { at: "session"; id: string }
+  | { at: "new"; workspace: string | null; chat?: Session }
+  | { at: "recipe"; workspace: string };
 
 const OVERVIEW: Place = { at: "overview" };
 
@@ -55,18 +60,20 @@ export function App({ deck }: { deck: Deck }) {
   }
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
-  const here = place.at === "session" && !current ? OVERVIEW : place;
+  const recipeOf = place.at === "recipe" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
+  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
   return (
     <OpenLink value={deck.host.open}>
     <div className="shell">
-      <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} place={here} go={go} />
+      <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go} />
       <main className="stage">
         {here.at === "new" ? (
           <New key={here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat} canTask={canTask}
             start={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
-        ) : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
+        ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
+          : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
           : current ? <SessionPage key={current.id} session={current} />
           : <Overview sessions={sessions} canChat={canChat} now={now} go={go} />}
         <Notice state={state} retry={() => void deck.refresh()} />
