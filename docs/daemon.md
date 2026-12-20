@@ -104,6 +104,14 @@ launchctl kickstart -k gui/$(id -u)/ca.jvl.cowork-deckd     # macOS
 A client and a daemon of different releases work together as long as they speak the same version of the
 protocol. When they do not, the client says which of the two to update.
 
+## Started by the app
+
+The other way to have it running is not to install it at all. An app that attaches finds the daemon of
+its config directory, or copies the one it came with to `bin/<release>` there and starts it. That one
+writes its log to `run/deckd.log` in the same directory. After an update it is replaced by the new one
+as soon as it has no session running. One that systemd or launchd started is left alone, whatever its
+release. No released app attaches yet.
+
 ## Schedules
 
 A scenario on a schedule runs whether or not anybody is attached, in the workspace it is pinned to. Its
