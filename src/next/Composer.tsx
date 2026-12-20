@@ -6,8 +6,10 @@ import { Button, Icon } from "./parts";
 
 const drafts = new Map<string, string>();
 
-/** Put `text` in front of what is being written for `id`. */
-export function addToDraft(id: string, text: string): void {
+/** Put `text` in front of what is being written for `id`, or only where there is
+ *  nothing yet. */
+export function addToDraft(id: string, text: string, ifEmpty = false): void {
+  if (ifEmpty && drafts.get(id)) return;
   drafts.set(id, [text, drafts.get(id)].filter(Boolean).join("\n\n"));
 }
 

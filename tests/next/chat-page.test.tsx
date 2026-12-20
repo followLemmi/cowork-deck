@@ -56,7 +56,8 @@ const feed = () => page.querySelector(".feed")!.textContent;
 const asks = () => page.querySelectorAll(".ask");
 
 it("begins a chat in the workspace it was asked for in, and stays with it", async () => {
-  await click("New chat about harbor");
+  await click("New in harbor");
+  await click("Chat", page.querySelector(".segments")!);
   expect(page.querySelector("select")!.selectedOptions[0].textContent).toBe("harbor");
   await say("What is in here?");
   expect(page.querySelector("main h2")?.textContent).toBe("What is in here?");
@@ -113,7 +114,8 @@ it("stops the agent, and keeps what waits until it is told to send it", async ()
 });
 
 it("answers what the agent asks", async () => {
-  await click("New chat");
+  await click("New");
+  await click("Chat", page.querySelector(".segments")!);
   await say("Please ask");
   await wait(1000);
   expect(asks()).toHaveLength(2);
@@ -142,4 +144,54 @@ it("deletes a chat at the second press, and goes back to the overview", async ()
   await wait(400);
   expect(page.textContent).not.toContain("What broke last night");
   expect(page.querySelector("main h3")).not.toBeNull();
+});
+
+const bar = () => page.querySelector(".bar")!.textContent;
+
+it("begins a task in a copy of its own", async () => {
+  await click("New in harbor");
+  expect(page.querySelector("main h2")?.textContent).toBe("What needs doing?");
+  expect([...page.querySelectorAll("option")].map((o) => o.value)).not.toContain("");
+  await say("Show the status");
+  expect(feed()).toContain("Making a copy of the project");
+  expect(bar()).toContain("a-new-branch");
+  expect(page.textContent).not.toContain("Mark done");
+  await wait(5000);
+  expect(button("Mark done")).toBeTruthy();
+});
+
+it("makes a chat a task, and leaves the chat", async () => {
+  await click("Why do we retry");
+  await click("Make a task");
+  expect(area().value).toBe("Do what we agreed.");
+  await press("Enter");
+  expect(feed()).toContain("Goes on from the chat");
+  expect([...page.querySelectorAll("nav .row")].filter((r) => r.textContent?.includes("Why do we retry"))).toHaveLength(2);
+});
+
+it("puts a task away, says what stays, and takes it up again", async () => {
+  await click("Read the refund again");
+  expect(bar()).toContain("2 commits, 1 not committed");
+  await click("Mark done");
+  expect(feed()).toContain("Its copy stays, because it holds a file that is not committed.");
+  expect(bar()).toContain("Done");
+  const row = () => [...page.querySelectorAll("nav .row")].some((r) => r.textContent?.includes("Read the refund again"));
+  expect(row()).toBe(true);
+  await click("Overview");
+  expect(row()).toBe(false);
+  act(() => button("Read the refund again", page.querySelector("main")!).click());
+  await wait(50);
+  await say("One more thing");
+  expect(bar()).toContain("Working");
+  await click("Overview");
+  expect(row()).toBe(true);
+});
+
+it("says what deleting a task loses", async () => {
+  await click("Read the refund again");
+  await click("Delete this task");
+  expect(page.querySelector(".sure")?.textContent).toContain("Delete this task and a file that is not committed?");
+  await click("Delete", page.querySelector(".sure")!);
+  await wait(400);
+  expect(page.textContent).not.toContain("Read the refund again");
 });
