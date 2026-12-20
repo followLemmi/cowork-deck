@@ -41,3 +41,5 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+# `start_paused`, so a test of a ten-second timeout does not take ten seconds.
+tokio = { version = "1", features = ["test-util"] }

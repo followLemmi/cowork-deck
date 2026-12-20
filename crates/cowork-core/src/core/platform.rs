@@ -1,8 +1,8 @@
 //! What kind of machine this is.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostPlatform {
     /// "macos" | "windows" | "linux"
     pub os: String,
