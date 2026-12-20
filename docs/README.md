@@ -1,6 +1,6 @@
 # docs/
 
-Four kinds of thing live here, and the reason for this file is the third one: nine
+Five kinds of thing live here, and the reason for this file is the manual checks: nine
 manual-check lists were reachable only by somebody already knowing they existed.
 
 ## Decisions — [`adr/`](adr/)
@@ -15,6 +15,10 @@ single home for them; nothing writes to `docs/architecture/`.
 reasoning, the tokens, the mockups, and the contrast measurements that `npm run contrast`
 re-derives rather than restates. `design/slate-ember/` is its predecessor, kept because two
 ADRs argue against it by name.
+
+## Running it — [`daemon.md`](daemon.md)
+
+Installing `cowork-deckd`, keeping it running under systemd or launchd, and updating it.
 
 ## Manual checks
 

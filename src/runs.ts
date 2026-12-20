@@ -11,6 +11,9 @@ export const OUTCOME_TEXT: Record<string, string> = {
   "no-workspace": "no workspace",
   "skipped-overlap": "previous run still active",
   "not-scheduled": "schedule is off",
+  "no-local-path": "the workspace has no folder on this machine",
+  "claude-not-found": "Claude Code was not found",
+  "failed-to-start": "the session did not start",
 };
 
 /** What a row says a run ended as.
