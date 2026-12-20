@@ -69,15 +69,19 @@ impl Conversation {
     fn spawn(self: &Arc<Self>, launch: Launch, input: mpsc::Receiver<Value>) -> Result<String, String> {
         let core = &self.shared.core;
         let ws = launch.workspace_id.as_deref();
-        let (program, env) = core.agent_command(ws);
-        if let Some(task) = &launch.task {
+        let (program, mut env) = core.agent_command(ws);
+        let mut task = None;
+        if let Some(id) = &launch.task {
             self.copying(&launch, true);
-            let said = self.shared.tasks.take_up(task, &env)?;
-            if let Some(text) = said {
+            let recipe = ws.and_then(|ws| self.shared.recipes.get(ws));
+            let taken = self.shared.tasks.take_up(id, &env, recipe.as_ref())?;
+            if let Some(text) = taken.note {
                 self.with(|st| self.log(st).push(None, Body::Note { text }));
                 (self.shared.listed)();
             }
             self.copying(&launch, false);
+            env = crate::work::with_port(&env, taken.port);
+            task = Some(claude::task_prompt(recipe.as_ref(), taken.port, taken.agent));
         }
         if !Path::new(&launch.cwd).is_dir() {
             return Err(format!("There is no folder {}.", launch.cwd));
@@ -86,7 +90,7 @@ impl Conversation {
         let program = self.shared.program.clone().or(program);
         let program = program.ok_or("Claude Code was not found on this machine.")?;
         let session = self.session();
-        let args = claude::args(launch.task.is_some(), crate::memory::session_args(ws), recall(core, &session, ws), launch.resume.as_deref());
+        let args = claude::args(task, crate::memory::session_args(ws), recall(core, &session, ws), launch.resume.as_deref());
 
         let mut command = Command::new(program);
         command.args(args).envs(env).current_dir(&launch.cwd);

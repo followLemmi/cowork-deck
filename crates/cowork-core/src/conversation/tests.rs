@@ -3,12 +3,14 @@
 use super::*;
 use crate::core::Host;
 use crate::events::recording::Recorder;
+use crate::work::recipe::Recipe;
+use std::path::Path;
 use std::os::unix::fs::PermissionsExt;
 
 /// Speaks just enough of the protocol. What it is told decides what it does, and it
 /// writes down how it was started.
 const AGENT: &str = r#"#!/bin/sh
-echo "$@" >> "$0.args"
+echo "$*" | paste -sd' ' >> "$0.args"
 out() { printf '%s\n' "$1"; }
 say() { out '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$1"'"}]}}'; }
 over() { out '{"type":"result","subtype":"success","is_error":false}'; }
@@ -73,6 +75,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
         core,
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
+        recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
         program: Some(dir.join("agent").to_string_lossy().into_owned()),
@@ -384,6 +387,36 @@ async fn a_task_works_in_its_own_copy_and_asks_before_it_leaves_it() {
     assert_eq!(rest(&c).await.last().unwrap(), "where-am-i");
     assert!(deck.all.tasks()[0].done_ms.is_none());
     assert!(deck.starts()[1].ends_with("--resume sid"));
+    let port = deck.all.tasks()[0].port.unwrap();
+    assert!(deck.starts()[1].contains(&format!("a port of its own, {port}")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_recipe_makes_a_copy_ready_and_checks_it() {
+    let (deck, _dir, shop) = Deck::with_project();
+    std::fs::write(shop.join("Makefile"), "test:\n\ttrue\n").unwrap();
+    let draft = deck.all.recipe("w").unwrap();
+    assert!(!draft.saved && draft.recipe.checks == ["make test"], "{draft:?}");
+
+    // A draft is not run.
+    let (c, task) = deck.task(None, "unready");
+    rest(&c).await;
+    assert!(!Path::new(&task.copy.folder()).join("ready").exists());
+
+    let recipe = Recipe { setup: vec!["touch ready; exit 4".into()], checks: vec!["test -f ready".into()], ..draft.recipe };
+    deck.all.save_recipe("w", Some(recipe.clone())).unwrap();
+    assert!(deck.all.recipe("w").unwrap().saved);
+    let (c, task) = deck.task(None, "ready");
+    let said = rest(&c).await;
+    assert!(Path::new(&task.copy.folder()).join("ready").exists());
+    assert!(said.iter().any(|s| s.contains("Setup stopped at `touch ready; exit 4`")), "{said:?}");
+    assert!(deck.starts().last().unwrap().contains("ended with 4"), "the agent is told");
+    assert!(deck.starts().last().unwrap().contains("`test -f ready`"));
+
+    let all = deck.all.clone();
+    let checked = tokio::task::spawn_blocking(move || all.check_task(&task.id)).await.unwrap().unwrap();
+    assert!(checked.ran[0].ok);
+    assert!(deck.all.save_recipe("nowhere", Some(recipe)).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

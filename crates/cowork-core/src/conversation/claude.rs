@@ -23,15 +23,36 @@ const TASK: &str = "You work on a task, in a copy of the project that is yours a
     requests, containers, databases and connected services, is put to the person when you try it, so try it \
     only when it is wanted.";
 
-/// How it is started, after the program's name.
-pub fn args(task: bool, memory: Vec<String>, settings: Option<String>, resume: Option<&str>) -> Vec<String> {
+/// What an agent at work on a task is told: [`TASK`], and what the project's recipe
+/// says of its checks and port, and of a setup that failed.
+pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>) -> String {
+    let mut prompt = TASK.to_string();
+    if let Some(checks) = recipe.map(|r| &r.checks).filter(|c| !c.is_empty()) {
+        let list = checks.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
+        prompt.push_str(&format!("\n\nThe project decides whether work is right with these commands, run in this \
+            folder: {list}. Run them before you say the work is done."));
+    }
+    if port != 0 {
+        prompt.push_str(&format!("\n\nThis copy has a port of its own, {port}, in ${}. Start a server on it rather \
+            than on the project's usual one, which another copy may be using.", crate::work::recipe::PORT));
+    }
+    if let Some(setup) = setup {
+        prompt.push_str("\n\n");
+        prompt.push_str(&setup);
+    }
+    prompt
+}
+
+/// How it is started, after the program's name. `task` is what one at work on a task
+/// is told, and a chat is `None`.
+pub fn args(task: Option<String>, memory: Vec<String>, settings: Option<String>, resume: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
         "--permission-mode", "default",
     ].map(String::from).into();
     // Only the last of two such prompts is taken, so they go in one.
-    let mut prompt = if task { TASK } else { CHAT }.to_string();
+    let mut prompt = task.unwrap_or_else(|| CHAT.to_string());
     let mut memory = memory.into_iter();
     while let Some(arg) = memory.next() {
         if arg == "--append-system-prompt" {
@@ -575,7 +596,7 @@ mod tests {
     #[test]
     fn the_two_prompts_are_one_and_nothing_is_taken_for_a_server() {
         let memory = ["--mcp-config", "{}", "--append-system-prompt", "Remember."].map(String::from).to_vec();
-        let args = args(false, memory, None, Some("abc"));
+        let args = args(None, memory, None, Some("abc"));
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         let at = args.iter().position(|a| a == "--append-system-prompt").unwrap();
         assert!(args[at + 1].contains(CHAT) && args[at + 1].contains("Remember."));
