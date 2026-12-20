@@ -70,9 +70,24 @@ pub struct Task {
     /// What it waits for a person to decide, until they say something in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<watch::Waiting>,
+    /// The issue in the project's tracker it is the work of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<Issue>,
     /// The other agents at work on it, each in a copy of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub helpers: Vec<Helper>,
+}
+
+/// An issue in a project's tracker, as a task names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Issue {
+    /// As the tracker knows it: a number on GitHub.
+    pub id: String,
+    pub title: String,
+    /// Where it is on the web, if it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// Another agent on a task. Its commits are brought into the task's branch by
@@ -185,7 +200,7 @@ impl Tasks {
         let taken: Vec<String> = all.values().map(|e| lock(&e.task).copy.path.clone()).collect();
         let copy = copy::plan(project, &title, &id, &taken)?;
         let started_ms = chrono::Utc::now().timestamp_millis();
-        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None, helpers: Vec::new() };
+        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None, issue: None, helpers: Vec::new() };
         self.save(&task)?;
         all.insert(id, Entry::of(task.clone()));
         Ok(task)
@@ -324,6 +339,11 @@ impl Tasks {
                 task.done_ms = None;
             }
         })
+    }
+
+    /// Note down the issue it is the work of.
+    pub fn link_issue(&self, id: &str, issue: Issue) -> Result<(), String> {
+        self.change(id, |task| task.issue = Some(issue))
     }
 
     /// A person has said something in it, which answers whatever it waited for.

@@ -29,7 +29,7 @@ while read -r line; do
       printf '%s\n' "$line" >> "$0.told"
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       case "$line" in
-        *'<chat>'*) say hello; over ;;
+        *'<chat>'*|*'<issue '*) say hello; over ;;
         *conflict*)
           b=$(printf '%s' "$line" | sed -n 's/.*Merge `\([^`]*\)`.*/\1/p')
           g() { git -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
@@ -363,7 +363,7 @@ impl Deck {
 
     fn task(&self, chat: Option<&str>, text: &str) -> (Arc<Conversation>, crate::work::Task) {
         let workspace = chat.is_none().then(|| "w".to_string());
-        let listed = self.all.start_task(workspace, chat.map(String::from), text.into()).unwrap();
+        let listed = self.all.start_task(workspace, chat.map(String::from), None, text.into()).unwrap();
         let task = self.all.tasks().into_iter().find(|t| Some(&t.id) == listed.task.as_ref()).unwrap();
         (self.all.get(&listed.session).unwrap(), task)
     }
@@ -553,7 +553,45 @@ async fn a_task_out_of_a_chat_is_told_what_was_said() {
     c.send("more".into(), false).unwrap();
     rest(&c).await;
     assert!(!deck.told().lines().last().unwrap().contains("green"), "once is enough");
-    assert!(deck.all.start_task(None, Some(c.session()), "x".into()).is_err(), "it is one already");
+    assert!(deck.all.start_task(None, Some(c.session()), None, "x".into()).is_err(), "it is one already");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_from_an_issue_is_named_after_it_and_told_what_it_says() {
+    let (deck, dir, shop) = Deck::with_project();
+    let cards = dir.path().join("cards");
+    std::fs::create_dir(&cards).unwrap();
+    let ws = serde_json::from_value(serde_json::json!({
+        "id": "w", "name": "Shop", "path": shop, "color": "#fff",
+        "tracker": { "providers": [{ "type": "fs", "root": { "kind": "path", "path": cards } }], "version": 3 },
+    })).unwrap();
+    deck.all.shared.core.save_workspace(ws).unwrap();
+    let draft = crate::core::tracker::TaskDraftInput {
+        title: "Checkout drops the coupon".into(),
+        kind: crate::tasks::board::KindId("task".into()),
+        body: "Steps: add a coupon, then pay.".into(),
+    };
+    let card = deck.all.shared.core.tasks_create("w".into(), draft).unwrap();
+    let issues = deck.all.issues("w").unwrap();
+    assert_eq!(issues.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Checkout drops the coupon"]);
+
+    let all = deck.all.clone();
+    let none = tokio::task::spawn_blocking(move || all.start_task(Some("w".into()), None, Some("no-such-card".into()), "x".into())).await.unwrap();
+    assert!(none.is_err() && deck.all.tasks().is_empty(), "a card that cannot be read leaves nothing behind");
+
+    let all = deck.all.clone();
+    let id = card.id.clone();
+    let listed = tokio::task::spawn_blocking(move || all.start_task(Some("w".into()), None, Some(id), "Fix it".into())).await.unwrap().unwrap();
+    let c = deck.all.get(&listed.session).unwrap();
+    let said = rest(&c).await;
+    assert_eq!(said[0], format!("(The work of issue {}.)", card.id));
+    let task = deck.all.tasks().into_iter().next().unwrap();
+    assert_eq!(task.title, "Checkout drops the coupon");
+    let issue = task.issue.unwrap();
+    assert_eq!((issue.id, issue.title.as_str(), issue.url), (card.id.clone(), "Checkout drops the coupon", None));
+    let told = deck.told();
+    assert!(told.contains("Steps: add a coupon, then pay.") && told.contains("Fix it"), "{told}");
+    assert!(!told.contains("Closes #"), "only an issue on GitHub is closed by a pull request: {told}");
 }
 
 /// What was said to an agent that did not start is not lost on the next one.
