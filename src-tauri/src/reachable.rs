@@ -25,7 +25,7 @@
 //! ([`Roots::add`]). A session's displays follow its directory rather than the
 //! one it was launched in (#508), so that directory has to be readable — and it
 //! need not be under any workspace. Still no bookkeeping: the paths come from
-//! `commands::session_dirs` — Claude Code's hooks for the sessions that report,
+//! `Core::session_dirs` — Claude Code's hooks for the sessions that report,
 //! the process table for the ones that move — and they go when the session does.
 //! The webview can *name* such a path; only a running process can make one
 //! exist.
@@ -90,7 +90,7 @@ impl Roots {
     /// derive: each is where a live session says it is working.
     ///
     /// The one thing here that is not derivable, and it is derivable from
-    /// somewhere else — `commands::session_dirs`, which reads Claude Code's
+    /// somewhere else — `Core::session_dirs`, which reads Claude Code's
     /// hooks and the process table. So this is still not a list anybody
     /// maintains, and it is still not something the webview can extend: a
     /// session's directory exists because a process is in it. What it buys is
@@ -223,7 +223,7 @@ mod tests {
 
     /// #508: a session's displays follow the directory it is in, so that
     /// directory has to be readable even when it is nowhere near a workspace.
-    /// Added by `commands::git_roots` from `commands::session_dirs`, not by
+    /// Added by `commands::git_roots` from `Core::session_dirs`, not by
     /// anything the webview can write to.
     #[test]
     fn a_live_sessions_own_directory_is_reachable() {

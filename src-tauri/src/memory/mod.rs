@@ -493,7 +493,7 @@ fn reindexing() -> &'static std::sync::atomic::AtomicBool {
 /// # Only Claude, and by construction rather than by choice
 ///
 /// `--mcp-config` and `--append-system-prompt` are Claude Code's flags. That is
-/// not a limitation this function has to guard, because `commands::start_session`
+/// not a limitation this function has to guard, because `Core::start_session`
 /// resolves `which_claude()` unconditionally: **the deck launches Claude Code and
 /// nothing else today.** `CliKind` exists because the *activity* readers and the
 /// stored layout anticipate other CLIs, and the README's roadmap says so plainly

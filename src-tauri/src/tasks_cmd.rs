@@ -10,6 +10,7 @@
 //! three commands that deliberately stay synchronous, are at the top of
 //! `commands.rs`.
 use crate::commands::AppState;
+use crate::core::Core;
 use crate::events::TasksChanged;
 use crate::model::{
     PreviousLocation, TrackerProvider, TrackerRoot, Workspace, TRACKER_CONFIG_VERSION,
@@ -342,12 +343,12 @@ pub fn seed_previous_location(mut ws: Workspace) -> Workspace {
 /// `TRACKER_CONFIG_VERSION` gets its previous location seeded. Normalizing here
 /// rather than in `Store` keeps storage free of tracker semantics — and the
 /// seed needs `ws.name`, which is not on `TrackerConfig` at all.
-fn tracker_workspaces(state: &State<AppState>) -> Result<Vec<Workspace>, String> {
+fn tracker_workspaces(state: &Core) -> Result<Vec<Workspace>, String> {
     let store = state.store();
     Ok(store.workspaces().into_iter().map(seed_previous_location).collect())
 }
 
-fn workspace(state: &State<AppState>, id: &str) -> Result<Workspace, String> {
+fn workspace(state: &Core, id: &str) -> Result<Workspace, String> {
     tracker_workspaces(state)?
         .into_iter()
         .find(|w| w.id == id)
@@ -381,7 +382,7 @@ fn fs_provider_for(ws: &Workspace) -> Result<FsTaskProvider, String> {
 /// trait already exists, and one boxed value plus one narrowing function is less
 /// machinery than an enum whose every arm has to be visited when Jira lands.
 fn provider_for<'a>(
-    state: &'a State<'_, AppState>,
+    state: &'a Core,
     ws: &Workspace,
 ) -> Result<Box<dyn TaskProvider + 'a>, String> {
     match tracker_kind(ws) {
@@ -829,7 +830,7 @@ fn may_forget_previous_location(ws: &Workspace) -> bool {
 
 /// Forget where the cards were. Stamps the version too, or the next read would
 /// re-seed a version 1 config and the banner would come back.
-fn clear_previous_location(state: &State<AppState>, workspace_id: &str) -> Result<(), String> {
+fn clear_previous_location(state: &Core, workspace_id: &str) -> Result<(), String> {
     let store = state.store();
     let mut all = store.workspaces();
     let Some(w) = all.iter_mut().find(|w| w.id == workspace_id) else {
