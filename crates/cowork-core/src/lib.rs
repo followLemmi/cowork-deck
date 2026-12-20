@@ -26,6 +26,8 @@ pub mod listener;
 pub mod memory;
 pub mod model;
 pub mod ownership;
+#[cfg(unix)]
+pub mod peer;
 pub mod pty;
 pub mod reachable;
 pub mod resume_ids;
