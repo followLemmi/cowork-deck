@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Checked, Exit, Info, Known, Listed, Placed, Recipe, Reported, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Info, Issue, Known, Listed, Placed, Recipe, Reported, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -28,7 +28,7 @@ export const PAUSE = 2000;
 /** What is to begin. A task can come out of a chat, and is then in its workspace. */
 export type Start =
   | { kind: "chat"; workspaceId: string | null }
-  | { kind: "task"; workspaceId: string }
+  | { kind: "task"; workspaceId: string; issue?: string }
   | { kind: "task"; chat: string };
 
 export class Deck {
@@ -88,6 +88,9 @@ export class Deck {
     await this.refresh();
     return checked;
   };
+
+  /** The open issues in a workspace's tracker. Asks the tracker, so it can be slow, and fails where none is set up. */
+  readonly listIssues = (workspaceId: string) => this.host.call<Issue[]>("list_issues", { workspaceId });
 
   /** What a person saved, or a draft read from the project, which nothing runs. */
   readonly readRecipe = (workspaceId: string) => this.host.call<{ recipe: Recipe; saved: boolean }>("read_recipe", { workspaceId });
