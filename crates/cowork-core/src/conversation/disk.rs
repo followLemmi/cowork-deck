@@ -1,0 +1,129 @@
+//! Conversations on disk: `<id>.json`, which is written whole, and `<id>.jsonl`,
+//! to which every item is added again when it has changed.
+
+use super::model::{Item, Queued};
+use crate::model::SessionState;
+use crate::store::Store;
+use serde::{Deserialize, Serialize};
+use std::io::{self, Read, Seek, Write};
+use std::path::PathBuf;
+
+/// What is known of a conversation beside what was said in it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Meta {
+    pub session: String,
+    pub title: String,
+    pub workspace_id: Option<String>,
+    pub cwd: String,
+    pub started_ms: i64,
+    pub state: SessionState,
+    /// What the runtime calls it.
+    pub runtime_session: Option<String>,
+    pub queue: Vec<Queued>,
+    /// The queue waits for the person and not for the agent.
+    pub held: bool,
+}
+
+pub struct Disk(PathBuf);
+
+impl Disk {
+    /// In a directory that only this user can look into.
+    pub fn open(dir: PathBuf) -> Disk {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            let made = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
+            if let Err(e) = made {
+                eprintln!("warning: could not make {} ({e})", dir.display());
+            }
+        }
+        Disk(dir)
+    }
+
+    fn path(&self, session: &str, kind: &str) -> PathBuf {
+        self.0.join(format!("{session}.{kind}"))
+    }
+
+    pub fn all(&self) -> Vec<Meta> {
+        let files = std::fs::read_dir(&self.0).into_iter().flatten().flatten().map(|f| f.path());
+        files.filter(|p| p.extension().is_some_and(|e| e == "json")).filter_map(|p| {
+            let read = std::fs::read_to_string(&p).map_err(|e| e.to_string())
+                .and_then(|s| serde_json::from_str::<Meta>(&s).map_err(|e| e.to_string()));
+            // Left where it is: it may be of a later release.
+            read.inspect_err(|e| eprintln!("warning: could not read {} ({e})", p.display())).ok()
+                .filter(|m| p.file_stem().is_some_and(|s| s == m.session.as_str()))
+        }).collect()
+    }
+
+    pub fn save(&self, meta: &Meta) -> io::Result<()> {
+        Store::write_atomic(&self.path(&meta.session, "json"), &serde_json::to_string_pretty(meta)?)
+    }
+
+    /// Every item as often as it was written. A line that cannot be read, as the last
+    /// one after a power cut, costs that line.
+    pub fn items(&self, session: &str) -> Vec<Item> {
+        let bytes = std::fs::read(self.path(session, "jsonl")).unwrap_or_default();
+        bytes.split(|b| *b == b'\n').filter_map(|line| serde_json::from_slice(line).ok()).collect()
+    }
+
+    pub fn add(&self, session: &str, items: &[&Item]) -> io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().create(true).read(true).append(true).open(self.path(session, "jsonl"))?;
+        let mut lines = Vec::new();
+        // A line that was cut short must not take the next one with it.
+        if file.seek(io::SeekFrom::End(-1)).is_ok() {
+            let mut last = [0];
+            file.read_exact(&mut last)?;
+            if last != *b"\n" {
+                lines.push(b'\n');
+            }
+        }
+        for item in items {
+            serde_json::to_writer(&mut lines, item)?;
+            lines.push(b'\n');
+        }
+        file.write_all(&lines)
+    }
+
+    pub fn remove(&self, session: &str) -> io::Result<()> {
+        // The second is what makes it a conversation, so it goes last.
+        for kind in ["jsonl", "json"] {
+            match std::fs::remove_file(self.path(session, kind)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Where a chat about no project runs.
+    pub fn nowhere(&self) -> PathBuf {
+        let dir = self.0.join("nowhere");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[cfg(test)]
+    pub fn dir(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::model::Body;
+
+    #[test]
+    fn a_line_cut_short_costs_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let disk = Disk::open(dir.path().join("c"));
+        let item = |id, text: &str| Item { id, parent: None, body: Body::Note { text: text.into() } };
+        disk.add("s", &[&item(0, "a"), &item(1, "b")]).unwrap();
+        let path = disk.dir().join("s.jsonl");
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &whole[..whole.len() - 5]).unwrap();
+        disk.add("s", &[&item(2, "c")]).unwrap();
+        assert_eq!(disk.items("s"), [item(0, "a"), item(2, "c")]);
+    }
+}

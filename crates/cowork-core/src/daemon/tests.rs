@@ -97,7 +97,7 @@ fn every_command_of_the_app_is_served_or_is_said_not_to_be() {
         assert!(here != not, "`{command}` has to be in exactly one of the two lists");
     }
     for name in served().chain(methods::NOT_SERVED) {
-        let own = ["make_way", "list_sessions", "attach_session", "detach_session"].contains(name);
+        let own = methods::OWN.contains(name);
         assert!(own || app.contains(name), "`{name}` is listed and the app has no such command");
     }
 }
