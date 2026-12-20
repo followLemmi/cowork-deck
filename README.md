@@ -518,7 +518,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace   # the core and the
 > In a fresh clone or worktree, run `npm install && npm run build && bash scripts/stage-sidecar.sh
 > --seed-only` once before `cargo test`: neither `dist/` nor `src-tauri/binaries/` is in git, and
 > Tauri's build script fails while any sidecar declared in `bundle.externalBin` is missing from disk.
-> `--seed-only` writes an empty placeholder for each of the three, which is all a `cargo test` needs;
+> `--seed-only` writes an empty placeholder for each of them, which is all a `cargo test` needs;
 > `npm run tauri dev` and `npm run tauri build` stage the real ones themselves.
 
 **The core is a crate of its own.** `crates/cowork-core` is everything the app does that is not a
@@ -527,7 +527,10 @@ the root of the workspace the two share. The core does not depend on Tauri, so `
 --manifest-path src-tauri/Cargo.toml` needs none of the system packages above and no placeholders.
 
 **And it runs without a window.** `cowork-deckd`, in the same crate, is that core as a daemon: sessions
-and schedules on a machine with no display. The app does not attach to it yet.
+and schedules on a machine with no display. The app does not attach to it yet, but a new window does:
+`cowork-deck --next` is the interface that will replace this one ([ADR-0021](docs/adr/0021-the-interface-is-written-again-in-react.md)), a client of
+the daemon and nothing else. It shows workspaces and running sessions so far. `npm run dev` and
+`http://localhost:1420/next.html` show the same interface in a browser, over invented data.
 [`docs/daemon.md`](docs/daemon.md) is how to install it, keep it running and update it.
 
 **Two environment variables**, both optional: `COWORK_CLAUDE_PATH` pins a `claude` that is not on
@@ -536,11 +539,11 @@ same for `gh`.
 
 **The memory sidecar** is a separate crate under `crates/cowork-memory`, with a target directory of
 its own outside that workspace, so `npm run stage:memory` builds and stages it rather than the
-script the other two sidecars share. Its tests use a deterministic fake embedder; the ones needing the
+script the other sidecars share. Its tests use a deterministic fake embedder; the ones needing the
 real model are `#[ignore]`d.
 
-**Both build hooks stage all three sidecars**, through the same three `stage:*` scripts, and that
-symmetry is the point: `bundle.externalBin` declares three binaries, Tauri's build script refuses to
+**Both build hooks stage every sidecar**, through the same `stage:*` scripts, and that
+symmetry is the point: `bundle.externalBin` declares four binaries, Tauri's build script refuses to
 run while any one of them is missing from disk, and `src-tauri/binaries/` is not in git. A hook that
 staged a subset would work only on a machine where somebody had once run the rest by hand — which is
 exactly how a clean checkout came to be unable to start the app at all.
