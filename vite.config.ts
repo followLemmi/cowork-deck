@@ -34,6 +34,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: "index.html", tray: "tray.html", workspace: "workspace.html",
+        next: "next.html",
       },
     },
   },
