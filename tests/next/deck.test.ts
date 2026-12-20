@@ -27,7 +27,7 @@ function daemon() {
       it.calls.push(method);
       const answer = {
         list_workspaces: [], list_sessions: { you: "c", sessions: [session(it.state)] },
-        load_layout: [], list_conversations: [], session_snapshots: { s1: { title: "A title" } },
+        load_layout: [], list_conversations: [], list_tasks: [], session_snapshots: { s1: { title: "A title" } },
       }[method];
       await it.before[method]?.();
       return answer as T;
@@ -137,5 +137,13 @@ describe("Deck", () => {
     d.before = {};
     await deck.refresh();
     expect(deck.read().problem).toBeNull();
+  });
+
+  it("does without what an older daemon does not know", async () => {
+    const d = daemon();
+    d.before.list_tasks = () => Promise.reject({ code: "unknown-method", message: "no" });
+    const deck = new Deck(d.host);
+    await deck.connect();
+    expect(deck.read()).toMatchObject({ known: { tasks: null, chats: [] }, problem: null });
   });
 });

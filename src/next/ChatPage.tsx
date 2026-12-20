@@ -1,11 +1,13 @@
 /** A conversation with an agent, and the place to go on with it. */
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AskCard } from "./AskCard";
+import type { Place } from "./App";
 import type { Chat, Head } from "./chat";
 import { addToDraft, Composer } from "./Composer";
+import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
 import { messageOf } from "./host";
-import type { Session } from "./model";
+import type { Session, Standing, Task } from "./model";
 import { STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
 
@@ -33,21 +35,65 @@ function Waiting({ chat, head, edit }: { chat: Chat; head: Head; edit: (text: st
   );
 }
 
+const files = (n: number) => (n === 1 ? "a file that is" : `${n} files that are`);
+
 /** Removing is for good, so it takes a second press. */
-function Remove({ chat }: { chat: Chat }) {
+function Remove({ what, standing, remove }: {
+  what: "chat" | "task";
+  standing: Standing | null;
+  remove: (meant: boolean) => Promise<unknown>;
+}) {
   const [sure, setSure] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  if (!sure) return <Button className="square" aria-label="Delete this chat" title="Delete this chat" onClick={() => setSure(true)}><Icon name="bin" /></Button>;
+  const name = `Delete this ${what}`;
+  if (!sure) return <Button className="square" aria-label={name} title={name} onClick={() => setSure(true)}><Icon name="bin" /></Button>;
+  const loses = standing?.uncommitted ?? 0;
   return (
     <span className="sure">
-      <span role="alert">{problem ?? "Delete this chat for good?"}</span>
-      <Button look="edged" autoFocus onClick={() => setSure(false)}>Keep</Button>
-      <Button className="bad" onClick={() => void chat.remove().catch((why) => setProblem(messageOf(why)))}>Delete</Button>
+      <span role="alert">{problem ?? (loses > 0 ? `${name} and ${files(loses)} not committed?` : `${name} for good?`)}</span>
+      <Button look="edged" autoFocus onClick={() => { setSure(false); setProblem(null); }}>Keep</Button>
+      <Button className="bad" onClick={() => void remove(loses > 0).catch((why) => setProblem(messageOf(why)))}>Delete</Button>
     </span>
   );
 }
 
-export function ChatPage({ chat, session: s }: { chat: Chat; session: Session }) {
+/** What a task's copy holds, looked at again whenever its agent comes to rest. */
+function useStanding(deck: Deck, task: Task | null, status: Session["status"]): Standing | null {
+  const [standing, set] = useState<Standing | null>(null);
+  const id = task?.id;
+  useEffect(() => {
+    if (!id) return;
+    let left = false;
+    // What it cannot say is not worth a word here. Deleting asks the daemon again.
+    deck.lookAtTask(id).then((s) => { if (!left) set(s); }, () => {});
+    return () => { left = true; };
+  }, [deck, id, status, task?.doneMs]);
+  return standing;
+}
+
+function Branch({ standing: { branch, commits, uncommitted } }: { standing: Standing }) {
+  const about = [commits > 0 && `${commits} commit${commits === 1 ? "" : "s"}`, uncommitted > 0 && `${uncommitted} not committed`].filter(Boolean).join(", ");
+  return (
+    <span className="branch" title={about ? `${branch}: ${about}` : branch}>
+      <Icon name="branch" /><span className="mono cut">{branch}</span>{about && <span className="holds">{about}</span>}
+    </span>
+  );
+}
+
+export function ChatPage({ deck, session: s, canTask, go }: {
+  deck: Deck;
+  session: Session;
+  canTask: boolean;
+  go: (to: Place) => void;
+}) {
+  const chat = deck.chat(s.id);
+  const { task } = s;
+  const standing = useStanding(deck, task, s.status);
+  const [said, say] = useState<string | null>(null);
+  const finish = (id: string) => deck.finishTask(id).then(
+    (left) => say(left.here ? `Done. Its copy stays, because it holds ${files(left.uncommitted)} not committed.` : null),
+    (why) => say(messageOf(why)),
+  );
   const { head, items, problem } = useSyncExternalStore(chat.watch, chat.read);
   const page = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -66,6 +112,7 @@ export function ChatPage({ chat, session: s }: { chat: Chat; session: Session })
 
   const send = (text: string) => {
     atEnd.current = true;
+    say(null);
     return chat.send(text);
   };
   const working = head && (head.busy || head.state === "working");
@@ -74,14 +121,18 @@ export function ChatPage({ chat, session: s }: { chat: Chat; session: Session })
       <header className="bar glass">
         <h2 className="cut" title={s.title}>{s.title}</h2>
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
+        {standing && task?.copy.base && <Branch standing={standing} />}
         <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>
-        <Remove chat={chat} />
+        {task && s.status !== "done" && !working && <Button look="edged" title="Deletes its copy and keeps its branch" onClick={() => void finish(task.id)}>Mark done</Button>}
+        {!task && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
+        <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />
       </header>
       <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>
           <Blocks items={items} cwd={s.cwd} />
           {head && <Doing head={head} />}
           {head?.asks.map((ask) => <AskCard key={ask.id} ask={ask} cwd={s.cwd} answer={(reply) => chat.answer(ask.id, reply)} />)}
+          {said && <p className="aside" role="status"><span>{said}</span></p>}
           {problem && <p className="failure" role="alert"><Mark status="failed" label={false} />{problem}</p>}
         </div>
         <div className="dock">
