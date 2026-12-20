@@ -1,0 +1,156 @@
+/** What this window knows of the daemon, kept up to date, and the connection it
+ *  comes by. React reads it through `useDeck`; nothing here needs React. */
+import type { Core, Heard, Host, NotAttached } from "./host";
+import { messageOf } from "./host";
+import type { Exit, Info, Known, Placed, Reported, Workspace } from "./model";
+
+export type Link =
+  | { at: "connecting" }
+  | { at: "open"; core: Core }
+  /** It was open and is being made again. What was known stays on the screen. */
+  | { at: "lost" }
+  | { at: "failed"; why: NotAttached };
+
+export interface DeckState {
+  link: Link;
+  /** `null` until the daemon has answered once. */
+  known: Known | null;
+  /** Why what is shown may be out of date although the connection is there. */
+  problem: string | null;
+}
+
+/** How long a lost connection is left alone before it is made again. A daemon that
+ *  a service manager restarts needs this moment: connecting sooner would find
+ *  nobody, start one of our own, and leave the restarted one with nowhere to go. */
+export const PAUSE = 2000;
+
+export class Deck {
+  private state: DeckState = { link: { at: "connecting" }, known: null, problem: null };
+  private watchers = new Set<() => void>();
+  /** Counts connections, so that what is left of an old one is not listened to. */
+  private round = 0;
+  private reading = false;
+  private again = false;
+
+  constructor(readonly host: Host) {}
+
+  readonly read = (): DeckState => this.state;
+
+  readonly watch = (tell: () => void): (() => void) => {
+    this.watchers.add(tell);
+    return () => this.watchers.delete(tell);
+  };
+
+  private set(change: Partial<DeckState>): void {
+    this.state = { ...this.state, ...change };
+    for (const tell of this.watchers) tell();
+  }
+
+  readonly connect = async (): Promise<void> => {
+    const round = ++this.round;
+    if (this.state.link.at !== "lost") this.set({ link: { at: "connecting" } });
+    // It can be gone before the call that made it has returned.
+    let gone = false;
+    try {
+      const core = await this.host.attach((heard) => {
+        if (round !== this.round) return;
+        if (heard.kind === "closed") {
+          gone = true;
+          this.lost();
+        } else {
+          this.hear(heard);
+        }
+      });
+      if (round !== this.round || gone) return;
+      this.set({ link: { at: "open", core } });
+      await this.refresh();
+    } catch (why) {
+      if (round === this.round) this.set({ link: { at: "failed", why: notAttached(why) } });
+    }
+  };
+
+  private lost(): void {
+    const round = ++this.round;
+    this.set({ link: { at: "lost" } });
+    setTimeout(() => {
+      if (round === this.round) void this.connect();
+    }, PAUSE);
+  }
+
+  private hear(heard: Extract<Heard, { kind: "event" }>): void {
+    switch (heard.event) {
+      case "session://state": {
+        const { session, state } = heard.data as { session: string; state: Reported };
+        const before = this.state.known?.sessions.find((s) => s.session === session)?.state;
+        this.patch(session, { state });
+        // A turn that ended is when a conversation gets its title.
+        if (before !== state) void this.refresh();
+        break;
+      }
+      case "session://exit": {
+        const exit = heard.data as Exit;
+        this.patch(exit.session, { exit });
+        void this.refresh();
+        break;
+      }
+      case "sessions://changed":
+      case "workspaces://changed":
+        void this.refresh();
+        break;
+    }
+  }
+
+  private patch(session: string, change: Partial<Info>): void {
+    const { known } = this.state;
+    if (!known) return;
+    const sessions = known.sessions.map((s) => (s.session === session ? { ...s, ...change } : s));
+    this.set({ known: { ...known, sessions } });
+  }
+
+  /** Read everything again. An answer may be older than an event that came while
+   *  it was on its way, so a call during a reading makes one more follow it. */
+  readonly refresh = async (): Promise<void> => {
+    this.again = true;
+    if (this.reading) return;
+    this.reading = true;
+    try {
+      while (this.again && this.state.link.at === "open") {
+        this.again = false;
+        await this.readAll();
+      }
+    } finally {
+      this.reading = false;
+    }
+  };
+
+  private async readAll(): Promise<void> {
+    const round = this.round;
+    const { host } = this;
+    try {
+      const [workspaces, { sessions }, placed] = await Promise.all([
+        host.call<Workspace[]>("list_workspaces"),
+        host.call<{ sessions: Info[] }>("list_sessions"),
+        host.call<Placed[]>("load_layout"),
+      ]);
+      if (round !== this.round) return;
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {} }, problem: null });
+
+      // After the rest, because this reads a whole transcript for each.
+      const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);
+      if (sessionIds.length === 0) return;
+      const read = await host.call<Record<string, { title: string | null }>>("session_snapshots", { sessionIds });
+      const { known } = this.state;
+      if (round !== this.round || !known) return;
+      const titles = Object.fromEntries(Object.entries(read).map(([id, s]) => [id, s.title]));
+      this.set({ known: { ...known, titles } });
+    } catch (why) {
+      // A connection that closed says so itself, and that is being dealt with.
+      if (round === this.round && this.state.link.at === "open") this.set({ problem: messageOf(why) });
+    }
+  }
+}
+
+function notAttached(why: unknown): NotAttached {
+  const kind = typeof why === "object" && why !== null && "kind" in why ? (why as NotAttached).kind : "didNotStart";
+  return { kind, message: messageOf(why) };
+}

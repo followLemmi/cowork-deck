@@ -3,6 +3,7 @@
 mod sync_cmd;
 mod memory_cmd;
 mod commands;
+mod next;
 mod tasks_cmd;
 mod single_instance;
 mod tauri_sink;
@@ -51,7 +52,16 @@ fn ready_to_quit(app: &tauri::AppHandle) -> bool {
     false
 }
 
+/// What `tauri.conf.json` and the frontend come to. In one place because each use of
+/// the macro puts another copy of the frontend into the binary.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
 fn main() {
+    if next::wanted() {
+        return next::run(context());
+    }
     tauri::Builder::default()
         // First, and the ordering is the whole of it: plugins are initialised in
         // `Builder::build`, and the window declared in `tauri.conf.json` is
@@ -346,7 +356,7 @@ fn main() {
             tray::tray_resize,
             tray::tray_activate,
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building cowork-deck")
         // The app-level exit events, which a webview `CloseRequested` is not.
         //
