@@ -8,8 +8,9 @@
 //!
 //! Whoever can open the socket, and that is the same user of this machine: it is in
 //! a directory nobody else can enter. Nothing is asked after that, because a program
-//! running as this user could start an agent without us. Another machine is to come
-//! in over ADR-0023, which settles who it is before a byte of this is spoken.
+//! running as this user could start an agent without us. Another machine comes in
+//! over [`crate::peer`], which settles who it is before a byte of this is spoken, and
+//! may then do all the same but pair or unpair devices.
 //!
 //! # Who may type
 //!
@@ -32,6 +33,7 @@ use crate::events::{
     EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, TasksChanged,
 };
 use crate::memory::ModelDownload;
+use crate::peer::Peers;
 use crate::pty::LiveWork;
 use crate::sync::job::SyncState;
 use crate::wire::hello::Hello;
@@ -42,9 +44,10 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::UnixListener;
 
 /// What the core tells the daemon: kept where it is state, sent on to the clients,
 /// and acted on where it is a schedule that came due.
@@ -101,6 +104,8 @@ pub struct Daemon {
     for_app: bool,
     /// It is to stop.
     leaving: tokio::sync::Notify,
+    /// The other machines that may connect, once it is open to them.
+    peers: OnceLock<Arc<Peers>>,
 }
 
 /// Where the socket is, under a config directory.
@@ -131,7 +136,50 @@ impl Daemon {
     pub fn new(core: Arc<Core>, ear: Arc<Ear>, for_app: bool) -> Arc<Daemon> {
         let hub = ear.clone();
         let conversations = Conversations::open(core.clone(), move || hub.hub.sessions_changed());
-        Arc::new(Daemon { core, ear, conversations, clients: AtomicU64::new(0), for_app, leaving: Default::default() })
+        Arc::new(Daemon { core, ear, conversations, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() })
+    }
+
+    /// Let the devices of `peers` in. Where none is paired yet nothing is opened
+    /// until a code is asked for.
+    pub fn open_to(self: &Arc<Self>, peers: Arc<Peers>) {
+        let wanted = peers.wanted();
+        if self.peers.set(peers).is_err() || !wanted {
+            return;
+        }
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = daemon.reach().await {
+                eprintln!("warning: other machines cannot connect ({e})");
+            }
+        });
+    }
+
+    fn peers(&self) -> Result<&Arc<Peers>, String> {
+        self.peers.get().ok_or_else(|| "this daemon takes no connections from other machines".into())
+    }
+
+    /// Bind the peer endpoint if it is not yet, and accept on it from then on.
+    async fn reach(self: &Arc<Self>) -> Result<(), String> {
+        let peers = self.peers()?.clone();
+        let (endpoint, first) = peers.endpoint().await?;
+        if !first {
+            return Ok(());
+        }
+        eprintln!("other machines reach this one as {}", peers.id());
+        let daemon = self.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = endpoint.accept().await {
+                let (daemon, peers) = (daemon.clone(), peers.clone());
+                tokio::spawn(async move {
+                    // Most of what fails here is noise on an open UDP port.
+                    let Ok(conn) = incoming.await else { return };
+                    if let Some((id, stream)) = peers.meet(conn).await {
+                        daemon.attend(stream, Some(id.to_string())).await;
+                    }
+                });
+            }
+        });
+        Ok(())
     }
 
     /// Asked by an app of another release: stop, if that costs nothing. From a yes on
@@ -161,7 +209,7 @@ impl Daemon {
         loop {
             match listener.accept().await {
                 Ok((stream, _)) => {
-                    tokio::spawn(self.clone().attend(stream));
+                    tokio::spawn(self.clone().attend(stream, None));
                 }
                 Err(e) => {
                     // Out of file descriptors, as a rule, and it passes. Without the
@@ -173,8 +221,12 @@ impl Daemon {
         }
     }
 
-    /// One client, from its greeting until it has gone.
-    async fn attend(self: Arc<Daemon>, stream: UnixStream) {
+    /// One client, from its greeting until it has gone. `device` is the key of the
+    /// machine it is on, where that is not this one.
+    async fn attend<S>(self: Arc<Daemon>, stream: S, device: Option<String>)
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         let conn = match server::accept(stream, &Hello::core(crate::version())).await {
             Ok(conn) => conn,
             Err(why) => {
@@ -187,7 +239,7 @@ impl Daemon {
         // Before its first request is read, so nothing happens between the state it
         // asks for and the changes it hears.
         self.ear.hub.join(conn.peer());
-        conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone() })).await;
+        conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone(), device })).await;
         if !self.core.session_owners.release_window(&name).is_empty() {
             self.ear.hub.sessions_changed();
         }

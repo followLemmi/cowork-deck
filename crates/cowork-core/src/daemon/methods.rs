@@ -57,6 +57,7 @@ pub const OWN: &[&str] = &[
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues",
+    "this_device", "list_devices", "pair_device", "revoke_device",
 ];
 
 /// The daemon, as one client calls into it.
@@ -64,6 +65,8 @@ pub struct Attached {
     pub daemon: Arc<Daemon>,
     /// Which client. See [`Daemon::attend`].
     pub name: String,
+    /// The key of the machine it is on, where that is not this one.
+    pub device: Option<String>,
 }
 
 fn read<P: DeserializeOwned>(params: Value) -> Result<P, WireError> {
@@ -239,7 +242,12 @@ pub const HERE: &[&str] = &[
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues",
+    "this_device", "list_devices", "pair_device", "revoke_device",
 ];
+
+/// For a method that takes no parameters.
+#[derive(Deserialize)]
+struct Nothing {}
 
 #[derive(Deserialize)]
 struct One {
@@ -273,6 +281,13 @@ impl Service for Attached {
 }
 
 impl Attached {
+    fn at_the_machine(&self) -> Result<(), WireError> {
+        match self.device {
+            None => Ok(()),
+            Some(_) => Err(WireError::new(Code::Failed, "devices are paired and unpaired at the machine itself")),
+        }
+    }
+
     fn begin(&self, peer: &Peer, method: &str, params: Value) -> Result<Answer, WireError> {
         let (daemon, name) = (self.daemon.clone(), self.name.clone());
         let (core, sessions) = (&self.daemon.core, &self.daemon.ear.sessions);
@@ -462,6 +477,30 @@ impl Attached {
                 struct P { workspace_id: String }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.issues(&p.workspace_id))
+            }
+            // Who may connect is decided at the machine itself, never by one of the
+            // devices it lets in.
+            "this_device" => {
+                read::<Nothing>(params)?;
+                let peers = daemon.peers()?;
+                now(ok(json!({ "id": peers.id().to_string(), "name": crate::peer::machine_name() })))
+            }
+            "list_devices" => {
+                read::<Nothing>(params)?;
+                self.at_the_machine()?;
+                now(ok(daemon.peers()?.list()))
+            }
+            "pair_device" => {
+                read::<Nothing>(params)?;
+                self.at_the_machine()?;
+                Box::pin(async move { answer(async { daemon.reach().await?; daemon.peers()?.invite() }.await) })
+            }
+            "revoke_device" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                now(daemon.peers()?.revoke(&p.id).map_err(|e| format!("could not change the paired devices ({e})")))
             }
             "read_recipe" => {
                 #[derive(Deserialize)]
