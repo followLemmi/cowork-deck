@@ -1,0 +1,43 @@
+[package]
+name = "cowork-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+# The workspace root is the app's crate, not a manifest at the top of the
+# repository: that keeps the target directory and `Cargo.lock` where the staging
+# scripts, `tauri-versions.mjs` and the release workflow already look for them.
+# A member that is not below its root has to name it.
+workspace = "../../src-tauri"
+
+[lib]
+name = "cowork_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cowork_report"
+path = "src/bin/cowork_report.rs"
+
+[[bin]]
+name = "cowork_task"
+path = "src/bin/cowork_task.rs"
+
+# No `tauri`, and no crate that pulls in a window system. This list is what keeps
+# the core buildable on a machine with neither (ADR-0019).
+[dependencies]
+portable-pty = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+ulid = "3"
+notify = "8"
+
+# Signals and process-session lookup for `pty.rs`. Killing what a session
+# started means naming a process group and enumerating a session's members,
+# and neither has a std equivalent — `Child::kill` reaches one pid.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

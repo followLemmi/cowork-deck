@@ -14,7 +14,7 @@
  *  a session it no longer owns unable to detect itself: it wrote into nothing and
  *  was told nothing. They are two rather than one because the answers are
  *  opposite — see `sessionRefusal`. The literals are the interface;
- *  `src-tauri/src/ownership.rs` carries the same pair. */
+ *  `crates/cowork-core/src/ownership.rs` carries the same pair. */
 export const SESSION_NOT_OWNER = "not-owner";
 export const SESSION_GONE = "no-session";
 export type SessionRefusal = typeof SESSION_NOT_OWNER | typeof SESSION_GONE;

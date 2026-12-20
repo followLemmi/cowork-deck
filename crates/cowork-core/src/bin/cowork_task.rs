@@ -6,10 +6,10 @@
 //! It links the same `tasks` module the app does, so there is exactly one
 //! implementation of the card format. It writes the file directly — no TCP, no
 //! listener — so filing a ticket works even when the app window is busy.
-use cowork_deck::tasks::fs::{FsTaskProvider, RootCreation as FsRootCreation};
-use cowork_deck::tasks::board::{KindId, StepId};
-use cowork_deck::tasks::model::{Task, TaskDraft, TaskOrigin};
-use cowork_deck::tasks::provider::{TaskPatch, TaskProvider};
+use cowork_core::tasks::fs::{FsTaskProvider, RootCreation as FsRootCreation};
+use cowork_core::tasks::board::{KindId, StepId};
+use cowork_core::tasks::model::{Task, TaskDraft, TaskOrigin};
+use cowork_core::tasks::provider::{TaskPatch, TaskProvider};
 use std::io::Read;
 
 #[derive(Debug, PartialEq, Eq)]

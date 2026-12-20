@@ -5,14 +5,14 @@
 //! network mount. See the head of `commands.rs`.
 
 use crate::commands::AppState;
-use crate::core::tracker::{
+use cowork_core::core::tracker::{
     self, BoardCapabilities, MigrationOffer, RewriteReport, StepUsage, TaskDraftInput,
     TrackerRootPreview,
 };
-use crate::tasks::board::{BoardConfig, StepId};
-use crate::tasks::migrate::MigrationReport;
-use crate::tasks::model::Task;
-use crate::tasks::provider::TaskPatch;
+use cowork_core::tasks::board::{BoardConfig, StepId};
+use cowork_core::tasks::migrate::MigrationReport;
+use cowork_core::tasks::model::Task;
+use cowork_core::tasks::provider::TaskPatch;
 use tauri::State;
 
 #[tauri::command(async)]

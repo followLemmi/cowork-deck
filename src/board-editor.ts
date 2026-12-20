@@ -16,7 +16,7 @@ export interface BoardEditorResult {
 /** One card-moving instruction: everything in step `from` becomes `to`. */
 type Rewrite = { from: StepId; to: StepId };
 
-/** Mirrors `BoardConfig::validate` (src-tauri/src/tasks/board.rs) exactly, in
+/** Mirrors `BoardConfig::validate` (crates/cowork-core/src/tasks/board.rs) exactly, in
  *  the same order, so the editor can refuse a draft before Save is ever
  *  pressed. The backend still validates independently — a configuration can
  *  also arrive by hand — so this is a courtesy for whoever is filling in the

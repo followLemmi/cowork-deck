@@ -97,7 +97,7 @@ fn reusable_worktree(
     // further than the leaf both of them discard.
     let ours = [
         crate::gh_pr::worktree_path(ws_path, number, branch),
-        cowork_deck::tasks::gh_issues::issue_worktree_path(ws_path, number, branch),
+        crate::tasks::gh_issues::issue_worktree_path(ws_path, number, branch),
     ];
     ours.iter()
         .any(|d| d.parent().is_some() && d.parent() == found.parent())
@@ -250,7 +250,7 @@ impl Core {
         title: String,
     ) -> Result<String, String> {
         let ws_path = workspace_path(self, &workspace_id)?;
-        let path = cowork_deck::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
+        let path = crate::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
         // Already there from an earlier launch: hand it back rather than failing, as
         // `pr_worktree_add` does. The session that opens in it sees whatever state it
         // was left in.
@@ -259,7 +259,7 @@ impl Core {
         }
         std::fs::create_dir_all(path.parent().unwrap_or(&path)).map_err(|e| e.to_string())?;
 
-        let branch = cowork_deck::tasks::gh_issues::issue_branch(number, &title);
+        let branch = crate::tasks::gh_issues::issue_branch(number, &title);
         let base = if branch_exists(&ws_path, &branch) {
             None
         } else {
@@ -303,7 +303,7 @@ impl Core {
         title: String,
     ) -> Result<Option<String>, String> {
         let ws_path = workspace_path(self, &workspace_id)?;
-        let path = cowork_deck::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
+        let path = crate::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
         Ok(path.exists().then(|| path.to_string_lossy().to_string()))
     }
 
@@ -317,7 +317,7 @@ impl Core {
         title: String,
     ) -> Result<(), String> {
         let ws_path = workspace_path(self, &workspace_id)?;
-        let path = cowork_deck::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
+        let path = crate::tasks::gh_issues::issue_worktree_path(&ws_path, number, &title);
         if !path.exists() {
             return Ok(());
         }
@@ -437,7 +437,7 @@ branch refs/heads/feature/y\n";
 
     #[test]
     fn an_issue_worktrees_parent_does_not_depend_on_the_title() {
-        use cowork_deck::tasks::gh_issues::issue_worktree_path;
+        use crate::tasks::gh_issues::issue_worktree_path;
         let one = issue_worktree_path(WS, 11, "one");
         let other = issue_worktree_path(WS, 11, "another");
         assert_eq!(one.parent().expect("a parent"), other.parent().expect("a parent"));

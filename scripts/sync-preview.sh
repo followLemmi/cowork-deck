@@ -35,7 +35,7 @@ trap 'chmod -R u+w "$WORK" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 # `cargo test` rather than a copy of the rules: this must be the same text the
 # app writes, or the preview reassures about something that is not what ships.
-cargo test --manifest-path src-tauri/Cargo.toml \
+cargo test --manifest-path src-tauri/Cargo.toml -p cowork-core --lib \
   sync::manifest::tests::print_the_ignore -- --ignored --nocapture 2>/dev/null \
   | sed -n '/^# Generated/,/^\.model/p' > "$WORK/ignore"
 
