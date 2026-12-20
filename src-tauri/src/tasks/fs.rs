@@ -18,7 +18,7 @@ pub enum RootCreation {
     /// of — must already exist; everything below it is ours to create. This is
     /// what keeps a typo'd external path surfacing as `RootMissing` instead of
     /// scattering a tree across the disk, and it says so once for any number of
-    /// levels. `tasks_cmd::append_layout` decides the base together with the
+    /// levels. `core::tracker::append_layout` decides the base together with the
     /// root, so the base is always an ancestor of the root it guards.
     InsideExisting { base: PathBuf },
     /// Create nothing. `cowork_task` is handed an already-resolved
@@ -30,7 +30,7 @@ impl RootCreation {
     /// Whether a missing root is ours to bring into existence.
     ///
     /// The one place the policy is written. Both callers ask this question —
-    /// `FsTaskProvider::ensure_root` and `tasks_cmd::ensure_root_if_ours` — and
+    /// `FsTaskProvider::ensure_root` and `core::tracker::ensure_root_if_ours` — and
     /// they differ only in how they *react* to `false`: the provider reports
     /// `RootMissing` where the best-effort helper stays silent. Two copies of
     /// the match would agree today and drift apart at the next variant.
@@ -106,7 +106,7 @@ impl FsTaskProvider {
     /// Public because the migration reads an old root's cards unfiltered, which
     /// `list` cannot supply: it filters by project before returning, and the
     /// cards it throws away are exactly the ones the banner has to count.
-    /// `pub(crate)` would not reach the caller — `tasks_cmd` is part of the
+    /// `pub(crate)` would not reach the caller — `core::tracker` is part of the
     /// binary crate, which links this one through `use cowork_deck::tasks`.
     pub fn scan(&self) -> Result<Vec<Task>, TaskError> {
         self.ensure_root()?;
