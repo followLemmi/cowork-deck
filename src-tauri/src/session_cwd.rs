@@ -16,7 +16,7 @@
 //!
 //! **The session leader's directory, read from the OS** — `PtyManager::cwd`.
 //! For a session with no hooks to report anything: a command tile, and a shell
-//! wherever one comes to have a display of its own. `commands::session_cwds` is
+//! wherever one comes to have a display of its own. `Core::session_cwds` is
 //! where the two are put in order.
 //!
 //! # What this does NOT do, measured rather than assumed
@@ -76,7 +76,7 @@ pub fn get(session: &str) -> Option<String> {
     dirs().lock().ok()?.get(session).cloned()
 }
 
-/// Every session that has *reported* one, as a list. For `commands::session_dirs`,
+/// Every session that has *reported* one, as a list. For `Core::session_dirs`,
 /// which has to let through a path that no workspace root contains — together with
 /// the directories read from the process table, since a session that reports one
 /// is a session that has not moved out of its workspace anyway.
