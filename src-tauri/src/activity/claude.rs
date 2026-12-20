@@ -1,7 +1,7 @@
 //! Claude Code's log, and the only measured format that attributes delegated
 //! work to a named agent.
 //!
-//! `~/.claude/projects/<slug>/<id>.jsonl`, located by `commands::current_transcript`
+//! `~/.claude/projects/<slug>/<id>.jsonl`, located by `core::transcript::current_transcript`
 //! — the hook-reported path first, the launch id's filename as the fallback.
 //! That function is reused rather than reimplemented: it is what makes `/clear`
 //! survivable, and a second copy of the rule would drift from it.
@@ -60,11 +60,11 @@ impl ActivityReader for ClaudeReader {
     }
 
     fn sources(&self, session: &str) -> Vec<Source> {
-        let Some(main) = crate::commands::current_transcript(session) else {
+        let Some(main) = crate::core::transcript::current_transcript(session) else {
             return Vec::new();
         };
         let mut out = vec![Source::File(main.clone())];
-        out.extend(crate::commands::subagent_transcripts(&main).into_iter().map(Source::File));
+        out.extend(crate::core::transcript::subagent_transcripts(&main).into_iter().map(Source::File));
         out
     }
 
@@ -403,7 +403,7 @@ mod tests {
         let main = root.join("session.jsonl");
         let mut roll = ActivityRoll::empty(CliKind::Claude, caps());
         ClaudeReader.fold(&main, &std::fs::read_to_string(&main).unwrap(), &mut roll);
-        for sub in crate::commands::subagent_transcripts(&main) {
+        for sub in crate::core::transcript::subagent_transcripts(&main) {
             ClaudeReader.fold(&sub, &std::fs::read_to_string(&sub).unwrap(), &mut roll);
         }
         roll.finish();

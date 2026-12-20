@@ -9,12 +9,17 @@
 //! holds that.
 
 pub mod auth;
+pub mod files;
 pub mod github;
 pub mod launch;
+mod limits;
+pub mod platform;
+pub mod schedule;
 pub mod sessions;
 pub mod tracker;
-pub mod worktrees;
+pub mod transcript;
 mod workspaces;
+pub mod worktrees;
 
 use crate::events::Events;
 use crate::pty::PtyManager;

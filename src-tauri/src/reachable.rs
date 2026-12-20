@@ -223,7 +223,7 @@ mod tests {
 
     /// #508: a session's displays follow the directory it is in, so that
     /// directory has to be readable even when it is nowhere near a workspace.
-    /// Added by `commands::git_roots` from `Core::session_dirs`, not by
+    /// Added by `core::files::git_roots` from `Core::session_dirs`, not by
     /// anything the webview can write to.
     #[test]
     fn a_live_sessions_own_directory_is_reachable() {
