@@ -164,7 +164,7 @@ impl Store {
     /// `tasks/fs.rs::write_atomic` is the same manoeuvre for cards. It stays
     /// separate because it speaks `TaskError` and resolves temp files against the
     /// board's root rather than the target's own directory.
-    fn write_atomic(path: &PathBuf, body: &str) -> std::io::Result<()> {
+    pub(crate) fn write_atomic(path: &PathBuf, body: &str) -> std::io::Result<()> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SEQ: AtomicU64 = AtomicU64::new(0);
 

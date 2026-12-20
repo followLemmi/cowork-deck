@@ -62,19 +62,19 @@ pub fn build_settings_json(
         // reporter's positional parsing cannot silently read the next thing
         // along as a workspace id.
         if event == "UserPromptSubmit" {
-            let mem = format!(
-                "\"{}\" memory {} {} {}",
-                reporter_path,
-                port,
-                session,
-                workspace.filter(|w| !w.trim().is_empty()).unwrap_or("-"),
-            );
+            let mem = memory_command(reporter_path, port, session, workspace);
             commands.push(json!({ "type": "command", "command": mem }));
         }
         hooks.insert(event.to_string(), json!([ { "hooks": commands } ]));
     }
 
     json!({ "hooks": hooks }).to_string()
+}
+
+/// The memory client on its own, for an agent that reports everything else itself.
+pub fn memory_command(reporter_path: &str, port: u16, session: &str, workspace: Option<&str>) -> String {
+    let workspace = workspace.filter(|w| !w.trim().is_empty()).unwrap_or("-");
+    format!("\"{reporter_path}\" memory {port} {session} {workspace}")
 }
 
 #[cfg(test)]

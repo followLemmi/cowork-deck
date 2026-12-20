@@ -123,13 +123,20 @@ is doing, which is worth knowing before stopping it.
         let me = Hello::client(cowork_core::version());
         let (client, _, core) = client::connect(stream, &me).await.map_err(|e| e.to_string())?;
         let answer = client.call("list_sessions", Value::Null).await.map_err(|e| e.to_string())?;
+        let chats = client.call("list_conversations", Value::Null).await.map_err(|e| e.to_string())?;
         println!("cowork-deckd {} is running", core.version);
         let sessions = answer["sessions"].as_array().cloned().unwrap_or_default();
         for s in &sessions {
             let state = if s["exit"].is_null() { s["state"].as_str().unwrap_or("?") } else { "exited" };
             println!("  {:<13} {:<8} {}", state, s["kind"].as_str().unwrap_or("?"), s["cwd"].as_str().unwrap_or("?"));
         }
-        if sessions.is_empty() {
+        // One that rests is on disk and loses nothing, so only the others matter here.
+        let at_work = |c: &&Value| matches!(c["state"].as_str(), Some("working" | "waitingInput"));
+        let chats: Vec<&Value> = chats.as_array().into_iter().flatten().filter(at_work).collect();
+        for c in &chats {
+            println!("  {:<13} {:<8} {}", c["state"].as_str().unwrap_or("?"), "chat", c["title"].as_str().unwrap_or("?"));
+        }
+        if sessions.is_empty() && chats.is_empty() {
             println!("  no sessions");
         }
         Ok(())
