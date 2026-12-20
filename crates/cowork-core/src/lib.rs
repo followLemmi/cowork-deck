@@ -11,6 +11,8 @@
 
 pub mod activity;
 pub mod boot;
+#[cfg(unix)]
+pub mod conversation;
 pub mod core;
 #[cfg(unix)]
 pub mod daemon;

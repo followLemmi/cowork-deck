@@ -614,6 +614,19 @@ impl PtyManager {
     }
 }
 
+/// End processes that lead a process session but have no terminal, with everything
+/// that is in those sessions. Waits for it, for as long as [`GRACE`].
+#[cfg(unix)]
+pub(crate) fn end_process_sessions(sids: &[i32]) {
+    let own = unsafe { libc::getsid(0) };
+    // The guard of `signal`, for the same reason.
+    let sids: Vec<i32> = sids.iter().copied().filter(|&sid| sid > 1 && sid != own).collect();
+    for &sid in &sids {
+        unsafe { libc::killpg(sid, libc::SIGTERM) };
+    }
+    sweep(&sids, GRACE);
+}
+
 /// Ask a session's processes to stop, and answer with the process session id
 /// that has to be swept afterwards.
 ///

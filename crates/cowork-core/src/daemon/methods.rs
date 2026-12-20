@@ -2,8 +2,8 @@
 //!
 //! The names and the parameters are those of the app's commands, so a frontend that
 //! calls one calls the other. [`NOT_SERVED`] is what the app has and this does not,
-//! and a test holds the two lists to the app's. What only the daemon has is
-//! `list_sessions`, `attach_session`, `detach_session` and `make_way`.
+//! and a test holds the two lists to the app's. What only the daemon has is in
+//! [`OWN`].
 //!
 //! # `now` and `work`
 //!
@@ -16,6 +16,7 @@
 
 use super::sessions::{Info, Kind, Writer};
 use super::Daemon;
+use crate::conversation::model::Reply;
 use crate::core::launch::{which_claude, LaunchRequest};
 use crate::core::sessions::CaptureOnClose;
 use crate::core::{tracker, transcript};
@@ -46,6 +47,14 @@ pub const NOT_SERVED: &[&str] = &[
     "sync_summary", "sync_preflight", "sync_probe", "sync_create", "sync_connect",
     "sync_disconnect", "sync_now", "sync_questions", "sync_merge_workspaces",
     "sync_keep_distinct",
+];
+
+/// What the app has no command for.
+#[cfg(test)]
+pub const OWN: &[&str] = &[
+    "make_way", "list_sessions", "attach_session", "detach_session",
+    "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
 ];
 
 /// The daemon, as one client calls into it.
@@ -224,11 +233,20 @@ pub const HERE: &[&str] = &[
     "start_session", "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
+    "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
 ];
 
 #[derive(Deserialize)]
 struct One {
     session: String,
+}
+
+/// A message that waits in a conversation.
+#[derive(Deserialize)]
+struct Waiting {
+    session: String,
+    message: String,
 }
 
 #[derive(Deserialize)]
@@ -345,6 +363,51 @@ impl Attached {
             "session_snapshots" => {
                 let ids = read::<Many>(params)?.session_ids;
                 Box::pin(async move { answer(ok(transcript::session_snapshots(ids).await)) })
+            }
+
+            // See `conversation` for how a client follows one.
+            "list_conversations" => now(ok(self.daemon.conversations.list())),
+            "read_conversation" => {
+                #[derive(Deserialize)]
+                struct P { session: String, #[serde(default)] since: u64 }
+                let p: P = read(params)?;
+                let conversation = self.daemon.conversations.get(&p.session)?;
+                Box::pin(async move { answer(conversation.read(p.since).await) })
+            }
+            "start_conversation" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: Option<String>, text: String }
+                let p: P = read(params)?;
+                now(self.daemon.conversations.start(p.workspace_id, p.text))
+            }
+            "send_message" => {
+                #[derive(Deserialize)]
+                struct P { session: String, text: String, #[serde(default)] now: bool }
+                let p: P = read(params)?;
+                now(self.daemon.conversations.get(&p.session)?.send(p.text, p.now))
+            }
+            "send_queued_message" => {
+                let p: Waiting = read(params)?;
+                now(self.daemon.conversations.get(&p.session)?.send_queued(&p.message))
+            }
+            "unqueue_message" => {
+                let p: Waiting = read(params)?;
+                now(self.daemon.conversations.get(&p.session)?.unqueue(&p.message))
+            }
+            "stop_conversation" => {
+                self.daemon.conversations.get(&read::<One>(params)?.session)?.stop();
+                now(ok(()))
+            }
+            "answer_conversation" => {
+                #[derive(Deserialize)]
+                struct P { session: String, ask: String, reply: Reply }
+                let p: P = read(params)?;
+                now(self.daemon.conversations.get(&p.session)?.answer(&p.ask, p.reply))
+            }
+            "remove_conversation" => {
+                let One { session } = read(params)?;
+                work(move || daemon.conversations.remove(&session))
             }
 
             _ => from_table(core.clone(), method, params)?,
