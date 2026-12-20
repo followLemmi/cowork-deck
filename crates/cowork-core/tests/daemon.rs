@@ -25,6 +25,12 @@ impl Drop for Deckd {
     }
 }
 
+/// Under `/tmp` by name. A socket's path has to fit in 104 bytes on macOS, and the
+/// directory it gives to temporary files takes half of that.
+fn short_dir() -> tempfile::TempDir {
+    tempfile::tempdir_in("/tmp").unwrap()
+}
+
 fn command(home: &Path) -> Command {
     let mut c = Command::new(BIN);
     c.env_clear().env("HOME", home).env("PATH", "/usr/bin:/bin").env("COWORK_CLAUDE_PATH", home.join("claude"));
@@ -44,7 +50,7 @@ fn wait<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
 
 fn start(prepare: impl FnOnce(&Path, &Path)) -> Deckd {
     use std::os::unix::fs::PermissionsExt;
-    let home = tempfile::tempdir().unwrap();
+    let home = short_dir();
     let claude = home.path().join("claude");
     std::fs::write(&claude, format!(
         "#!/bin/sh\nfor a; do last=$a; done\necho \"$last\" > '{0}/asked.part'\nmv '{0}/asked.part' '{0}/asked'\necho $$ > '{0}/pid'\nread line\n",
