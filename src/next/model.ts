@@ -53,6 +53,32 @@ export interface Task {
   /** The chat it came out of. */
   chat: string | null;
   copy: { project: string; path: string; branch: string; base: string | null };
+  /** Its copy's own port. An older daemon gives none. */
+  port?: number | null;
+  /** How the recipe's checks went last. */
+  checked?: Checked | null;
+}
+
+/** A project's recipe, as `read_recipe` has it. Each line is one entry. */
+export interface Recipe {
+  /** What git does not carry, brought from the project into each new copy. */
+  files: string[];
+  setup: string[];
+  checks: string[];
+}
+
+/** How one command went. */
+export interface Ran {
+  command: string;
+  ok: boolean;
+  ms: number;
+  /** The end of what it printed. */
+  tail: string;
+}
+
+export interface Checked {
+  atMs: number;
+  ran: Ran[];
 }
 
 /** What a task's copy holds, as `look_at_task` has it. */

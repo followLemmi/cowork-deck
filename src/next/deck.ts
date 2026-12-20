@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Exit, Info, Known, Listed, Placed, Reported, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Info, Known, Listed, Placed, Recipe, Reported, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -74,6 +74,18 @@ export class Deck {
   readonly finishTask = (task: string) => this.host.call<Standing>("finish_task", { task });
   /** With what is not committed only if that is `meant`. */
   readonly removeTask = (task: string, meant: boolean) => this.host.call("remove_task", { task, meant });
+
+  /** Run the checks of its project's recipe in its copy. Takes as long as they do. */
+  readonly checkTask = async (task: string): Promise<Checked> => {
+    const checked = await this.host.call<Checked>("check_task", { task });
+    await this.refresh();
+    return checked;
+  };
+
+  /** What a person saved, or a draft read from the project, which nothing runs. */
+  readonly readRecipe = (workspaceId: string) => this.host.call<{ recipe: Recipe; saved: boolean }>("read_recipe", { workspaceId });
+  /** `null` forgets it. */
+  readonly saveRecipe = (workspaceId: string, recipe: Recipe | null) => this.host.call("save_recipe", { workspaceId, recipe });
 
   private set(change: Partial<DeckState>): void {
     this.state = { ...this.state, ...change };
