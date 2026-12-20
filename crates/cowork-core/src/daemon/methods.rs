@@ -55,7 +55,7 @@ pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
-    "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task",
+    "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe",
 ];
 
@@ -237,7 +237,7 @@ pub const HERE: &[&str] = &[
     "session_activity", "session_snapshots",
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
-    "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task",
+    "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe",
 ];
 
@@ -440,6 +440,12 @@ impl Attached {
                 struct P { task: String, #[serde(default)] meant: bool }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.remove_task(&p.task, p.meant))
+            }
+            "add_agent" => {
+                #[derive(Deserialize)]
+                struct P { task: String, text: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.add_agent(&p.task, p.text))
             }
             "check_task" => {
                 let OneTask { task } = read(params)?;

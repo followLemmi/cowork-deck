@@ -40,7 +40,7 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "session"; id: string }
-  | { at: "new"; workspace: string | null; chat?: Session }
+  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session }
   | { at: "recipe"; workspace: string };
 
 const OVERVIEW: Place = { at: "overview" };
@@ -70,8 +70,10 @@ export function App({ deck }: { deck: Deck }) {
       <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go} />
       <main className="stage">
         {here.at === "new" ? (
-          <New key={here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat} canTask={canTask}
-            start={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
+          <New key={here.joining?.id ?? here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
+            joining={here.joining} canTask={canTask}
+            start={async (what, text) => go({ at: "session", id: await deck.start(what, text) })}
+            join={async (task, text) => go({ at: "session", id: await deck.addAgent(task, text) })} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
           : current ? <SessionPage key={current.id} session={current} />
