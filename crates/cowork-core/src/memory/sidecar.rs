@@ -66,10 +66,6 @@ const STATUS_DEADLINE: Duration = Duration::from_secs(30);
 /// somebody.
 const DOWNLOAD_IDLE: Duration = Duration::from_secs(180);
 
-fn binary_name() -> &'static str {
-    if cfg!(windows) { "cowork_memory.exe" } else { "cowork_memory" }
-}
-
 /// One hit, mirroring `index::Hit`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hit {
@@ -220,15 +216,12 @@ pub struct Sidecar {
 impl Sidecar {
     /// Resolve the binary and point it at a root.
     ///
-    /// Through the same probe the reporter and the task CLI use — next to the
-    /// running executable first, then the sibling `release` directory so
-    /// `tauri dev` finds a staged binary. One resolution rule for three sidecars,
-    /// rather than a third guess at where a bundle puts things.
+    /// Through the same probe the reporter and the task CLI use: one resolution
+    /// rule for three sidecars, rather than a third guess at where a bundle puts
+    /// things. See [`crate::helpers`].
     pub fn new(root: PathBuf) -> Sidecar {
-        let exe = std::env::current_exe().unwrap_or_default();
-        let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         Sidecar {
-            program: crate::resolve_reporter_path(&dir, binary_name(), |p| p.exists()),
+            program: crate::helpers::path("cowork_memory"),
             root,
         }
     }
@@ -844,7 +837,7 @@ exit 1"#,
     fn an_empty_placeholder_is_not_a_staged_sidecar() {
         let dir = std::env::temp_dir().join(format!("cd-sidecar-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(binary_name());
+        let p = dir.join("cowork_memory");
         std::fs::write(&p, b"").unwrap();
         let s = Sidecar { program: p.clone(), root: dir.clone() };
         assert!(!s.is_staged(), "an empty file is a placeholder, not a binary");

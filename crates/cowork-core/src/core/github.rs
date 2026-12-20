@@ -329,7 +329,7 @@ fn split_gh_response(out: &str) -> (Option<u64>, &str) {
 }
 
 pub fn issue_totals_argv_with_headers(repo: &str) -> Vec<String> {
-    let mut argv = cowork_deck::tasks::gh_issues::issue_totals_argv(repo);
+    let mut argv = crate::tasks::gh_issues::issue_totals_argv(repo);
     argv.push("--include".into());
     argv
 }
@@ -341,16 +341,16 @@ pub fn issue_totals_argv_with_headers(repo: &str) -> Vec<String> {
 pub(crate) fn repo_facts_for(
     state: &Core,
     workspace_id: &str,
-) -> Result<cowork_deck::tasks::gh_issues::RepoFacts, String> {
+) -> Result<crate::tasks::gh_issues::RepoFacts, String> {
     if let Some(f) = state.gh_repos().get(workspace_id).cloned() {
         return Ok(f);
     }
     let json = run_gh_for_workspace(
         state,
         workspace_id,
-        &cowork_deck::tasks::gh_issues::repo_facts_argv(),
+        &crate::tasks::gh_issues::repo_facts_argv(),
     )?;
-    let facts = cowork_deck::tasks::gh_issues::parse_repo_facts(&json)?;
+    let facts = crate::tasks::gh_issues::parse_repo_facts(&json)?;
     state.gh_repos().insert(workspace_id.to_string(), facts.clone());
     Ok(facts)
 }
@@ -364,7 +364,7 @@ impl Core {
         let out =
             run_gh_for_workspace(self, &workspace_id, &issue_totals_argv_with_headers(&facts.repo))?;
         let (remaining, body) = split_gh_response(&out);
-        let t = cowork_deck::tasks::gh_issues::parse_issue_totals(body)?;
+        let t = crate::tasks::gh_issues::parse_issue_totals(body)?;
         Ok(IssueTotalsView { open: t.open, closed: t.closed, rate_remaining: remaining })
     }
 }

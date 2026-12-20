@@ -144,15 +144,21 @@ jobs:
       - name: Seed the sidecar placeholders
         run: bash scripts/stage-sidecar.sh --seed-only
 
-      # No target filter, and that is worth stating because both obvious
-      # filters are wrong here. `--lib` reaches only `tasks` — every other
-      # module (commands, pty, gh, store, the scheduler) lives in the binary
-      # crate, so it covers 154 of 436 tests. `--bins` inverts the mistake and
-      # drops the lib plus the two integration suites in `src-tauri/tests/`.
-      # The default target set is the only one that runs all six binaries'
-      # worth.
+      # `--workspace`, because most of the suite is not in the app any more: the
+      # core is a crate of its own, and without the flag cargo tests the root
+      # package alone and is green about the rest. No target filter beside it,
+      # for the same reason: `--lib` drops the app and the helpers, `--bins` drops
+      # the core.
       - name: Tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
+
+      # The daemon has to build on a machine with no window system (ADR-0019).
+      # Nothing above would notice the core picking one up, since this runner
+      # has the headers installed. Asking cargo for the tree costs a second.
+      - name: The core does not depend on a window system
+        run: |
+          tree="$(cargo tree --manifest-path src-tauri/Cargo.toml -p cowork-core -e normal,build --prefix none)"
+          ! grep -E '^(tauri|wry|tao|gtk|webkit2gtk|objc2-app-kit)[ -]' <<< "$tree"
 
       # `--all-targets`, so the test code is linted too — and that is not
       # thoroughness for its own sake: half the dead code the audit turned up was
@@ -166,11 +172,10 @@ jobs:
       # job for the same answer.
       - name: Clippy
         if: startsWith(matrix.platform, 'ubuntu')
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
       # `cowork-memory` is a separate crate with its own target directory,
-      # deliberately outside any root `[workspace]` — one would move src-tauri's
-      # target directory and break the staging scripts. The consequence here is
+      # deliberately outside the workspace src-tauri is the root of. The consequence is
       # that the step above does not reach it: without naming it, its suite
       # never runs on a pull request, and a golden parity test that never runs
       # guards nothing.

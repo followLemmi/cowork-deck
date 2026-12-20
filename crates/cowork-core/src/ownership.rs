@@ -26,6 +26,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+/// The holder a session belongs to when nothing says otherwise: the app's first
+/// window. It is written into saved layouts, and an entry with no owner reads as
+/// this one, so the name is the core's and the shell's window carries it.
+pub const MAIN: &str = "main";
+
 /// Why an operation on a session was refused.
 ///
 /// Two cases and not one, because the frontend must do opposite things with

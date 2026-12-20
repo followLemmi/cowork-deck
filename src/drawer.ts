@@ -10,7 +10,7 @@ import { currentScale, terminalFontPx, UI_SCALE_EVENT } from "./ui-scale";
 import { icon } from "./icons";
 import { wireResizer } from "./resize";
 
-/** Must agree with `default_terminal_rows` in `src-tauri/src/model.rs`, which is
+/** Must agree with `default_terminal_rows` in `crates/cowork-core/src/model.rs`, which is
  *  what a `ui_state.json` written before the drawer existed reports. */
 export const DEFAULT_TERMINAL_ROWS = 14;
 /** Below four rows a terminal shows a prompt and nothing else, which is not a

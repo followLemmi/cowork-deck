@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use tokio::sync::Notify;
 
 /// The window the app opens with, and the only one that outlives every other.
-pub const MAIN: &str = "main";
+pub use cowork_core::ownership::MAIN;
 
 /// The panel behind the status-area icon.
 ///

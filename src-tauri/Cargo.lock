@@ -579,13 +579,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "cowork-deck"
-version = "0.6.0"
+name = "cowork-core"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "libc",
  "notify",
  "portable-pty",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "ulid",
+]
+
+[[package]]
+name = "cowork-deck"
+version = "0.6.0"
+dependencies = [
+ "chrono",
+ "cowork-core",
  "serde",
  "serde_json",
  "tauri",
@@ -598,7 +611,6 @@ dependencies = [
  "tauri-plugin-window-state",
  "tempfile",
  "tokio",
- "ulid",
 ]
 
 [[package]]

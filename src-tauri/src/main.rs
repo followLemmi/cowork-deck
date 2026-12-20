@@ -1,85 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod activity;
-mod model;
-mod store;
-mod sync;
 mod sync_cmd;
-mod gh;
-mod gh_pr;
-mod hooks;
-mod instance;
-mod listener;
-mod memory;
 mod memory_cmd;
-mod pty;
 mod commands;
-mod core;
-mod events;
-mod run_journal;
-mod runs;
-mod scheduler;
 mod tasks_cmd;
-mod resume_ids;
-mod session_cwd;
-mod transcripts;
+mod single_instance;
 mod tauri_sink;
 mod tray;
-mod usage;
-mod which;
-mod ownership;
-mod reachable;
 mod windows;
-use cowork_deck::tasks;
+use cowork_core::{core, events, helpers, instance, listener, memory, resume_ids, run_journal, scheduler, store, usage};
 
 use commands::AppState;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
-
-fn reporter_name() -> &'static str {
-    if cfg!(windows) { "cowork_report.exe" } else { "cowork_report" }
-}
-
-/// Resolve the reporter binary path by probing an ordered list of candidate
-/// locations, returning the first that exists. Order: next to the current exe
-/// (bundled sidecar / release build), then the sibling `release` dir (so
-/// `tauri dev`, whose exe lives in `target/debug`, still finds a staged
-/// reporter). Falls back to the exe-adjacent path so bundled behavior is
-/// unchanged when nothing is found.
-fn resolve_reporter_path(exe_dir: &Path, name: &str, exists: impl Fn(&Path) -> bool) -> PathBuf {
-    let candidates = [
-        exe_dir.join(name),
-        exe_dir.join("..").join("release").join(name),
-    ];
-    for c in &candidates {
-        if exists(c) {
-            return c.clone();
-        }
-    }
-    candidates[0].clone()
-}
-
-fn reporter_path() -> String {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    resolve_reporter_path(&dir, reporter_name(), |p| p.exists())
-        .to_string_lossy()
-        .to_string()
-}
-
-fn task_bin_name() -> &'static str {
-    if cfg!(windows) { "cowork_task.exe" } else { "cowork_task" }
-}
-
-fn task_bin_path() -> String {
-    let exe = std::env::current_exe().unwrap_or_default();
-    let dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    resolve_reporter_path(&dir, task_bin_name(), |p| p.exists())
-        .to_string_lossy()
-        .to_string()
-}
 
 /// Whether the app may go now, and the one place that decides it.
 ///
@@ -124,7 +58,7 @@ fn main() {
         // created later, when the event loop reports ready. A second launch
         // therefore exits from inside this call — before a window, before the
         // run journal is swept, before anything below has run at all (#361).
-        .plugin(instance::plugin())
+        .plugin(single_instance::plugin())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         // Geometry survives a restart; visibility does not, and the flag saying
@@ -268,8 +202,8 @@ fn main() {
                 events.clone(),
                 core::Host {
                     listener_port: port,
-                    reporter_path: reporter_path(),
-                    task_bin_path: task_bin_path(),
+                    reporter_path: helpers::path("cowork_report").to_string_lossy().to_string(),
+                    task_bin_path: helpers::path("cowork_task").to_string_lossy().to_string(),
                 },
             ));
             app.manage(AppState {
@@ -550,41 +484,4 @@ fn main() {
             }
             _ => {}
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn prefers_reporter_next_to_exe() {
-        let dir = Path::new("/app");
-        let got = resolve_reporter_path(dir, "cowork_report", |p| {
-            p == Path::new("/app/cowork_report")
-        });
-        assert_eq!(got, Path::new("/app/cowork_report"));
-    }
-
-    #[test]
-    fn falls_back_to_release_sibling_in_dev() {
-        let dir = Path::new("/proj/target/debug");
-        let release = dir.join("..").join("release").join("cowork_report");
-        let got = resolve_reporter_path(dir, "cowork_report", |p| p == release);
-        assert_eq!(got, release);
-    }
-
-    #[test]
-    fn defaults_to_exe_dir_when_none_exist() {
-        let dir = Path::new("/app");
-        let got = resolve_reporter_path(dir, "cowork_report", |_| false);
-        assert_eq!(got, Path::new("/app/cowork_report"));
-    }
-
-    #[test]
-    fn task_bin_resolves_next_to_the_exe_like_the_reporter() {
-        let dir = Path::new("/app");
-        let got = resolve_reporter_path(dir, task_bin_name(), |p| p == Path::new("/app/cowork_task"));
-        assert_eq!(got, Path::new("/app/cowork_task"));
-    }
 }

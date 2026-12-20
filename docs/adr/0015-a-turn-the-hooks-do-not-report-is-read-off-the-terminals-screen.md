@@ -14,9 +14,9 @@ deciders:
 ## Context
 
 A session's state on the deck is reported entirely by the hooks
-`src-tauri/src/hooks.rs` installs: `UserPromptSubmit` and `PreToolUse` say
+`crates/cowork-core/src/hooks.rs` installs: `UserPromptSubmit` and `PreToolUse` say
 `working`, `Stop` says `done`, `SessionEnd` says `ended`. `event_kind_to_state`
-in `src-tauri/src/model.rs` maps them and does nothing else — there is no
+in `crates/cowork-core/src/model.rs` maps them and does nothing else — there is no
 fallback, no timeout, and nothing that reacts to an event that never arrives.
 
 **Claude Code's `Stop` hook does not run when a turn ends because the person
