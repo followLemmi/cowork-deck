@@ -31,8 +31,6 @@ pub struct Capabilities {
     /// Our hook hears when a command is over, which the queue needs to let the next
     /// one run before it gives up waiting.
     pub ran: bool,
-    /// It can be told to edit files without asking, in place of asking.
-    pub edits: bool,
     /// It sets subagents to work, which the conversation shows.
     pub subagents: bool,
     /// The memory's tools reach it.

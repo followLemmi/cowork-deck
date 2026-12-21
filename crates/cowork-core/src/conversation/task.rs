@@ -18,8 +18,23 @@ const UNKNOWN: &str = "cowork-deck does not know what this does.";
 const NO_COPIES: &str = "This task has its own copy of the project already, and everybody in it works there. \
     Do this without another worktree.";
 
-/// `copy` is the root of the task's copy.
-pub fn may(tool: &str, input: &Value, copy: &Path) -> Verdict {
+const EDIT: &str = "This changes files in the task's copy.";
+const COMMAND: &str = "This command may change something.";
+
+/// `copy` is the root of the task's copy. With `asks` the person sees every change
+/// before it is made, there as well.
+pub fn may(tool: &str, input: &Value, copy: &Path, asks: bool) -> Verdict {
+    match free(tool, input, copy) {
+        Verdict::Yes if asks && EDITS.contains(&tool) => Verdict::Ask(EDIT),
+        Verdict::Yes if asks && matches!(tool, "Bash" | "Monitor") && !input["command"].as_str().is_some_and(chat::only_reads) => Verdict::Ask(COMMAND),
+        verdict => verdict,
+    }
+}
+
+/// The tools that write files.
+pub const EDITS: &[&str] = &["Edit", "MultiEdit", "Write", "NotebookEdit"];
+
+fn free(tool: &str, input: &Value, copy: &Path) -> Verdict {
     match tool {
         // Several files in one edit.
         "Edit" if input["paths"].is_array() => {
@@ -273,7 +288,7 @@ mod tests {
         std::fs::create_dir_all(copy.join("src")).unwrap();
         std::fs::create_dir(dir.path().join("shop")).unwrap();
         std::os::unix::fs::symlink(dir.path().join("shop"), copy.join("link")).unwrap();
-        let write = |path: &Path| may("Write", &json!({ "file_path": path }), &copy);
+        let write = |path: &Path| may("Write", &json!({ "file_path": path }), &copy, false);
         for path in ["src/a.rs", "new/deep/a.rs", "src/../b"] {
             assert_eq!(write(&copy.join(path)), Verdict::Yes, "{path}");
         }
@@ -282,12 +297,12 @@ mod tests {
         for path in ["../shop/a", "link/a", ".git", "src/../../shop/a", "link/../a"] {
             assert_eq!(write(&copy.join(path)), Verdict::Ask(OUTSIDE), "{path}");
         }
-        assert_eq!(may("Edit", &json!({}), &copy), Verdict::Ask(OUTSIDE));
+        assert_eq!(may("Edit", &json!({}), &copy, false), Verdict::Ask(OUTSIDE));
     }
 
     #[test]
     fn other_tools() {
-        let may = |tool, input| may(tool, &input, Path::new("/w"));
+        let may = |tool, input| may(tool, &input, Path::new("/w"), false);
         assert_eq!(may("Read", json!({})), Verdict::Fine);
         assert_eq!(may("Agent", json!({})), Verdict::Yes);
         assert!(matches!(may("Agent", json!({ "isolation": "worktree" })), Verdict::No(_)));
@@ -295,5 +310,17 @@ mod tests {
         assert_eq!(may("mcp__jira__get", json!({})), Verdict::Ask(SERVICE));
         assert_eq!(may("mcp__cowork-memory__read_note", json!({})), Verdict::Yes);
         assert_eq!(may("CronCreate", json!({})), Verdict::Ask(UNKNOWN));
+    }
+
+    #[test]
+    fn one_that_asks_puts_every_change_to_the_person() {
+        let may = |tool, input| may(tool, &input, Path::new("/w"), true);
+        assert_eq!(may("Edit", json!({ "file_path": "/w/a" })), Verdict::Ask(EDIT));
+        assert_eq!(may("Edit", json!({ "paths": ["/w/a"] })), Verdict::Ask(EDIT));
+        assert_eq!(may("Write", json!({ "file_path": "/etc/a" })), Verdict::Ask(OUTSIDE));
+        assert_eq!(may("Bash", json!({ "command": "sed -i s/a/b/ x" })), Verdict::Ask(COMMAND));
+        assert_eq!(may("Bash", json!({ "command": "git push" })), Verdict::Ask(PUSH));
+        assert_eq!(may("Bash", json!({ "command": "git diff" })), Verdict::Yes);
+        assert_eq!(may("Read", json!({ "file_path": "/w/a" })), Verdict::Fine);
     }
 }
