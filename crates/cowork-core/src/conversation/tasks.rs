@@ -184,7 +184,7 @@ impl Conversations {
     pub fn check_task(&self, id: &str) -> Result<Checked, WireError> {
         let task = self.shared.tasks.get(id).map_err(failed)?;
         let recipe = self.shared.recipes.get(&task.workspace_id).unwrap_or_default();
-        let (_, env) = self.shared.core.agent_command(Some(&task.workspace_id));
+        let (_, env) = self.shared.agent(Some(&task.workspace_id));
         let checked = self.shared.tasks.check(id, &recipe, &env).map_err(failed);
         (self.shared.listed)();
         checked
