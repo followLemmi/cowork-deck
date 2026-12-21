@@ -217,3 +217,37 @@ fn reporter_extracts_notification_type_from_stdin() {
         "got: {line}"
     );
 }
+
+/// `cowork_report gate`, asked about a call by a runtime, with `answer` from the deck.
+fn gate(answer: Option<&'static str>) -> (Option<i32>, String, String) {
+    use std::io::Write;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let deck = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        let asked = format!("{} {}", lines.next().unwrap().unwrap(), lines.next().unwrap().unwrap());
+        if let Some(answer) = answer {
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+        asked
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cowork_report"))
+        .args(["gate", &port.to_string(), "word"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"{\n\"tool_name\": \"Bash\"}\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code(), String::from_utf8(out.stdout).unwrap(), deck.join().unwrap())
+}
+
+/// Codex takes 2 for a refusal, and the hook is what holds it to the deck's rules.
+#[test]
+fn the_gate_passes_the_answer_on_and_refuses_without_one() {
+    let (code, said, asked) = gate(Some("{\"a\":1}"));
+    assert_eq!((code, said.trim()), (Some(0), "{\"a\":1}"));
+    assert_eq!(asked.split_whitespace().collect::<String>(), "word{\"tool_name\":\"Bash\"}");
+    assert_eq!(gate(None).0, Some(2), "closed without an answer");
+    let nobody = Command::new(env!("CARGO_BIN_EXE_cowork_report")).args(["gate", "1", "word"]).stdin(Stdio::null()).output().unwrap();
+    assert_eq!(nobody.status.code(), Some(2), "nobody there");
+}

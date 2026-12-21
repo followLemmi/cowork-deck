@@ -1,7 +1,8 @@
 //! The agent's process: started, fed, listened to and ended.
 
 use super::model::{Activity, Body};
-use super::runtime::Start;
+use super::door::Door;
+use super::runtime::{Opened, Said, Start};
 use super::{instructions, lock, Conversation};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -16,18 +17,31 @@ pub const FIRST: &str = "first";
 /// How much of what it said on stderr is kept, from the end.
 const COMPLAINT: usize = 2000;
 
+/// What a person said, under the name it is sent by.
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub name: String,
+    pub text: String,
+}
+
+impl Message {
+    pub fn said(&self) -> Said<'_> {
+        Said::Message { name: &self.name, text: &self.text }
+    }
+}
+
 pub struct Child {
     pub number: u64,
     /// `None` while it is being started.
     pub pid: Option<i32>,
     /// What it is to be told once it is ready.
-    pub first: Option<Value>,
+    pub first: Option<Message>,
     to: mpsc::Sender<Value>,
 }
 
 impl Child {
     /// And what it is to read, which is kept for it until it runs.
-    pub fn new(number: u64, first: Value) -> (Child, mpsc::Receiver<Value>) {
+    pub fn new(number: u64, first: Message) -> (Child, mpsc::Receiver<Value>) {
         let (to, input) = mpsc::channel();
         (Child { number, pid: None, first: Some(first), to }, input)
     }
@@ -73,11 +87,11 @@ impl Conversation {
     fn spawn(self: &Arc<Self>, launch: Launch, input: mpsc::Receiver<Value>) -> Result<String, String> {
         let core = &self.shared.core;
         let ws = launch.workspace_id.as_deref();
-        let runtime = self.shared.runtime.clone();
-        let (program, mut env) = self.shared.agent(ws);
-        let profile = ws.and_then(|ws| self.shared.profiles.of(ws));
+        let runtime = self.runtime.clone();
+        let (program, mut env) = self.shared.agent(ws, &*runtime);
+        let profile = ws.and_then(|ws| self.shared.profiles.of(ws)).filter(|p| p.runtime == runtime.id());
         if let Some(profile) = &profile {
-            env.extend(self.shared.profiled(profile)?);
+            env.extend(self.shared.profiled(profile, &*runtime)?);
         }
         let mut task = None;
         if let Some(id) = &launch.task {
@@ -100,8 +114,18 @@ impl Conversation {
         let program = program.ok_or_else(|| format!("{} was not found on this machine.", runtime.name()))?;
         let session = self.session();
         let resume = launch.resume.as_deref().filter(|_| runtime.capabilities().resume);
-        let start = Start { core, workspace: ws, session: &session, resume, instructions: instructions::instructions(task), profile: profile.as_ref() };
-        let args = runtime.args(&start);
+        let start = Start {
+            core,
+            workspace: ws,
+            cwd: &launch.cwd,
+            task: launch.task.is_some(),
+            session: &session,
+            resume,
+            instructions: instructions::instructions(task),
+            profile: profile.as_ref(),
+        };
+        let Opened { args, mut link, door } = runtime.open(&start)?;
+        let door: Option<Arc<Door>> = door.map(Arc::new);
 
         // In the agents' slice, where there is one. Not in a test, which runs its own.
         let sliced = cfg!(not(test)) && super::machine::ceiling();
@@ -140,8 +164,15 @@ impl Conversation {
         // Given up on in the meantime. Its input is dropped with this.
         let wanted = {
             let mut st = lock(&self.state);
-            let current = st.child.as_mut().filter(|c| c.number == launch.number);
-            current.map(|c| c.pid = Some(pid)).is_some()
+            match st.child.as_mut().filter(|c| c.number == launch.number) {
+                Some(child) => {
+                    child.pid = Some(pid);
+                    link.say(Said::Start { id: FIRST }).into_iter().for_each(|m| child.tell(m));
+                    st.link = Some(link);
+                    true
+                }
+                None => false,
+            }
         };
         if !wanted {
             end(vec![pid]);
@@ -149,10 +180,17 @@ impl Conversation {
             return Err(String::new());
         }
 
+        if let Some(door) = &door {
+            let (this, number) = (self.clone(), launch.number);
+            door.listen(move |asked| this.heard(number, &asked)).map_err(|e| format!("{} could not be listened to: {e}", runtime.name()))?;
+        }
         std::thread::spawn(move || {
             // Until it stops reading, or nobody has anything to say to it any more,
             // which closes its input.
             for message in input {
+                if door.as_ref().is_some_and(|d| d.take(&message)) {
+                    continue;
+                }
                 let mut line = message.to_string();
                 line.push('\n');
                 if stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).is_err() {
@@ -184,7 +222,7 @@ impl Conversation {
         let _ = all_heard.recv_timeout(Duration::from_secs(2));
         end(vec![pid]);
         let complaint = complaint.join().unwrap_or_default();
-        Ok(if complaint.is_empty() { format!("Claude Code ended unexpectedly ({status}).") } else { complaint })
+        Ok(if complaint.is_empty() { format!("{} ended unexpectedly ({status}).", runtime.name()) } else { complaint })
     }
 }
 

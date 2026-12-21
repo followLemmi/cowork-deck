@@ -43,6 +43,7 @@ it("says in a line what was done", () => {
 it("names a step by what it is about, from the chat's own folder", () => {
   expect(subject({ file_path: "/w/relay/src/a.ts" }, "/w/relay")).toBe("src/a.ts");
   expect(subject({ command: "ls", description: "List the files" }, "/w")).toBe("List the files");
+  expect(subject({ file_path: "/w/a.ts", paths: ["/w/a.ts", "/w/b.ts", "/w/c.ts"], patch: "…" }, "/w")).toBe("a.ts and 2 more");
   expect(subject({ key: "A-1" }, "/w")).toBe("");
 });
 
@@ -50,6 +51,7 @@ it("gives a step in full, and nothing twice", () => {
   expect(whole(tool(0, "Read", { file_path: "a.ts" }, { output: "one" }))).toBe("one");
   expect(whole(tool(0, "Bash", { command: "ls", description: "List" }, { output: "a" }))).toBe("$ ls\n\na");
   expect(whole(tool(0, "x", { key: "A-1" }, { output: "a" }))).toBe('{\n  "key": "A-1"\n}\n\na');
+  expect(whole(tool(0, "Edit", { file_path: "a.ts", paths: ["a.ts"], patch: "+one" }))).toBe("+one");
   expect(whole(tool(0, "Grep", { pattern: "x" }))).toBe("Nothing came back.");
   expect(whole(tool(0, "Bash", { command: "ls" }, { progress: "running" }))).toBe("$ ls");
 });

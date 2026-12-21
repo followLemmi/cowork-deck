@@ -46,6 +46,22 @@ pub fn which_claude() -> Option<which::Resolution> {
     Some(CLAUDE_CACHE.get_or_init(|| found).clone())
 }
 
+static CODEX_CACHE: std::sync::OnceLock<which::Resolution> = std::sync::OnceLock::new();
+
+/// [`which_claude`], for Codex.
+pub fn which_codex() -> Option<which::Resolution> {
+    if let Some(p) = std::env::var("COWORK_CODEX_PATH").ok().filter(|p| !p.is_empty()) {
+        return Some(which::Resolution { program: p, path_env: None });
+    }
+    if let Some(hit) = CODEX_CACHE.get() {
+        return Some(hit.clone());
+    }
+    let mut candidates = which::under_home(&[".local/bin/codex", ".npm-global/bin/codex", ".volta/bin/codex", ".bun/bin/codex", ".cargo/bin/codex"]);
+    candidates.extend(["/opt/homebrew/bin/codex", "/usr/local/bin/codex"].map(String::from));
+    let found = which::discover(&["codex"], &candidates, &which::version_runs)?;
+    Some(CODEX_CACHE.get_or_init(|| found).clone())
+}
+
 /// The sentence a workspace with no folder on this machine gets.
 ///
 /// A marker the frontend can match on, the way `unavailableFrom` matches the
