@@ -12,7 +12,7 @@
 
 use cowork_core::daemon::local::{self, Failed};
 use cowork_core::peer::{self, Caller, Reach};
-use cowork_core::wire::client::{self, Arrival, Arrivals, Client};
+use cowork_core::wire::client::{Arrival, Arrivals, Client};
 use cowork_core::wire::hello::{Hello, Refused};
 use cowork_core::wire::message::{Code, WireError};
 use serde::Serialize;
@@ -108,19 +108,11 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
     let caller = deck.caller.get_or_try_init(|| async {
         peer::key(&dir).map(|key| Caller::new(key, Reach::Client)).map_err(|e| format!("this machine has no key ({e})"))
     }).await.map_err(unreachable)?;
-    let (conn, stream) = caller.connect(host.into()).await.map_err(unreachable)?;
-    let (client, arrivals, core) = match client::connect(stream, &Hello::client(cowork_core::version())).await {
-        Ok(greeted) => greeted,
-        Err(why) => {
-            // A host that refuses this machine says why as it closes.
-            let _ = tokio::time::timeout(Duration::from_secs(5), conn.closed()).await;
-            let kind = if peer::not_paired(&conn) { "notPaired" } else { "refused" };
-            return Err(match peer::closed_because(&conn) {
-                Some(said) => NotAttached { kind, message: said },
-                None => NotAttached::from(Failed::Refused(why)),
-            });
-        }
-    };
+    let (conn, client, arrivals, core) = caller.attach(host.into(), &Hello::client(cowork_core::version())).await
+        .map_err(|why| match why {
+            peer::Unreached::NotPaired(said) => NotAttached { kind: "notPaired", message: said },
+            peer::Unreached::Unreachable(said) => unreachable(said),
+        })?;
     deck.clients().insert(machine, client);
     let outdated = core.version != cowork_core::version();
     tauri::async_runtime::spawn(pass_on(arrivals, heard, Some(conn)));
