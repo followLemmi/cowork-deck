@@ -88,7 +88,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .is-failed { --state: var(--err); }
 .is-working, .is-inReview { --state: var(--work); }
 .is-finished { --state: var(--done); }
-.is-idle, .is-ended, .is-done { --state: var(--idle); }
+.is-idle, .is-ended, .is-done, .is-planned { --state: var(--idle); }
 .mark { width: 14px; height: 14px; flex: none; color: var(--state); }
 .mark svg { width: 14px; height: 14px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .word { display: inline-flex; align-items: center; gap: 7px; color: var(--state); font-weight: 500; white-space: nowrap; }
@@ -363,3 +363,51 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .machines .over-ssh select { appearance: none; -webkit-appearance: none; width: 100%; height: 34px; padding: 0 28px 0 12px; border-radius: 9px; background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 0.75px var(--line-2); }
 .machines .over-ssh .pick .icon { position: absolute; right: 10px; width: 11px; transform: rotate(90deg); pointer-events: none; }
 .button.danger { background: none; color: var(--err); box-shadow: inset 0 0 0 1px var(--err); }
+
+/* --- a plan, and a task that is planned --- */
+
+.plan { display: grid; grid-template-columns: minmax(0, 1fr); font-size: 14px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.plan.sheet > :not(:first-child) { border-top: 1px solid var(--line); }
+.plan input:not([type]), .plan textarea { width: 100%; padding: 3px 6px; margin-left: -6px; border-radius: 7px; outline: 0; }
+.plan input:not([type]):focus-visible, .plan textarea:focus-visible { background: var(--hover); box-shadow: inset 0 0 0 1px var(--accent); }
+.plan .goal { display: grid; gap: 2px; padding: 12px 14px 10px; }
+.plan .goal .dim { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; }
+.plan .goal input { font-size: 16px; font-weight: 600; }
+.plan ol, .steps-of ol { display: grid; list-style: none; padding: 0; margin: 0; }
+.plan li { display: flex; align-items: start; gap: 10px; padding: 10px 14px; }
+.plan li + li { border-top: 1px solid var(--line); }
+.plan .n, .steps-of .n { flex: none; width: 20px; height: 20px; margin-top: 3px; display: grid; place-items: center; border-radius: 50%; font-size: 11.5px; font-weight: 600; color: var(--mid); background: var(--hover); font-variant-numeric: tabular-nums; }
+.plan .what { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.plan .what input { font-weight: 550; }
+.plan textarea { resize: none; color: var(--mid); line-height: 1.5; }
+.plan .after { display: flex; align-items: center; gap: 7px; margin-top: 3px; font-size: 12.5px; color: var(--mid); }
+.plan .after input { accent-color: var(--accent); }
+.plan .moves { display: flex; gap: 2px; opacity: 0.35; transition: opacity 0.15s; }
+.plan li:is(:hover, :focus-within) .moves { opacity: 1; }
+.plan footer { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.plan footer .dim { flex: 1; font-size: 12.5px; }
+.plan > .bad { padding: 8px 14px; }
+.plan.made { display: flex; align-items: center; gap: 12px; padding: 10px 14px; box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.plan.made h3 { flex: 1; display: flex; align-items: center; gap: 9px; font-weight: 550; min-width: 0; }
+.plan.made > :not(:first-child) { border-top: 0; }
+
+.planned .page { display: flex; flex-direction: column; padding: 76px 24px 8px; }
+.planned .page > * { width: 100%; max-width: 728px; margin-inline: auto; }
+.brief { flex: 1; display: grid; align-content: start; gap: 22px; padding: 12px 0 28px; font-size: 14.5px; line-height: 1.6; }
+.brief h3.dim { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
+.steps-of h3 { display: flex; align-items: center; gap: 9px; padding: 11px 14px; font-weight: 600; }
+.steps-of ol > li + li { border-top: 1px solid var(--line); }
+.steps-of .line { min-height: 38px; }
+.steps-of .line .n { margin-top: 0; }
+.steps-of .line:disabled { cursor: default; }
+.steps-of li[aria-current] .line { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.steps-of li[aria-current] .n { color: var(--fg); background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.steps-of details { padding: 9px 14px 12px; }
+.steps-of summary { display: flex; align-items: center; gap: 8px; color: var(--mid); cursor: default; }
+.steps-of details[open] summary .icon { transform: rotate(90deg); }
+.steps-of details .md { margin-top: 8px; font-size: 13.5px; }
+.start .composer .writing { align-items: center; }
+
+.goals .sheet .line .count { color: var(--mid); font-variant-numeric: tabular-nums; }
+.progress { width: 88px; height: 4px; flex: none; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.progress > span { display: block; height: 100%; border-radius: inherit; background: var(--done); }

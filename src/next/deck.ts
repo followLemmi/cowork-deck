@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Checked, Exit, Info, Issue, Known, Listed, Placed, Recipe, Reported, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Goal, Info, Issue, Known, Listed, Placed, Plan, Recipe, Reported, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -75,6 +75,21 @@ export class Deck {
   /** Set another agent to work on a task, and say which conversation it is. */
   readonly addAgent = async (task: string, text: string): Promise<string> => {
     const chat = await this.host.call<Listed>("add_agent", { task, text });
+    await this.refresh();
+    return chat.session;
+  };
+
+  /** Make a goal of a chat's plan, with a task for each step and an issue for each
+   *  in the tracker. Nothing starts. Says why some have no issue, if they have not. */
+  readonly createPlan = async (chat: string, plan: Plan): Promise<{ goal: Goal; tasks: Task[]; note: string | null }> => {
+    const made = await this.host.call<{ goal: Goal; tasks: Task[]; note: string | null }>("create_plan", { chat, plan });
+    await this.refresh();
+    return made;
+  };
+
+  /** Begin a planned task, and say which conversation it is. Without `text` its agent starts from the brief. */
+  readonly startPlanned = async (task: string, text?: string): Promise<string> => {
+    const chat = await this.host.call<Listed>("start_planned", { task, text: text || null });
     await this.refresh();
     return chat.session;
   };
@@ -199,15 +214,16 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, tasks] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, tasks, goals] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
         unlessOld<Listed[]>("list_conversations"),
         unlessOld<Task[]>("list_tasks"),
+        unlessOld<Goal[]>("list_goals"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, tasks }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, tasks, goals }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);

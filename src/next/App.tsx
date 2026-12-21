@@ -10,6 +10,8 @@ import { New } from "./New";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
+import { PlanIn } from "./Plan";
+import { PlannedPage } from "./PlannedPage";
 import { SessionPage } from "./SessionPage";
 import { Sidebar } from "./Sidebar";
 
@@ -70,6 +72,18 @@ export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
   const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
+  const goals = known.goals ?? [];
+  // A task is shown as its first agent's conversation, or as planned.
+  const goTask = (task: string) => {
+    const to = sessions.find((s) => s.task?.id === task && !s.agent);
+    if (to) go({ at: "session", id: to.id });
+  };
+  const planning = current?.kind === "chat" && !current.task && current.workspace && known.goals !== null ? {
+    session: current.id,
+    goals,
+    create: (plan: Parameters<typeof deck.createPlan>[1]) => deck.createPlan(current.id, plan),
+    open: (goal: { tasks: string[] }) => goal.tasks[0] && goTask(goal.tasks[0]),
+  } : null;
   return (
     <OpenLink value={deck.host.open}>
     <div className="shell">
@@ -86,9 +100,17 @@ export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
             join={async (task, text) => go({ at: "session", id: await deck.addAgent(task, text) })} issues={deck.listIssues} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
-          : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
+          : current?.kind === "chat" ? (
+            <PlanIn.Provider value={planning}>
+              <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
+            </PlanIn.Provider>
+          )
+          : current?.kind === "planned" ? (
+            <PlannedPage key={current.id} deck={deck} session={current} sessions={sessions}
+              goal={goals.find((g) => g.id === current.task?.goal) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
+          )
           : current ? <SessionPage key={current.id} session={current} />
-          : <Overview sessions={sessions} canChat={canChat} now={now} go={go} />}
+          : <Overview sessions={sessions} goals={goals} canChat={canChat} now={now} go={go} goTask={goTask} />}
         <Notice state={state} retry={() => void deck.refresh()} />
       </main>
     </div>
