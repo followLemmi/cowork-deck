@@ -18,6 +18,18 @@ struct Host {
     machine: Device,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<Relay>,
+    /// The SSH host it was set up through, by which it can be taken off again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh: Option<String>,
+}
+
+/// A host as the window sees it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Machine {
+    #[serde(flatten)]
+    pub device: Device,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
 }
 
 pub struct Hosts {
@@ -37,17 +49,40 @@ impl Hosts {
     }
 
     /// The machines, without the tokens of their relays.
-    pub fn list(&self) -> Vec<Device> {
-        self.list.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|h| h.machine.clone()).collect()
+    pub fn list(&self) -> Vec<Machine> {
+        self.lock().iter().map(|h| Machine { device: h.machine.clone(), ssh: h.ssh.clone() }).collect()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Host>> {
+        self.list.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The SSH host `id` was set up through, if it was.
+    pub fn ssh_of(&self, id: &str) -> Option<String> {
+        self.lock().iter().find(|h| h.machine.id == id).and_then(|h| h.ssh.clone())
+    }
+
+    /// Note that `id` was set up through the SSH host `ssh`.
+    pub fn set_up_over(&self, id: &str, ssh: &str) -> io::Result<()> {
+        let mut list = self.lock();
+        let mut next = list.clone();
+        for h in next.iter_mut().filter(|h| h.machine.id == id) {
+            h.ssh = Some(ssh.into());
+        }
+        write_list(&self.path, &next)?;
+        *list = next;
+        Ok(())
     }
 
     /// Paired again, it keeps its one entry, under the newer name and relay.
     pub fn add(&self, id: &str, name: &str, relay: Option<Relay>) -> io::Result<Device> {
-        let mut list = self.list.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut list = self.lock();
         let machine = Device { id: id.into(), name: name.into(), paired_ms: chrono::Utc::now().timestamp_millis() };
         let mut next = list.clone();
+        // Set up over SSH before, it still is.
+        let ssh = next.iter().find(|h| h.machine.id == id).and_then(|h| h.ssh.clone());
         next.retain(|h| h.machine.id != id);
-        next.push(Host { machine: machine.clone(), relay });
+        next.push(Host { machine: machine.clone(), relay, ssh });
         write_list(&self.path, &next)?;
         *list = next;
         Ok(machine)
@@ -55,7 +90,7 @@ impl Hosts {
 
     /// Whether it was there.
     pub fn remove(&self, id: &str) -> io::Result<bool> {
-        let mut list = self.list.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut list = self.lock();
         if !list.iter().any(|h| h.machine.id == id) {
             return Ok(false);
         }
@@ -82,8 +117,13 @@ mod tests {
         assert_eq!(relay_of(&path, "k1").unwrap(), Some(relay));
         assert_eq!(relay_of(&path, "k2").unwrap(), None);
         assert!(!serde_json::to_string(&hosts.list()).unwrap().contains("t0ken"), "the window is not given the token");
-        let names = |h: &Hosts| h.list().iter().map(|d| format!("{}={}", d.id, d.name)).collect::<Vec<_>>();
+        let names = |h: &Hosts| h.list().iter().map(|m| format!("{}={}", m.device.id, m.device.name)).collect::<Vec<_>>();
         assert_eq!(names(&Hosts::open(&path).unwrap()), ["k2=server", "k1=desktop"]);
+        hosts.set_up_over("k1", "desk").unwrap();
+        hosts.add("k1", "desktop", None).unwrap();
+        assert_eq!(Hosts::open(&path).unwrap().ssh_of("k1").as_deref(), Some("desk"), "pairing again keeps it");
+        assert!(serde_json::to_string(&hosts.list()).unwrap().contains(r#""ssh":"desk""#));
+        assert_eq!(hosts.ssh_of("k2"), None);
         assert!(hosts.remove("k2").unwrap() && !hosts.remove("k2").unwrap());
         assert_eq!(names(&Hosts::open(&path).unwrap()), ["k1=desktop"]);
     }

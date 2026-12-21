@@ -18,6 +18,7 @@
 pub mod devices;
 pub mod hosts;
 pub mod relay;
+pub mod ssh;
 
 /// For a client of [`Caller`], which names machines and holds connections.
 pub use iroh::endpoint::Connection;

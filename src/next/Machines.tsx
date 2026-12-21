@@ -1,7 +1,7 @@
 /** The other machines: which this window is looking at, and which are paired with
  *  this one either way (ADR-0023). What is paired is always this machine's to say,
  *  so all of it is asked of this machine's daemon, whichever one is looked at. */
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Host } from "./host";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
@@ -11,6 +11,17 @@ export interface Machine {
   id: string;
   name: string;
   pairedMs: number;
+  /** The SSH host it was set up through, by which it can be taken off again. */
+  ssh?: string;
+}
+
+/** What ssh knows of a host before anything is done on it. */
+export type Look = { kind: "known" } | { kind: "unknown"; key: string };
+
+/** A machine set up over SSH, and what the person should know about it. */
+export interface SetUp {
+  machine: Machine;
+  note: string | null;
 }
 
 interface Invitation {
@@ -65,6 +76,22 @@ export class Machines {
   readonly forget = async (id: string): Promise<void> => {
     await this.host.call("forget_host", { id });
     await this.load();
+  };
+  /** The hosts in the SSH config of whoever is at this machine. */
+  readonly sshHosts = () => this.host.call<string[]>("list_ssh_hosts");
+  readonly look = (host: string) => this.host.call<Look>("look_over_ssh", { host });
+  /** Put the daemon on `host`, keep it running there, and pair with it. `key` is
+   *  the one a person checked, for a host ssh did not know. */
+  readonly setUp = async (host: string, key: string | null): Promise<SetUp> => {
+    const done = await this.host.call<SetUp>("set_up_over_ssh", { host, key });
+    await this.load();
+    return done;
+  };
+  /** Take the daemon off a machine set up over SSH, and forget it. */
+  readonly remove = async (id: string): Promise<string> => {
+    const said = await this.host.call<string>("remove_over_ssh", { id });
+    await this.load();
+    return said;
   };
   /** A code for one more machine to pair with this one by. */
   readonly invite = () => this.host.call<Invitation>("pair_device");
@@ -127,10 +154,12 @@ export function MachinesPage({ looking }: { looking: Looking }) {
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [sure, setSure] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   const act = async (what: () => Promise<unknown>) => {
     setBusy(true);
     setProblem(null);
+    setNote(null);
     try {
       await what();
     } catch (why) {
@@ -158,6 +187,7 @@ export function MachinesPage({ looking }: { looking: Looking }) {
         through a relay where it cannot; the relay forwards what it cannot read.
       </p>
       {problem && <p className="bad" role="alert">{problem}</p>}
+      {note && <p className="note" role="status">{note}</p>}
 
       <section aria-labelledby="reaches">
         <h3 id="reaches">Machines this one reaches</h3>
@@ -169,8 +199,19 @@ export function MachinesPage({ looking }: { looking: Looking }) {
               <span className="mono dim" title={h.id}>{h.id.slice(0, 10)}</span>
               <span className="dim">since {day(h.pairedMs)}</span>
               <Button look="edged" onClick={() => looking.choose(h.id)}>Open</Button>
-              <Button look="edged" disabled={busy} title="Only from this list: the machine still lets this one in until it is unpaired there"
-                onClick={() => void act(() => machines.forget(h.id))}>Forget</Button>
+              {h.ssh ? (
+                sure === h.id ? (
+                  <Button look="edged" className="danger" disabled={busy}
+                    onClick={() => void act(async () => { setNote(await machines.remove(h.id)); setSure(null); })}>
+                    Take cowork-deck off {h.ssh}
+                  </Button>
+                ) : (
+                  <Button look="edged" disabled={busy} title={`Set up over SSH as ${h.ssh}`} onClick={() => setSure(h.id)}>Remove</Button>
+                )
+              ) : (
+                <Button look="edged" disabled={busy} title="Only from this list: the machine still lets this one in until it is unpaired there"
+                  onClick={() => void act(() => machines.forget(h.id))}>Forget</Button>
+              )}
             </li>
           ))}
         </ul>
@@ -187,6 +228,7 @@ export function MachinesPage({ looking }: { looking: Looking }) {
             <Button look="filled" type="submit" disabled={busy || !ticket.trim()}>Pair</Button>
           </div>
         </form>
+        <OverSsh machines={machines} busy={busy} act={act} said={setNote} />
       </section>
 
       <section aria-labelledby="reached">
@@ -224,6 +266,82 @@ export function MachinesPage({ looking }: { looking: Looking }) {
           </Button>
         )}
       </section>
+    </div>
+  );
+}
+
+/** Setting up a machine from the person's SSH config: its key checked first when
+ *  ssh does not know it, then the daemon put there, started and paired with. */
+function OverSsh({ machines, busy, act, said }: {
+  machines: Machines;
+  busy: boolean;
+  act: (what: () => Promise<unknown>) => Promise<void>;
+  said: (note: string) => void;
+}) {
+  const [hosts, setHosts] = useState<string[] | null>(null);
+  const [host, setHost] = useState("");
+  const [checking, setChecking] = useState<{ host: string; key: string } | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    machines.sshHosts().then((found) => {
+      if (!live) return;
+      setHosts(found);
+      setHost((was) => was || found[0] || "");
+    }, () => live && setHosts([]));
+    return () => { live = false; };
+  }, [machines]);
+
+  const run = async (host: string, key: string | null) => {
+    setChecking(null);
+    setWorking(host);
+    try {
+      const done = await machines.setUp(host, key);
+      said(done.note ? `${host} is set up and paired. ${done.note}` : `${host} is set up and paired.`);
+    } finally {
+      setWorking(null);
+    }
+  };
+  const setUp = (host: string, key: string | null) => act(() => run(host, key));
+  const start = () => act(async () => {
+    const look = await machines.look(host);
+    if (look.kind === "unknown") setChecking({ host, key: look.key });
+    else await run(host, null);
+  });
+
+  if (hosts === null) return null;
+  if (hosts.length === 0) {
+    return <p className="aside">A host in your SSH config can be set up from here, with nothing to run on it yourself.</p>;
+  }
+  return (
+    <div className="over-ssh">
+      <label htmlFor="ssh-host">Or set up a machine you reach over SSH: cowork-deck is copied there, kept running, and paired with this one.</label>
+      <div className="row-of">
+        <span className="pick">
+          <select id="ssh-host" value={host} disabled={busy || checking !== null} onChange={(e) => setHost(e.target.value)}>
+            {hosts.map((h) => <option key={h} value={h}>{h}</option>)}
+          </select>
+          <Icon name="chevron" />
+        </span>
+        <Button look="filled" disabled={busy || !host || checking !== null} onClick={() => void start()}>Set up</Button>
+      </div>
+      {working && (
+        <p className="aside" role="status">Setting up {working}: copying cowork-deck there, starting it, and pairing. This takes up to a minute.</p>
+      )}
+      {checking && (
+        <div className="invitation" role="group" aria-label="Host key">
+          <p>{checking.host} is not among your known hosts yet. It shows this key:</p>
+          <code className="ticket">{checking.key}</code>
+          <p className="warn">
+            Check it with whoever runs {checking.host}, or there with <span className="mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</span>.
+            Only this key is trusted.
+          </p>
+          <div className="row-of">
+            <Button look="filled" disabled={busy} onClick={() => void setUp(checking.host, checking.key)}>It is the one, set it up</Button>
+            <Button look="edged" disabled={busy} onClick={() => setChecking(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

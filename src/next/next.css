@@ -345,4 +345,9 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .machines .invitation { width: 100%; display: grid; gap: 10px; padding: 14px 16px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
 .machines .ticket { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--hover); font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .machines .warn { color: var(--mid); }
+.machines > .note { margin-top: 16px; color: var(--mid); text-wrap: pretty; }
+.machines .over-ssh { width: 100%; display: grid; gap: 8px; margin-top: 6px; color: var(--mid); }
+.machines .over-ssh .pick { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+.machines .over-ssh select { appearance: none; -webkit-appearance: none; width: 100%; height: 34px; padding: 0 28px 0 12px; border-radius: 9px; background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.machines .over-ssh .pick .icon { position: absolute; right: 10px; width: 11px; transform: rotate(90deg); pointer-events: none; }
 .button.danger { background: none; color: var(--err); box-shadow: inset 0 0 0 1px var(--err); }

@@ -28,7 +28,7 @@ use tokio::net::UnixStream;
 
 /// What the daemon is called, and what it needs beside it.
 pub const PROGRAM: &str = "cowork-deckd";
-const HELPERS: [&str; 3] = ["cowork_report", "cowork_task", "cowork_memory"];
+pub const HELPERS: [&str; 3] = ["cowork_report", "cowork_task", "cowork_memory"];
 
 /// How long a daemon may take to answer after it was started.
 const START: Duration = Duration::from_secs(20);

@@ -13,6 +13,29 @@ only (a socket in the config directory), and it does not run the git sync cycle.
 
 ## Install
 
+### From another machine, over SSH
+
+A machine in your SSH config can be set up from one that already runs the deck: on the Machines page,
+or with
+
+```bash
+cowork-deckd setup <ssh host>
+```
+
+It copies this machine's `cowork-deckd` and helpers to `~/.local/lib/cowork-deck` there, installs the
+systemd unit or launchd agent below, starts it, and pairs the two machines. Nothing has to be run on the
+other machine, and no password is asked for: ssh signs in with your key and agent, through your jump
+hosts. A host ssh does not know yet shows its key's fingerprint first, and only that key is added to
+your known hosts once you confirm it. `cowork-deckd remove <machine id>` takes it off again; what it kept
+in its config directory there stays.
+
+For now the other machine has to be of the same kind as this one, Linux or macOS on the same processor,
+because it gets this machine's own build. On Linux, the service outlives your SSH connection only with
+lingering on; the deck turns it on where it is allowed to (`loginctl enable-linger`, or `sudo -n`) and
+says so where it is not.
+
+### By hand
+
 It is not in the release bundles yet, so it is built from a checkout. It finds its helpers beside
 itself, so the four go in one directory.
 
