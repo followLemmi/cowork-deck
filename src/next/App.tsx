@@ -10,7 +10,7 @@ import { New } from "./New";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
-import { PlanIn } from "./Plan";
+import { PlanIn, type Planning } from "./Plan";
 import { PlannedPage } from "./PlannedPage";
 import { SessionPage } from "./SessionPage";
 import { Sidebar } from "./Sidebar";
@@ -78,11 +78,15 @@ export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
     const to = sessions.find((s) => s.task?.id === task && !s.agent);
     if (to) go({ at: "session", id: to.id });
   };
-  const planning = current?.kind === "chat" && !current.task && current.workspace && known.goals !== null ? {
+  // Any conversation in a workspace makes tasks; only a chat about nothing yet makes a plan.
+  const planning: Planning | null = current?.kind === "chat" && current.workspace && known.goals !== null ? {
     session: current.id,
     goals,
-    create: (plan: Parameters<typeof deck.createPlan>[1]) => deck.createPlan(current.id, plan),
-    open: (goal: { tasks: string[] }) => goal.tasks[0] && goTask(goal.tasks[0]),
+    tasks: known.tasks ?? [],
+    create: current.task ? undefined : (plan) => deck.createPlan(current.id, plan),
+    file: (title, brief) => deck.planTask(current.id, title, brief),
+    goal: (current.task ? goals.find((g) => g.id === current.task!.goal) : [...goals].reverse().find((g) => g.chat === current.id)) ?? null,
+    openTask: goTask,
   } : null;
   return (
     <OpenLink value={deck.host.open}>

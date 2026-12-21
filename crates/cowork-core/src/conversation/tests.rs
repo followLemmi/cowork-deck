@@ -669,3 +669,39 @@ async fn a_plan_makes_a_goal_of_planned_tasks_and_each_begins_from_its_issue() {
     tokio::task::spawn_blocking(move || all.remove_task(&id, false)).await.unwrap().unwrap();
     assert_eq!(deck.all.goals()[0].tasks, std::slice::from_ref(&two.id));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_noticed_along_the_way_is_planned_in_the_goal_of_the_conversation() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let step = |title: &str| super::plan::Step { title: title.into(), brief: "Why it matters.".into(), after: Vec::new() };
+    let listed = deck.all.start(Some("w".into()), "Refunds".into()).unwrap();
+    let chat = deck.all.get(&listed.session).unwrap();
+    rest(&chat).await;
+
+    let all = deck.all.clone();
+    let session = listed.session.clone();
+    let alone = tokio::task::spawn_blocking(move || all.plan_task(&session, step("Rename the column"))).await.unwrap().unwrap();
+    assert_eq!((alone.task.goal.as_deref(), alone.note.as_deref()), (None, None), "no plan yet, and no tracker");
+    assert_eq!(alone.task.planned.as_ref().unwrap().brief, "Why it matters.");
+    assert!(deck.all.plan_task(&listed.session, step("  ")).is_err(), "a task has a title");
+
+    let plan = serde_json::from_value::<super::plan::Plan>(serde_json::json!({ "title": "Refunds", "tasks": [{ "title": "Store refunds", "brief": "" }] })).unwrap();
+    let all = deck.all.clone();
+    let session = listed.session.clone();
+    let made = tokio::task::spawn_blocking(move || all.create_plan(&session, plan)).await.unwrap().unwrap();
+    let all = deck.all.clone();
+    let session = listed.session.clone();
+    let joined = tokio::task::spawn_blocking(move || all.plan_task(&session, step("Show refunds"))).await.unwrap().unwrap();
+    assert_eq!(joined.task.goal.as_deref(), Some(made.goal.id.as_str()));
+
+    // From the task the goal's first became, while it is at work.
+    let all = deck.all.clone();
+    let first = made.tasks[0].id.clone();
+    let begun = tokio::task::spawn_blocking(move || all.start_planned(&first, None)).await.unwrap().unwrap();
+    let all = deck.all.clone();
+    let noticed = tokio::task::spawn_blocking(move || all.plan_task(&begun.session, step("Log each attempt"))).await.unwrap().unwrap();
+    assert_eq!(noticed.task.goal.as_deref(), Some(made.goal.id.as_str()));
+    assert!(noticed.task.planned.is_some() && deck.all.list().iter().all(|l| l.task.as_deref() != Some(noticed.task.id.as_str())), "nothing starts");
+    let goal = deck.all.goals().into_iter().next().unwrap();
+    assert_eq!(goal.tasks, [made.tasks[0].id.clone(), joined.task.id, noticed.task.id]);
+}

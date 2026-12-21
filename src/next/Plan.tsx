@@ -3,32 +3,54 @@
 import { createContext, useContext, useState, type FormEvent } from "react";
 import { messageOf } from "./host";
 import { Markdown } from "./Markdown";
-import type { Goal, Plan } from "./model";
+import type { Goal, Plan, Task } from "./model";
 import { Button, Icon, Mark } from "./parts";
 
-/** What a chat that may be planned in gives its feed. */
+/** What a conversation that may make tasks gives its feed. */
 export interface Planning {
   session: string;
   goals: Goal[];
-  create: (plan: Plan) => Promise<{ note: string | null }>;
-  /** Show the goal's first task. */
-  open: (goal: Goal) => void;
+  tasks: Task[];
+  /** Make a goal of a plan. Only a chat that works on nothing does. */
+  create?: (plan: Plan) => Promise<{ note: string | null }>;
+  /** Make one planned task, which joins `goal`. */
+  file: (title: string, brief: string) => Promise<{ note: string | null }>;
+  /** The goal a task made here joins. */
+  goal: Goal | null;
+  /** Show a task. */
+  openTask: (task: string) => void;
 }
 
 export const PlanIn = createContext<Planning | null>(null);
 
-const FENCE = /```plan[^\S\n]*\n([\s\S]*?)(?:\n```|$)/;
+const FENCE = /```(plan|task)[^\S\n]*\n([\s\S]*?)(?:\n```|$)/;
 
-/** The text around a plan, and the plan as the agent wrote it, which counts its
- *  steps from 1. `plan` is `null` while it is being written, or if it is no plan. */
-export function planIn(text: string): { before: string; plan: Plan | null; writing: boolean; after: string } | null {
+/** A task as the agent drafted it. */
+export interface Drafted { title: string; brief: string }
+
+/** The text around a plan or a task the agent drafted, and what it drafted: a plan
+ *  counts its steps from 1. `plan` and `task` are `null` while it is being written,
+ *  or if it is not what it says. */
+export function planIn(text: string): {
+  before: string; kind: "plan" | "task"; plan: Plan | null; task: Drafted | null; writing: boolean; after: string;
+} | null {
   const found = FENCE.exec(text);
   if (!found) return null;
+  const kind = found[1] as "plan" | "task";
   const before = text.slice(0, found.index);
   const after = text.slice(found.index + found[0].length);
   const closed = found[0].trimEnd().endsWith("\n```");
-  if (!closed) return { before, plan: null, writing: true, after: "" };
-  return { before, plan: readPlan(found[1]), writing: false, after };
+  if (!closed) return { before, kind, plan: null, task: null, writing: true, after: "" };
+  return { before, kind, plan: kind === "plan" ? readPlan(found[2]) : null, task: kind === "task" ? readTask(found[2]) : null, writing: false, after };
+}
+
+function readTask(json: string): Drafted | null {
+  try {
+    const raw = JSON.parse(json) as { title?: unknown; brief?: unknown };
+    return typeof raw.title === "string" && raw.title.trim() ? { title: raw.title, brief: String(raw.brief ?? "") } : null;
+  } catch {
+    return null;
+  }
 }
 
 function readPlan(json: string): Plan | null {
@@ -81,7 +103,7 @@ function PlanCard({ plan, planning }: { plan: Plan; planning: Planning }) {
       <section className="plan sheet made" aria-label="Plan">
         <h3><Mark status="finished" label={false} /><span className="cut">Goal “{made.title}”, with {tasks(made.tasks.length)}</span></h3>
         {note && <p className="dim">{note}</p>}
-        <Button look="edged" onClick={() => planning.open(made)}>Open the first task</Button>
+        <Button look="edged" onClick={() => planning.openTask(made.tasks[0])} disabled={made.tasks.length === 0}>Open the first task</Button>
       </section>
     );
   }
@@ -102,7 +124,7 @@ function PlanCard({ plan, planning }: { plan: Plan; planning: Planning }) {
     if (empty || making) return;
     setMaking(true);
     setProblem(null);
-    planning.create(final).then((done) => { setNote(done.note); setTitle(final.title); }, (why) => setProblem(messageOf(why))).finally(() => setMaking(false));
+    planning.create!(final).then((done) => { setNote(done.note); setTitle(final.title); }, (why) => setProblem(messageOf(why))).finally(() => setMaking(false));
   };
   return (
     <form className="plan sheet" aria-label="Plan" onSubmit={submit}>
@@ -148,16 +170,61 @@ function PlanCard({ plan, planning }: { plan: Plan; planning: Planning }) {
   );
 }
 
-/** What an agent wrote, with its plan as a card where the chat can be planned in. */
+/** One task noticed along the way, made with one click while the work goes on. */
+function TaskCard({ drafted, planning }: { drafted: Drafted; planning: Planning }) {
+  const [title, setTitle] = useState(drafted.title);
+  const [brief, setBrief] = useState(drafted.brief);
+  const [making, setMaking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const mine = (name: string) => planning.tasks.find((t) => t.chat === planning.session && t.title === name.trim());
+  const made = mine(drafted.title) ?? mine(title);
+  if (made) {
+    const goal = planning.goals.find((g) => g.id === made.goal);
+    return (
+      <section className="plan sheet made" aria-label="Task">
+        <h3><Mark status="finished" label={false} /><span className="cut">“{made.title}” is planned{goal ? ` in “${goal.title}”` : ""}</span></h3>
+        {note && <p className="dim">{note}</p>}
+        <Button look="edged" onClick={() => planning.openTask(made.id)}>Open it</Button>
+      </section>
+    );
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || making) return;
+    setMaking(true);
+    setProblem(null);
+    planning.file(title.trim(), brief.trim()).then((done) => setNote(done.note), (why) => setProblem(messageOf(why))).finally(() => setMaking(false));
+  };
+  return (
+    <form className="plan sheet one" aria-label="Task" onSubmit={submit}>
+      <div className="what">
+        <span className="dim">A task for later</span>
+        <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Task" placeholder="What it is" />
+        <textarea value={brief} rows={Math.min(6, Math.max(2, Math.ceil(brief.length / 70)))} onChange={(e) => setBrief(e.target.value)}
+          aria-label="What it builds" placeholder="What to build, and how to tell it is done" />
+      </div>
+      {problem && <p className="bad" role="alert">{problem}</p>}
+      <footer>
+        <span className="dim">{planning.goal ? `Joins the goal “${planning.goal.title}”. ` : ""}Nothing starts, and this goes on.</span>
+        <Button look="filled" type="submit" disabled={!title.trim() || making}>{making ? "Making" : "Make the task"}</Button>
+      </footer>
+    </form>
+  );
+}
+
+/** What an agent wrote, with what it drafted as a card where tasks can be made. */
 export function PlannedText({ text }: { text: string }) {
   const planning = useContext(PlanIn);
   const found = planning && planIn(text);
-  if (!planning || !found || (!found.plan && !found.writing)) return <Markdown text={text} />;
+  const usable = found && (found.writing || (found.kind === "task" ? found.task : found.plan && planning.create));
+  if (!planning || !found || !usable) return <Markdown text={text} />;
   return (
     <>
       {found.before.trim() && <Markdown text={found.before} />}
-      {found.plan ? <PlanCard plan={found.plan} planning={planning} />
-        : <p className="doing"><Mark status="working" label={false} />Drafting a plan</p>}
+      {found.writing ? <p className="doing"><Mark status="working" label={false} />{found.kind === "plan" ? "Drafting a plan" : "Drafting a task"}</p>
+        : found.task ? <TaskCard drafted={found.task} planning={planning} />
+        : <PlanCard plan={found.plan!} planning={planning} />}
       {found.after.trim() && <Markdown text={found.after} />}
     </>
   );

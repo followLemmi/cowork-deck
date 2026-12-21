@@ -359,9 +359,9 @@ impl Tasks {
         })
     }
 
-    /// Note down that it is one of a goal's tasks, not yet begun.
-    pub fn plan(&self, id: &str, goal: &str, planned: Planned) -> Result<(), String> {
-        self.change(id, |task| (task.goal, task.planned) = (Some(goal.to_string()), Some(planned)))
+    /// Note down that it is to be done, not yet begun, and of which goal if any.
+    pub fn plan(&self, id: &str, goal: Option<&str>, planned: Planned) -> Result<(), String> {
+        self.change(id, |task| (task.goal, task.planned) = (goal.map(String::from), Some(planned)))
     }
 
     /// It is to begin: what it was planned with is told to its agent and kept no
