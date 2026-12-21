@@ -20,6 +20,10 @@ describe("planIn", () => {
     expect(planIn("```plan\nnot json\n```")).toMatchObject({ plan: null, writing: false });
     expect(planIn("```ts\nlet a = 1;\n```")).toBeNull();
   });
+  it("reads a single task, which needs a title", () => {
+    expect(planIn('Noted.\n```task\n{"title":"Keep emoji","brief":"In headings"}\n```')).toMatchObject({ kind: "task", task: { title: "Keep emoji", brief: "In headings" } });
+    expect(planIn('```task\n{"title":" ","brief":"x"}\n```')).toMatchObject({ kind: "task", task: null });
+  });
 });
 
 it("keeps what a step waits for with it when the steps move", () => {
@@ -109,4 +113,26 @@ it("shows a goal's progress in the overview and goes to its next task", async ()
   expect(goal.textContent).toContain("0 of 3");
   await click("Search by headings");
   expect(page.querySelector("main h2")?.textContent).toBe("Index notes by their headings");
+});
+
+it("makes a task noticed in the middle of a task's work, in its goal, and the work goes on", async () => {
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  await click("Index notes by their headings");
+  await wait(400);
+  const card = () => page.querySelector<HTMLElement>('[aria-label="Task"]')!;
+  expect(card().textContent).toContain("Joins the goal “Search by headings”");
+  type(card().querySelector<HTMLInputElement>('input[aria-label="Task"]')!, "Keep emoji in headings");
+  await click("Make the task");
+  await wait(400);
+  expect(card().textContent).toContain("“Keep emoji in headings” is planned in “Search by headings”");
+  expect(page.querySelector("main h2")?.textContent).toBe("Index notes by their headings");
+  expect(rows()).toContain("Keep emoji in headings");
+  await click("Open it");
+  expect(page.querySelector("main h2")?.textContent).toBe("Keep emoji in headings");
+  expect(page.querySelector('[aria-label="Goal Search by headings"]')?.textContent).toContain("4Keep emoji in headings");
 });

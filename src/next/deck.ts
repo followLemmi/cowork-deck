@@ -87,6 +87,13 @@ export class Deck {
     return made;
   };
 
+  /** Make one planned task out of a conversation, in its goal if it has one. Nothing starts. */
+  readonly planTask = async (session: string, title: string, brief: string): Promise<{ task: Task; note: string | null }> => {
+    const made = await this.host.call<{ task: Task; note: string | null }>("plan_task", { session, title, brief });
+    await this.refresh();
+    return made;
+  };
+
   /** Begin a planned task, and say which conversation it is. Without `text` its agent starts from the brief. */
   readonly startPlanned = async (task: string, text?: string): Promise<string> => {
     const chat = await this.host.call<Listed>("start_planned", { task, text: text || null });

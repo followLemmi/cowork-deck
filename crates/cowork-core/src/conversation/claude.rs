@@ -31,6 +31,12 @@ const TASK: &str = "You work on a task, in a copy of the project that is yours a
     requests, containers, databases and connected services, is put to the person when you try it, so try it \
     only when it is wanted.";
 
+/// What every agent is told of the tasks it notices along the way (ADR-0029).
+const FILE_TASK: &str = "When the person asks you to make a task of something, as an aside to what you are \
+    doing, end your reply with it in a fenced code block whose language is `task`, holding JSON: {\"title\": ..., \
+    \"brief\": what to build and how to tell it is done}. The person sees a card and makes the task with one \
+    click; nothing starts, and you go on with what you were doing. You cannot make it yourself.";
+
 /// What an agent at work on a task is told: [`TASK`], and what the project's recipe
 /// says of its checks and port, and of a setup that failed.
 pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>, agent: Option<u32>) -> String {
@@ -73,6 +79,8 @@ pub fn args(task: Option<String>, memory: Vec<String>, settings: Option<String>,
     ].map(String::from).into();
     // Only the last of two such prompts is taken, so they go in one.
     let mut prompt = task.unwrap_or_else(|| CHAT.to_string());
+    prompt.push_str("\n\n");
+    prompt.push_str(FILE_TASK);
     let mut memory = memory.into_iter();
     while let Some(arg) = memory.next() {
         if arg == "--append-system-prompt" {
