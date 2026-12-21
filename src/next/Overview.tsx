@@ -1,5 +1,5 @@
 /** Every session by what it needs, the ones that wait for a person first. */
-import { ago, byStatus, STATUS_WORD, type Goal, type Session } from "./model";
+import { ago, byStatus, STATUS_WORD, type Goal, type Heavy, type Session } from "./model";
 import type { Place } from "./App";
 import { Button, Icon, Mark } from "./parts";
 
@@ -36,9 +36,36 @@ function Goals({ goals, sessions, goTask }: { goals: Goal[]; sessions: Session[]
   );
 }
 
-export function Overview({ sessions, goals, canChat, now, go, goTask }: {
+/** What the machine runs for the agents one at a time, and who waits for it (ADR-0028). */
+function Machine({ heavy, sessions, now, go }: { heavy: Heavy[]; sessions: Session[]; now: number; go: (to: Place) => void }) {
+  if (heavy.length === 0) return null;
+  const waiting = heavy.filter((h) => !h.running).length;
+  return (
+    <section className="group machine-queue" aria-label="Tests and builds">
+      <h3><span>Tests and builds</span><span className="dim">{waiting > 0 ? `1 running, ${waiting} waiting` : "1 running"}</span></h3>
+      <ul className="sheet">
+        {heavy.map((h, i) => {
+          const s = sessions.find((x) => x.id === h.session);
+          return (
+            <li key={`${h.session}-${i}`}>
+              <button type="button" className="line" disabled={!s} onClick={() => s && go({ at: "session", id: s.id })}>
+                <Mark status={h.running ? "working" : "idle"} label={false} />
+                <span className="name cut mono" title={h.command}>{h.command}</span>
+                <span className="place cut">{s?.title}</span>
+                <span className="when" title={h.running ? "Running for" : "Waiting for"}>{ago(h.sinceMs, now)}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+export function Overview({ sessions, goals, heavy = [], canChat, now, go, goTask }: {
   sessions: Session[];
   goals: Goal[];
+  heavy?: Heavy[];
   canChat: boolean;
   now: number;
   go: (to: Place) => void;
@@ -56,6 +83,7 @@ export function Overview({ sessions, goals, canChat, now, go, goTask }: {
   return (
     <div className="page scroll">
       <h2 className="title">Overview</h2>
+      <Machine heavy={heavy} sessions={sessions} now={now} go={go} />
       <Goals goals={goals} sessions={sessions} goTask={goTask} />
       {byStatus(sessions).map(({ status, sessions }) => (
         <section key={status} className="group" aria-label={STATUS_WORD[status]}>

@@ -236,6 +236,23 @@ card. `plan_task{session, title, brief}` makes one planned task in the conversat
 issue. It joins the goal of the conversation's task, or the newest goal made of the chat's plans, and is
 otherwise in none. Nothing starts and the conversation goes on.
 
+### Tests, builds and containers
+
+Several agents that run the test suite at once can freeze the machine, and none of them sees the others, so
+the daemon decides when such a command runs (ADR-0028). Its hook recognises tests, builds and containers by
+how they are usually written (`npm test`, `cargo test`, `pytest`, `make`, `docker compose up` and the like)
+and by the checks of the project's recipe, and holds each one until the machine's queue lets it run: one at
+a time. `list_heavy` says what runs and what waits, and the overview shows it.
+
+- One that waits nine minutes is refused, with what holds the machine, rather than let through: the hook
+  may take no more than ten.
+- The same command on the same files, by git's account of what is committed, changed and new, is not run
+  again by another conversation within half an hour. It is refused with the end of what the first printed.
+  Its own conversation may run it again.
+- A subagent may not run one, and one may not run in the background, where its end cannot be seen.
+
+A heavy command hidden in a script is not recognised.
+
 ### Several agents
 
 A task has one agent by default. `add_agent{task, text}` sets another to work on it, in a copy of its own on

@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Checked, Exit, Goal, Info, Issue, Known, Listed, Placed, Plan, Recipe, Reported, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Listed, Placed, Plan, Recipe, Reported, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -227,16 +227,17 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, tasks, goals] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, tasks, goals, heavy] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
         unlessOld<Listed[]>("list_conversations"),
         unlessOld<Task[]>("list_tasks"),
         unlessOld<Goal[]>("list_goals"),
+        unlessOld<Heavy[]>("list_heavy"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, tasks, goals }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, tasks, goals, heavy }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);
