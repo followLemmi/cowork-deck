@@ -28,6 +28,7 @@
 mod chat;
 mod claude;
 mod disk;
+pub mod heavy;
 mod log;
 pub mod model;
 pub mod plan;
@@ -92,6 +93,8 @@ struct Shared {
     disk: Disk,
     tasks: Tasks,
     goals: crate::work::goals::Goals,
+    /// Tests, builds and containers, one at a time on this machine.
+    heavy: heavy::Queue,
     recipes: crate::work::recipe::Recipes,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
@@ -201,6 +204,7 @@ impl Conversations {
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
             goals: crate::work::goals::Goals::open(dir.join("goals")),
+            heavy: heavy::Queue::default(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
@@ -255,6 +259,11 @@ impl Conversations {
         let weak = Arc::downgrade(&this);
         std::thread::spawn(move || tend(weak));
         this
+    }
+
+    /// The tests, builds and containers that run on this machine, and those that wait.
+    pub fn heavy(&self) -> Vec<heavy::Line> {
+        self.shared.heavy.list()
     }
 
     pub fn list(&self) -> Vec<Listed> {
@@ -381,6 +390,19 @@ fn tend(all: Weak<Conversations>) {
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let Some(all) = all.upgrade() else { return };
+        let told = all.shared.heavy.tick(Instant::now());
+        for told in &told {
+            let (asked, message) = match told {
+                heavy::Told::Go(a) => (a, a.go.clone()),
+                heavy::Told::No(a, why) => (a, claude::deny(&a.request, why)),
+            };
+            if let Ok(c) = all.get(&asked.session) {
+                c.with(|st| tell(st, message));
+            }
+        }
+        if !told.is_empty() {
+            (all.shared.listed)();
+        }
         let mut rested = HashSet::new();
         for c in all.each() {
             c.tend(Instant::now());
@@ -721,6 +743,33 @@ impl Conversation {
         }
     }
 
+    /// The command line, if this is a heavy command that would run now.
+    fn heavy(&self, st: &State, tool: &str, input: &Value, runs: bool) -> Option<String> {
+        let line = input["command"].as_str().filter(|_| tool == "Bash" && runs)?;
+        let checks = st.meta.workspace_id.as_ref().and_then(|w| self.shared.recipes.get(w)).map(|r| r.checks).unwrap_or_default();
+        heavy::is_heavy(line, &checks).then(|| line.to_string())
+    }
+
+    /// Run a heavy command when the machine's queue says so, or say why not.
+    #[allow(clippy::too_many_arguments)]
+    fn queue(&self, st: &State, line: String, id: String, call: String, subagent: bool, input: &Value, verdict: &Verdict) {
+        if subagent {
+            return tell(st, claude::deny(&id, heavy::SUBAGENT));
+        }
+        if input["run_in_background"].as_bool() == Some(true) {
+            return tell(st, claude::deny(&id, heavy::BACKGROUND));
+        }
+        let key = heavy::key(&line, heavy::files_of(Path::new(&st.meta.cwd)));
+        let command: String = line.trim().chars().take(200).collect();
+        let asked = heavy::Asked { session: st.meta.session.clone(), go: claude::verdict(&id, verdict), request: id, call, command, key };
+        match self.shared.heavy.ask(asked, Instant::now()) {
+            Some(heavy::Told::Go(a)) => tell(st, a.go),
+            Some(heavy::Told::No(a, why)) => tell(st, claude::deny(&a.request, &why)),
+            None => {}
+        }
+        (self.shared.listed)();
+    }
+
     fn end_child(&self, st: &mut State) {
         if let Some(pid) = st.child.take().and_then(|c| c.pid) {
             std::thread::spawn(move || process::end(vec![pid]));
@@ -729,6 +778,7 @@ impl Conversation {
 
     /// The main agent has finished, one way or another.
     fn over(&self, st: &mut State, stopped: bool, error: Option<String>) {
+        self.shared.heavy.forget(&st.meta.session, Instant::now());
         st.rested = st.meta.work.is_some();
         let stopped = st.stopping.take().is_some() || stopped;
         st.turn = false;
@@ -815,9 +865,17 @@ impl Conversation {
                 }
             },
             Heard::Answered { .. } => {}
-            Heard::Gate { id, tool, input } => {
+            Heard::Gate { id, tool, input, call, subagent } => {
                 let verdict = st.may(&tool, &input);
-                tell(st, claude::verdict(&id, &verdict));
+                match self.heavy(st, &tool, &input, matches!(verdict, Verdict::Yes | Verdict::Fine)) {
+                    Some(line) => self.queue(st, line, id, call, subagent, &input, &verdict),
+                    None => tell(st, claude::verdict(&id, &verdict)),
+                }
+            }
+            Heard::Ran { id, call, printed } => {
+                tell(st, claude::heard(&id));
+                self.shared.heavy.done(&st.meta.session, &call, &printed, Instant::now());
+                (self.shared.listed)();
             }
             Heard::Ask(mut ask) => match st.may(&ask.tool, &ask.whole) {
                 // The hook has refused it, so this is not to come. If it does, no.
@@ -880,6 +938,7 @@ impl Conversation {
                 return;
             }
             st.child = None;
+            self.shared.heavy.forget(&st.meta.session, Instant::now());
             let busy = st.shown() != st.meta.state;
             if st.turn {
                 self.over(st, false, Some(why));

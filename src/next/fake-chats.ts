@@ -270,6 +270,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     list_tasks: () => [...tasks.values()].map(({ standing: _, ...task }) => task),
     list_issues: ({ workspaceId }) => ISSUES[String(workspaceId)] ?? [],
     list_goals: () => [...goals.values()],
+    list_heavy: () => {
+      const on = (title: string) => [...all.values()].find((f) => f.head.title === title)?.head.session ?? "";
+      return empty ? [] : [
+        { session: on("Index notes by their headings"), command: "npm test", sinceMs: Date.now() - 2 * MIN, running: true },
+        { session: on("Keep the order of imported notes"), command: "npx vitest run tests/import", sinceMs: Date.now() - MIN, running: false },
+      ];
+    },
     create_plan({ chat, plan }) {
       const from = get(chat).head;
       const { title, tasks: steps } = plan as Plan;
