@@ -75,7 +75,7 @@ export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go
                 <span className="swatch" style={{ background: w.color }} />
                 <span className="cut">{w.name}</span>
                 {canTask && w.path && (
-                  <Button className="square add" aria-label={`Recipe and rules of ${w.name}`} title={`Recipe and rules of ${w.name}`}
+                  <Button className="square add" aria-label={`Settings of ${w.name}`} title={`Settings of ${w.name}`}
                     aria-current={(place.at === "recipe" && place.workspace === w.id) || undefined}
                     onClick={() => go({ at: "recipe", workspace: w.id })}><Icon name="recipe" /></Button>
                 )}

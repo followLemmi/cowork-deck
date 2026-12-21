@@ -75,6 +75,10 @@ impl Conversation {
         let ws = launch.workspace_id.as_deref();
         let runtime = self.shared.runtime.clone();
         let (program, mut env) = self.shared.agent(ws);
+        let profile = ws.and_then(|ws| self.shared.profiles.of(ws));
+        if let Some(profile) = &profile {
+            env.extend(self.shared.profiled(profile)?);
+        }
         let mut task = None;
         if let Some(id) = &launch.task {
             self.copying(&launch, true);
@@ -96,7 +100,7 @@ impl Conversation {
         let program = program.ok_or_else(|| format!("{} was not found on this machine.", runtime.name()))?;
         let session = self.session();
         let resume = launch.resume.as_deref().filter(|_| runtime.capabilities().resume);
-        let start = Start { core, workspace: ws, session: &session, resume, instructions: instructions::instructions(task) };
+        let start = Start { core, workspace: ws, session: &session, resume, instructions: instructions::instructions(task), profile: profile.as_ref() };
         let args = runtime.args(&start);
 
         // In the agents' slice, where there is one. Not in a test, which runs its own.
@@ -125,7 +129,7 @@ impl Conversation {
                 });
             }
         }
-        let mut child = command.spawn().map_err(|e| format!("Claude Code could not be started: {e}"))?;
+        let mut child = command.spawn().map_err(|e| format!("{} could not be started: {e}", runtime.name()))?;
         let pid = child.id() as i32;
         let (mut stdin, stdout, mut stderr) = (
             child.stdin.take().expect("it is a pipe"),

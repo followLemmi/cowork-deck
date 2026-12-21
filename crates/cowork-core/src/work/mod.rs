@@ -12,6 +12,7 @@
 
 pub mod copy;
 pub mod goals;
+pub mod profiles;
 pub mod recipe;
 pub mod rules;
 pub mod watch;
