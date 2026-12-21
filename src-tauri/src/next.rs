@@ -4,7 +4,8 @@
 //! does all that one does. It starts no core, so it takes no configuration directory
 //! and has no second-instance guard: two of these are two clients of one daemon.
 //!
-//! The frontend's whole access to the machine is [`deck_attach`] and [`deck_call`].
+//! The frontend's whole access to the machine is [`deck_attach`] and [`deck_call`],
+//! and [`deck_forward`] for a port of another machine.
 //! Neither knows any method by name. What can be called is the daemon's business
 //! (`cowork_core::daemon::methods`). Both take a `machine`: none for this one's
 //! daemon, or the id of another that paired this one, reached through
@@ -38,11 +39,25 @@ struct Deck {
     clients: Mutex<HashMap<String, Client>>,
     /// The way out to other machines, made when one is first asked for.
     caller: tokio::sync::OnceCell<Caller>,
+    /// Ports of other machines opened here, by machine and their port there. Each
+    /// ends with its own connection, and they all end with the window.
+    forwards: Mutex<HashMap<String, HashMap<u16, peer::forward::Forward>>>,
 }
 
 impl Deck {
     fn clients(&self) -> std::sync::MutexGuard<'_, HashMap<String, Client>> {
         self.clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn forwards(&self) -> std::sync::MutexGuard<'_, HashMap<String, HashMap<u16, peer::forward::Forward>>> {
+        self.forwards.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn caller(&self, app: &AppHandle) -> Result<&Caller, String> {
+        let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+        self.caller.get_or_try_init(|| async {
+            Caller::open(&dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))
+        }).await
     }
 }
 
@@ -105,14 +120,14 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
 
     let unreachable = |why: String| NotAttached::from(Failed::Unreachable(why));
     let host: peer::EndpointId = machine.parse().map_err(|_| unreachable(format!("`{machine}` is not a machine's id")))?;
-    let caller = deck.caller.get_or_try_init(|| async {
-        Caller::open(&dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))
-    }).await.map_err(unreachable)?;
+    let caller = deck.caller(&app).await.map_err(unreachable)?;
     let (conn, client, arrivals, core) = caller.attach(host, &Hello::client(cowork_core::version())).await
         .map_err(|why| match why {
             peer::Unreached::NotPaired(said) => NotAttached { kind: "notPaired", message: said },
             peer::Unreached::Unreachable(said) => unreachable(said),
         })?;
+    // A page attaches again when it was reloaded, and knows of no forward then.
+    deck.forwards().remove(&machine);
     deck.clients().insert(machine, client);
     let outdated = core.version != cowork_core::version();
     tauri::async_runtime::spawn(pass_on(arrivals, heard, Some(conn)));
@@ -160,6 +175,32 @@ async fn deck_call(deck: State<'_, Deck>, machine: Option<String>, method: Strin
     }
 }
 
+/// Open `port` of `machine` on this machine's `localhost`, and the port it has here:
+/// the same where that was free. This machine's own ports need nothing.
+#[tauri::command]
+async fn deck_forward(app: AppHandle, deck: State<'_, Deck>, machine: Option<String>, port: u16) -> Result<u16, String> {
+    let Some(machine) = machine.filter(|m| !m.is_empty()) else { return Ok(port) };
+    if let Some(open) = deck.forwards().get_mut(&machine).and_then(|f| {
+        f.retain(|_, forward| !forward.ended());
+        f.get(&port).map(|forward| forward.local)
+    }) {
+        return Ok(open);
+    }
+    let host: peer::EndpointId = machine.parse().map_err(|_| format!("`{machine}` is not a machine's id"))?;
+    let forward = deck.caller(&app).await?.forward(host, port).await?;
+    let local = forward.local;
+    deck.forwards().entry(machine).or_default().insert(port, forward);
+    Ok(local)
+}
+
+/// Stop opening `port` of `machine` here.
+#[tauri::command]
+fn deck_unforward(deck: State<'_, Deck>, machine: Option<String>, port: u16) {
+    if let Some(forwards) = deck.forwards().get_mut(machine.as_deref().unwrap_or("")) {
+        forwards.remove(&port);
+    }
+}
+
 /// Run the new window until it is closed. The sessions go on without it.
 pub fn run(mut context: tauri::Context) {
     for window in &mut context.config_mut().app.windows {
@@ -169,7 +210,7 @@ pub fn run(mut context: tauri::Context) {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .manage(Deck::default())
-        .invoke_handler(tauri::generate_handler![deck_attach, deck_call])
+        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward])
         .run(context)
         .expect("error while running cowork-deck");
 }

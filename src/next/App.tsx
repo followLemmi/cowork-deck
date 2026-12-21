@@ -3,6 +3,7 @@ import type { Deck, DeckState } from "./deck";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
 import { MachineLine, MachinesPage, type Looking } from "./Machines";
+import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
 import { sessionsOf, type Session } from "./model";
 import { New } from "./New";
@@ -73,7 +74,10 @@ export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
     <OpenLink value={deck.host.open}>
     <div className="shell">
       <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go}
-        machine={looking && <MachineLine looking={looking} direct={state.direct} go={() => go({ at: "machines" })} />} />
+        machine={looking && <>
+          <MachineLine looking={looking} direct={state.direct} go={() => go({ at: "machines" })} />
+          {looking.current && <Ports host={deck.host} />}
+        </>} />
       <main className="stage">
         {here.at === "new" ? (
           <New key={here.joining?.id ?? here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}

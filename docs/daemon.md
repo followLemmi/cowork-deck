@@ -270,3 +270,20 @@ needs, such as a database in a container, are not in a recipe yet: they wait for
 A scenario on a schedule runs whether or not anybody is attached, in the workspace it is pinned to. Its
 session waits at the prompt afterwards and is closed when the next run starts. A run is skipped while
 the one before it is still working or waiting for an answer.
+
+### Ports
+
+What an agent starts on a machine, a dev server say, listens on that machine's `localhost`. Looking at
+another machine, the window lists the ports that programs the deck started there listen on, and one
+press opens one in this machine's browser: the port is listened for on this machine's `localhost`,
+under the same number where that is free, and each connection to it is carried to the other machine's
+`localhost` over the paired connection. Nothing is opened to a network on either side. From a terminal:
+
+```bash
+cowork-deckd forward <machine id> <port>
+```
+
+A forward ends when it is stopped, when the window is closed or reloaded, or when the other machine
+goes. A daemon that stops closes its connections first, so a paired machine usually knows within a
+second; where that close is lost on the way, it knows when the connection times out, within about
+half a minute.
