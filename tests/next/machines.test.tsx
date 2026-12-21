@@ -134,3 +134,29 @@ it("says why a machine of another kind is not set up", async () => {
   await click("Set up");
   expect(page.querySelector('[role="alert"]')?.textContent).toContain("set up from one of its own kind");
 });
+
+it("opens a port of the machine looked at in this machine's browser, and stops", async () => {
+  const opened: string[] = [];
+  act(() => root.render(<Root hostFor={(m) => {
+    const host = fakeHost(new URLSearchParams(), m);
+    return { ...host, open: (url: string) => opened.push(url) };
+  }} />));
+  await wait(400);
+  expect(page.querySelector('[aria-label="Ports"]')).toBeNull();
+  await pickMachine(SERVER);
+  const chips = () => [...page.querySelectorAll('[aria-label="Ports"] .port')].map((p) => p.textContent);
+  expect(chips()).toEqual(["5173node", "8080java"]);
+  act(() => page.querySelector<HTMLButtonElement>('[aria-label="Ports"] .go')!.click());
+  await wait(300);
+  expect(opened).toEqual(["http://localhost:5174/"]);
+  expect(chips()[0]).toBe("5173→ 5174node");
+  act(() => page.querySelector<HTMLButtonElement>('[aria-label="Ports"] .go')!.click());
+  await wait(50);
+  expect(opened).toEqual(["http://localhost:5174/", "http://localhost:5174/"]);
+  act(() => [...page.querySelectorAll<HTMLButtonElement>('[aria-label="Ports"] .go')][1].click());
+  await wait(300);
+  expect(page.querySelector('[aria-label="Ports"] [role="alert"]')?.textContent).toContain("nothing answers on port 8080");
+  await click("Stop opening 5173 here");
+  expect(chips()).toEqual(["5173node", "8080java"]);
+  expect(page.querySelector('[aria-label="Ports"] .open')).toBeNull();
+});

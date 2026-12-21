@@ -16,6 +16,7 @@
 //! code is first asked for, or at start when the list is not empty.
 
 pub mod devices;
+pub mod forward;
 pub mod hosts;
 pub mod relay;
 pub mod ssh;
@@ -41,10 +42,13 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 pub const ALPN: &[u8] = b"cowork-deck/1";
 /// A code, for a device that is not paired yet. Nothing else is said on it.
 pub const PAIR_ALPN: &[u8] = b"cowork-deck/pair/1";
+/// A port of the host, opened on the device: see [`forward`].
+pub const PORT_ALPN: &[u8] = b"cowork-deck/port/1";
 
 /// Why a connection was closed, as QUIC carries it.
 const NOT_PAIRED: u32 = 403;
 const REVOKED: u32 = 410;
+const LEAVING: u32 = 503;
 
 /// How long either side waits for the other while pairing.
 const PAIRING: Duration = Duration::from_secs(30);
@@ -262,7 +266,7 @@ impl Peers {
         let mut first = false;
         let ep = self.endpoint.get_or_try_init(|| async {
             first = true;
-            endpoint(self.key.clone(), self.reach, &self.relays, vec![ALPN.to_vec(), PAIR_ALPN.to_vec()]).await
+            endpoint(self.key.clone(), self.reach, &self.relays, vec![ALPN.to_vec(), PAIR_ALPN.to_vec(), PORT_ALPN.to_vec()]).await
         }).await?;
         Ok((ep.clone(), first))
     }
@@ -281,6 +285,23 @@ impl Peers {
         };
         let ticket = Ticket { host: self.id(), code: code.clone(), relay }.to_string();
         Ok(Invitation { code, ticket, expires_in_s: devices::CODE_LIFE.as_secs() })
+    }
+
+    /// Close every device's connections, saying why, so that each knows at once
+    /// rather than when the connection times out. For a daemon that is stopping.
+    pub async fn leave(&self) {
+        let live: Vec<Connection> = lock(&self.live).drain(..).collect();
+        for conn in &live {
+            conn.close(LEAVING.into(), b"the machine is stopping");
+        }
+        if let Some(ep) = self.endpoint.get() {
+            // A moment for the closes to leave, through a relay too, before the
+            // endpoint takes the relay's connection down with it.
+            if !live.is_empty() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(2), ep.close()).await;
+        }
     }
 
     /// Take a device off the list and close what it has open. Whether it was on it.
@@ -318,6 +339,10 @@ impl Peers {
             }
             live.retain(|c| c.close_reason().is_none());
             live.push(conn.clone());
+        }
+        if conn.alpn() == PORT_ALPN {
+            tokio::spawn(forward::serve(conn));
+            return None;
         }
         let (send, recv) = conn.accept_bi().await.ok()?;
         Some((id, tokio::io::join(recv, send)))
@@ -490,6 +515,23 @@ impl Caller {
     pub async fn attach_at(&self, host: EndpointAddr, me: &crate::wire::hello::Hello)
         -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
         attach(self.endpoint(None).await.map_err(Unreached::Unreachable)?, host, me).await
+    }
+
+    /// Open `port` of `host`, which must have paired this machine, on this one.
+    pub async fn forward(&self, host: EndpointId, port: u16) -> Result<forward::Forward, String> {
+        let relay = hosts::relay_of(&self.hosts, &host.to_string()).ok().flatten();
+        let ep = self.endpoint(relay.as_ref()).await?;
+        self.forward_at(ep, host.into(), port).await
+    }
+
+    /// The same, with the host at an address known without a lookup, as a test has it.
+    pub async fn forward_to(&self, host: EndpointAddr, port: u16) -> Result<forward::Forward, String> {
+        self.forward_at(self.endpoint(None).await?, host, port).await
+    }
+
+    async fn forward_at(&self, ep: &Endpoint, host: EndpointAddr, port: u16) -> Result<forward::Forward, String> {
+        let conn = ep.connect(host, PORT_ALPN).await.map_err(|e| format!("could not reach the machine ({e})"))?;
+        forward::Forward::open(conn, port).await
     }
 
     /// Pair with the host of `ticket` as `name`; what the host calls itself, on a yes.

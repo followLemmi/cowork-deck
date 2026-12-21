@@ -15,6 +15,8 @@ const ICONS = {
   recipe: <><path d="M6.500 4.500h6.500M6.500 8h6.500M6.500 11.500h6.500" /><path d="m2.600 4.400.8.8 1.400-1.600M2.600 11.400l.8.8 1.400-1.600" /><circle cx="3.600" cy="8" r=".6" fill="currentColor" stroke="none" /></>,
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.200l2 1.3" /></>,
   machine: <><rect x="2.500" y="3" width="11" height="7.500" rx="1.200" /><path d="M6 13h4M8 10.500V13" /></>,
+  out: <path d="M6.500 4h5.500v5.500M12 4l-7.500 7.500" />,
+  close: <path d="m5 5 6 6M11 5l-6 6" />,
 };
 
 export function Icon({ name }: { name: keyof typeof ICONS }) {
