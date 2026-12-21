@@ -59,6 +59,7 @@ pub const OWN: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
+    "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh",
 ];
 
 /// The daemon, as one client calls into it.
@@ -245,6 +246,7 @@ pub const HERE: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
+    "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh",
 ];
 
 /// For a method that takes no parameters.
@@ -266,6 +268,14 @@ struct OneTask {
 struct Waiting {
     session: String,
     message: String,
+}
+
+/// A host in the person's SSH config, and the key they checked for it.
+#[derive(Deserialize)]
+struct OverSsh {
+    host: String,
+    #[serde(default)]
+    key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -525,6 +535,33 @@ impl Attached {
                 struct P { id: String }
                 let p: P = read(params)?;
                 now(daemon.peers()?.hosts.remove(&p.id).map_err(|e| format!("could not change the machines ({e})")))
+            }
+            // Another machine is set up from this one, by whoever is at it: with their
+            // SSH config and keys, which the daemon reads as the same user.
+            "list_ssh_hosts" => {
+                read::<Nothing>(params)?;
+                self.at_the_machine()?;
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                now(ok(home.map(|h| crate::peer::ssh::hosts(&h)).unwrap_or_default()))
+            }
+            "look_over_ssh" => {
+                self.at_the_machine()?;
+                let p: OverSsh = read(params)?;
+                Box::pin(async move { answer(crate::peer::ssh::look(&p.host).await) })
+            }
+            "set_up_over_ssh" => {
+                self.at_the_machine()?;
+                let p: OverSsh = read(params)?;
+                let peers = daemon.peers()?.clone();
+                Box::pin(async move { answer(crate::peer::ssh::set_up(&peers, &p.host, p.key.as_deref()).await) })
+            }
+            "remove_over_ssh" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                let peers = daemon.peers()?.clone();
+                Box::pin(async move { answer(crate::peer::ssh::remove(&peers, &p.id).await) })
             }
             "read_recipe" => {
                 #[derive(Deserialize)]
