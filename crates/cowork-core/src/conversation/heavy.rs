@@ -100,6 +100,8 @@ pub struct Asked {
     pub session: String,
     /// The hook's request, which is answered.
     pub request: String,
+    /// A person has allowed it already, so it is that question which is answered.
+    pub asked: bool,
     /// The tool call, which says when it is over.
     pub call: String,
     pub command: String,
@@ -273,7 +275,7 @@ mod tests {
 
     fn asked(session: &str, call: &str, key: Option<&str>) -> Asked {
         Asked {
-            session: session.into(), request: format!("r-{call}"), call: call.into(), command: "npm test".into(),
+            session: session.into(), asked: false, request: format!("r-{call}"), call: call.into(), command: "npm test".into(),
             key: key.map(|k| ("npm test".to_string(), k.to_string())), go: Vec::new(),
         }
     }

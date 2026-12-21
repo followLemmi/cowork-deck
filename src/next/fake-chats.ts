@@ -133,8 +133,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     profiles: profiles.map((p) => ({ ...p })),
     defaults: { ...defaults },
     runtimes: [
-      { id: "claude", name: "Claude Code", key: "ANTHROPIC_API_KEY", edits: true },
-      { id: "codex", name: "Codex", key: "OPENAI_API_KEY", edits: false },
+      { id: "claude", name: "Claude Code", key: "ANTHROPIC_API_KEY" },
+      { id: "codex", name: "Codex", key: "OPENAI_API_KEY" },
     ],
   });
   const goals = new Map<string, Goal>();
@@ -162,7 +162,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     const fake: Fake = {
       head: {
         session, title, workspaceId, cwd: `/home/dev/work/${workspaceId ?? "nowhere"}`, startedMs: Date.now() - minutes * MIN,
-        state: "done", busy: false, activity: null, stopping: false, asks: [], queue: [], held: false, ...more,
+        state: "done", busy: false, activity: null, stopping: false, asks: [], queue: [], held: false,
+        runtime: "Claude Code", mode: more.task ? "edits" : "reads", ...more,
       },
       items: items.map((item, id) => ({ ...item, id }) as Item), revs: items.map((_, i) => i + 1), rev: items.length + 1, wake: new Set(),
     };

@@ -321,12 +321,12 @@ it("makes an agent profile that keeps no key, and starts a project's agents with
   expect(agent().querySelector("[role=alert]")!.textContent).toContain("a profile does not keep keys");
 
   type(field("Command"), "secret-tool lookup service anthropic");
-  await click("Without asking", agent());
+  await click("Asks before changes", agent());
   await click("Save the profile", agent());
   expect(agent().textContent).toContain("Saved. This project's next agents start with Work.");
   expect(chosen()).toEqual([false, true]);
   expect(agent().querySelector(".profile:last-child .dim")!.textContent)
-    .toBe("Claude Code · claude-sonnet-5-5 · edits without asking · key from a command");
+    .toBe("Claude Code · claude-sonnet-5-5 · asks before changes · key from a command");
 
   await click("Change Work", agent());
   expect(field("Command").value).toBe("secret-tool lookup service anthropic");
@@ -347,10 +347,16 @@ it("makes a profile for Codex, and says when the project's rules keep it out", a
     runtime.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(field("Given as")!.querySelector("input")!.value).toBe("OPENAI_API_KEY");
-  expect(field("Edits"), "Codex has no such choice").toBeUndefined();
   await click("Its own login", agent());
   type(field("Name")!.querySelector("input")!, "Cx");
   await click("Save the profile", agent());
   expect(agent().querySelector("[role=alert]")!.textContent).toContain("rules do not let Codex work on it");
   expect(agent().querySelector(".profile:last-child .dim")!.textContent).toBe("Codex · its own model · its own login");
+});
+
+it("says of each session what it runs in and how far it goes without asking", async () => {
+  await click("Why do we retry refunds");
+  expect(page.querySelector(".how")!.textContent).toBe("Claude Code · Reads only");
+  await click("Read the refund again before each attempt");
+  expect(page.querySelector(".how")!.textContent).toBe("Claude Code · Works freely in its copy");
 });

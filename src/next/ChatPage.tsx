@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AskCard } from "./AskCard";
 import type { Place } from "./App";
-import type { Chat, Head } from "./chat";
+import type { Chat, Head, Mode } from "./chat";
 import { addToDraft, Composer } from "./Composer";
 import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
@@ -131,6 +131,12 @@ function Checks({ checked, running }: { checked: Checked | null | undefined; run
   );
 }
 
+const MODES: Record<Mode, readonly [string, string]> = {
+  reads: ["Reads only", "A chat changes nothing. Make a task of it for that."],
+  asks: ["Asks before changes", "You see every edit, and every command that may change something, before it is made. Its project's profile says so."],
+  edits: ["Works freely in its copy", "It edits and runs what it needs in the task's own copy. What reaches beyond it goes by the project's rules."],
+};
+
 export function ChatPage({ deck, session: s, canTask, go }: {
   deck: Deck;
   session: Session;
@@ -218,6 +224,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
             placeholder={head?.busy ? "Write the next message. It waits for the agent" : "Reply"}>
             {head && <Waiting chat={chat} head={head} edit={(text) => { addToDraft(chat.session, text); setDraft((n) => n + 1); }} />}
           </Composer>
+          {head && <p className="how dim" title={MODES[head.mode][1]}>{head.runtime} · {MODES[head.mode][0]}</p>}
         </div>
       </div>
     </div>

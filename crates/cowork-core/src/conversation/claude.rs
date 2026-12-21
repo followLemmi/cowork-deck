@@ -6,7 +6,7 @@
 
 use super::chat::Verdict;
 use super::log::Log;
-use crate::work::profiles::{Permissions, Profile};
+use crate::work::profiles::Profile;
 use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Start};
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
@@ -20,14 +20,11 @@ const RAN: &str = "ran";
 /// How it is started, after the program's name. `told` is from
 /// [`super::instructions::instructions`].
 fn args(told: String, memory: Vec<String>, settings: Option<String>, resume: Option<&str>, profile: Option<&Profile>) -> Vec<String> {
-    let mode = match profile.map(|p| p.permissions) {
-        Some(Permissions::Edits) => "acceptEdits",
-        Some(Permissions::Ask) | None => "default",
-    };
     let mut args: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
-        "--permission-mode", mode,
+        // What its agent may do unasked is our hook's to say, and it stands above this.
+        "--permission-mode", "default",
     ].map(String::from).into();
     if let Some(model) = profile.and_then(|p| p.model.as_deref()) {
         args.extend(["--model".into(), model.into()]);
@@ -183,7 +180,7 @@ impl Runtime for ClaudeCode {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume: true, interrupt: true, gate: true, asks: true, ran: true, edits: true, subagents: true, memory: true }
+        Capabilities { resume: true, interrupt: true, gate: true, asks: true, ran: true, subagents: true, memory: true }
     }
 
     fn locate(&self) -> Option<(String, Vec<(String, String)>)> {
@@ -524,6 +521,7 @@ impl Reader {
                 let always = r["permission_suggestions"].clone();
                 Heard::Ask(Ask {
                     id,
+                    call: text(&r["tool_use_id"]).unwrap_or_default(),
                     item: by_call(&r["tool_use_id"]),
                     input: cut_all(&r["input"]),
                     whole: r["input"].clone(),
@@ -676,10 +674,9 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_chooses_the_model_and_how_freely_it_edits() {
-        let profile = Profile { name: "Work".into(), model: Some("claude-sonnet-5-5".into()), permissions: Permissions::Edits, ..Profile::default() };
+    fn a_profile_chooses_the_model_and_the_endpoint() {
+        let profile = Profile { name: "Work".into(), model: Some("claude-sonnet-5-5".into()), ..Profile::default() };
         let args = args(super::super::instructions::instructions(None), Vec::new(), None, None, Some(&profile));
-        assert!(args.windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
         assert!(args.windows(2).any(|w| w == ["--model", "claude-sonnet-5-5"]));
         assert_eq!(ClaudeCode.endpoint("https://llm.example.com"), [("ANTHROPIC_BASE_URL".to_string(), "https://llm.example.com".to_string())]);
     }
