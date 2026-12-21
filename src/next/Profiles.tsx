@@ -1,5 +1,5 @@
 /** Which agent profile a project's agents start with, and the profiles themselves:
- *  a runtime, a model, an endpoint, how freely it edits, and where its key is read
+ *  a runtime, a model, an endpoint, how freely it works, and where its key is read
  *  from (ADR-0020). A profile never holds a key, and the core refuses one that does. */
 import { useEffect, useState } from "react";
 import type { Deck } from "./deck";
@@ -20,7 +20,7 @@ interface Draft {
   line: string;
 }
 
-const EDITS = [["ask", "Ask me"], ["edits", "Without asking"]] as const;
+const MODES = [["edits", "Works freely"], ["ask", "Asks before changes"]] as const;
 const KEYS = [["own", "Its own login"], ["variable", "A variable"], ["command", "A command"]] as const;
 
 function host(address: string): string {
@@ -33,7 +33,7 @@ function about(p: Profile, runtimes: ReadProfiles["runtimes"]): string {
   const key = !p.credential ? "its own login"
     : p.credential.from.kind === "variable" ? `key from $${p.credential.from.name}`
     : "key from a command";
-  return [runtime?.name ?? p.runtime, p.model ?? "its own model", p.endpoint && host(p.endpoint), runtime?.edits && p.permissions === "edits" && "edits without asking", key]
+  return [runtime?.name ?? p.runtime, p.model ?? "its own model", p.endpoint && host(p.endpoint), p.permissions === "ask" && "asks before changes", key]
     .filter(Boolean).join(" · ");
 }
 
@@ -101,7 +101,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
 
   const keyOf = (id: string) => read.runtimes.find((r) => r.id === id)?.key ?? runtime.key;
   const blank = (): Profile => ({
-    id: "", name: "", runtime: runtime.id, endpoint: null, model: null, permissions: "ask", env: [], credential: null,
+    id: "", name: "", runtime: runtime.id, endpoint: null, model: null, permissions: "edits", env: [], credential: null,
   });
   const change = (to: Partial<Draft>) => { say(null); edit({ ...draft!, ...to }); };
   const changeProfile = (to: Partial<Profile>) => change({ profile: { ...draft!.profile, ...to } });
@@ -195,11 +195,15 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
             <input className="mono" value={draft.profile.endpoint ?? ""} placeholder={`https://… or ${keyRuntime.name}'s own`} spellCheck={false}
               onChange={(e) => changeProfile({ endpoint: e.target.value })} />
           </label>
-          {keyRuntime.edits && <div className="entry">
-            <span className="name">Edits</span>
-            <Choice label="Edits" hidden value={draft.profile.permissions} options={EDITS} onChange={(to) => changeProfile({ permissions: to })} />
-            <span className="dim wide">Commands, pushes and everything in the project's rules are asked about either way.</span>
-          </div>}
+          <div className="entry">
+            <span className="name">In a task</span>
+            <Choice label="In a task" hidden value={draft.profile.permissions} options={MODES} onChange={(to) => changeProfile({ permissions: to })} />
+            <span className="dim wide">
+              {draft.profile.permissions === "ask"
+                ? "You see every edit first, and every command that may change something. The project's checks run without asking."
+                : "It edits and runs what it needs in the task's own copy. What reaches beyond the copy goes by the project's rules."}
+            </span>
+          </div>
           <div className="entry">
             <span className="name">Key</span>
             <Choice label="Key" hidden value={draft.key} options={KEYS} onChange={(to) => change({ key: to })} />

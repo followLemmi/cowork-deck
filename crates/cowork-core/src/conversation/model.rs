@@ -69,6 +69,9 @@ pub enum Progress {
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
     pub id: String,
+    /// The runtime's name for the call.
+    #[serde(skip)]
+    pub call: String,
     /// The [`Body::Tool`] it is about.
     pub item: Option<u64>,
     pub tool: String,
@@ -118,6 +121,18 @@ pub enum Activity {
     /// It is writing out a call to a tool.
     Preparing,
     Writing,
+}
+
+/// How far the agent goes without asking. The deck's hook keeps to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// A chat: it reads and changes nothing.
+    Reads,
+    /// A task, asked about before every change.
+    Asks,
+    /// A task, with a free hand in its own copy.
+    Edits,
 }
 
 /// A conversation as a list shows it.

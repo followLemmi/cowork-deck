@@ -23,14 +23,16 @@ use std::time::{Duration, Instant};
 /// person to unlock a keyring might.
 const READING: Duration = Duration::from_secs(30);
 
-/// How freely an agent changes files. The deck's own rules hold above either.
+/// How freely an agent works in its task's own copy. The deck's hook keeps to it, so it
+/// is the same whatever the runtime, and what reaches beyond the copy is asked about
+/// either way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Permissions {
-    /// It asks before every edit the deck does not answer itself.
-    #[default]
+    /// It asks before every edit, and every command not known to only read.
     Ask,
-    /// It edits files without asking. Commands are still asked about.
+    /// It does what it needs there.
+    #[default]
     Edits,
 }
 
@@ -85,7 +87,7 @@ impl Default for Profile {
             runtime: "claude".into(),
             endpoint: None,
             model: None,
-            permissions: Permissions::Ask,
+            permissions: Permissions::Edits,
             env: Vec::new(),
             credential: None,
         }

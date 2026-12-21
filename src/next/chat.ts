@@ -58,7 +58,14 @@ export interface Head extends Listed {
   asks: Ask[];
   queue: Queued[];
   held: boolean;
+  /** What the agent runs in, by its name for a person. */
+  runtime: string;
+  mode: Mode;
 }
+
+/** How far the agent goes without asking: a chat reads, and a task asks before every
+ *  change or has a free hand in its own copy. */
+export type Mode = "reads" | "asks" | "edits";
 
 type Update = Head & { items: Item[]; rev: number; more: boolean };
 
