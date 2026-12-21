@@ -517,7 +517,7 @@ impl Attached {
                 struct P { ticket: String }
                 let ticket: crate::peer::Ticket = read::<P>(params)?.ticket.parse().map_err(|e: String| WireError::new(Code::BadParams, e))?;
                 let peers = daemon.peers()?.clone();
-                Box::pin(async move { answer(peers.pair_with(ticket.host.into(), &ticket.code).await) })
+                Box::pin(async move { answer(peers.pair_with(&ticket).await) })
             }
             "forget_host" => {
                 self.at_the_machine()?;

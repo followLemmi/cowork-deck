@@ -83,6 +83,13 @@ jobs:
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.platform }}
+    # Our relay (#575), compiled in as the default for every crate the build
+    # makes, the daemon included. Kept as secrets so that neither its address nor
+    # its token is in the source; without them the release uses iroh's public
+    # relays. See relay/README.md.
+    env:
+      COWORK_RELAY_URL: ${{ secrets.COWORK_RELAY_URL }}
+      COWORK_RELAY_TOKEN: ${{ secrets.COWORK_RELAY_TOKEN }}
     steps:
       - uses: actions/checkout@v7
 

@@ -106,9 +106,9 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
     let unreachable = |why: String| NotAttached::from(Failed::Unreachable(why));
     let host: peer::EndpointId = machine.parse().map_err(|_| unreachable(format!("`{machine}` is not a machine's id")))?;
     let caller = deck.caller.get_or_try_init(|| async {
-        peer::key(&dir).map(|key| Caller::new(key, Reach::Client)).map_err(|e| format!("this machine has no key ({e})"))
+        Caller::open(&dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))
     }).await.map_err(unreachable)?;
-    let (conn, client, arrivals, core) = caller.attach(host.into(), &Hello::client(cowork_core::version())).await
+    let (conn, client, arrivals, core) = caller.attach(host, &Hello::client(cowork_core::version())).await
         .map_err(|why| match why {
             peer::Unreached::NotPaired(said) => NotAttached { kind: "notPaired", message: said },
             peer::Unreached::Unreachable(said) => unreachable(said),
