@@ -244,6 +244,16 @@ export interface Known {
   tasks: Task[] | null;
   /** `null` likewise. */
   goals: Goal[] | null;
+  /** Tests, builds and containers that run on the machine, then those that wait. An older daemon has none. */
+  heavy?: Heavy[] | null;
+}
+
+/** `heavy::Line` in the core. */
+export interface Heavy {
+  session: string;
+  command: string;
+  sinceMs: number;
+  running: boolean;
 }
 
 /** Every session worth showing, oldest first, so that a row keeps its place while

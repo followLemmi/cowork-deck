@@ -20,8 +20,12 @@ while read -r line; do
     *'"initialize"'*)
       out '{"type":"control_response","response":{"subtype":"success","request_id":"first","response":{}}}' ;;
     *'"interrupt"'*) out '{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}' ;;
+    *'"g5"'*'"permissionDecision":"allow"'*)
+      out '{"type":"control_request","request_id":"r5","request":{"subtype":"hook_callback","callback_id":"ran","input":{"tool_name":"Bash","tool_use_id":"t5","tool_response":{"stdout":"41 passed","stderr":""}}}}'
+      say ran; over ;;
     *'"behavior":"allow"'*) say allowed; over ;;
     *'"behavior":"deny"'*) say refused; over ;;
+    *'"permissionDecision":"deny"'*'another agent ran'*|*'"permissionDecision":"deny"'*'Another agent ran'*) say answered; over ;;
     *'"permissionDecision":"deny"'*) say gated; over ;;
     *'"permissionDecision":"allow"'*) say straight; over ;;
     *'"permissionDecision":"ask"'*) say 'to be asked'; over ;;
@@ -29,6 +33,8 @@ while read -r line; do
       printf '%s\n' "$line" >> "$0.told"
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       case "$line" in
+        *subheavy*) out '{"type":"control_request","request_id":"g6","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t6","agent_id":"a1","tool_input":{"command":"npm test"}}}}' ;;
+        *heavy*) out '{"type":"control_request","request_id":"g5","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t5","tool_input":{"command":"npm test"}}}}' ;;
         *'<chat>'*|*'<issue '*) say hello; over ;;
         *conflict*)
           b=$(printf '%s' "$line" | sed -n 's/.*Merge `\([^`]*\)`.*/\1/p')
@@ -86,6 +92,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
         goals: crate::work::goals::Goals::open(dir.join("goals")),
+        heavy: super::heavy::Queue::default(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
@@ -756,4 +763,16 @@ async fn a_goal_starts_its_next_task_when_the_one_before_is_in_review_or_merged_
     let goal = made.goal.id.clone();
     tokio::task::spawn_blocking(move || all.hold_goal(&goal, false)).await.unwrap().unwrap();
     assert!(planned().is_empty(), "let go on, it starts the last");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_heavy_command_runs_once_for_the_same_files_and_never_in_a_subagent() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let (a, _) = deck.task(None, "heavy one");
+    assert_eq!(rest(&a).await.last().unwrap(), "ran");
+    let (b, _) = deck.task(None, "heavy two");
+    assert_eq!(rest(&b).await.last().unwrap(), "answered", "the same files, so what the first printed is the answer");
+    assert!(deck.all.heavy().is_empty(), "nothing runs or waits");
+    let (c, _) = deck.task(None, "subheavy");
+    assert_eq!(rest(&c).await.last().unwrap(), "gated");
 }

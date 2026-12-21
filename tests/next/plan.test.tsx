@@ -154,3 +154,16 @@ it("says when the goal starts a planned task by itself, and pauses it", async ()
   await click("Go on");
   expect(said()).toBeUndefined();
 });
+
+it("shows what the machine runs for the agents, and who waits for it", async () => {
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  const lines = [...page.querySelectorAll('[aria-label="Tests and builds"] .line')].map((l) => [l.querySelector(".name")?.textContent, l.querySelector(".place")?.textContent]);
+  expect(lines).toEqual([["npm test", "Index notes by their headings"], ["npx vitest run tests/import", "Keep the order of imported notes"]]);
+  await click("npm test");
+  expect(page.querySelector("main h2")?.textContent).toBe("Index notes by their headings");
+});
