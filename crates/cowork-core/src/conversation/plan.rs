@@ -249,6 +249,7 @@ impl Conversations {
     fn begin_planned(&self, id: &str, text: Option<String>, by: Option<String>) -> Result<Listed, WireError> {
         let task = self.shared.tasks.get(id).map_err(failed)?;
         self.shared.open_for_work()?;
+        self.shared.may_run(Some(&task.workspace_id))?;
         let planned = self.shared.tasks.begin(id).map_err(failed)?;
         let goal = task.goal.as_deref().and_then(|g| self.shared.goals.get(g));
         let mut told = Vec::new();

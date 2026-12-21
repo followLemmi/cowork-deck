@@ -8,6 +8,7 @@
 //! wrongly is to end in asking once too often.
 
 use super::chat::{self, Verdict};
+use crate::work::rules::Approval;
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
@@ -79,6 +80,8 @@ fn real(path: &Path) -> PathBuf {
 }
 
 const PUSH: &str = "This sends commits to a server.";
+const PULL: &str = "This opens or changes a pull request.";
+const MERGE: &str = "This merges a pull request.";
 const SERVER: &str = "This changes something on a server.";
 const SHARED: &str = "This changes the project's repository, not only the task's copy.";
 const CONTAINER: &str = "This works with containers.";
@@ -86,6 +89,19 @@ const ADMIN: &str = "This reaches beyond the project, into the machine.";
 const DATABASE: &str = "This may change a database.";
 const PUBLISH: &str = "This publishes something.";
 const DELETES: &str = "This deletes something outside the task's own copy.";
+
+/// Which of a project's approvals a reason to ask is, if it is one. The project's
+/// rules may let it go ahead.
+pub fn approval(why: &str) -> Option<Approval> {
+    Some(match why {
+        PUSH => Approval::Push,
+        PULL => Approval::PullRequest,
+        MERGE => Approval::Merge,
+        DATABASE => Approval::Database,
+        CONTAINER | super::containers::ASK => Approval::Containers,
+        _ => return None,
+    })
+}
 
 /// Why this command line needs a person, if it does.
 fn beyond(line: &str, copy: &Path) -> Option<&'static str> {
@@ -144,7 +160,12 @@ fn asks(words: &[&str], copy: &Path) -> Option<&'static str> {
         "gh" | "glab" => {
             let reads = matches!(args, ["pr" | "mr" | "issue" | "run" | "repo" | "release" | "workflow" | "search" | "auth",
                 "view" | "list" | "diff" | "checks" | "status" | "watch" | "prs" | "issues" | "code", ..] | ["status" | "--version", ..]);
-            (!reads).then_some(SERVER)
+            match args {
+                _ if reads => None,
+                ["pr" | "mr", "create" | "ready" | "edit" | "reopen", ..] => Some(PULL),
+                ["pr" | "mr", "merge", ..] => Some(MERGE),
+                _ => Some(SERVER),
+            }
         }
         "docker" | "podman" | "nerdctl" | "docker-compose" | "podman-compose" => {
             (!["ps", "images", "logs", "version", "info"].contains(&what)).then_some(CONTAINER)
@@ -227,7 +248,7 @@ mod tests {
             ("sh -c \"git push\"", PUSH), ("echo $(git push)", PUSH), ("X=1 timeout 30 git push", PUSH), ("ls\ngit push", PUSH),
             ("/usr/bin/git push", PUSH), ("if true; then git push; fi", PUSH), ("git -c a=b push", PUSH),
             ("git worktree add ../x", SHARED), ("git branch -D dev", SHARED), ("git remote set-url origin x", SHARED), ("git config user.name x", SHARED),
-            ("gh pr create --fill", SERVER), ("gh pr merge 5", SERVER), ("gh api repos/x", SERVER), ("glab mr create", SERVER),
+            ("gh pr create --fill", PULL), ("gh pr merge 5", MERGE), ("gh api repos/x", SERVER), ("glab mr create", PULL),
             ("docker compose up -d", CONTAINER), ("docker run x", CONTAINER), ("sudo ls", ADMIN), ("pkill node", ADMIN),
             ("npx prisma migrate deploy", DATABASE), ("rails db:migrate", DATABASE), ("python manage.py migrate", DATABASE), ("psql -c x", DATABASE),
             ("npm publish", PUBLISH), ("cargo publish", PUBLISH), ("kubectl apply -f a", SERVER), ("ssh host ls", SERVER),

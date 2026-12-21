@@ -250,6 +250,24 @@ export interface Known {
   machine?: MachineState | null;
 }
 
+/** `rules::Rules` in the core: what a task's agents do without asking, and who may see the code. */
+export interface Rules {
+  push: "ask" | "allow";
+  pullRequest: "ask" | "allow";
+  merge: "ask" | "allow";
+  database: "ask" | "allow";
+  containers: "ask" | "allow";
+  runtimes: string[];
+}
+
+/** `rules::Read`: `saved` is false for a project with none, which is strict. */
+export interface ReadRules {
+  rules: Rules;
+  saved: boolean;
+  /** Every runtime there is, as `[id, name]`. */
+  runtimes: [string, string][];
+}
+
 /** `machine::Limits` in the core. */
 export interface Limits {
   /** Agents at work at once that change code (tasks), and that only read (chats). */

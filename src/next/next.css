@@ -293,6 +293,16 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .recipe textarea { margin-top: 6px; padding: 10px 12px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); resize: vertical; line-height: 1.6; outline: 0; }
 .recipe textarea:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
 .recipe .actions { display: flex; align-items: center; gap: 10px; }
+.recipe .part-of { margin-top: 18px; font-size: 15px; font-weight: 600; }
+.recipe .rules { margin-top: 44px; }
+.recipe .rules form { gap: 18px; }
+.recipe .rule { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 14px; }
+.recipe .rule .what { display: grid; gap: 2px; min-width: 0; }
+.recipe .rule .name { font-weight: 500; }
+.recipe .runtimes { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; }
+.recipe .runtimes .name { font-weight: 600; padding: 0; }
+.recipe .check { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.recipe .check input { accent-color: var(--accent); width: 15px; height: 15px; }
 
 /* --- a task's pull request --- */
 

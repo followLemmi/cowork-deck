@@ -13,6 +13,7 @@
 pub mod copy;
 pub mod goals;
 pub mod recipe;
+pub mod rules;
 pub mod watch;
 
 use crate::store::Store;

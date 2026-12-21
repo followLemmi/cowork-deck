@@ -221,7 +221,7 @@ it("drafts a recipe that nothing runs until it is saved, and checks a task by it
   await click("Check", page.querySelector(".bar")!);
   expect(feed()).toContain("no checks");
 
-  await click("Recipe of relay");
+  await click("Recipe and rules of relay");
   expect(page.querySelector("main")!.textContent).toContain("A draft read from the project");
   const [files, , checks] = page.querySelectorAll<HTMLTextAreaElement>(".recipe textarea");
   expect(files.value).toBe(".env");
@@ -240,7 +240,7 @@ it("drafts a recipe that nothing runs until it is saved, and checks a task by it
   expect(failed.textContent).toContain("npx vitest run");
   expect(failed.querySelector("pre")!.textContent).toContain("expected 0 to be null");
 
-  await click("Recipe of relay");
+  await click("Recipe and rules of relay");
   await click("Forget it");
   expect(page.querySelector("main")!.textContent).toContain("Forgotten");
 });
@@ -285,4 +285,19 @@ it("adds an agent to a task, shows it under the task, and what became of its wor
   expect(bar()).not.toContain("Mark done");
   expect(page.querySelector(".bar [aria-label^='Delete']")).toBeNull();
   expect(nav()).toContain("sub:Measure the index on a large vault3");
+});
+
+it("starts a project strict, and lets the person say what its agents do without asking", async () => {
+  await click("Recipe and rules of relay");
+  const rules = () => page.querySelector<HTMLElement>(".rules")!;
+  expect(rules().textContent).toContain("so the project is strict");
+  const pressed = () => [...rules().querySelectorAll(".rule")].map((r) => r.querySelector("[aria-pressed=true]")!.textContent);
+  expect(pressed()).toEqual(["Ask me", "Ask me", "Ask me", "Ask me", "Ask me"]);
+  const push = rules().querySelector('[aria-label="Push commits"]')!;
+  await click("Go ahead", push);
+  await click("Save the rules");
+  expect(rules().textContent).toContain("Saved. They hold from the agents' next step.");
+  expect(pressed()[0]).toBe("Go ahead");
+  expect(rules().textContent).toContain("who may see the code");
+  expect(button("Save", rules()).disabled).toBe(true);
 });
