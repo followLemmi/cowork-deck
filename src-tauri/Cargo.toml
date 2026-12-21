@@ -42,3 +42,11 @@ tauri-plugin-opener = "2.5.4"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Dependencies are built without debug information in a debug build; the
+# workspace's own crates keep theirs, so a backtrace still names our lines. iroh
+# (ADR-0023) tripled the daemon's debug binary to 358 MB, and the daemon's tests
+# copy it into every config directory they start one in, which filled the CI
+# runner's disk (#637).
+[profile.dev.package."*"]
+debug = false

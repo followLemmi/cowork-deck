@@ -37,6 +37,11 @@ chrono = "0.4"
 ulid = "3"
 notify = "8"
 
+# Another machine reaches the daemon by its key, directly or through a relay
+# (ADR-0023). `getrandom` makes the one-time pairing codes.
+iroh = "1.7"
+getrandom = "0.3"
+
 # Signals and process-session lookup for `pty.rs`. Killing what a session
 # started means naming a process group and enumerating a session's members,
 # and neither has a std equivalent — `Child::kill` reaches one pid.
