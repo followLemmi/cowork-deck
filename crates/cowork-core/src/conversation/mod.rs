@@ -77,6 +77,9 @@ const GOING_ON: Duration = Duration::from_secs(5);
 
 const TITLE: usize = 120;
 
+/// The runtime these conversations are with, as a project's rules name it.
+const RUNTIME: &str = "claude";
+
 fn failed(why: impl Into<String>) -> WireError {
     WireError::new(Code::Failed, why)
 }
@@ -101,6 +104,7 @@ struct Shared {
     limits: machine::Settings,
     places: machine::Places,
     recipes: crate::work::recipe::Recipes,
+    rules: crate::work::rules::AllRules,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
     /// No new work is taken. Set and read under the lock on `Conversations::all`
@@ -215,6 +219,7 @@ impl Conversations {
             limits: machine::Settings::open(dir.join("limits.json")),
             places: machine::Places::default(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
+            rules: crate::work::rules::AllRules::open(dir.join("rules")),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
             #[cfg(test)]
@@ -324,6 +329,7 @@ impl Conversations {
             None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
             Some(id) => self.folder(id)?,
         };
+        self.shared.may_run(workspace_id.as_deref())?;
         self.begin(Beginning { title: title_of(&text), workspace_id, cwd, work: None, note: None, text, told: String::new() })
     }
 
@@ -471,6 +477,19 @@ impl Shared {
         }
         Ok(())
     }
+
+    /// The rules of a workspace, or the strict ones for a chat about nothing.
+    fn rules(&self, workspace_id: Option<&str>) -> crate::work::rules::Rules {
+        workspace_id.map(|w| self.rules.get(w)).unwrap_or_default()
+    }
+
+    /// Whether the project's rules let our runtime work on it, before anything begins.
+    fn may_run(&self, workspace_id: Option<&str>) -> Result<(), WireError> {
+        match self.rules(workspace_id).refuses(RUNTIME) {
+            Some(why) => Err(failed(why)),
+            None => Ok(()),
+        }
+    }
 }
 
 fn something(text: String) -> Result<String, WireError> {
@@ -511,13 +530,15 @@ impl State {
     }
 
     /// Whether the agent may do this, as far as that is ours to say.
-    fn may(&self, tool: &str, input: &Value) -> Verdict {
+    /// `rules` are the project's, which let some of what a task asks about go ahead.
+    fn may(&self, tool: &str, input: &Value, rules: &crate::work::rules::Rules) -> Verdict {
         let verdict = match &self.meta.work {
             None => chat::may(tool, input),
             Some(work) => task::may(tool, input, Path::new(&work.copy)),
         };
         match verdict {
             Verdict::Ask(why) if self.allowed.contains(&permit(tool, why)) => Verdict::Yes,
+            Verdict::Ask(why) if task::approval(why).is_some_and(|a| rules.allows(a)) => Verdict::Yes,
             verdict => verdict,
         }
     }
@@ -713,7 +734,7 @@ impl Conversation {
                 return Err(failed("this was answered already, or is not asked any more"));
             };
             let ask = st.asks.remove(at);
-            if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, st.may(&ask.tool, &ask.whole)) {
+            if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref()))) {
                 st.allowed.insert(permit(&ask.tool, why));
             }
             tell(st, claude::reply(&ask, &reply));
@@ -725,7 +746,8 @@ impl Conversation {
         if st.removed {
             return Err(gone());
         }
-        self.shared.open_for_work()
+        self.shared.open_for_work()?;
+        self.shared.may_run(st.meta.workspace_id.as_deref())
     }
 
     /// Give the agent something to do. It must have nothing.
@@ -841,7 +863,8 @@ impl Conversation {
         }
         let checks = st.meta.workspace_id.as_ref().and_then(|w| self.shared.recipes.get(w)).map(|r| r.checks).unwrap_or_default();
         let recipe = checks.iter().any(|c| !c.trim().is_empty() && line.contains(c.trim()));
-        let allowed = recipe || *verdict == Verdict::Yes;
+        let rules = self.shared.rules(st.meta.workspace_id.as_deref());
+        let allowed = recipe || *verdict == Verdict::Yes || rules.allows(crate::work::rules::Approval::Containers);
         Some(claude::changed(id, allowed, containers::ASK, &updated))
     }
 
@@ -963,7 +986,8 @@ impl Conversation {
             },
             Heard::Answered { .. } => {}
             Heard::Gate { id, tool, input, call, subagent } => {
-                let verdict = st.may(&tool, &input);
+                let rules = self.shared.rules(st.meta.workspace_id.as_deref());
+                let verdict = st.may(&tool, &input, &rules);
                 let go = self.contained(st, &tool, &input, &verdict, &id).unwrap_or_else(|| claude::verdict(&id, &verdict));
                 match self.heavy(st, &tool, &input, matches!(verdict, Verdict::Yes | Verdict::Fine)) {
                     Some(line) => self.queue(st, line, id, call, subagent, &input, go),
@@ -975,7 +999,7 @@ impl Conversation {
                 self.shared.heavy.done(&st.meta.session, &call, &printed, Instant::now());
                 (self.shared.listed)();
             }
-            Heard::Ask(mut ask) => match st.may(&ask.tool, &ask.whole) {
+            Heard::Ask(mut ask) => match st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref())) {
                 // The hook has refused it, so this is not to come. If it does, no.
                 Verdict::No(why) => tell(st, claude::refuse(&ask.id, why)),
                 _ if st.stopping.is_some() => {}

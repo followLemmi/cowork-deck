@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Recipe, Reported, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, ReadRules, Recipe, Reported, Rules, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -133,6 +133,8 @@ export class Deck {
   readonly readRecipe = (workspaceId: string) => this.host.call<{ recipe: Recipe; saved: boolean }>("read_recipe", { workspaceId });
   /** `null` forgets it. */
   readonly saveRecipe = (workspaceId: string, recipe: Recipe | null) => this.host.call("save_recipe", { workspaceId, recipe });
+  readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
+  readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
 
   private set(change: Partial<DeckState>): void {
     this.state = { ...this.state, ...change };

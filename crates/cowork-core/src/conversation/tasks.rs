@@ -43,6 +43,7 @@ impl Conversations {
         let workspace_id = workspace_id.ok_or_else(|| failed("a task needs a workspace to change"))?;
         let project = self.folder(&workspace_id)?;
         self.shared.open_for_work()?;
+        self.shared.may_run(Some(&workspace_id))?;
         // Read before anything is made: an issue that cannot be read leaves nothing behind.
         let card = issue.map(|id| self.shared.core.tasks_resolve(workspace_id.clone(), id)).transpose().map_err(failed)?;
         let title = card.as_ref().map_or(title, |c| c.title.clone());
@@ -91,6 +92,7 @@ impl Conversations {
         let text = something(text)?;
         let task = self.shared.tasks.get(id).map_err(failed)?;
         self.shared.open_for_work()?;
+        self.shared.may_run(Some(&task.workspace_id))?;
         let helper = self.shared.tasks.add_helper(id).map_err(failed)?;
         let n = helper.agent;
         self.begin(Beginning {
@@ -196,6 +198,19 @@ impl Conversations {
         }
         let folder = self.folder(workspace_id)?;
         Ok(Saved { recipe: crate::work::recipe::draft(Path::new(&folder)), saved: false })
+    }
+
+    /// A workspace's rules, the strict ones if none were saved.
+    pub fn rules(&self, workspace_id: &str) -> Result<crate::work::rules::Read, WireError> {
+        self.folder(workspace_id)?;
+        Ok(self.shared.rules.read(workspace_id))
+    }
+
+    /// Save a workspace's rules. They hold from the next thing an agent does.
+    pub fn save_rules(&self, workspace_id: &str, rules: crate::work::rules::Rules) -> Result<crate::work::rules::Read, WireError> {
+        self.folder(workspace_id)?;
+        self.shared.rules.save(workspace_id, rules).map_err(failed)?;
+        Ok(self.shared.rules.read(workspace_id))
     }
 
     /// Save a workspace's recipe as the person has it, or forget it with `None`.
