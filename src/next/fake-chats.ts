@@ -283,6 +283,10 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       tell("sessions://changed", null);
       return { goal, tasks: ids.map((id) => tasks.get(id)), note: null };
     },
+    hold_goal({ goal, held }) {
+      goals.get(String(goal))!.held = Boolean(held);
+      tell("sessions://changed", null);
+    },
     plan_task({ session, title, brief }) {
       const from = get(session).head;
       const goal = from.task ? goals.get(tasks.get(from.task)?.goal ?? "") : [...goals.values()].reverse().find((g) => g.chat === from.session);
