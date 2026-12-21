@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Goal, Issue, Limits, Listed, MachineState, Plan, Pull, Recipe, Standing, Task } from "./model";
+import type { Goal, Issue, Limits, Listed, MachineState, Plan, Pull, Recipe, Rules, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -125,6 +125,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
+  const rules = new Map<string, Rules>();
   const goals = new Map<string, Goal>();
   const GB = 1024 ** 3;
   const machine: MachineState = {
@@ -375,6 +376,15 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     save_recipe({ workspaceId, recipe }) {
       if (recipe) recipes.set(String(workspaceId), recipe as Recipe);
       else recipes.delete(String(workspaceId));
+    },
+    read_rules({ workspaceId }) {
+      const saved = rules.get(String(workspaceId));
+      const strict: Rules = { push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", runtimes: ["claude"] };
+      return { rules: saved ?? strict, saved: !!saved, runtimes: [["claude", "Claude Code"]] };
+    },
+    save_rules({ workspaceId, rules: to }) {
+      rules.set(String(workspaceId), { ...(to as Rules) });
+      return { rules: rules.get(String(workspaceId)), saved: true, runtimes: [["claude", "Claude Code"]] };
     },
     remove_task({ task }) {
       tasks.delete(String(task));
