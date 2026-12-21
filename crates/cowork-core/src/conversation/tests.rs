@@ -23,6 +23,7 @@ while read -r line; do
     *'"g5"'*'"permissionDecision":"allow"'*)
       out '{"type":"control_request","request_id":"r5","request":{"subtype":"hook_callback","callback_id":"ran","input":{"tool_name":"Bash","tool_use_id":"t5","tool_response":{"stdout":"41 passed","stderr":""}}}}'
       say ran; over ;;
+    *'"g7"'*'"permissionDecision":"ask"'*'cowork-deck.task='*'--memory 4g --cpus 2'*) say 'limited and asked'; over ;;
     *'"behavior":"allow"'*) say allowed; over ;;
     *'"behavior":"deny"'*) say refused; over ;;
     *'"permissionDecision":"deny"'*'another agent ran'*|*'"permissionDecision":"deny"'*'Another agent ran'*) say answered; over ;;
@@ -34,6 +35,7 @@ while read -r line; do
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       case "$line" in
         *subheavy*) out '{"type":"control_request","request_id":"g6","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t6","agent_id":"a1","tool_input":{"command":"npm test"}}}}' ;;
+        *container*) out '{"type":"control_request","request_id":"g7","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t7","tool_input":{"command":"docker run --rm alpine true"}}}}' ;;
         *heavy*) out '{"type":"control_request","request_id":"g5","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t5","tool_input":{"command":"npm test"}}}}' ;;
         *'<chat>'*|*'<issue '*) say hello; over ;;
         *conflict*)
@@ -93,6 +95,8 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
         tasks: Tasks::open(dir.join("work")),
         goals: crate::work::goals::Goals::open(dir.join("goals")),
         heavy: super::heavy::Queue::default(),
+        limits: super::machine::Settings::open(dir.join("limits.json")),
+        places: super::machine::Places::default(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
@@ -775,4 +779,31 @@ async fn a_heavy_command_runs_once_for_the_same_files_and_never_in_a_subagent() 
     assert!(deck.all.heavy().is_empty(), "nothing runs or waits");
     let (c, _) = deck.task(None, "subheavy");
     assert_eq!(rest(&c).await.last().unwrap(), "gated");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_waits_for_a_place_on_the_machine_and_takes_it_when_one_is_free() {
+    let deck = deck();
+    deck.all.save_limits(machine::Limits { reading: 1, ..machine::Limits::default() }).unwrap();
+    let a = deck.start("hang");
+    until(&a, "the first to work", |h, _| h.activity == Some(Activity::Thinking)).await;
+    let b = deck.start("second");
+    until(&b, "the second to wait", |h, _| h.busy && h.activity == Some(Activity::Waiting)).await;
+    let c = deck.start("third");
+    until(&c, "the third to wait", |h, _| h.activity == Some(Activity::Waiting)).await;
+    assert_eq!(deck.all.machine().at_work, machine::Counted { changing: 0, reading: 1, waiting: 2 });
+    // One that waits and is stopped gives up its turn, and had nothing begun.
+    c.stop();
+    assert_eq!(rest(&c).await, ["> third", "(Stopped.)"]);
+    assert_eq!(deck.starts().len(), 1, "neither waiting one has a process");
+    a.stop();
+    assert_eq!(rest(&b).await, ["> second", "hello"]);
+    assert_eq!(deck.all.machine().at_work, machine::Counted::default());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_s_container_gets_its_label_and_limits_and_is_asked_about() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let (a, _) = deck.task(None, "container");
+    assert_eq!(rest(&a).await.last().unwrap(), "limited and asked");
 }
