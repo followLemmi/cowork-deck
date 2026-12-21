@@ -17,6 +17,9 @@ const ICONS = {
   machine: <><rect x="2.500" y="3" width="11" height="7.500" rx="1.200" /><path d="M6 13h4M8 10.500V13" /></>,
   out: <path d="M6.500 4h5.500v5.500M12 4l-7.500 7.500" />,
   close: <path d="m5 5 6 6M11 5l-6 6" />,
+  up: <path d="M8 12.500v-9M4.500 7 8 3.500 11.500 7" />,
+  down: <path d="M8 3.500v9M4.500 9 8 12.500 11.500 9" />,
+  goal: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="2.500" /><circle cx="8" cy="8" r=".6" fill="currentColor" stroke="none" /></>,
 };
 
 export function Icon({ name }: { name: keyof typeof ICONS }) {
@@ -31,6 +34,7 @@ const MARKS: Record<Status, ReactNode> = {
   finished: <path d="m2.5 7.5 3 3 6-7" />,
   inReview: <><circle cx="3.800" cy="3.300" r="1.600" /><circle cx="3.800" cy="10.700" r="1.600" /><circle cx="10.200" cy="10.700" r="1.600" /><path d="M3.800 4.900v4.200M10.200 9.100V6.300a2 2 0 0 0-2-2H6.800" /></>,
   idle: <circle cx="7" cy="7" r="2" />,
+  planned: <circle cx="7" cy="7" r="5.5" strokeDasharray="2.4 2.4" />,
   ended: <path d="M3.5 7h7" />,
   done: <><circle cx="7" cy="7" r="5.5" /><path d="m4.600 7.200 1.700 1.700 3.200-3.600" /></>,
 };

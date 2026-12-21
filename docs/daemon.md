@@ -212,6 +212,19 @@ named after the issue, keeps its id, title and address, and its agent is told wh
 issue is on GitHub the agent is also asked to write `Closes #<number>` in the pull request, so that merging
 it closes the issue.
 
+### From a plan
+
+A chat's agent that is asked for a plan ends its answer with a fenced `plan` block, which the window shows as
+a card the person edits. `create_plan{chat, plan}` makes it: a goal (`list_goals`) and a task for each step,
+each with an issue in the workspace's tracker if it has one. Nothing starts. A planned task is listed with
+`planned: {brief, after}`, where `after` names the tasks whose pull requests it was to wait for, and has no
+conversation and no copy yet.
+
+`start_planned{task, text?}` begins one. Its agent is told the goal and its tasks in order, what the
+discussion settled, and the issue, and is sent `text` or else the brief. Not the chat itself: what the
+discussion settled is a summary of it, made once, in the background, by the cheap model that writes memory
+(`claude -p --model haiku`). Without it a task still has its brief and its issue.
+
 ### Several agents
 
 A task has one agent by default. `add_agent{task, text}` sets another to work on it, in a copy of its own on

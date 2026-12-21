@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Issue, Listed, Pull, Recipe, Standing, Task } from "./model";
+import type { Goal, Issue, Listed, Plan, Pull, Recipe, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -32,6 +32,27 @@ if (shouldRetry(refund.status, attempt)) {
 | 2 | 30 s | no |
 
 Reading it again before each attempt would be enough. The [bank's guide](https://example.com/guide) asks for the same.`;
+
+const PLAN = `Three pull requests, each of which can be reviewed on its own. The page only reads, so nothing waits on a migration except the first.
+
+\`\`\`plan
+{
+  "title": "A page for refunds",
+  "tasks": [
+    { "title": "Keep each refund's attempts", "brief": "A table of attempts, written by \`settle.ts\` on every try. Done when a migration adds it and a test settles a refund twice." },
+    { "title": "List refunds with their attempts", "brief": "\`GET /refunds\` with paging and the attempts of each. Done when the endpoint has tests for an empty page and a long one.", "after": [1] },
+    { "title": "Show the refunds page", "brief": "A table under Payments that reads the endpoint. Done when support can find a refund by its order number.", "after": [2] }
+  ]
+}
+\`\`\`
+
+Support asked for the order number first, so the search is in the third.`;
+
+const PLANNING: New[] = [
+  { kind: "person", text: "Support wants to see every refund and its attempts. Break it into tasks." },
+  read("src/settle.ts"), read("src/routes/payments.ts"),
+  { kind: "text", text: PLAN },
+];
 
 const SETTLED: New[] = [
   { kind: "person", text: "Why do we retry refunds that have already settled?" },
@@ -98,6 +119,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
+  const goals = new Map<string, Goal>();
+  const addGoal = (title: string, workspaceId: string, chat: string | null, ids: string[], summary: string | null = null): Goal => {
+    const goal = { id: `goal${goals.size}`, title, workspaceId, chat, createdMs: Date.now(), tasks: ids, summary };
+    goals.set(goal.id, goal);
+    for (const id of ids) tasks.get(id)!.goal = goal.id;
+    return goal;
+  };
   const addTask = (title: string, workspaceId: string, minutes: number, branch: string, commits: number, uncommitted: number, more: Partial<Task> = {}): string => {
     const id = `task${tasks.size}`;
     const copy = { project: `/home/dev/work/${workspaceId}`, path: `/home/dev/work/${workspaceId}-tasks/${branch}`, branch, base: "refs/remotes/origin/main" };
@@ -122,6 +150,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     add("Round invoices the way the ledger does", "billing-api", 4000, [{ kind: "person", text: "Round invoices the way the ledger does" }, { kind: "text", text: "It is merged." }],
       { task: addTask("Round invoices the way the ledger does", "billing-api", 4000, "ledger-rounding", 4, 0, { doneMs: Date.now() - 900 * MIN }) });
     add("Why do we retry refunds that have already settled?", "relay", 35, SETTLED);
+    add("A page for refunds", "relay", 12, PLANNING);
     const pull = (number: number, more: Partial<Pull> = {}): Pull =>
       ({ number, url: `https://github.com/acme/atlas/pull/${number}`, state: "OPEN", checks: { kind: "passed", total: 3 }, failed: [], conflicts: false, ...more });
     const index = addTask("Index notes by their headings", "atlas", 90, "index-headings", 3, 0, {
@@ -137,6 +166,16 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       { kind: "merge", agent: 2, files: ["src/index.ts"], commit: "9b07d31c", conflict: null,
         settled: "--- a/src/index.ts\n+++ b/src/index.ts\n@@ -12,3 +12,3 @@\n   const key = heading.text\n-    .trim().toLowerCase();\n+    .normalize(\"NFC\").trim().toLowerCase();\n   return key;" },
     ], { task: index });
+    const shown = addTask("Show which heading a result is under", "atlas", 30, "show-heading", 0, 0, {
+      planned: { brief: "Under each search result, the path of headings it was found under. Done when a deep result shows all of them and the list stays one line.", after: [index] },
+      issue: { id: "215", title: "Show which heading a result is under", url: "https://github.com/acme/atlas/issues/215" },
+    });
+    const jump = addTask("Jump to the heading from a result", "atlas", 30, "jump-heading", 0, 0, {
+      planned: { brief: "Opening a result scrolls the note to its heading. Done when it works for a heading that appears twice." },
+      issue: { id: "216", title: "Jump to the heading from a result", url: "https://github.com/acme/atlas/issues/216" },
+    });
+    addGoal("Search by headings", "atlas", null, [index, shown, jump],
+      "Headings are indexed by their whole path, not their text alone, because the same title repeats across notes. Results stay one line; the path is cut from the left. Fuzzy matching was ruled out for now.");
     add("Write tests for nested headings", "atlas", 60, [
       { kind: "note", text: "Agent 2 on “Index notes by their headings”, in a copy of its own." },
       { kind: "person", text: "Write tests for nested headings" },
@@ -197,7 +236,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     changed(f, { state: "working", busy: true, activity: first, held: false });
     f.timer = setTimeout(() => {
       if (/ask/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: [question, permission] });
-      else write(f, /long/i.test(text) ? Array(12).fill(ANSWER).join("\n\n") : ANSWER);
+      else write(f, /long/i.test(text) ? Array(12).fill(ANSWER).join("\n\n") : /plan|tasks/i.test(text) && !f.head.task ? PLAN : ANSWER);
     }, 900);
   };
 
@@ -222,6 +261,32 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     list_tasks: () => [...tasks.values()].map(({ standing: _, ...task }) => task),
     list_issues: ({ workspaceId }) => ISSUES[String(workspaceId)] ?? [],
+    list_goals: () => [...goals.values()],
+    create_plan({ chat, plan }) {
+      const from = get(chat).head;
+      const { title, tasks: steps } = plan as Plan;
+      const ids = steps.map((t, i) => addTask(t.title, from.workspaceId!, 0, t.title.toLowerCase().replace(/\W+/g, "-"), 0, 0, {
+        chat: from.session, planned: { brief: t.brief, after: [] },
+        issue: { id: String(300 + tasks.size + i), title: t.title, url: `https://github.com/acme/${from.workspaceId}/issues/${300 + tasks.size + i}` },
+      }));
+      steps.forEach((t, i) => { tasks.get(ids[i])!.planned!.after = t.after.map((n) => ids[n]); });
+      const goal = addGoal(title, from.workspaceId!, from.session, ids);
+      setTimeout(() => { goal.summary = "The page only reads. Attempts are kept in a table of their own, written on every try. Support finds a refund by its order number."; tell("sessions://changed", null); }, 1500);
+      tell("sessions://changed", null);
+      return { goal, tasks: ids.map((id) => tasks.get(id)), note: null };
+    },
+    start_planned({ task, text }) {
+      const t = tasks.get(String(task))!;
+      if (!t.planned) throw { code: "failed", message: "this task is begun already" };
+      const brief = t.planned.brief;
+      const goal = goals.get(t.goal ?? "");
+      t.planned = null;
+      t.startedMs = Date.now();
+      const f = add(t.title, t.workspaceId, 0, [{ kind: "note", text: `The work of issue #${t.issue?.id}, planned in the goal “${goal?.title}”.` }], { task: t.id });
+      begin(f, (text as string | null) || brief, "copying");
+      tell("sessions://changed", null);
+      return f.head;
+    },
     start_task({ workspaceId, chat, issue, text }) {
       const from = chat ? get(chat).head : null;
       const card = issue ? ISSUES[String(workspaceId)]?.find((i) => i.id === issue) : undefined;
@@ -268,6 +333,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     remove_task({ task }) {
       tasks.delete(String(task));
+      for (const g of goals.values()) g.tasks = g.tasks.filter((t) => t !== task);
       for (const f of all.values()) if (f.head.task === task) methods.remove_conversation({ session: f.head.session });
     },
     start_conversation({ workspaceId, text }) {

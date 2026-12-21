@@ -2,7 +2,7 @@
 import { memo, type ReactNode } from "react";
 import { blocksOf, subject, summary, thousands, toolName, whole, type Block } from "./blocks";
 import type { Head, Item, Of, Question } from "./chat";
-import { Markdown } from "./Markdown";
+import { PlannedText } from "./Plan";
 import type { Status } from "./model";
 import { Icon, Mark } from "./parts";
 
@@ -105,7 +105,7 @@ function Merge({ item }: { item: Of<"merge"> }) {
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
     case "person": return <div className="me">{item.text}</div>;
-    case "text": return <Markdown text={item.text} />;
+    case "text": return <PlannedText text={item.text} />;
     case "note": return <p className="aside"><span>{item.text}</span></p>;
     case "failure": return <p className="failure"><Mark status="failed" />{item.text}</p>;
     case "merge": return <Merge item={item} />;
