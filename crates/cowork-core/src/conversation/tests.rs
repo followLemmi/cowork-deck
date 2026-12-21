@@ -91,6 +91,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
     let core = Arc::new(Core::new(dir.to_path_buf(), heard.clone(), host));
     let all = Conversations::over(Shared {
         core,
+        runtime: super::runtime::all().remove(0),
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
         goals: crate::work::goals::Goals::open(dir.join("goals")),
