@@ -59,7 +59,7 @@ pub const OWN: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
-    "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh",
+    "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
 ];
 
 /// The daemon, as one client calls into it.
@@ -246,7 +246,7 @@ pub const HERE: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
-    "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh",
+    "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
 ];
 
 /// For a method that takes no parameters.
@@ -535,6 +535,11 @@ impl Attached {
                 struct P { id: String }
                 let p: P = read(params)?;
                 now(daemon.peers()?.hosts.remove(&p.id).map_err(|e| format!("could not change the machines ({e})")))
+            }
+            // What something the deck started listens on, for a device to open here.
+            "list_ports" => {
+                read::<Nothing>(params)?;
+                work(|| ok(crate::ports::listening()))
             }
             // Another machine is set up from this one, by whoever is at it: with their
             // SSH config and keys, which the daemon reads as the same user.
