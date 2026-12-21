@@ -24,7 +24,7 @@ function Goals({ goals, sessions, goTask }: { goals: Goal[]; sessions: Session[]
               <button type="button" className="line" onClick={() => goTask(next.task!.id)} title={`Next: ${next.title}`}>
                 <Icon name="goal" />
                 <span className="name cut">{g.title}</span>
-                <span className="place cut">{next.workspace?.name}</span>
+                <span className="place cut">{g.held ? "Paused" : next.workspace?.name}</span>
                 <span className="progress" aria-hidden="true"><span style={{ width: `${(100 * done) / tasks.length}%` }} /></span>
                 <span className="count">{done} of {tasks.length}</span>
               </button>

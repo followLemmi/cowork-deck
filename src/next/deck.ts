@@ -94,6 +94,12 @@ export class Deck {
     return made;
   };
 
+  /** Pause a goal, so that its next task waits for the person, or let it go on. */
+  readonly holdGoal = async (goal: string, held: boolean): Promise<void> => {
+    await this.host.call("hold_goal", { goal, held });
+    await this.refresh();
+  };
+
   /** Begin a planned task, and say which conversation it is. Without `text` its agent starts from the brief. */
   readonly startPlanned = async (task: string, text?: string): Promise<string> => {
     const chat = await this.host.call<Listed>("start_planned", { task, text: text || null });

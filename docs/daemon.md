@@ -225,6 +225,12 @@ discussion settled, and the issue, and is sent `text` or else the brief. Not the
 discussion settled is a summary of it, made once, in the background, by the cheap model that writes memory
 (`claude -p --model haiku`). Without it a task still has its brief and its issue.
 
+A goal runs its tasks one at a time once the person has begun one of them. When none of its begun tasks is
+at work, because each is in review or merged, it starts the first planned one, unless that one waits for a
+task that is not merged yet. It looks after every look at the pull requests, once a minute, and when a task
+is marked done; its note says why it started. `hold_goal{goal, held}` pauses a goal, so that its next task
+waits for the person, and lets it go on.
+
 Any agent asked to make a task of something on the side ends its answer with a fenced `task` block, shown as a
 card. `plan_task{session, title, brief}` makes one planned task in the conversation's workspace, with its
 issue. It joins the goal of the conversation's task, or the newest goal made of the chat's plans, and is

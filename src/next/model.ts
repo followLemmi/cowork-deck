@@ -92,6 +92,8 @@ export interface Goal {
   tasks: string[];
   /** What the discussion settled, once the cheap model has said. */
   summary?: string | null;
+  /** The person paused it: its next task waits for them. */
+  held?: boolean;
 }
 
 /** A plan as `create_plan` takes it. `after` counts places, from 0. */

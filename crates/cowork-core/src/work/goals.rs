@@ -23,6 +23,9 @@ pub struct Goal {
     /// answered, or when it could not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// The person paused it: its next task waits for them.
+    #[serde(default)]
+    pub held: bool,
 }
 
 pub struct Goals {
@@ -64,6 +67,7 @@ impl Goals {
             created_ms: chrono::Utc::now().timestamp_millis(),
             tasks,
             summary: None,
+            held: false,
         };
         self.save(&goal)?;
         lock(&self.all).insert(goal.id.clone(), goal.clone());
@@ -73,6 +77,10 @@ impl Goals {
     /// One more task, after the others.
     pub fn join(&self, id: &str, task: &str) -> Result<(), String> {
         self.change(id, |g| g.tasks.push(task.to_string()))
+    }
+
+    pub fn hold(&self, id: &str, held: bool) -> Result<(), String> {
+        self.change(id, |g| g.held = held)
     }
 
     pub fn summarised(&self, id: &str, summary: String) -> Result<(), String> {
