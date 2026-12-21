@@ -30,6 +30,7 @@ mod claude;
 mod disk;
 mod log;
 pub mod model;
+pub mod plan;
 mod process;
 mod task;
 mod tasks;
@@ -90,6 +91,7 @@ struct Shared {
     core: Arc<Core>,
     disk: Disk,
     tasks: Tasks,
+    goals: crate::work::goals::Goals,
     recipes: crate::work::recipe::Recipes,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
@@ -198,6 +200,7 @@ impl Conversations {
             core,
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
+            goals: crate::work::goals::Goals::open(dir.join("goals")),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),

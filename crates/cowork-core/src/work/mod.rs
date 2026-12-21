@@ -11,6 +11,7 @@
 //! for long, so that a list of tasks never waits.
 
 pub mod copy;
+pub mod goals;
 pub mod recipe;
 pub mod watch;
 
@@ -76,6 +77,23 @@ pub struct Task {
     /// The other agents at work on it, each in a copy of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub helpers: Vec<Helper>,
+    /// The goal it is one of the tasks of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
+    /// What it is to start from, while nobody has begun it (ADR-0029).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned: Option<Planned>,
+}
+
+/// A task that is made but not begun.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Planned {
+    /// What to build, and when it is done, as the plan said.
+    pub brief: String,
+    /// The tasks whose pull requests are to be merged before it starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
 }
 
 /// An issue in a project's tracker, as a task names it.
@@ -200,7 +218,7 @@ impl Tasks {
         let taken: Vec<String> = all.values().map(|e| lock(&e.task).copy.path.clone()).collect();
         let copy = copy::plan(project, &title, &id, &taken)?;
         let started_ms = chrono::Utc::now().timestamp_millis();
-        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None, issue: None, helpers: Vec::new() };
+        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None, issue: None, helpers: Vec::new(), goal: None, planned: None };
         self.save(&task)?;
         all.insert(id, Entry::of(task.clone()));
         Ok(task)
@@ -339,6 +357,22 @@ impl Tasks {
                 task.done_ms = None;
             }
         })
+    }
+
+    /// Note down that it is one of a goal's tasks, not yet begun.
+    pub fn plan(&self, id: &str, goal: &str, planned: Planned) -> Result<(), String> {
+        self.change(id, |task| (task.goal, task.planned) = (Some(goal.to_string()), Some(planned)))
+    }
+
+    /// It is to begin: what it was planned with is told to its agent and kept no
+    /// longer. Once only, which is how two who begin it at once are told apart.
+    pub fn begin(&self, id: &str) -> Result<Planned, String> {
+        let mut had = None;
+        self.change(id, |task| {
+            had = task.planned.take();
+            task.started_ms = chrono::Utc::now().timestamp_millis();
+        })?;
+        had.ok_or_else(|| "this task is begun already".to_string())
     }
 
     /// Note down the issue it is the work of.

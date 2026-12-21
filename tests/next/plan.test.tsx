@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../src/next/App";
+import { Deck } from "../../src/next/deck";
+import { fakeHost } from "../../src/next/fake-host";
+import { planIn, planOf } from "../../src/next/Plan";
+
+describe("planIn", () => {
+  it("reads the agent's plan, counting from 0, and keeps only what waits for one before it", () => {
+    const text = 'Two steps.\n\n```plan\n{"title":"Refunds","tasks":[{"title":"Store","brief":"A table"},{"title":"Show","brief":"A page","after":[1,2,0]}]}\n```\n\nThat is all.';
+    const found = planIn(text)!;
+    expect(found.before.trim()).toBe("Two steps.");
+    expect(found.after.trim()).toBe("That is all.");
+    expect(found.plan).toEqual({ title: "Refunds", tasks: [{ title: "Store", brief: "A table", after: [] }, { title: "Show", brief: "A page", after: [0] }] });
+  });
+  it("says a plan is being written until its fence is closed, and is no plan if it is not JSON", () => {
+    expect(planIn('First.\n```plan\n{"title":"Ref')).toMatchObject({ plan: null, writing: true });
+    expect(planIn("```plan\nnot json\n```")).toMatchObject({ plan: null, writing: false });
+    expect(planIn("```ts\nlet a = 1;\n```")).toBeNull();
+  });
+});
+
+it("keeps what a step waits for with it when the steps move", () => {
+  const steps = [
+    { key: 0, title: "Store", brief: "", after: [] },
+    { key: 1, title: "List", brief: "", after: [0] },
+    { key: 2, title: "Show", brief: "", after: [1] },
+  ];
+  expect(planOf(" Refunds ", [steps[0], steps[2], steps[1]]).tasks.map((t) => t.after)).toEqual([[], [], [0]]);
+  expect(planOf("Refunds", [steps[2], steps[0], steps[1]]).tasks.map((t) => t.after)).toEqual([[], [], [1]]);
+});
+
+let root: Root;
+let page: HTMLElement;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  localStorage.clear();
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  vi.useRealTimers();
+});
+
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const button = (text: string) => {
+  const found = [...page.querySelectorAll("button")].find((b) => b.textContent?.includes(text) || b.ariaLabel === text);
+  if (!found) throw new Error(`no button ${text}`);
+  return found;
+};
+const click = async (text: string) => {
+  act(() => button(text).click());
+  await wait(100);
+};
+const type = (into: HTMLInputElement | HTMLTextAreaElement, text: string) => act(() => {
+  const proto = into instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(into, text);
+  into.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const rows = () => [...page.querySelectorAll("aside .row")].map((r) => r.textContent);
+
+it("makes a goal of a chat's plan, and starts its tasks one by one from their page", async () => {
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  await click("A page for refunds");
+  await wait(400);
+  const card = () => page.querySelector<HTMLFormElement>('form[aria-label="Plan"]')!;
+  expect(card()).not.toBeNull();
+  type(card().querySelector<HTMLInputElement>('input[aria-label="Goal"]')!, "Refunds for support");
+  await click("Leave task 2 out");
+  expect(card().querySelectorAll("li")).toHaveLength(2);
+  // The third waited for the second, which is gone: it waits for nothing now.
+  expect(card().querySelector<HTMLInputElement>(".after input")!.checked).toBe(false);
+  await click("Make the goal and 2 tasks");
+  await wait(400);
+  expect(page.querySelector('section[aria-label="Plan"]')?.textContent).toContain("Goal “Refunds for support”, with 2 tasks");
+  expect(rows()).toEqual(expect.arrayContaining(["Keep each refund's attempts", "Show the refunds page"]));
+
+  await click("Open the first task");
+  expect(page.querySelector("main h2")?.textContent).toBe("Keep each refund's attempts");
+  expect(page.textContent).toContain("A table of attempts");
+  await click("Show the refunds page");
+  expect(page.querySelector("main h2")?.textContent).toBe("Show the refunds page");
+  await click("Start");
+  await wait(100);
+  expect(page.querySelector(".feed")?.textContent).toContain("planned in the goal “Refunds for support”");
+  expect(page.querySelector(".feed")?.textContent).toContain("A table under Payments");
+});
+
+it("shows a goal's progress in the overview and goes to its next task", async () => {
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  const goal = page.querySelector('section[aria-label="Goals"]')!;
+  expect(goal.textContent).toContain("Search by headings");
+  expect(goal.textContent).toContain("0 of 3");
+  await click("Search by headings");
+  expect(page.querySelector("main h2")?.textContent).toBe("Index notes by their headings");
+});

@@ -164,6 +164,7 @@ impl Conversations {
     /// Forget a task with its conversations and its copy. See [`crate::work::Tasks::remove`].
     pub fn remove_task(&self, id: &str, meant: bool) -> Result<(), WireError> {
         self.shared.tasks.remove(id, meant, || self.put_away(id, true)).map_err(failed)?;
+        self.shared.goals.forget_task(id);
         for c in self.on_task(id) {
             self.forget(&c.session())?;
         }
@@ -257,14 +258,14 @@ impl Conversations {
 }
 
 /// A card as a task names it: its web address only if it has one.
-fn issue_of(card: &crate::tasks::model::Task) -> Issue {
+pub(super) fn issue_of(card: &crate::tasks::model::Task) -> Issue {
     let url = card.path.starts_with("https://").then(|| card.path.clone());
     Issue { id: card.id.clone(), title: card.title.clone(), url }
 }
 
 /// What an agent is told of the issue its task is the work of. A GitHub issue is
 /// closed by the pull request that names it, so the agent is asked to.
-fn issue_told(card: &crate::tasks::model::Task) -> String {
+pub(super) fn issue_told(card: &crate::tasks::model::Task) -> String {
     let closes = if card.path.starts_with("https://github.com/") {
         format!("\n\nWhen you open a pull request for it, write `Closes #{}` in its description.", card.id)
     } else {
@@ -274,7 +275,7 @@ fn issue_told(card: &crate::tasks::model::Task) -> String {
 }
 
 /// How an issue is called: `#12` where it has a number, else as it is.
-fn issue_name(id: &str, path: &str) -> String {
+pub(super) fn issue_name(id: &str, path: &str) -> String {
     if path.starts_with("https://") && id.chars().all(|c| c.is_ascii_digit()) { format!("#{id}") } else { id.to_string() }
 }
 
@@ -287,7 +288,7 @@ pub struct Saved {
 
 impl Conversation {
     /// What was said in it, without what was done, from as far back as [`CARRIED`] goes.
-    fn told(&self) -> String {
+    pub(super) fn told(&self) -> String {
         let mut st = lock(&self.state);
         let (mut said, mut left) = (Vec::new(), CARRIED);
         for item in self.log(&mut st).all().rev().filter(|i| i.parent.is_none()) {
