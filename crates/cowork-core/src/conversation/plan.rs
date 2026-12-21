@@ -6,6 +6,7 @@
 use super::tasks::{issue_name, issue_of, issue_told};
 use super::{failed, lock, Beginning, Conversations, Listed, Work};
 use crate::tasks::board::KindId;
+use crate::tasks::model::Task as Card;
 use crate::wire::message::WireError;
 use crate::work::goals::Goal;
 use crate::work::{Planned, Task};
@@ -45,6 +46,15 @@ pub struct Made {
     pub note: Option<String>,
 }
 
+/// What [`Conversations::plan_task`] made.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Noted {
+    pub task: Task,
+    /// For the person, when the tracker could not be written to.
+    pub note: Option<String>,
+}
+
 /// What the cheap model is asked of a chat a plan came out of.
 const SUMMARY: &str = "You condense a discussion between a person and an agent into what an engineer starting on \
     one of the tasks it planned needs to know: the decisions made and why, constraints, and what was ruled out. \
@@ -71,38 +81,7 @@ impl Conversations {
             meta.workspace_id.clone().ok_or_else(|| failed("a plan needs a workspace to change"))?
         };
         let project = self.folder(&workspace_id)?;
-        let core = &self.shared.core;
-
-        // The tracker first: what it holds is the work, and the tasks are named after it.
-        let (mut cards, mut note) = (Vec::new(), None);
-        for step in &plan.tasks {
-            let draft = crate::core::tracker::TaskDraftInput { title: step.title.clone(), kind: KindId("task".into()), body: step.brief.clone() };
-            match core.tasks_create(workspace_id.clone(), draft) {
-                Ok(card) => cards.push(Some(card)),
-                Err(why) => {
-                    // The rest go without; those made are kept, since they are made.
-                    if why != "not-configured" {
-                        let left = plan.tasks.len() - cards.len();
-                        note = Some(format!("{left} of the tasks have no issue: the tracker said {why}"));
-                    }
-                    break;
-                }
-            }
-        }
-        // GitHub's answer names no issue; the newest of each title is the one just made.
-        if cards.iter().flatten().any(|c| c.id.is_empty()) {
-            let listed = core.tasks_list(workspace_id.clone(), Some(100)).unwrap_or_default();
-            for card in cards.iter_mut() {
-                let made = card.take().and_then(|c| {
-                    if !c.id.is_empty() {
-                        return Some(c);
-                    }
-                    let same = listed.iter().filter(|l| l.title == c.title);
-                    same.max_by_key(|l| l.id.parse::<u64>().unwrap_or(0)).cloned()
-                });
-                *card = made;
-            }
-        }
+        let (cards, note) = self.file_issues(&workspace_id, &plan.tasks);
 
         let mut tasks: Vec<Task> = Vec::new();
         let from = Some(chat.session());
@@ -126,12 +105,80 @@ impl Conversations {
         let goal = self.shared.goals.add(plan.title.clone(), workspace_id, from, ids.clone()).map_err(failed)?;
         for (step, id) in plan.tasks.iter().zip(&ids) {
             let after = step.after.iter().map(|&n| ids[n].clone()).collect();
-            self.shared.tasks.plan(id, &goal.id, Planned { brief: step.brief.clone(), after }).map_err(failed)?;
+            self.shared.tasks.plan(id, Some(&goal.id), Planned { brief: step.brief.clone(), after }).map_err(failed)?;
         }
         let tasks = ids.iter().filter_map(|id| self.shared.tasks.get(id).ok()).collect();
         self.summarise(&goal.id, chat.told());
         (self.shared.listed)();
         Ok(Made { goal, tasks, note })
+    }
+
+    /// File an issue for each step in the workspace's tracker, where it has one, and
+    /// say why some have none. The tracker is asked once for each, and GitHub once more.
+    fn file_issues(&self, workspace_id: &str, steps: &[Step]) -> (Vec<Option<Card>>, Option<String>) {
+        let core = &self.shared.core;
+        let (mut cards, mut note) = (Vec::new(), None);
+        for step in steps {
+            let draft = crate::core::tracker::TaskDraftInput { title: step.title.clone(), kind: KindId("task".into()), body: step.brief.clone() };
+            match core.tasks_create(workspace_id.to_string(), draft) {
+                Ok(card) => cards.push(Some(card)),
+                Err(why) => {
+                    // The rest go without; those made are kept, since they are made.
+                    if why != "not-configured" {
+                        note = Some(match steps.len() - cards.len() {
+                            1 if steps.len() == 1 => format!("It has no issue: the tracker said {why}"),
+                            left => format!("{left} of the tasks have no issue: the tracker said {why}"),
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        // GitHub's answer names no issue; the newest of each title is the one just made.
+        if cards.iter().flatten().any(|c| c.id.is_empty()) {
+            let listed = core.tasks_list(workspace_id.to_string(), Some(100)).unwrap_or_default();
+            for card in cards.iter_mut() {
+                let made = card.take().and_then(|c| {
+                    if !c.id.is_empty() {
+                        return Some(c);
+                    }
+                    let same = listed.iter().filter(|l| l.title == c.title);
+                    same.max_by_key(|l| l.id.parse::<u64>().unwrap_or(0)).cloned()
+                });
+                *card = made;
+            }
+        }
+        (cards, note)
+    }
+
+    /// Make one planned task that a conversation noticed, in its workspace, and add it
+    /// to the goal it is part of: its task's, or the newest made of the chat's plans.
+    /// Nothing starts and the conversation goes on. Asks the tracker.
+    pub fn plan_task(&self, session: &str, step: Step) -> Result<Noted, WireError> {
+        let step = checked(Plan { title: "-".into(), tasks: vec![Step { after: Vec::new(), ..step }] })?.tasks.remove(0);
+        let from = self.get(session)?;
+        let (workspace_id, work) = {
+            let meta = &lock(&from.state).meta;
+            (meta.workspace_id.clone(), meta.work.clone())
+        };
+        let workspace_id = workspace_id.ok_or_else(|| failed("a task needs a workspace to change"))?;
+        let project = self.folder(&workspace_id)?;
+        let goal = match &work {
+            Some(w) => self.shared.tasks.get(&w.task).ok().and_then(|t| t.goal),
+            None => self.shared.goals.list().into_iter().rev().find(|g| g.chat.as_deref() == Some(session)).map(|g| g.id),
+        };
+        let (cards, note) = self.file_issues(&workspace_id, std::slice::from_ref(&step));
+        let task = self.shared.tasks.add(step.title.clone(), workspace_id, Path::new(&project), Some(session.to_string())).map_err(failed)?;
+        if let Some(Some(card)) = cards.first() {
+            self.shared.tasks.link_issue(&task.id, issue_of(card)).map_err(failed)?;
+        }
+        self.shared.tasks.plan(&task.id, goal.as_deref(), Planned { brief: step.brief, after: Vec::new() }).map_err(failed)?;
+        if let Some(goal) = &goal {
+            self.shared.goals.join(goal, &task.id).map_err(failed)?;
+        }
+        let task = self.shared.tasks.get(&task.id).map_err(failed)?;
+        (self.shared.listed)();
+        Ok(Noted { task, note })
     }
 
     /// Have the cheap model put down what the discussion settled, in the background.
@@ -158,7 +205,7 @@ impl Conversations {
     }
 
     /// Begin a planned task: its agent is told its issue, its brief, and what the
-    /// discussion settled. `text` is what the person adds, the brief if nothing.
+    /// discussion settled. `text` is what the person adds, the brief or the title if nothing.
     /// Runs git, and asks the tracker.
     pub fn start_planned(&self, id: &str, text: Option<String>) -> Result<Listed, WireError> {
         let task = self.shared.tasks.get(id).map_err(failed)?;
@@ -182,10 +229,14 @@ impl Conversations {
         if let Some(card) = &card {
             told.push(issue_told(card));
         }
-        let text = text.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| planned.brief.clone());
-        let note = match &task.issue {
-            Some(issue) => format!("The work of issue {}, planned in the goal “{}”.", issue_name(&issue.id, issue.url.as_deref().unwrap_or_default()), goal.as_ref().map_or("", |g| g.title.as_str())),
-            None => format!("Planned in the goal “{}”.", goal.as_ref().map_or("", |g| g.title.as_str())),
+        // The brief, or its title where the plan said nothing more.
+        let text = [text.unwrap_or_default(), planned.brief.clone(), task.title.clone()].into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
+        let issue = task.issue.as_ref().map(|i| format!("The work of issue {}", issue_name(&i.id, i.url.as_deref().unwrap_or_default())));
+        let note = match (issue, &goal) {
+            (Some(issue), Some(goal)) => format!("{issue}, planned in the goal “{}”.", goal.title),
+            (Some(issue), None) => format!("{issue}."),
+            (None, Some(goal)) => format!("Planned in the goal “{}”.", goal.title),
+            (None, None) => "Planned along the way.".to_string(),
         };
         let begun = self.begin(Beginning {
             note: Some(note),
@@ -198,9 +249,7 @@ impl Conversations {
         });
         if begun.is_err() {
             // As it was, to be begun again.
-            if let Some(goal) = &task.goal {
-                let _ = self.shared.tasks.plan(id, goal, planned);
-            }
+            let _ = self.shared.tasks.plan(id, task.goal.as_deref(), planned);
         }
         (self.shared.listed)();
         begun

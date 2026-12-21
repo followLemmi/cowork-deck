@@ -70,6 +70,11 @@ impl Goals {
         Ok(goal)
     }
 
+    /// One more task, after the others.
+    pub fn join(&self, id: &str, task: &str) -> Result<(), String> {
+        self.change(id, |g| g.tasks.push(task.to_string()))
+    }
+
     pub fn summarised(&self, id: &str, summary: String) -> Result<(), String> {
         self.change(id, |g| g.summary = Some(summary))
     }
