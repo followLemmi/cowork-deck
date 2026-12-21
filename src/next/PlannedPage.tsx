@@ -32,6 +32,20 @@ export function PlannedPage({ deck, session: s, sessions, goal, goTask, started 
     setProblem(null);
     deck.startPlanned(task.id, text.trim()).then(started, (why) => { setProblem(messageOf(why)); setStarting(false); });
   };
+  // What the goal will do about this task by itself (ADR-0029).
+  const goalTasks = (goal?.tasks ?? []).map(of).filter((x): x is Session => !!x);
+  const begun = goalTasks.filter((x) => x.kind !== "planned");
+  const atWork = begun.find((x) => !through(x) && x.task?.pull?.state !== "OPEN");
+  const next = goalTasks.find((x) => x.kind === "planned")?.id === s.id;
+  const names = (list: Session[]) => list.map((w) => `“${w.title}”`).join(" and ");
+  const queue = !goal ? null
+    : goal.held ? "The goal is paused: its tasks wait for you."
+    : !next ? null
+    : begun.length === 0 ? "Nothing in this goal has begun. Start this one and the rest follow, one at a time."
+    : waits.length > 0 ? `Starts by itself once ${names(waits)} ${waits.length > 1 ? "are" : "is"} merged.`
+    : atWork ? `Starts by itself once “${atWork.title}” is in review.`
+    : "Starts by itself within a minute.";
+  const hold = (held: boolean) => deck.holdGoal(goal!.id, held).catch((why) => setProblem(messageOf(why)));
   const remove = () => deck.removeTask(task.id, false).then(() => deck.refresh(), (why) => setProblem(messageOf(why)));
   return (
     <div className="session planned">
@@ -56,7 +70,13 @@ export function PlannedPage({ deck, session: s, sessions, goal, goTask, started 
         <div className="brief">
           {goal && (
             <section className="sheet steps-of" aria-label={`Goal ${goal.title}`}>
-              <h3><Icon name="goal" /><span className="cut">{goal.title}</span></h3>
+              <h3>
+                <Icon name="goal" /><span className="cut">{goal.title}</span>
+                {begun.length > 0 && goalTasks.some((x) => x.kind === "planned") && (
+                  <Button look="edged" title={goal.held ? "Its next task starts by itself again" : "Its next task waits for you"}
+                    onClick={() => void hold(!goal.held)}>{goal.held ? "Go on" : "Pause"}</Button>
+                )}
+              </h3>
               <ol>
                 {goal.tasks.map((id, n) => {
                   const t = of(id);
@@ -86,9 +106,10 @@ export function PlannedPage({ deck, session: s, sessions, goal, goTask, started 
           </section>
         </div>
         <form className="dock start" onSubmit={start}>
-          {waits.length > 0 && (
+          {(queue || waits.length > 0) && (
             <p className="aside" role="status"><span>
-              It was to wait for {waits.map((w) => `“${w.title}”`).join(" and ")} to be merged. Starting it now begins it anyway.
+              {queue}{queue && waits.length > 0 && " "}
+              {waits.length > 0 && (queue?.includes("merged") ? "Starting it now does not wait." : `Starting it now does not wait for ${names(waits)}.`)}
             </span></p>
           )}
           {problem && <p className="failure" role="alert"><Mark status="failed" label={false} />{problem}</p>}

@@ -208,6 +208,45 @@ impl Conversations {
     /// discussion settled. `text` is what the person adds, the brief or the title if nothing.
     /// Runs git, and asks the tracker.
     pub fn start_planned(&self, id: &str, text: Option<String>) -> Result<Listed, WireError> {
+        self.begin_planned(id, text, None)
+    }
+
+    /// Pause a goal, so that its next task waits for the person, or let it go on.
+    pub fn hold_goal(&self, id: &str, held: bool) -> Result<(), WireError> {
+        self.shared.goals.hold(id, held).map_err(failed)?;
+        (self.shared.listed)();
+        if !held {
+            self.advance_goals();
+        }
+        Ok(())
+    }
+
+    /// Start the next task of each goal that is under way and has none at work: the
+    /// first planned one, once what it waits for is merged. A goal is under way once
+    /// the person has begun one of its tasks, and never runs two by itself. Runs git.
+    pub(super) fn advance_goals(&self) {
+        for goal in self.shared.goals.list().into_iter().filter(|g| !g.held) {
+            let tasks: Vec<Task> = goal.tasks.iter().filter_map(|t| self.shared.tasks.get(t).ok()).collect();
+            let begun: Vec<&Task> = tasks.iter().filter(|t| t.planned.is_none()).collect();
+            if begun.is_empty() || begun.iter().any(|t| at_work(t)) {
+                continue;
+            }
+            let Some(next) = tasks.iter().find(|t| t.planned.is_some()) else { continue };
+            let waits = &next.planned.as_ref().expect("found as planned").after;
+            // One that is gone holds nothing up.
+            if !waits.iter().all(|a| tasks.iter().find(|t| &t.id == a).is_none_or(through)) {
+                continue;
+            }
+            let last = begun.iter().max_by_key(|t| t.started_ms).expect("not empty");
+            let why = if through(last) { "was merged" } else { "is in review" };
+            let note = format!("Started by the goal “{}”, because “{}” {why}.", goal.title, last.title);
+            if let Err(e) = self.begin_planned(&next.id, None, Some(note)) {
+                eprintln!("warning: the goal {} could not start its next task ({})", goal.id, e.message);
+            }
+        }
+    }
+
+    fn begin_planned(&self, id: &str, text: Option<String>, by: Option<String>) -> Result<Listed, WireError> {
         let task = self.shared.tasks.get(id).map_err(failed)?;
         self.shared.open_for_work()?;
         let planned = self.shared.tasks.begin(id).map_err(failed)?;
@@ -238,6 +277,7 @@ impl Conversations {
             (None, Some(goal)) => format!("Planned in the goal “{}”.", goal.title),
             (None, None) => "Planned along the way.".to_string(),
         };
+        let note = match by { Some(by) => format!("{by} {note}"), None => note };
         let begun = self.begin(Beginning {
             note: Some(note),
             told: told.join("\n\n"),
@@ -254,6 +294,16 @@ impl Conversations {
         (self.shared.listed)();
         begun
     }
+}
+
+/// Its pull request is merged, or it was set down as done.
+fn through(task: &Task) -> bool {
+    task.done_ms.is_some() || task.pull.as_ref().is_some_and(|p| p.state == "MERGED")
+}
+
+/// Begun, and neither through nor waiting for a review.
+fn at_work(task: &Task) -> bool {
+    !through(task) && !task.pull.as_ref().is_some_and(|p| p.state == "OPEN")
 }
 
 /// A plan as it may be made: named, with a few steps, each of which waits only for

@@ -705,3 +705,55 @@ async fn a_task_noticed_along_the_way_is_planned_in_the_goal_of_the_conversation
     let goal = deck.all.goals().into_iter().next().unwrap();
     assert_eq!(goal.tasks, [made.tasks[0].id.clone(), joined.task.id, noticed.task.id]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_goal_starts_its_next_task_when_the_one_before_is_in_review_or_merged_as_it_says() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let listed = deck.all.start(Some("w".into()), "Refunds".into()).unwrap();
+    rest(&deck.all.get(&listed.session).unwrap()).await;
+    let plan = serde_json::from_value::<super::plan::Plan>(serde_json::json!({ "title": "Refunds", "tasks": [
+        { "title": "Store refunds", "brief": "one" },
+        { "title": "List refunds", "brief": "two" },
+        { "title": "Show refunds", "brief": "three", "after": [1] },
+    ] })).unwrap();
+    let all = deck.all.clone();
+    let session = listed.session.clone();
+    let made = tokio::task::spawn_blocking(move || all.create_plan(&session, plan)).await.unwrap().unwrap();
+    let ids: Vec<String> = made.tasks.iter().map(|t| t.id.clone()).collect();
+    let planned = || deck.all.tasks().iter().filter(|t| ids.contains(&t.id) && t.planned.is_some()).map(|t| t.title.clone()).collect::<Vec<_>>();
+    let pull = |state: &str| serde_json::from_value::<crate::work::watch::Pull>(serde_json::json!({
+        "number": 1, "url": "u", "state": state, "checks": { "kind": "passed", "total": 1 }, "head": "h", "conflicts": false, "heard": 0,
+    })).unwrap();
+    let advance = || {
+        let all = deck.all.clone();
+        tokio::task::spawn_blocking(move || all.advance_goals())
+    };
+
+    advance().await.unwrap();
+    assert_eq!(planned().len(), 3, "nothing starts by itself until the person begins the goal");
+    let all = deck.all.clone();
+    let first = ids[0].clone();
+    tokio::task::spawn_blocking(move || all.start_planned(&first, None)).await.unwrap().unwrap();
+    advance().await.unwrap();
+    assert_eq!(planned(), ["List refunds", "Show refunds"], "one at a time");
+
+    deck.all.shared.tasks.seen(&ids[0], pull("OPEN"), None).unwrap();
+    advance().await.unwrap();
+    assert_eq!(planned(), ["Show refunds"], "the first is in review");
+    let begun = deck.all.list().into_iter().find(|l| l.task.as_deref() == Some(ids[1].as_str())).unwrap();
+    let said = until(&deck.all.get(&begun.session).unwrap(), "its note", |_, all| !all.is_empty()).await;
+    assert!(said[0].contains("Started by the goal “Refunds”, because “Store refunds” is in review."), "{said:?}");
+
+    deck.all.shared.tasks.seen(&ids[1], pull("OPEN"), None).unwrap();
+    advance().await.unwrap();
+    assert_eq!(planned(), ["Show refunds"], "it waits for the second to be merged");
+
+    deck.all.hold_goal(&made.goal.id, true).unwrap();
+    deck.all.shared.tasks.seen(&ids[1], pull("MERGED"), None).unwrap();
+    advance().await.unwrap();
+    assert_eq!(planned(), ["Show refunds"], "a goal on hold waits for the person");
+    let all = deck.all.clone();
+    let goal = made.goal.id.clone();
+    tokio::task::spawn_blocking(move || all.hold_goal(&goal, false)).await.unwrap().unwrap();
+    assert!(planned().is_empty(), "let go on, it starts the last");
+}
