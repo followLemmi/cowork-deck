@@ -341,14 +341,16 @@ async fn device() -> (tempfile::TempDir, iroh::Endpoint) {
 }
 
 /// A device's connection, as far as it gets: the protocol, or why it was refused.
-async fn from_device(ep: &iroh::Endpoint, host: iroh::EndpointAddr) -> Result<(Client, Arrivals), String> {
-    let (conn, stream) = crate::peer::connect(ep, host).await?;
-    match client::connect(stream, &Hello::client("1")).await {
-        Ok((client, arrivals, _)) => Ok((client, arrivals)),
-        Err(e) => {
-            let _ = soon("the close", conn.closed()).await;
-            Err(crate::peer::closed_because(&conn).unwrap_or_else(|| e.to_string()))
-        }
+async fn from_device(ep: &iroh::Endpoint, host: iroh::EndpointAddr) -> Result<(Client, Arrivals), crate::peer::Unreached> {
+    let (_, client, arrivals, _) = soon("the connection", crate::peer::attach(ep, host, &Hello::client("1"))).await?;
+    Ok((client, arrivals))
+}
+
+fn not_paired(attached: Result<(Client, Arrivals), crate::peer::Unreached>) -> String {
+    match attached {
+        Err(crate::peer::Unreached::NotPaired(why)) => why,
+        Err(other) => panic!("refused, but not as unpaired: {other:?}"),
+        Ok(_) => panic!("let in"),
     }
 }
 
@@ -367,7 +369,7 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
     let host = peers.addr().expect("bound for the code");
 
     let (laptop_dir, laptop) = device().await;
-    let refused = from_device(&laptop, host.clone()).await.err().expect("not paired yet");
+    let refused = not_paired(from_device(&laptop, host.clone()).await);
     assert!(refused.contains("not paired"), "{refused}");
     let wrong = crate::peer::pair(&laptop, host.clone(), "AAAA-AAAA", "Laptop").await.unwrap_err();
     assert!(wrong.contains("not the code"), "{wrong}");
@@ -412,10 +414,6 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
 
     assert_eq!(here.call("revoke_device", json!({ "id": id })).await.unwrap(), json!(true));
     soon("the revoked connection to close", async { while arrivals.recv().await.is_some() {} }).await;
-    let (conn, stream) = crate::peer::connect(&laptop, host.clone()).await.unwrap();
-    assert!(client::connect(stream, &Hello::client("1")).await.is_err());
-    soon("the close", conn.closed()).await;
-    assert!(crate::peer::not_paired(&conn), "said in a way a window can tell apart");
-    let refused = from_device(&laptop, host).await.err().expect("revoked");
+    let refused = not_paired(from_device(&laptop, host).await);
     assert!(refused.contains("not paired"), "{refused}");
 }

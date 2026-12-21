@@ -202,15 +202,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             Command::Status(Some(id)) => {
                 let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
                 let ep = calling(dir).await?;
-                let (conn, stream) = peer::connect(&ep, host.into()).await?;
-                let greeted = client::connect(stream, &Hello::client(cowork_core::version())).await;
-                let (client, core) = match greeted {
-                    Ok((client, _, core)) => (client, core),
-                    Err(e) => {
-                        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), conn.closed()).await;
-                        return Err(peer::closed_because(&conn).unwrap_or_else(|| e.to_string()));
-                    }
-                };
+                let (conn, client, _, core) = peer::attach(&ep, host.into(), &Hello::client(cowork_core::version())).await?;
                 println!("reached {} {}", host.fmt_short(), if peer::is_direct(&conn) { "directly" } else { "through a relay" });
                 status(client, core).await
             }

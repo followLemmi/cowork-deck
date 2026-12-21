@@ -335,12 +335,53 @@ pub async fn pair(ep: &Endpoint, host: EndpointAddr, code: &str, name: &str) -> 
     }
 }
 
-/// A stream of the protocol with a host that has paired this machine. Speak
-/// [`crate::wire::client::connect`] over it.
-pub async fn connect(ep: &Endpoint, host: EndpointAddr) -> Result<(Connection, Stream), String> {
-    let conn = ep.connect(host, ALPN).await.map_err(|e| format!("could not reach the machine ({e})"))?;
-    let (send, recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
-    Ok((conn, tokio::io::join(recv, send)))
+/// Why a connection to another machine came to nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreached {
+    /// It answered, and does not let this machine in: never paired, or unpaired.
+    NotPaired(String),
+    /// It could not be reached, or did not answer as cowork-deck.
+    Unreachable(String),
+}
+
+impl std::fmt::Display for Unreached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Unreached::NotPaired(why) | Unreached::Unreachable(why) => f.write_str(why),
+        }
+    }
+}
+
+impl From<Unreached> for String {
+    fn from(u: Unreached) -> String {
+        u.to_string()
+    }
+}
+
+/// A host that refuses this machine closes the connection at once, so the refusal
+/// can arrive as any step of connecting fails. Each is read in the light of it.
+async fn refused_or(conn: &Connection, why: String) -> Unreached {
+    let _ = tokio::time::timeout(Duration::from_secs(5), conn.closed()).await;
+    if not_paired(conn) {
+        Unreached::NotPaired(closed_because(conn).unwrap_or(why))
+    } else {
+        Unreached::Unreachable(why)
+    }
+}
+
+/// A host that has paired this machine, greeted as a client of [`crate::wire`].
+/// The connection is for asking which way it goes.
+pub async fn attach(ep: &Endpoint, host: EndpointAddr, me: &crate::wire::hello::Hello)
+    -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
+    let conn = ep.connect(host, ALPN).await.map_err(|e| Unreached::Unreachable(format!("could not reach the machine ({e})")))?;
+    let (send, recv) = match conn.open_bi().await {
+        Ok(stream) => stream,
+        Err(e) => return Err(refused_or(&conn, e.to_string()).await),
+    };
+    match crate::wire::client::connect(tokio::io::join(recv, send), me).await {
+        Ok((client, arrivals, core)) => Ok((conn, client, arrivals, core)),
+        Err(e) => Err(refused_or(&conn, e.to_string()).await),
+    }
 }
 
 impl Reach {
@@ -370,9 +411,10 @@ impl Caller {
         self.endpoint.get_or_try_init(|| endpoint(self.key.clone(), self.reach, vec![])).await
     }
 
-    /// A stream of the protocol with `host`, which must have paired this machine.
-    pub async fn connect(&self, host: EndpointAddr) -> Result<(Connection, Stream), String> {
-        connect(self.endpoint().await?, host).await
+    /// `host`, which must have paired this machine, greeted as a client.
+    pub async fn attach(&self, host: EndpointAddr, me: &crate::wire::hello::Hello)
+        -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
+        attach(self.endpoint().await.map_err(Unreached::Unreachable)?, host, me).await
     }
 
     /// Pair with `host` as `name`; what the host calls itself, on a yes.
