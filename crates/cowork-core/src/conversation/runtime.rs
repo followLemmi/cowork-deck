@@ -44,6 +44,8 @@ pub struct Start<'a> {
     pub resume: Option<&'a str>,
     /// Everything the agent is to keep in mind, from [`super::instructions`].
     pub instructions: String,
+    /// The workspace's agent profile, if it has one: its model and how freely it edits.
+    pub profile: Option<&'a crate::work::profiles::Profile>,
 }
 
 /// What the conversations say to a runtime's process.
@@ -123,6 +125,10 @@ pub trait Runtime: Send + Sync {
     fn locate(&self) -> Option<(String, Vec<(String, String)>)>;
     /// What it is started with, after its name.
     fn args(&self, start: &Start) -> Vec<String>;
+    /// The variables that point it at an endpoint other than its own.
+    fn endpoint(&self, address: &str) -> Vec<(String, String)>;
+    /// The variable it reads a key from, offered when a profile is made.
+    fn key(&self) -> &'static str;
     /// Variables it must not inherit from the daemon's environment.
     fn unset(&self, inherited: &mut dyn Iterator<Item = String>) -> Vec<String>;
     /// A new name for a message.

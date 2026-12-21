@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, ReadRules, Recipe, Reported, Rules, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -135,6 +135,11 @@ export class Deck {
   readonly saveRecipe = (workspaceId: string, recipe: Recipe | null) => this.host.call("save_recipe", { workspaceId, recipe });
   readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
   readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
+  readonly readProfiles = () => this.host.call<ReadProfiles>("read_profiles", {});
+  readonly saveProfile = (profile: Profile) => this.host.call<Profile>("save_profile", { profile });
+  readonly removeProfile = (id: string) => this.host.call<ReadProfiles>("remove_profile", { id });
+  /** `null` for the runtime's own settings. */
+  readonly chooseProfile = (workspaceId: string, id: string | null) => this.host.call<ReadProfiles>("choose_profile", { workspaceId, id });
 
   private set(change: Partial<DeckState>): void {
     this.state = { ...this.state, ...change };
