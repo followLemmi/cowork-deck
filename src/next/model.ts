@@ -67,6 +67,37 @@ export interface Task {
   issue?: Issue | null;
   /** Its other agents, each in a copy of its own. */
   helpers?: { agent: number; copy: { path: string; branch: string } }[];
+  /** The goal it is one of the tasks of. */
+  goal?: string | null;
+  /** What it is to start from, while nobody has begun it. */
+  planned?: Planned | null;
+}
+
+export interface Planned {
+  /** What to build and how to tell it is done. */
+  brief: string;
+  /** The tasks whose pull requests are to be merged before it starts. */
+  after?: string[];
+}
+
+/** `Goal` in the core's `work::goals`: what several tasks add up to. */
+export interface Goal {
+  id: string;
+  title: string;
+  workspaceId: string;
+  /** The chat whose plan it is. */
+  chat: string | null;
+  createdMs: number;
+  /** In the order they are to be done. */
+  tasks: string[];
+  /** What the discussion settled, once the cheap model has said. */
+  summary?: string | null;
+}
+
+/** A plan as `create_plan` takes it. `after` counts places, from 0. */
+export interface Plan {
+  title: string;
+  tasks: { title: string; brief: string; after: number[] }[];
 }
 
 /** An issue in a project's tracker, as a task names it. `id` is a number on GitHub. */
@@ -139,7 +170,7 @@ export interface Placed {
 }
 
 /** What a person needs to know of a session, in the order they need it. */
-export const STATUSES = ["needsYou", "failed", "working", "inReview", "finished", "idle", "ended", "done"] as const;
+export const STATUSES = ["needsYou", "failed", "working", "inReview", "finished", "idle", "planned", "ended", "done"] as const;
 export type Status = (typeof STATUSES)[number];
 
 export const STATUS_WORD: Record<Status, string> = {
@@ -149,6 +180,7 @@ export const STATUS_WORD: Record<Status, string> = {
   inReview: "In review",
   finished: "Finished",
   idle: "Idle",
+  planned: "Planned",
   ended: "Ended",
   done: "Done",
 };
@@ -156,8 +188,9 @@ export const STATUS_WORD: Record<Status, string> = {
 /** A session as it is shown. */
 export interface Session {
   id: string;
-  /** A chat is drawn here. The other kind runs in a terminal the old window has. */
-  kind: "chat" | "terminal";
+  /** A chat is drawn here. A terminal runs in the old window. A planned task has
+   *  no conversation yet, and its id is the task's. */
+  kind: "chat" | "terminal" | "planned";
   title: string;
   status: Status;
   /** The workspace it is in, when that still exists. */
@@ -207,6 +240,8 @@ export interface Known {
   chats: Listed[] | null;
   /** `null` likewise. */
   tasks: Task[] | null;
+  /** `null` likewise. */
+  goals: Goal[] | null;
 }
 
 /** Every session worth showing, oldest first, so that a row keeps its place while
@@ -251,7 +286,20 @@ export function sessionsOf(known: Known): Session[] {
       agent,
     };
   });
-  return [...terminals, ...chats].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
+  const planned = (known.tasks ?? []).filter((t) => t.planned).map((t): Session => ({
+    id: t.id,
+    kind: "planned",
+    title: t.title,
+    status: "planned",
+    workspace: workspace(t.workspaceId),
+    cwd: t.copy.project,
+    startedMs: t.startedMs,
+    scheduled: false,
+    exit: null,
+    task: t,
+    agent: null,
+  }));
+  return [...terminals, ...chats, ...planned].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
 }
 
 /** What a task's conversation is, given what its last turn was. What its pull request

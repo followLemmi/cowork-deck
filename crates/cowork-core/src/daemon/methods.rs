@@ -56,7 +56,7 @@ pub const OWN: &[&str] = &[
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
-    "read_recipe", "save_recipe", "list_issues",
+    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -243,7 +243,7 @@ pub const HERE: &[&str] = &[
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
-    "read_recipe", "save_recipe", "list_issues",
+    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -482,6 +482,22 @@ impl Attached {
             "check_task" => {
                 let OneTask { task } = read(params)?;
                 work(move || daemon.conversations.check_task(&task))
+            }
+            "create_plan" => {
+                #[derive(Deserialize)]
+                struct P { chat: String, plan: crate::conversation::plan::Plan }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.create_plan(&p.chat, p.plan))
+            }
+            "list_goals" => {
+                read::<Nothing>(params)?;
+                now(ok(self.daemon.conversations.goals()))
+            }
+            "start_planned" => {
+                #[derive(Deserialize)]
+                struct P { task: String, #[serde(default)] text: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.start_planned(&p.task, p.text))
             }
             "list_issues" => {
                 #[derive(Deserialize)]

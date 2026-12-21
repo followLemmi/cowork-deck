@@ -419,7 +419,13 @@ fn model() -> String {
 
 /// The argv of one capture. Separated from the spawn so the flags can be
 /// asserted without spending anything.
+#[cfg(test)]
 fn args(model: &str) -> Vec<String> {
+    args_with(model, SYSTEM_PROMPT)
+}
+
+/// The same, with another system prompt.
+fn args_with(model: &str, system: &str) -> Vec<String> {
     [
         "-p",
         "--model",
@@ -447,7 +453,7 @@ fn args(model: &str) -> Vec<String> {
         "json",
         // Replaces the coding agent's prompt rather than appending to it.
         "--system-prompt",
-        SYSTEM_PROMPT,
+        system,
     ]
     .iter()
     .map(|s| s.to_string())
@@ -456,6 +462,17 @@ fn args(model: &str) -> Vec<String> {
 
 /// Ask the model, and give back its reply and what it cost.
 fn ask(prompt_body: &str) -> Result<(String, Option<CaptureCost>), String> {
+    ask_with(SYSTEM_PROMPT, prompt_body)
+}
+
+/// Ask the cheap model that memory uses something else, under `system`: the same
+/// model, flags and deadline, and never a paid one in its place. For the summary of
+/// a plan (ADR-0029).
+pub fn ask_cheaply(system: &str, prompt_body: &str) -> Result<String, String> {
+    ask_with(system, prompt_body).map(|(reply, _)| reply)
+}
+
+fn ask_with(system: &str, prompt_body: &str) -> Result<(String, Option<CaptureCost>), String> {
     let Some(resolution) = claude() else {
         return Err("claude was not found on this machine".to_string());
     };
@@ -464,7 +481,7 @@ fn ask(prompt_body: &str) -> Result<(String, Option<CaptureCost>), String> {
     // instructions have nothing to do with this request.
     let cwd = std::env::temp_dir();
     let mut cmd = resolution.command();
-    cmd.args(args(&model())).current_dir(&cwd);
+    cmd.args(args_with(&model(), system)).current_dir(&cwd);
 
     let stdout = which::output_with_stdin_and_deadline(cmd, prompt_body, DEADLINE).map_err(
         |fault| match fault {

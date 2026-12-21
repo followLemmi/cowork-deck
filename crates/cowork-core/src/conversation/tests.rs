@@ -85,6 +85,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
         core,
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
+        goals: crate::work::goals::Goals::open(dir.join("goals")),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
@@ -611,4 +612,60 @@ async fn what_was_not_heard_is_told_again() {
     c.send("three".into(), false).unwrap();
     rest(&c).await;
     assert!(deck.told().lines().last().unwrap().contains("two\\n\\nthree"), "{}", deck.told());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_makes_a_goal_of_planned_tasks_and_each_begins_from_its_issue() {
+    let (deck, dir, shop) = Deck::with_project();
+    let cards = dir.path().join("cards");
+    std::fs::create_dir(&cards).unwrap();
+    let ws = serde_json::from_value(serde_json::json!({
+        "id": "w", "name": "Shop", "path": shop, "color": "#fff",
+        "tracker": { "providers": [{ "type": "fs", "root": { "kind": "path", "path": cards } }], "version": 3 },
+    })).unwrap();
+    deck.all.shared.core.save_workspace(ws).unwrap();
+    let listed = deck.all.start(Some("w".into()), "Refunds".into()).unwrap();
+    let chat = deck.all.get(&listed.session).unwrap();
+    rest(&chat).await;
+    let plan = |after: Vec<usize>| serde_json::from_value::<super::plan::Plan>(serde_json::json!({
+        "title": " Refunds ",
+        "tasks": [
+            { "title": "Store refunds", "brief": "A table for them. Done when a migration adds it." },
+            { "title": "Refund button", "brief": "In the order page.", "after": after },
+        ],
+    })).unwrap();
+    assert!(deck.all.create_plan(&listed.session, plan(vec![1])).is_err(), "a task waits only for one before it");
+    assert!(deck.all.tasks().is_empty());
+
+    let all = deck.all.clone();
+    let session = listed.session.clone();
+    let made = tokio::task::spawn_blocking(move || all.create_plan(&session, plan(vec![0]))).await.unwrap().unwrap();
+    assert_eq!((made.goal.title.as_str(), made.note.as_deref()), ("Refunds", None));
+    let (one, two) = (&made.tasks[0], &made.tasks[1]);
+    assert_eq!(made.goal.tasks, [one.id.clone(), two.id.clone()]);
+    assert_eq!(two.planned.as_ref().unwrap().after, std::slice::from_ref(&one.id));
+    assert_eq!((one.goal.as_deref(), one.chat.as_deref()), (Some(made.goal.id.as_str()), Some(listed.session.as_str())));
+    assert_eq!(one.issue.as_ref().unwrap().title, "Store refunds");
+    assert!(deck.all.issues("w").unwrap().iter().any(|i| i.title == "Refund button"), "each has its issue");
+    assert!(deck.all.list().iter().all(|l| l.task.is_none()), "nothing began");
+    assert_eq!(deck.all.goals().len(), 1);
+
+    let all = deck.all.clone();
+    let id = two.id.clone();
+    let begun = tokio::task::spawn_blocking(move || all.start_planned(&id, None)).await.unwrap().unwrap();
+    let c = deck.all.get(&begun.session).unwrap();
+    let said = rest(&c).await;
+    assert!(said[0].contains("planned in the goal “Refunds”"), "{said:?}");
+    let told = deck.told();
+    let last = told.lines().last().unwrap();
+    assert!(last.contains("2. Refund button (this one)") && last.contains("In the order page.") && last.contains("<issue"), "{last}");
+    assert!(!last.contains("The person: Refunds"), "the chat itself is not carried: {last}");
+    let task = deck.all.tasks().into_iter().find(|t| t.id == two.id).unwrap();
+    assert!(task.planned.is_none() && begun.task.as_deref() == Some(two.id.as_str()));
+    assert!(deck.all.start_planned(&two.id, None).is_err(), "once");
+
+    let all = deck.all.clone();
+    let id = one.id.clone();
+    tokio::task::spawn_blocking(move || all.remove_task(&id, false)).await.unwrap().unwrap();
+    assert_eq!(deck.all.goals()[0].tasks, std::slice::from_ref(&two.id));
 }

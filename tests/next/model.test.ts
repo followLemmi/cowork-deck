@@ -8,7 +8,7 @@ const info = (over: Partial<Info> = {}): Info => ({
 const exit = (over: Partial<Exit> = {}): Exit => ({ session: "s1", ok: true, code: 0, signal: null, unknown: false, ...over });
 const known = (sessions: Info[]) => ({
   workspaces: [{ id: "w1", name: "relay", path: "/home/dev/work/relay", color: "#fff" }],
-  sessions, placed: [], titles: {}, chats: [], tasks: [],
+  sessions, placed: [], titles: {}, chats: [], tasks: [], goals: [],
 });
 
 describe("statusOf", () => {
