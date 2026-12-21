@@ -36,6 +36,9 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                                and keep it among the machines the window offers
   devices                      the machines paired with this one
   unpair <machine id>          take one off, and close what it has open
+  setup <ssh host>             put cowork-deckd on a machine in your SSH config,
+                               keep it running there, and pair with it
+  remove <machine id>          take it off a machine set up that way
   relay [set <url> | public | default]
                                the relay this machine goes through where it cannot
                                reach another directly; `set` reads the relay's
@@ -52,6 +55,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         Devices,
         Unpair(String),
         Relay(Option<RelaySetting>),
+        SetUp(String),
+        Remove(String),
     }
 
     enum RelaySetting {
@@ -92,6 +97,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 "pair" => Command::Pair(one("the ticket", &mut args)?),
                 "devices" => Command::Devices,
                 "unpair" => Command::Unpair(one("the machine id", &mut args)?),
+                "setup" => Command::SetUp(one("the SSH host", &mut args)?),
+                "remove" => Command::Remove(one("the machine id", &mut args)?),
                 "relay" => Command::Relay(match args.next().as_deref() {
                     None => None,
                     Some("set") => Some(RelaySetting::Set(one("the relay's address", &mut args)?)),
@@ -247,6 +254,37 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 Ok(())
             }
             Command::Relay(setting) => relay(dir, setting),
+            Command::SetUp(host) => {
+                let client = here(dir).await?.0;
+                let look = call(client.clone(), "look_over_ssh", serde_json::json!({ "host": host })).await?;
+                let key = match look["key"].as_str() {
+                    None => None,
+                    Some(key) => {
+                        println!("{host} is not among your known hosts. It shows this key:\n\n  {key}\n");
+                        println!("Check it with whoever runs {host}. Type yes if it is the one.");
+                        let mut said = String::new();
+                        std::io::stdin().read_line(&mut said).map_err(|e| format!("could not read the answer ({e})"))?;
+                        if said.trim() != "yes" {
+                            return Err("nothing was changed".into());
+                        }
+                        Some(key.to_string())
+                    }
+                };
+                println!("Setting up {host}; this takes up to a minute.");
+                let done = call(client, "set_up_over_ssh", serde_json::json!({ "host": host, "key": key })).await?;
+                let machine = &done["machine"];
+                println!("{host} runs cowork-deckd and is paired as {}. Reach it with: cowork-deckd status --on {}",
+                    machine["name"].as_str().unwrap_or("?"), machine["id"].as_str().unwrap_or("?"));
+                if let Some(note) = done["note"].as_str() {
+                    println!("{note}");
+                }
+                Ok(())
+            }
+            Command::Remove(id) => {
+                let said = call(here(dir).await?.0, "remove_over_ssh", serde_json::json!({ "id": id })).await?;
+                println!("{}", said.as_str().unwrap_or("Done."));
+                Ok(())
+            }
             Command::Unpair(id) => {
                 let was = call(here(dir).await?.0, "revoke_device", serde_json::json!({ "id": id })).await?;
                 println!("{}", if was == Value::Bool(true) { "Unpaired, and its connections are closed." } else { "No machine with that id is paired." });

@@ -104,3 +104,33 @@ it("says plainly when another machine no longer lets this one in, and goes back"
   await wait(50);
   expect(workspaces()).toContain("relay");
 });
+
+it("sets up a machine from the SSH config, with its key checked first, and takes it off again", async () => {
+  await click("Machines");
+  const hosts = page.querySelector<HTMLSelectElement>("#ssh-host")!;
+  expect([...hosts.options].map((o) => o.value)).toEqual(["gpu-box", "old-nas"]);
+  await click("Set up");
+  const card = page.querySelector('[aria-label="Host key"]')!;
+  expect(card.textContent).toContain("gpu-box is not among your known hosts yet");
+  expect(card.querySelector(".ticket")?.textContent).toBe("ssh-ed25519 SHA256:q8Yt3fakeKeyForTheGpuBox0000000000000000");
+  await click("Cancel");
+  expect(page.querySelector('[aria-label="Host key"]')).toBeNull();
+  await click("Set up");
+  await click("It is the one, set it up");
+  expect(page.querySelector('.machines > [role="status"]')?.textContent).toBe("gpu-box is set up and paired.");
+  const reached = () => [...page.querySelectorAll('[aria-labelledby="reaches"] li .name')].map((n) => n.textContent);
+  expect(reached()).toEqual(["build-server", "gpu-box"]);
+  await click("Remove");
+  expect(reached()).toEqual(["build-server", "gpu-box"]);
+  await click("Take cowork-deck off gpu-box");
+  expect(reached()).toEqual(["build-server"]);
+  expect(page.querySelector('.machines > [role="status"]')?.textContent).toContain("cowork-deckd is off gpu-box");
+});
+
+it("says why a machine of another kind is not set up", async () => {
+  await click("Machines");
+  const hosts = page.querySelector<HTMLSelectElement>("#ssh-host")!;
+  act(() => { hosts.value = "old-nas"; hosts.dispatchEvent(new Event("change", { bubbles: true })); });
+  await click("Set up");
+  expect(page.querySelector('[role="alert"]')?.textContent).toContain("set up from one of its own kind");
+});

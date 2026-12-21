@@ -8,6 +8,7 @@
 import { fakeChats } from "./fake-chats";
 import type { Heard, Host, NotAttached } from "./host";
 import type { Info, Placed, Reported, Workspace } from "./model";
+import type { Machine } from "./Machines";
 
 const MIN = 60_000;
 
@@ -29,12 +30,6 @@ const started: [title: string, workspace: string | null, state: Reported, minute
   ["Look through the logs", null, "idle", 1500],
 ];
 
-/** What a machine looks like to another, as the daemon lists it. */
-export interface Machine {
-  id: string;
-  name: string;
-  pairedMs: number;
-}
 
 const SERVER: Machine = { id: "5e7a0c".padEnd(64, "0"), name: "build-server", pairedMs: Date.now() - 3 * 86_400_000 };
 
@@ -72,6 +67,20 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       const host = { id, name: "home-desktop", pairedMs: Date.now() };
       hosts = [...hosts.filter((h) => h.id !== id), host];
       return host;
+    },
+    list_ssh_hosts: () => (ask.has("empty") ? [] : ["gpu-box", "old-nas"]),
+    look_over_ssh: ({ host }) => (host === "gpu-box" ? { kind: "unknown", key: "ssh-ed25519 SHA256:q8Yt3fakeKeyForTheGpuBox0000000000000000" } : { kind: "known" }),
+    set_up_over_ssh: ({ host, key }) => {
+      if (host === "old-nas") throw { code: "failed", message: "old-nas runs Linux on aarch64, and this machine Linux on x86_64. For now a machine is set up from one of its own kind." };
+      if (!key) throw { code: "failed", message: `${host} is not known yet: its key has to be checked first.` };
+      const machine = { id: "9b1d".padEnd(64, "0"), name: String(host), pairedMs: Date.now(), ssh: String(host) };
+      hosts = [...hosts.filter((h) => h.id !== machine.id), machine];
+      return { machine, note: null };
+    },
+    remove_over_ssh: ({ id }) => {
+      const was = hosts.find((h) => h.id === id);
+      hosts = hosts.filter((h) => h.id !== id);
+      return `cowork-deckd is off ${was?.ssh ?? "it"}. What it kept is still in its config directory there.`;
     },
     forget_host: ({ id }) => {
       const was = hosts.some((h) => h.id === id);
