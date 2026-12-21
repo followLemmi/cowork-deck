@@ -10,6 +10,7 @@
 //! for whoever does something to its copy, and one for the record, which is never held
 //! for long, so that a list of tasks never waits.
 
+pub mod changes;
 pub mod copy;
 pub mod goals;
 pub mod profiles;
@@ -402,6 +403,21 @@ impl Tasks {
 
     pub fn look(&self, id: &str) -> Result<Standing, String> {
         copy::look(&self.get(id)?.copy)
+    }
+
+    /// Its copy, on the branch it is on now: its agent may have renamed that.
+    fn copy_now(&self, id: &str) -> Result<Copy, String> {
+        let mut copy = self.get(id)?.copy;
+        copy.branch = copy::look(&copy)?.branch;
+        Ok(copy)
+    }
+
+    pub fn changes(&self, id: &str) -> Result<changes::Changes, String> {
+        changes::changes(&self.copy_now(id)?)
+    }
+
+    pub fn patch(&self, id: &str, path: &str, was: Option<&str>) -> Result<changes::Patch, String> {
+        changes::patch(&self.copy_now(id)?, path, was)
     }
 
     /// Set it down as done, and delete its copy unless there are changes in it that

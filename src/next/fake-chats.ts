@@ -2,6 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
+import type { Changed } from "./changes";
 import type { Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
 
 const MIN = 60_000;
@@ -119,6 +120,52 @@ const ISSUES: Record<string, Issue[]> = {
     { id: "204", title: "Links to a renamed note break silently", url: "https://github.com/acme/atlas/issues/204" },
     { id: "201", title: "Importing a vault twice duplicates its tags", url: "https://github.com/acme/atlas/issues/201" },
   ],
+};
+
+const changed = (path: string, how: Changed["how"], added: number, removed: number, more: Partial<Changed> = {}): Changed =>
+  ({ path, was: null, how, added, removed, binary: false, stamp: 1, ...more });
+const CHANGED = [
+  changed("src/refunds/retry.ts", "changed", 9, 4), changed("tests/refunds/retry.test.ts", "added", 8, 0),
+  changed("docs/refunds.md", "renamed", 0, 0, { was: "docs/refund.md" }), changed("docs/flow.png", "changed", 0, 0, { binary: true }),
+];
+const PATCHES: Record<string, string> = {
+  "src/refunds/retry.ts": `@@ -1,6 +1,7 @@
+ import { store } from "../store";
++import { gateway } from "../gateway";
+ import type { Refund } from "./model";
+ 
+ /** How often a refund is tried before a person is told. */
+ const ATTEMPTS = 5;
+ 
+@@ -18,11 +19,15 @@ export async function retry(refund: Refund): Promise<void> {
+   for (let n = 1; n <= ATTEMPTS; n++) {
+-    if (refund.status === "settled") return;
+-    await gateway.refund(refund.id, refund.amount);
+-    const after = await store.read(refund.id);
+-    if (after.status === "settled") return;
++    // It may have settled while we waited, and paying twice is worse than late.
++    const now = await store.read(refund.id);
++    if (now.status === "settled") return;
++    const sent = await gateway.refund(now.id, now.amount, { key: \`\${now.id}:\${now.version}\` });
++    if (sent.ok) {
++      await store.settle(now.id, sent.reference);
++      return;
++    }
+     await pause(n);
+   }
+   await tell(refund, "It did not settle after five attempts.");
+ }
+`,
+  "tests/refunds/retry.test.ts": `@@ -0,0 +1,8 @@
++import { expect, it } from "vitest";
++import { retry } from "../../src/refunds/retry";
++import { settledMeanwhile, sent } from "./doubles";
++
++it("does not send a refund that settled meanwhile", async () => {
++  await retry(settledMeanwhile());
++  expect(sent()).toEqual([]);
++});
+`,
 };
 
 export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean) {
@@ -357,6 +404,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       tell("sessions://changed", null);
       return f.head;
     },
+    read_changes: () => ({ base: "4f1c2a9e", files: CHANGED, more: 0 }),
+    read_patch: ({ path }) => ({ text: PATCHES[String(path)] ?? "", cut: false }),
     look_at_task: ({ task }) => tasks.get(String(task))!.standing,
     finish_task({ task }) {
       const t = tasks.get(String(task))!;

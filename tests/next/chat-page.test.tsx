@@ -191,7 +191,7 @@ it("makes a chat a task, and leaves the chat", async () => {
 
 it("puts a task away, says what stays, and takes it up again", async () => {
   await click("Read the refund again");
-  expect(bar()).toContain("2 commits, 1 not committed");
+  expect(page.querySelector<HTMLElement>(".branch")!.title).toContain("2 commits, 1 not committed");
   await click("Mark done");
   expect(feed()).toContain("Its copy stays, because it holds a file that is not committed.");
   expect(bar()).toContain("Done");
@@ -374,4 +374,29 @@ it("says of each session what it runs in and how far it goes without asking", as
   expect(page.querySelector(".how")!.textContent).toBe("Claude Code · Reads only");
   await click("Read the refund again before each attempt");
   expect(page.querySelector(".how")!.textContent).toBe("Claude Code · Works freely in its copy");
+});
+
+it("shows what a task has changed, and sends the agent what is said about its lines", async () => {
+  await click("Read the refund again before each attempt");
+  await click("Changes", page.querySelector(".bar")!);
+  const files = () => [...page.querySelectorAll(".file > .line")].map((f) => f.textContent);
+  expect(files()).toEqual(["src/refunds/retry.ts+9 −4", "tests/refunds/retry.test.tsnew+8 −0", "docs/refunds.mdrenamed+0 −0", "docs/flow.pngnot text"]);
+  expect(page.querySelectorAll(".codeline.added")).toHaveLength(17);
+
+  const line = "added, line 23: ";
+  await click([...page.querySelectorAll("button")].find((b) => b.ariaLabel?.startsWith(line))!.ariaLabel!);
+  type(area(), "Say which version.");
+  await press("Enter");
+  expect(page.querySelector(".said")!.textContent).toBe("Say which version.");
+  expect(page.querySelector(".tell")!.textContent).toContain("1 comment not sent");
+
+  // It is still there after a look at something else.
+  await click("Overview");
+  await click("Read the refund again before each attempt", page.querySelector("main")!);
+  await click("Changes", page.querySelector(".bar")!);
+  await click("Send to the agent");
+  expect(feed()).toContain("About your changes, in src/refunds/retry.ts, line 23:");
+  expect(feed()).toContain("Say which version.");
+  await click("Changes", page.querySelector(".bar")!);
+  expect(page.querySelector(".said")).toBeNull();
 });
