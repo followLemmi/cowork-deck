@@ -115,6 +115,10 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       if (!(method in answers)) throw { code: "unknown-method", message: `there is no method \`${method}\`` };
       return structuredClone(answers[method]) as T;
     },
+    async forward(port) {
+      return port;
+    },
+    async unforward() {},
     open(url) {
       window.open(url, "_blank", "noreferrer");
     },
@@ -130,6 +134,10 @@ function otherMachine(lets: boolean): Host {
     list_sessions: { you: "client-2", sessions: [] },
     load_layout: [],
     session_snapshots: {},
+    list_ports: [
+      { port: 5173, program: "node", dir: "/srv/deploy/.worktrees/preview-banner" },
+      { port: 8080, program: "java", dir: "/srv/deploy" },
+    ],
   };
   return {
     async attach(heard) {
@@ -144,6 +152,13 @@ function otherMachine(lets: boolean): Host {
       if (!(method in answers)) throw { code: "failed", message: "devices are paired and unpaired at the machine itself" };
       return structuredClone(answers[method]) as T;
     },
+    async forward(port) {
+      await new Promise((r) => setTimeout(r, 200));
+      if (port === 8080) throw { code: "failed", message: "nothing answers on port 8080 there (Connection refused)" };
+      // As though this machine had the port taken already.
+      return port === 5173 ? 5174 : port;
+    },
+    async unforward() {},
     open(url) {
       window.open(url, "_blank", "noreferrer");
     },

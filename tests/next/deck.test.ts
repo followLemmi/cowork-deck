@@ -33,6 +33,8 @@ function daemon() {
       return answer as T;
     },
     open() {},
+    forward: async (port) => port,
+    unforward: async () => {},
   };
   return Object.assign(it, { host });
 }

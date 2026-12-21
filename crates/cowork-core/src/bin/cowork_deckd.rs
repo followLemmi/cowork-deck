@@ -36,6 +36,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                                and keep it among the machines the window offers
   devices                      the machines paired with this one
   unpair <machine id>          take one off, and close what it has open
+  forward <machine id> <port>  open a port of a paired machine on this one's
+                               localhost, until stopped
   setup <ssh host>             put cowork-deckd on a machine in your SSH config,
                                keep it running there, and pair with it
   remove <machine id>          take it off a machine set up that way
@@ -57,6 +59,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         Relay(Option<RelaySetting>),
         SetUp(String),
         Remove(String),
+        Forward(String, String),
     }
 
     enum RelaySetting {
@@ -98,6 +101,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 "devices" => Command::Devices,
                 "unpair" => Command::Unpair(one("the machine id", &mut args)?),
                 "setup" => Command::SetUp(one("the SSH host", &mut args)?),
+                "forward" => Command::Forward(one("the machine id", &mut args)?, one("the port", &mut args)?),
                 "remove" => Command::Remove(one("the machine id", &mut args)?),
                 "relay" => Command::Relay(match args.next().as_deref() {
                     None => None,
@@ -181,10 +185,16 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         let launching = daemon.clone();
         std::thread::spawn(move || launching.launch_due(due));
         tokio::spawn(daemon.clone().serve(listener));
-        match Peers::open(&dir_of_peers, Reach::Host) {
-            Ok(peers) => daemon.open_to(peers),
-            Err(e) => eprintln!("warning: other machines cannot connect ({e})"),
-        }
+        let peers = match Peers::open(&dir_of_peers, Reach::Host) {
+            Ok(peers) => {
+                daemon.open_to(peers.clone());
+                Some(peers)
+            }
+            Err(e) => {
+                eprintln!("warning: other machines cannot connect ({e})");
+                None
+            }
+        };
         println!("cowork-deckd {} is listening on {}", cowork_core::version(), path.display());
 
         tokio::select! {
@@ -193,6 +203,9 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             _ = daemon.asked_to_leave() => {}
         }
         println!("stopping, and ending every session");
+        if let Some(peers) = &peers {
+            peers.leave().await;
+        }
         let _ = std::fs::remove_file(&path);
         let _ = tokio::task::spawn_blocking(move || daemon.stop()).await;
         // Not by returning: that would wait for whatever is still blocked on a
@@ -279,6 +292,24 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                     println!("{note}");
                 }
                 Ok(())
+            }
+            Command::Forward(id, port) => {
+                let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
+                let port: u16 = port.parse().map_err(|_| format!("`{port}` is not a port"))?;
+                let caller = peer::Caller::open(dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))?;
+                let forward = caller.forward(host, port).await?;
+                println!("Port {port} of {} is on http://localhost:{} here, until this is stopped.", host.fmt_short(), forward.local);
+                let mut look = tokio::time::interval(std::time::Duration::from_secs(1));
+                loop {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => std::process::exit(0),
+                        _ = look.tick() => if forward.ended() {
+                            eprintln!("cowork-deckd: the machine has gone, and the port with it");
+                            // Not by returning, which waits for the endpoint to give up on it.
+                            std::process::exit(1);
+                        },
+                    }
+                }
             }
             Command::Remove(id) => {
                 let said = call(here(dir).await?.0, "remove_over_ssh", serde_json::json!({ "id": id })).await?;

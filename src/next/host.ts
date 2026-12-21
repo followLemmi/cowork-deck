@@ -39,6 +39,11 @@ export interface Host {
   call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
   /** Show a page in the person's browser. Only for `http` and `https`. */
   open(url: string): void;
+  /** Open `port` of the daemon's machine on this one's `localhost`, and the port it
+   *  has here: the same where that was free. Rejects with a message. */
+  forward(port: number): Promise<number>;
+  /** Stop opening it here. */
+  unforward(port: number): Promise<void>;
 }
 
 /** The text of whatever was thrown: one of the two above, or a defect. */
