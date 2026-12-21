@@ -58,6 +58,7 @@ pub const OWN: &[&str] = &[
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues",
     "this_device", "list_devices", "pair_device", "revoke_device",
+    "list_hosts", "pair_with", "forget_host",
 ];
 
 /// The daemon, as one client calls into it.
@@ -243,6 +244,7 @@ pub const HERE: &[&str] = &[
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues",
     "this_device", "list_devices", "pair_device", "revoke_device",
+    "list_hosts", "pair_with", "forget_host",
 ];
 
 /// For a method that takes no parameters.
@@ -501,6 +503,28 @@ impl Attached {
                 struct P { id: String }
                 let p: P = read(params)?;
                 now(daemon.peers()?.revoke(&p.id).map_err(|e| format!("could not change the paired devices ({e})")))
+            }
+            // The machines this one may reach. Kept here, as the daemon holds the
+            // config directory, and connected to by the window itself.
+            "list_hosts" => {
+                read::<Nothing>(params)?;
+                self.at_the_machine()?;
+                now(ok(daemon.peers()?.hosts.list()))
+            }
+            "pair_with" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { ticket: String }
+                let ticket: crate::peer::Ticket = read::<P>(params)?.ticket.parse().map_err(|e: String| WireError::new(Code::BadParams, e))?;
+                let peers = daemon.peers()?.clone();
+                Box::pin(async move { answer(peers.pair_with(ticket.host.into(), &ticket.code).await) })
+            }
+            "forget_host" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                now(daemon.peers()?.hosts.remove(&p.id).map_err(|e| format!("could not change the machines ({e})")))
             }
             "read_recipe" => {
                 #[derive(Deserialize)]

@@ -18,6 +18,9 @@ export interface DeckState {
   known: Known | null;
   /** Why what is shown may be out of date although the connection is there. */
   problem: string | null;
+  /** Whether the connection to another machine goes straight to it; `null` for
+   *  this machine's, and until it is known. */
+  direct: boolean | null;
 }
 
 /** How long a lost connection is left alone before it is made again. A daemon that
@@ -32,7 +35,7 @@ export type Start =
   | { kind: "task"; chat: string };
 
 export class Deck {
-  private state: DeckState = { link: { at: "connecting" }, known: null, problem: null };
+  private state: DeckState = { link: { at: "connecting" }, known: null, problem: null, direct: null };
   private watchers = new Set<() => void>();
   /** Counts connections, so that what is left of an old one is not listened to. */
   private round = 0;
@@ -113,6 +116,8 @@ export class Deck {
         if (heard.kind === "closed") {
           gone = true;
           this.lost();
+        } else if (heard.kind === "route") {
+          this.set({ direct: heard.direct });
         } else {
           this.hear(heard);
         }
@@ -122,7 +127,12 @@ export class Deck {
       for (const chat of this.chats.values()) chat.restart();
       await this.refresh();
     } catch (why) {
-      if (round === this.round) this.set({ link: { at: "failed", why: notAttached(why) } });
+      if (round !== this.round) return;
+      const failed = notAttached(why);
+      // Another machine that was there and is gone, asleep or off the network, is
+      // waited for with what was known of it in sight.
+      if (failed.kind === "unreachable" && this.state.link.at === "lost") this.lost();
+      else this.set({ link: { at: "failed", why: failed } });
     }
   };
 

@@ -135,6 +135,10 @@ cowork-deckd unpair <machine id>     # take one off; what it has open is closed 
 cowork-deckd status --on <machine id>   # from a paired machine: is it there, and how is it reached
 ```
 
+The new window does the same on its Machines page, and `pair` keeps the machine in `hosts.json`: the
+window then offers it under the sidebar's header, with whether the connection is direct or relayed. While
+another machine is looked at, its daemon answers everything; what is paired is still this machine's own.
+
 The connection goes straight between the two machines where it can, and through a relay where it cannot.
 The relay forwards what it cannot read. Until there is a relay of our own (#575), the relays and the lookup
 that finds a machine by its key are iroh's public ones. They see which keys talk, when and how much, and
