@@ -204,6 +204,10 @@ impl Runtime for ClaudeCode {
         "ANTHROPIC_API_KEY"
     }
 
+    fn elsewhere(&self) -> &'static [&'static str] {
+        &["CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]
+    }
+
     fn unset(&self, inherited: &mut dyn Iterator<Item = String>) -> Vec<String> {
         self::inherited(inherited)
     }

@@ -133,8 +133,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     profiles: profiles.map((p) => ({ ...p })),
     defaults: { ...defaults },
     runtimes: [
-      { id: "claude", name: "Claude Code", key: "ANTHROPIC_API_KEY" },
-      { id: "codex", name: "Codex", key: "OPENAI_API_KEY" },
+      { id: "claude", name: "Claude Code", key: "ANTHROPIC_API_KEY", elsewhere: ["CLAUDE_CONFIG_DIR"] },
+      { id: "codex", name: "Codex", key: "OPENAI_API_KEY", elsewhere: ["CODEX_HOME"] },
     ],
   });
   const goals = new Map<string, Goal>();
@@ -393,6 +393,16 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       const saved = rules.get(String(workspaceId));
       const strict: Rules = { push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", runtimes: ["claude"] };
       return { rules: saved ?? strict, saved: !!saved, runtimes: [["claude", "Claude Code"], ["codex", "Codex"]] };
+    },
+    usage_snapshot() {
+      const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).setMinutes(0, 0, 0);
+      const w = (id: string, label: string, usedFraction: number, resetsAt: number) =>
+        ({ id, label, usedFraction, amount: null, resetsAt, state: usedFraction >= 0.85 ? "near" : "ok", source: "reported", note: null });
+      return [
+        { provider: "claude", plan: "max", windows: [w("session", "Current session", 0.34, at(3)), w("week", "Current week", 0.78, at(70))], credit: null, error: null },
+        { provider: "codex", plan: "plus", windows: [w("primary", "5-hour limit", 0.06, at(4)), w("secondary", "Weekly limit", 0.93, at(28))], credit: "12.5 credits left", error: null },
+        { provider: "gemini", plan: null, windows: [], credit: null, error: null },
+      ];
     },
     read_profiles() {
       return readProfiles();

@@ -12,6 +12,7 @@
 
 pub mod banner;
 pub mod claude;
+pub mod codex;
 pub mod gemini;
 pub mod model;
 pub mod observed;
@@ -29,6 +30,7 @@ use std::sync::Arc;
 pub fn registry(reported_enabled: Arc<AtomicBool>) -> registry::Registry {
     registry::Registry::with(vec![
         Arc::new(claude::ClaudeUsage::new(reported_enabled)),
+        Arc::new(codex::CodexUsage),
         Arc::new(gemini::GeminiUsage),
     ])
 }

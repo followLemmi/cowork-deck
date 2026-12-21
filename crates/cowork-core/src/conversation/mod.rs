@@ -220,6 +220,8 @@ pub struct Offered {
     id: &'static str,
     name: &'static str,
     key: &'static str,
+    /// Set in a profile, these take it to an account other than its own login's.
+    elsewhere: &'static [&'static str],
 }
 
 /// What [`Conversation::read`] answers.
@@ -348,7 +350,7 @@ impl Conversations {
         Profiles {
             profiles: book.profiles,
             defaults: book.defaults,
-            runtimes: self.shared.runtimes.iter().map(|r| Offered { id: r.id(), name: r.name(), key: r.key() }).collect(),
+            runtimes: self.shared.runtimes.iter().map(|r| Offered { id: r.id(), name: r.name(), key: r.key(), elsewhere: r.elsewhere() }).collect(),
         }
     }
 
