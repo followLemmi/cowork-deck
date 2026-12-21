@@ -158,6 +158,9 @@ impl Conversations {
     pub fn finish_task(&self, id: &str) -> Result<Standing, WireError> {
         let done = self.shared.tasks.finish(id, || self.put_away(id, false)).map_err(failed);
         (self.shared.listed)();
+        if done.is_ok() {
+            self.advance_goals();
+        }
         done
     }
 
@@ -222,6 +225,8 @@ impl Conversations {
             }
             (self.shared.listed)();
         }
+        // A pull request that was opened or merged may let a goal go on.
+        self.advance_goals();
     }
 
     /// Say something in the conversation of a task.

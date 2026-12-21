@@ -136,3 +136,21 @@ it("makes a task noticed in the middle of a task's work, in its goal, and the wo
   expect(page.querySelector("main h2")?.textContent).toBe("Keep emoji in headings");
   expect(page.querySelector('[aria-label="Goal Search by headings"]')?.textContent).toContain("4Keep emoji in headings");
 });
+
+it("says when the goal starts a planned task by itself, and pauses it", async () => {
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  await click("Show which heading a result is under");
+  const said = () => page.querySelector(".start [role=status]")?.textContent;
+  expect(said()).toBe("Starts by itself once “Index notes by their headings” is merged. Starting it now does not wait.");
+  await click("Pause");
+  expect(said()).toContain("The goal is paused: its tasks wait for you.");
+  await click("Jump to the heading from a result");
+  expect(said()).toContain("The goal is paused");
+  await click("Go on");
+  expect(said()).toBeUndefined();
+});
