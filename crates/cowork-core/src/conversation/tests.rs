@@ -98,6 +98,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
         limits: super::machine::Settings::open(dir.join("limits.json")),
         places: super::machine::Places::default(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
+        rules: crate::work::rules::AllRules::open(dir.join("rules")),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
         program: Some(dir.join("agent").to_string_lossy().into_owned()),
@@ -806,4 +807,23 @@ async fn a_task_s_container_gets_its_label_and_limits_and_is_asked_about() {
     let (deck, _dir, _shop) = Deck::with_project();
     let (a, _) = deck.task(None, "container");
     assert_eq!(rest(&a).await.last().unwrap(), "limited and asked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_s_rules_let_a_push_go_ahead_and_keep_a_runtime_out_before_it_starts() {
+    use crate::work::rules::{Rules, Say};
+    let (deck, _dir, _shop) = Deck::with_project();
+    let (c, _) = deck.task(None, "push");
+    assert_eq!(rest(&c).await.last().unwrap(), "to be asked", "a project with no rules asks");
+    deck.all.save_rules("w", Rules { push: Say::Allow, ..Rules::default() }).unwrap();
+    c.send("push again".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "straight");
+
+    deck.all.save_rules("w", Rules { runtimes: vec![], ..Rules::default() }).unwrap();
+    let why = deck.all.start(Some("w".into()), "hello".into()).unwrap_err().to_string();
+    assert!(why.contains("do not let Claude Code work on it"), "{why}");
+    assert!(deck.all.start_task(Some("w".into()), None, None, "x".into()).is_err());
+    assert!(c.send("and again".into(), false).is_err(), "nor goes on");
+    assert_eq!(deck.all.tasks().len(), 1, "nothing was made for the refused task");
+    assert!(deck.all.start(None, "about nothing".into()).is_ok(), "a chat about nothing has no project");
 }

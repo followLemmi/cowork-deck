@@ -1,10 +1,12 @@
-/** A project's recipe: what a task's copy needs that git does not carry, and the
- *  commands that say whether the work is right. Nothing in it runs until it is saved. */
+/** A project's page. Its recipe: what a task's copy needs that git does not carry, and
+ *  the commands that say whether the work is right; nothing in it runs until it is
+ *  saved. And its rules: what a task's agents do without asking, and which runtimes
+ *  may see the code (ADR-0027). */
 import { useEffect, useState } from "react";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
-import type { Recipe, Workspace } from "./model";
-import { Button } from "./parts";
+import type { ReadRules, Recipe, Rules, Workspace } from "./model";
+import { Button, Choice } from "./parts";
 
 const PARTS: readonly (readonly [keyof Recipe, string, string, string])[] = [
   ["files", "Files", "Copied from the project into each new copy, because git does not carry them.", ".env"],
@@ -48,7 +50,8 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
 
   return (
     <div className="page scroll recipe">
-      <h2 className="title">Recipe <span className="dim">of {workspace.name}</span></h2>
+      <h2 className="title">{workspace.name}</h2>
+      <h3 className="part-of">Recipe</h3>
       <p className="lead">
         {read && !read.saved
           ? "A draft read from the project. Nothing in it runs until you save it."
@@ -76,6 +79,78 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
         </form>
       )}
       {!draft && said && <p className="bad" role="alert">{said.text}</p>}
+      <RulesPart deck={deck} id={id} />
     </div>
+  );
+}
+
+const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes">, string, string])[] = [
+  ["push", "Push commits", "git push, from the task's copy"],
+  ["pullRequest", "Open a pull request", "gh pr create, and changing one"],
+  ["merge", "Merge a pull request", "gh pr merge"],
+  ["database", "Migrations and databases", "a migration, psql, mysql and the like"],
+  ["containers", "Start containers", "docker run, docker compose up"],
+];
+const SAYS = [["ask", "Ask me"], ["allow", "Go ahead"]] as const;
+
+function RulesPart({ deck, id }: { deck: Deck; id: string }) {
+  const [read, setRead] = useState<ReadRules | null>(null);
+  const [draft, edit] = useState<Rules | null>(null);
+  const [said, say] = useState<{ text: string; bad: boolean } | null>(null);
+
+  useEffect(() => {
+    let left = false;
+    deck.readRules(id).then(
+      (read) => { if (!left) { setRead(read); edit(read.rules); } },
+      (why) => { if (!left) say({ text: messageOf(why), bad: true }); },
+    );
+    return () => { left = true; };
+  }, [deck, id]);
+
+  const changed = !!read && !!draft && JSON.stringify(draft) !== JSON.stringify(read.rules);
+  const change = (to: Partial<Rules>) => { say(null); edit({ ...draft!, ...to }); };
+  const save = () => deck.saveRules(id, draft!).then((read) => {
+    setRead(read);
+    edit(read.rules);
+    say({ text: "Saved. They hold from the agents' next step.", bad: false });
+  }, (why) => say({ text: messageOf(why), bad: true }));
+
+  return (
+    <section className="rules" aria-labelledby="rules">
+      <h3 id="rules" className="part-of">Rules</h3>
+      <p className="lead">
+        {read && !read.saved
+          ? "None are written down, so the project is strict: an agent asks you before each of these, and only Claude Code works on it."
+          : "What an agent in a task does without asking you, and who may see the code."}
+      </p>
+      {draft && read && (
+        <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <ul className="sheet">
+            {APPROVALS.map(([key, name, about]) => (
+              <li key={key} className="rule">
+                <span className="what"><span className="name">{name}</span><span className="dim">{about}</span></span>
+                <Choice label={name} hidden value={draft[key]} options={SAYS} onChange={(to) => change({ [key]: to })} />
+              </li>
+            ))}
+          </ul>
+          <fieldset className="runtimes">
+            <legend className="name">Who may work on it</legend>
+            <span className="dim">A runtime that is not here sees none of the code: a session with it is refused before it starts.</span>
+            {read.runtimes.map(([runtime, name]) => (
+              <label key={runtime} className="check">
+                <input type="checkbox" checked={draft.runtimes.includes(runtime)}
+                  onChange={(e) => change({ runtimes: e.target.checked ? [...draft.runtimes, runtime] : draft.runtimes.filter((r) => r !== runtime) })} />
+                {name}
+              </label>
+            ))}
+          </fieldset>
+          <div className="actions">
+            <Button look="filled" type="submit" disabled={read.saved && !changed}>{read.saved ? "Save" : "Save the rules"}</Button>
+            {said && <span className={said.bad ? "bad" : "dim"} role={said.bad ? "alert" : "status"}>{said.text}</span>}
+          </div>
+        </form>
+      )}
+      {!draft && said && <p className="bad" role="alert">{said.text}</p>}
+    </section>
   );
 }

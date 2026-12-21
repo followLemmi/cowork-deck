@@ -326,7 +326,25 @@ never comes from the repository itself. Each command runs with `sh -c` in a proc
 
 Each copy has a port of its own in `COWORK_PORT`, for its commands and its agent, so that two copies of a
 server do not want the same one. Recipes are in `<config>/recipes/<workspace>.json`. Services a project
-needs, such as a database in a container, are not in a recipe yet: they wait for the limits of #601.
+needs, such as a database in a container, are not in a recipe yet. A container an agent starts has
+the limits of #601, and the checks of a recipe may start one without asking.
+
+### Rules
+
+A project's rules say what a task's agents do without asking, and which runtimes may see its code
+(ADR-0027). They sit beside the recipe on the project's page, in `<config>/rules/<workspace>.json`, and
+are read with `read_rules{workspaceId}` and saved with `save_rules{workspaceId, rules}`.
+
+- **Approvals.** Pushing, opening or changing a pull request, merging one, migrations and databases, and
+  starting containers are each `ask` or `allow`. Our hook asks the person about each of them unless the
+  project allows it, and holds from the agent's next step after a save.
+- **Runtimes.** The ones that may work on the project. A session with any other is refused before
+  anything is made for it, with the rule named, and so is the next message to one already running. Claude
+  Code is the only runtime so far.
+
+A project with no rules written down, and one whose rules cannot be read, is strict: everything is asked
+about and only Claude Code works on it. A chat about nothing in particular has no project and no rules
+to keep.
 
 ## Schedules
 

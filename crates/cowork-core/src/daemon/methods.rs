@@ -57,7 +57,7 @@ pub const OWN: &[&str] = &[
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
-    "read_machine", "save_limits",
+    "read_machine", "save_limits", "read_rules", "save_rules",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -245,7 +245,7 @@ pub const HERE: &[&str] = &[
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
-    "read_machine", "save_limits",
+    "read_machine", "save_limits", "read_rules", "save_rules",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -611,6 +611,20 @@ impl Attached {
                 let p: P = read(params)?;
                 let peers = daemon.peers()?.clone();
                 Box::pin(async move { answer(crate::peer::ssh::remove(&peers, &p.id).await) })
+            }
+            "read_rules" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.rules(&p.workspace_id))
+            }
+            "save_rules" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, rules: crate::work::rules::Rules }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.save_rules(&p.workspace_id, p.rules))
             }
             "read_recipe" => {
                 #[derive(Deserialize)]
