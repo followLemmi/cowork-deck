@@ -36,6 +36,10 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                                and keep it among the machines the window offers
   devices                      the machines paired with this one
   unpair <machine id>          take one off, and close what it has open
+  relay [set <url> | public | default]
+                               the relay this machine goes through where it cannot
+                               reach another directly; `set` reads the relay's
+                               token from standard input
 
   --dir <path>   the config directory, when it is not the app's own
   --version      the release this is
@@ -47,6 +51,13 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         Pair(String),
         Devices,
         Unpair(String),
+        Relay(Option<RelaySetting>),
+    }
+
+    enum RelaySetting {
+        Set(String),
+        Public,
+        Default,
     }
 
     enum Wanted {
@@ -81,6 +92,13 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 "pair" => Command::Pair(one("the ticket", &mut args)?),
                 "devices" => Command::Devices,
                 "unpair" => Command::Unpair(one("the machine id", &mut args)?),
+                "relay" => Command::Relay(match args.next().as_deref() {
+                    None => None,
+                    Some("set") => Some(RelaySetting::Set(one("the relay's address", &mut args)?)),
+                    Some("public") => Some(RelaySetting::Public),
+                    Some("default") => Some(RelaySetting::Default),
+                    Some(other) => return Err(format!("`relay {other}` is not something this knows\n\n{USAGE}")),
+                }),
                 other => return Err(format!("`{other}` is not something this knows\n\n{USAGE}")),
             };
             if command.replace(next).is_some() {
@@ -184,11 +202,6 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         Ok((client, core))
     }
 
-    /// An endpoint for this machine to reach others by, with its own key.
-    async fn calling(dir: &Path) -> Result<iroh::Endpoint, String> {
-        let key = peer::key(dir).map_err(|e| format!("could not read this machine's key ({e})"))?;
-        peer::endpoint(key, Reach::Client, vec![]).await
-    }
 
     async fn ask(dir: &Path, command: Command) -> Result<(), String> {
         let call = |client: Client, method: &'static str, params: Value| async move {
@@ -201,8 +214,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             }
             Command::Status(Some(id)) => {
                 let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
-                let ep = calling(dir).await?;
-                let (conn, client, _, core) = peer::attach(&ep, host.into(), &Hello::client(cowork_core::version())).await?;
+                let caller = peer::Caller::open(dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))?;
+                let (conn, client, _, core) = caller.attach(host, &Hello::client(cowork_core::version())).await?;
                 println!("reached {} {}", host.fmt_short(), if peer::is_direct(&conn) { "directly" } else { "through a relay" });
                 status(client, core).await
             }
@@ -233,12 +246,43 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 }
                 Ok(())
             }
+            Command::Relay(setting) => relay(dir, setting),
             Command::Unpair(id) => {
                 let was = call(here(dir).await?.0, "revoke_device", serde_json::json!({ "id": id })).await?;
                 println!("{}", if was == Value::Bool(true) { "Unpaired, and its connections are closed." } else { "No machine with that id is paired." });
                 Ok(())
             }
         }
+    }
+
+    /// Which relay is used, or a new one. Read by the daemon and the window when
+    /// they start, so a change is not asked of the one running.
+    fn relay(dir: &Path, setting: Option<RelaySetting>) -> Result<(), String> {
+        use peer::relay::{self, Choice, Relay};
+        let failed = |e: std::io::Error| format!("could not change the relay ({e})");
+        let choice = match setting {
+            None => {
+                let choice = relay::choice(dir).map_err(|e| e.to_string())?;
+                println!("{}", match (&choice, relay::built_in()) {
+                    (Choice::Ours(r), _) => format!("Through {}, set here.", r.url),
+                    (Choice::Public, _) => "Through iroh's public relays, set here.".into(),
+                    (Choice::BuiltIn, Some(r)) => format!("Through {}, which this release was built with.", r.url),
+                    (Choice::BuiltIn, None) => "Through iroh's public relays: this release was built with no relay of its own.".into(),
+                });
+                return Ok(());
+            }
+            Some(RelaySetting::Set(url)) => {
+                let mut token = String::new();
+                std::io::stdin().read_line(&mut token).map_err(|e| format!("could not read the token ({e})"))?;
+                Choice::Ours(Relay::new(&url, &token)?)
+            }
+            Some(RelaySetting::Public) => Choice::Public,
+            Some(RelaySetting::Default) => Choice::BuiltIn,
+        };
+        relay::choose(dir, &choice).map_err(failed)?;
+        println!("Done. It is used from the next start of cowork-deckd and the app.");
+        println!("A machine paired with this one before knows the old relay: pair it again, with a new code.");
+        Ok(())
     }
 
     async fn status(client: Client, core: Hello) -> Result<(), String> {

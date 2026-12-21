@@ -140,9 +140,20 @@ window then offers it under the sidebar's header, with whether the connection is
 another machine is looked at, its daemon answers everything; what is paired is still this machine's own.
 
 The connection goes straight between the two machines where it can, and through a relay where it cannot.
-The relay forwards what it cannot read. Until there is a relay of our own (#575), the relays and the lookup
-that finds a machine by its key are iroh's public ones. They see which keys talk, when and how much, and
-never what is said. A daemon with nothing paired opens no connection at all until a code is asked for.
+The relay forwards what it cannot read: it sees which keys talk, when and how much, and never what is said.
+It is our own (`relay/`), which a release is built to use; the lookup that finds a machine by its key is
+iroh's. A daemon with nothing paired opens no connection at all until a code is asked for.
+
+```bash
+cowork-deckd relay                   # which relay this machine goes through
+cowork-deckd relay set <url> < token # another one, with its token on standard input
+cowork-deckd relay public            # iroh's public relays
+cowork-deckd relay default           # back to the one this release was built with
+```
+
+A change is read when the daemon and the app next start, and is kept in `relay.json`. A host's ticket
+names its relay and token, so a machine paired with it goes through that relay to it; after a host
+changes relay, pair its machines again. A build given no relay of its own uses iroh's public relays.
 
 ## Conversations
 

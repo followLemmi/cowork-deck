@@ -9,27 +9,28 @@
 //! taking it off closes its connections at once.
 //!
 //! iroh connects directly where it can and through a relay where it cannot. The
-//! relay forwards what it cannot read. Until a relay of our own is set (#575) the
-//! relays and the address lookup are iroh's public ones, which see that two keys
-//! talk, when, and how much.
+//! relay forwards what it cannot read, and sees that two keys talk, when, and how
+//! much. It is ours unless [`relay`] says otherwise; the address lookup is iroh's.
 //!
 //! A machine with nothing paired is on no network: the endpoint is bound when a
 //! code is first asked for, or at start when the list is not empty.
 
 pub mod devices;
 pub mod hosts;
+pub mod relay;
 
 /// For a client of [`Caller`], which names machines and holds connections.
 pub use iroh::endpoint::Connection;
 pub use iroh::EndpointId;
 
 use devices::{Device, Devices};
+use relay::{Relay, Relays};
 use iroh::endpoint::{presets, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -93,44 +94,71 @@ pub fn key(dir: &Path) -> io::Result<SecretKey> {
     }
 }
 
-/// An endpoint that answers `alpns`, or none when it only connects.
-pub async fn endpoint(key: SecretKey, reach: Reach, alpns: Vec<Vec<u8>>) -> Result<Endpoint, String> {
-    use iroh::address_lookup::{DnsAddressLookup, PkarrResolver};
+/// An endpoint that answers `alpns`, or none when it only connects, going
+/// through `relays`.
+pub async fn endpoint(key: SecretKey, reach: Reach, relays: &Relays, alpns: Vec<Vec<u8>>) -> Result<Endpoint, String> {
+    use iroh::address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver};
+    let mode = match relays {
+        Relays::Public => iroh::endpoint::default_relay_mode(),
+        Relays::Ours(relay) => RelayMode::Custom(iroh::RelayMap::from_iter([relay.config()?])),
+    };
     let builder = match reach {
-        Reach::Host => Endpoint::builder(presets::N0),
-        Reach::Client => Endpoint::builder(presets::Minimal)
-            .address_lookup(PkarrResolver::n0_dns())
-            .address_lookup(DnsAddressLookup::n0_dns())
-            .relay_mode(iroh::endpoint::default_relay_mode()),
+        Reach::Host | Reach::Client => {
+            let b = Endpoint::builder(presets::Minimal)
+                .address_lookup(PkarrResolver::n0_dns())
+                .address_lookup(DnsAddressLookup::n0_dns())
+                .relay_mode(mode);
+            if reach == Reach::Host { b.address_lookup(PkarrPublisher::n0_dns()) } else { b }
+        }
         Reach::Here => Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .clear_ip_transports()
             .bind_addr("127.0.0.1:0")
             .map_err(|e| e.to_string())?,
     };
-    builder.secret_key(key).alpns(alpns).bind().await.map_err(|e| format!("could not open a peer endpoint ({e})"))
+    let ep = builder.secret_key(key).alpns(alpns).bind().await.map_err(|e| format!("could not open a peer endpoint ({e})"))?;
+    if reach != Reach::Here && matches!(relays, Relays::Ours(_)) {
+        relay::learn_address(ep.clone());
+    }
+    Ok(ep)
 }
 
-/// What a device needs to pair with a host: which host, and the code it showed.
-/// Written `<host id>:<code>`, to be pasted or read off a QR code.
+/// What a device needs to pair with a host: which host, the code it showed, and
+/// the relay it is on when that asks for a token. Written `<host id>:<code>`, or
+/// `<host id>:<code>:<token>@<relay>`, to be pasted or read off a QR code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ticket {
     pub host: EndpointId,
     pub code: String,
+    pub relay: Option<Relay>,
 }
 
 impl std::fmt::Display for Ticket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}", self.host, self.code)
+        write!(f, "{}:{}", self.host, self.code)?;
+        match &self.relay {
+            Some(relay) => write!(f, ":{}@{}", relay.token, relay.url),
+            None => Ok(()),
+        }
     }
 }
 
 impl FromStr for Ticket {
     type Err = String;
     fn from_str(s: &str) -> Result<Ticket, String> {
-        let (host, code) = s.trim().split_once(':').ok_or("a pairing ticket is the host's id, a colon and the code")?;
-        let host = host.parse().map_err(|_| "the first half of the ticket is not a machine's id".to_string())?;
-        Ok(Ticket { host, code: code.to_string() })
+        let mut parts = s.trim().splitn(3, ':');
+        let (Some(host), Some(code)) = (parts.next(), parts.next()) else {
+            return Err("a pairing ticket is the host's id, a colon and the code".into());
+        };
+        let host = host.parse().map_err(|_| "the first part of the ticket is not a machine's id".to_string())?;
+        let relay = match parts.next() {
+            Some(rest) => {
+                let (token, url) = rest.split_once('@').ok_or("the end of the ticket is not a relay")?;
+                Some(Relay::new(url, token)?)
+            }
+            None => None,
+        };
+        Ok(Ticket { host, code: code.to_string(), relay })
     }
 }
 
@@ -164,6 +192,7 @@ struct Answered {
 pub struct Peers {
     key: SecretKey,
     reach: Reach,
+    relays: Relays,
     pub devices: Devices,
     /// The machines this one paired with, and the way to them.
     pub hosts: hosts::Hosts,
@@ -193,18 +222,28 @@ impl Peers {
     /// Those of config directory `dir`.
     pub fn open(dir: &Path, reach: Reach) -> io::Result<Arc<Peers>> {
         let key = key(dir)?;
+        let relays = relay::chosen(dir)?;
         let devices = Devices::open(&dir.join("devices.json"))?;
         let hosts = hosts::Hosts::open(&dir.join("hosts.json"))?;
-        let caller = Caller::new(key.clone(), reach.calling());
-        Ok(Arc::new(Peers { key, reach, devices, hosts, caller, endpoint: Default::default(), live: Default::default() }))
+        let caller = Caller::open(dir, reach.calling())?;
+        Ok(Arc::new(Peers { key, reach, relays, devices, hosts, caller, endpoint: Default::default(), live: Default::default() }))
     }
 
-    /// Pair this machine with `host` by the code it showed, and keep it among the
-    /// machines this one may reach.
-    pub async fn pair_with(&self, host: EndpointAddr, code: &str) -> Result<Device, String> {
-        let id = host.id.to_string();
-        let name = self.caller.pair(host, code, &machine_name()).await?;
-        self.hosts.add(&id, &name).map_err(|e| format!("paired, but could not keep it ({e})"))
+    /// Pair this machine with the host of `ticket`, and keep it among the machines
+    /// this one may reach.
+    pub async fn pair_with(&self, ticket: &Ticket) -> Result<Device, String> {
+        self.pair_with_at(ticket, ticket.host.into()).await
+    }
+
+    /// The same, with the host at an address known without a lookup, as a test has it.
+    pub async fn pair_with_at(&self, ticket: &Ticket, at: EndpointAddr) -> Result<Device, String> {
+        let name = self.caller.pair(ticket, at, &machine_name()).await?;
+        self.hosts.add(&ticket.host.to_string(), &name, ticket.relay.clone()).map_err(|e| format!("paired, but could not keep it ({e})"))
+    }
+
+    /// The relays this machine goes through.
+    pub fn relays(&self) -> &Relays {
+        &self.relays
     }
 
     pub fn id(&self) -> EndpointId {
@@ -222,7 +261,7 @@ impl Peers {
         let mut first = false;
         let ep = self.endpoint.get_or_try_init(|| async {
             first = true;
-            endpoint(self.key.clone(), self.reach, vec![ALPN.to_vec(), PAIR_ALPN.to_vec()]).await
+            endpoint(self.key.clone(), self.reach, &self.relays, vec![ALPN.to_vec(), PAIR_ALPN.to_vec()]).await
         }).await?;
         Ok((ep.clone(), first))
     }
@@ -235,7 +274,11 @@ impl Peers {
     /// A code for one more device. The endpoint must be bound by then.
     pub fn invite(&self) -> Result<Invitation, String> {
         let code = self.devices.new_code(Instant::now())?;
-        let ticket = Ticket { host: self.id(), code: code.clone() }.to_string();
+        let relay = match &self.relays {
+            Relays::Ours(relay) => Some(relay.clone()),
+            Relays::Public => None,
+        };
+        let ticket = Ticket { host: self.id(), code: code.clone(), relay }.to_string();
         Ok(Invitation { code, ticket, expires_in_s: devices::CODE_LIFE.as_secs() })
     }
 
@@ -395,31 +438,62 @@ impl Reach {
 }
 
 /// This machine's way out to the machines it paired with: one endpoint for all of
-/// them, with this machine's key, bound when it is first needed.
+/// them, with this machine's key, bound when it is first needed, going through
+/// this machine's relay and each host's own.
 pub struct Caller {
     key: SecretKey,
     reach: Reach,
+    relays: Relays,
+    hosts: PathBuf,
     endpoint: tokio::sync::OnceCell<Endpoint>,
+    /// The hosts' relays already given to the endpoint.
+    added: Mutex<Vec<String>>,
 }
 
 impl Caller {
-    pub fn new(key: SecretKey, reach: Reach) -> Caller {
-        Caller { key, reach, endpoint: Default::default() }
+    /// That of config directory `dir`.
+    pub fn open(dir: &Path, reach: Reach) -> io::Result<Caller> {
+        Ok(Caller {
+            key: key(dir)?,
+            reach,
+            relays: relay::chosen(dir)?,
+            hosts: dir.join("hosts.json"),
+            endpoint: Default::default(),
+            added: Default::default(),
+        })
     }
 
-    async fn endpoint(&self) -> Result<&Endpoint, String> {
-        self.endpoint.get_or_try_init(|| endpoint(self.key.clone(), self.reach, vec![])).await
+    /// The endpoint, able to go through `relay` too.
+    async fn endpoint(&self, relay: Option<&Relay>) -> Result<&Endpoint, String> {
+        let ep = self.endpoint.get_or_try_init(|| endpoint(self.key.clone(), self.reach, &self.relays, vec![])).await?;
+        if let Some(relay) = relay {
+            let mine = matches!(&self.relays, Relays::Ours(r) if r.url == relay.url);
+            let fresh = !mine && !lock(&self.added).contains(&relay.url);
+            if fresh && self.reach != Reach::Here {
+                ep.insert_relay(relay.url()?, Arc::new(relay.config()?)).await;
+                lock(&self.added).push(relay.url.clone());
+            }
+        }
+        Ok(ep)
     }
 
     /// `host`, which must have paired this machine, greeted as a client.
-    pub async fn attach(&self, host: EndpointAddr, me: &crate::wire::hello::Hello)
+    pub async fn attach(&self, host: EndpointId, me: &crate::wire::hello::Hello)
         -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
-        attach(self.endpoint().await.map_err(Unreached::Unreachable)?, host, me).await
+        let relay = hosts::relay_of(&self.hosts, &host.to_string()).ok().flatten();
+        let ep = self.endpoint(relay.as_ref()).await.map_err(Unreached::Unreachable)?;
+        attach(ep, host.into(), me).await
     }
 
-    /// Pair with `host` as `name`; what the host calls itself, on a yes.
-    pub async fn pair(&self, host: EndpointAddr, code: &str, name: &str) -> Result<String, String> {
-        pair(self.endpoint().await?, host, code, name).await
+    /// `host` at an address known without a lookup, as a test has it.
+    pub async fn attach_at(&self, host: EndpointAddr, me: &crate::wire::hello::Hello)
+        -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
+        attach(self.endpoint(None).await.map_err(Unreached::Unreachable)?, host, me).await
+    }
+
+    /// Pair with the host of `ticket` as `name`; what the host calls itself, on a yes.
+    pub async fn pair(&self, ticket: &Ticket, at: EndpointAddr, name: &str) -> Result<String, String> {
+        pair(self.endpoint(ticket.relay.as_ref()).await?, at, &ticket.code, name).await
     }
 }
 
@@ -440,4 +514,27 @@ pub fn not_paired(conn: &Connection) -> bool {
 /// Whether a connection goes straight to the other machine or through a relay.
 pub fn is_direct(conn: &Connection) -> bool {
     conn.paths().iter().any(|p| p.is_selected() && p.is_ip())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ticket_names_the_hosts_relay_only_when_it_asks_for_a_token() {
+        let host = SecretKey::generate().public();
+        let plain = Ticket { host, code: "ABCD-EFGH".into(), relay: None };
+        assert_eq!(plain.to_string(), format!("{host}:ABCD-EFGH"));
+        assert_eq!(plain.to_string().parse::<Ticket>().unwrap(), plain);
+
+        let relay = Relay::new("https://relay.example.com/", "t0k_en").unwrap();
+        let ours = Ticket { relay: Some(relay), ..plain };
+        let written = ours.to_string();
+        assert_eq!(written, format!("{host}:ABCD-EFGH:t0k_en@https://relay.example.com/"));
+        assert_eq!(format!("  {written}\n").parse::<Ticket>().unwrap(), ours);
+
+        assert!("nothing".parse::<Ticket>().is_err());
+        assert!(format!("{host}:ABCD:no-relay-here").parse::<Ticket>().is_err());
+        assert!(format!("{host}:ABCD:tok@relay.example.com").parse::<Ticket>().is_err());
+    }
 }
