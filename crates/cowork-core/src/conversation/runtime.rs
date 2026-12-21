@@ -8,6 +8,7 @@
 //! [`super::instructions`].
 
 use super::chat::Verdict;
+use super::door::Door;
 use super::log::Log;
 use super::model::{Activity, Ask, Reply};
 use serde::Serialize;
@@ -24,9 +25,14 @@ pub struct Capabilities {
     /// Our hook is asked before every tool, which the rules of a chat, a task and a
     /// project and the queue of heavy commands rest on.
     pub gate: bool,
+    /// What our hook leaves to a person, it asks them about itself. Otherwise the deck
+    /// asks, and our hook answers with what they said.
+    pub asks: bool,
     /// Our hook hears when a command is over, which the queue needs to let the next
     /// one run before it gives up waiting.
     pub ran: bool,
+    /// It can be told to edit files without asking, in place of asking.
+    pub edits: bool,
     /// It sets subagents to work, which the conversation shows.
     pub subagents: bool,
     /// The memory's tools reach it.
@@ -38,13 +44,16 @@ pub struct Capabilities {
 pub struct Start<'a> {
     pub core: &'a crate::core::Core,
     pub workspace: Option<&'a str>,
+    pub cwd: &'a str,
+    /// It works on a task, in the task's own copy. Otherwise it only reads.
+    pub task: bool,
     /// The conversation's name in the deck.
     pub session: &'a str,
     /// The runtime's own name for the conversation, to go on with it.
     pub resume: Option<&'a str>,
     /// Everything the agent is to keep in mind, from [`super::instructions`].
     pub instructions: String,
-    /// The workspace's agent profile, if it has one: its model and how freely it edits.
+    /// The workspace's agent profile, if it has one for this runtime: its model and how freely it edits.
     pub profile: Option<&'a crate::work::profiles::Profile>,
 }
 
@@ -84,9 +93,13 @@ pub enum Heard {
     Session(String),
     /// It answered a request of ours.
     Answered { id: String, error: Option<String> },
-    /// Our hook is asked about a tool. `call` names the call, and `subagent` says a
-    /// subagent makes it.
-    Gate { id: String, tool: String, input: Value, call: String, subagent: bool },
+    /// Our hook is asked about a tool. `call` names the call, `item` is where it is in
+    /// the log if it is there yet, and `subagent` says a subagent makes it.
+    Gate { id: String, tool: String, input: Value, call: String, item: Option<u64>, subagent: bool },
+    /// It ran this without asking our hook, and so is not to run on.
+    Unasked(String),
+    /// This is to be told it at once, and is nobody else's concern.
+    Tell(Vec<Value>),
     /// A command is over, and printed this.
     Ran { id: String, call: String, printed: String },
     Ask(Ask),
@@ -109,9 +122,25 @@ pub enum Of {
     Unsaid,
 }
 
-/// Reads one process's messages into the log, remembering what it must between them.
-pub trait Listener: Send {
+/// One process's side of the talk, with whatever has to be remembered between two
+/// messages.
+pub trait Link: Send {
+    /// Take in a message of its, into the log as far as it belongs there.
     fn read(&mut self, m: &Value, log: &mut Log) -> Heard;
+    /// What that is in its own words, which may take none or several.
+    fn say(&mut self, said: Said) -> Vec<Value>;
+    /// Whether a message is a piece of a text still being written, which is not worth
+    /// a write to the disk.
+    fn passing(&self, m: &Value) -> bool;
+}
+
+/// How to start a process, and how to talk to it.
+pub struct Opened {
+    /// After the program's name.
+    pub args: Vec<String>,
+    pub link: Box<dyn Link>,
+    /// Where its hooks come in, if they are commands.
+    pub door: Option<Door>,
 }
 
 pub trait Runtime: Send + Sync {
@@ -123,8 +152,7 @@ pub trait Runtime: Send + Sync {
     /// Where it is on this machine, and what it needs in its environment beside what
     /// every agent gets. `None` if it is not there.
     fn locate(&self) -> Option<(String, Vec<(String, String)>)>;
-    /// What it is started with, after its name.
-    fn args(&self, start: &Start) -> Vec<String>;
+    fn open(&self, start: &Start) -> Result<Opened, String>;
     /// The variables that point it at an endpoint other than its own.
     fn endpoint(&self, address: &str) -> Vec<(String, String)>;
     /// The variable it reads a key from, offered when a profile is made.
@@ -133,21 +161,18 @@ pub trait Runtime: Send + Sync {
     fn unset(&self, inherited: &mut dyn Iterator<Item = String>) -> Vec<String>;
     /// A new name for a message.
     fn name_message(&self) -> String;
-    /// The message itself.
-    fn say(&self, said: Said) -> Value;
-    fn listener(&self) -> Box<dyn Listener>;
-    /// Whether it ended because it no longer has the conversation it was to resume.
+    /// Whether it failed because it no longer has the conversation it was to resume.
     fn forgotten(&self, complaint: &str) -> bool;
 }
 
-/// Every runtime there is, by [`Runtime::id`].
+/// Every runtime there is. The first is what a project without a profile uses.
 pub fn all() -> Vec<std::sync::Arc<dyn Runtime>> {
-    vec![std::sync::Arc::new(super::claude::ClaudeCode)]
+    vec![std::sync::Arc::new(super::claude::ClaudeCode), std::sync::Arc::new(super::codex::Codex)]
 }
 
 #[cfg(test)]
 mod tests {
-    /// The engine's own files, which are to know nothing of how Claude Code is found,
+    /// The engine's own files, which are to know nothing of how a runtime is found,
     /// started or spoken to. Its tests speak its protocol through a stand-in, so they
     /// are not among them.
     const ENGINE: &[(&str, &str)] = &[
@@ -164,13 +189,14 @@ mod tests {
     ];
 
     #[test]
-    fn nothing_but_the_adapter_knows_how_claude_code_is_started_or_spoken_to() {
-        let claude = [
+    fn nothing_but_its_adapter_knows_how_a_runtime_is_started_or_spoken_to() {
+        let words = [
             "claude::", "which_claude", "--resume", "--append-system-prompt", "--settings", "stream-json", "control_request",
             "control_response", "hookSpecificOutput", "permissionDecision", "session_args", "CLAUDECODE",
+            "Claude Code", "codex::", "Codex", "which_codex", "app-server", "requestApproval", "turn/", "thread/",
         ];
         for (file, text) in ENGINE {
-            for word in claude {
+            for word in words {
                 assert!(!text.contains(word), "{file} knows `{word}`, which is the adapter's to know");
             }
         }
@@ -179,7 +205,7 @@ mod tests {
     #[test]
     fn every_runtime_has_a_name_in_the_rules_and_one_for_a_person() {
         let all = super::all();
-        assert_eq!(all.iter().map(|r| r.id()).collect::<Vec<_>>(), ["claude"]);
+        assert_eq!(all.iter().map(|r| r.id()).collect::<Vec<_>>(), ["claude", "codex"]);
         for r in all {
             assert!(crate::work::rules::RUNTIMES.contains(&(r.id(), r.name())), "{} is in the rules", r.id());
         }

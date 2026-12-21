@@ -129,7 +129,7 @@ export function Blocks({ items, cwd, parent }: { items: Item[]; cwd: string; par
   });
 }
 
-const DOING = { copying: "Making a copy of the project", waiting: "Waiting for room on this machine", starting: "Starting Claude Code", thinking: "Thinking", preparing: "Preparing the next step", writing: null };
+const DOING = { copying: "Making a copy of the project", waiting: "Waiting for room on this machine", starting: "Starting the agent", thinking: "Thinking", preparing: "Preparing the next step", writing: null };
 
 /** What goes on that nothing above shows. */
 export function Doing({ head }: { head: Head }) {

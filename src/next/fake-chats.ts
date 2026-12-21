@@ -132,7 +132,10 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const readProfiles = () => ({
     profiles: profiles.map((p) => ({ ...p })),
     defaults: { ...defaults },
-    runtimes: [{ id: "claude", name: "Claude Code", key: "ANTHROPIC_API_KEY" }],
+    runtimes: [
+      { id: "claude", name: "Claude Code", key: "ANTHROPIC_API_KEY", edits: true },
+      { id: "codex", name: "Codex", key: "OPENAI_API_KEY", edits: false },
+    ],
   });
   const goals = new Map<string, Goal>();
   const GB = 1024 ** 3;
@@ -388,7 +391,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     read_rules({ workspaceId }) {
       const saved = rules.get(String(workspaceId));
       const strict: Rules = { push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", runtimes: ["claude"] };
-      return { rules: saved ?? strict, saved: !!saved, runtimes: [["claude", "Claude Code"]] };
+      return { rules: saved ?? strict, saved: !!saved, runtimes: [["claude", "Claude Code"], ["codex", "Codex"]] };
     },
     read_profiles() {
       return readProfiles();
@@ -420,7 +423,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     save_rules({ workspaceId, rules: to }) {
       rules.set(String(workspaceId), { ...(to as Rules) });
-      return { rules: rules.get(String(workspaceId)), saved: true, runtimes: [["claude", "Claude Code"]] };
+      return { rules: rules.get(String(workspaceId)), saved: true, runtimes: [["claude", "Claude Code"], ["codex", "Codex"]] };
     },
     remove_task({ task }) {
       tasks.delete(String(task));

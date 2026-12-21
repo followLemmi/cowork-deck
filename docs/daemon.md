@@ -361,12 +361,30 @@ goes back to the runtime's own settings. A project without one starts its agents
   the conversation says why, without the key. A profile with a value shaped like a key anywhere in it, a
   variable named like one, or an endpoint with a login or query in it is refused.
 - **Edits.** `ask` or `edits`; for Claude Code that is `--permission-mode default` or `acceptEdits`. Our
-  hook and the project's rules hold above either.
-- **Endpoint.** For Claude Code, `ANTHROPIC_BASE_URL`. The variable a key is given as defaults to the
-  runtime's own, `ANTHROPIC_API_KEY`.
+  hook and the project's rules hold above either. Codex has no such choice, so it is not offered.
+- **Endpoint.** For Claude Code, `ANTHROPIC_BASE_URL`; for Codex, a model provider in its configuration,
+  which has to speak the Responses API. The variable a key is given as defaults to the runtime's own,
+  `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
 
 A profile takes effect from the next agent that starts. The project's rules are checked against the
-profile's runtime.
+profile's runtime. A conversation keeps the runtime it began with, whatever the profile becomes: only
+that runtime has what was said in it.
+
+### Codex
+
+Codex is run as the person's own `codex`, found on the `PATH` or in the usual places, or named by
+`COWORK_CODEX_PATH`, and signed in with `codex login` as in a terminal. A project uses it once its
+profile names Codex and its rules let Codex work on it. The deck speaks to `codex app-server`.
+
+- **Rules.** Codex's own approvals can be skipped by the person's rules in `~/.codex/rules`, so they are
+  not what holds it. The deck adds a `PreToolUse` hook for its own processes only, which asks the daemon
+  about every command, patch and connected service before it runs. The hook is
+  `cowork_report gate <port> <word>`, and refuses when the daemon does not answer. If Codex does not list
+  the hook, the agent does not start; if it ever runs something the hook did not let through, it is ended.
+- **A chat** also runs in Codex's read-only sandbox, with the network open.
+- **What is typed into a command that already runs** does not come to the hook. A shell opened only to be
+  typed into is refused for that reason.
+- **Not there yet:** its subagents, which are turned off, and the project's memory.
 
 ## Schedules
 
