@@ -151,6 +151,7 @@ fn reads(words: &[String]) -> bool {
             && args.get(1).is_some_and(|s| s.chars().all(|c| c.is_ascii_digit() || ",$; p".contains(c)))
             && !args[2..].iter().any(|a| a.starts_with('-')),
         "git" => git_reads(&args),
+        "gh" => gh_reads(&args),
         _ => false,
     }
 }
@@ -181,6 +182,37 @@ fn git_reads(mut args: &[&str]) -> bool {
     }
 }
 
+/// What a chat plans from beside the code: issues, pull requests, their checks and
+/// runs (ADR-0029). Only the commands that read, none that opens a browser, and
+/// only of the repository it is in, which is the workspace's (ADR-0025).
+fn gh_reads(args: &[&str]) -> bool {
+    let short = |a: &&str| a.starts_with('-') && !a.starts_with("--");
+    // `--web` and `-w` open a browser in front of whoever is at the machine.
+    if args.iter().any(|a| *a == "--web" || (short(a) && a.contains('w')))
+        || args.iter().any(|a| a.to_ascii_lowercase().contains("method-override"))
+        || args.iter().any(|a| a.starts_with("-R") || a.starts_with("--repo")) {
+        return false;
+    }
+    let words: Vec<&str> = args.iter().copied().filter(|a| !a.starts_with('-')).collect();
+    match words.as_slice() {
+        ["issue", what, ..] => matches!(*what, "view" | "list" | "status"),
+        ["pr", what, ..] => matches!(*what, "view" | "list" | "diff" | "checks" | "status"),
+        ["run", what, ..] => matches!(*what, "view" | "list" | "watch"),
+        ["release" | "workflow", what, ..] => matches!(*what, "view" | "list"),
+        ["repo", "view"] | ["label", "list", ..] => true,
+        // A request is a GET unless it says otherwise or sends fields, and `gh` fills
+        // in `{owner}/{repo}` from the repository it is in.
+        ["api", path, ..] => {
+            let path = path.trim_start_matches('/');
+            (path == "repos/{owner}/{repo}" || path.starts_with("repos/{owner}/{repo}/"))
+                && !args.iter().any(|a| {
+                    ["-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"].iter().any(|bad| a.starts_with(bad))
+                })
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +228,30 @@ mod tests {
             "sort -rn a.txt | uniq -c", "cat \"\" 'x'", "echo $HOME", "ls missing || true",
         ] {
             assert!(only_reads(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn github_is_read_and_not_written() {
+        for line in [
+            "gh issue view 12 --comments", "gh issue list --state open --json number,title | jq '.[].title'",
+            "gh pr view 7", "gh pr diff 7", "gh pr checks 7", "gh pr status", "gh run view 99 --log-failed",
+            "gh run list -L 5", "gh api 'repos/{owner}/{repo}/pulls/7/comments' --paginate --jq '.[].body'",
+            "gh repo view", "gh label list",
+        ] {
+            assert!(only_reads(line), "{line}");
+        }
+        for line in [
+            "gh issue create -t a", "gh issue comment 1 -b x", "gh issue close 1", "gh issue edit 1 --add-label x",
+            "gh pr merge 7", "gh pr create", "gh pr checkout 7", "gh pr review 7 --approve", "gh pr view 7 --web",
+            "gh pr view -w 7", "gh run rerun 9", "gh run download 9", "gh api -X POST repos/a/b/issues",
+            "gh api --method=DELETE repos/a/b", "gh api repos/a/b/issues -f title=x", "gh api graphql -F query=@q",
+            "gh api 'repos/{owner}/{repo}' -H 'X-HTTP-Method-Override: DELETE'", "gh auth token", "gh secret list", "gh",
+            // Another repository is outside the workspace's scope.
+            "gh pr list -R other/repo", "gh issue view 1 --repo=other/repo", "gh api repos/other/repo/issues",
+            "gh repo view other/repo", "gh search issues flaky", "gh api user",
+        ] {
+            assert!(!only_reads(line), "{line}");
         }
     }
 

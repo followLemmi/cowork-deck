@@ -13,7 +13,10 @@ use std::collections::HashMap;
 /// The name of our hook, which it calls before every tool.
 const GATE: &str = "gate";
 
-const CHAT: &str = "This is a chat. You may read and discuss the code but not change anything.";
+const CHAT: &str = "This is a chat. You may read and discuss the code but not change anything. Its issues, \
+    pull requests and their checks are yours to read too, in this repository, with `gh` commands that only read: \
+    `gh issue list`, `gh pr view`, `gh pr checks`, `gh run view --log-failed`, and `gh api` on a quoted \
+    'repos/{owner}/{repo}/...' path.";
 
 const TASK: &str = "You work on a task, in a copy of the project that is yours alone, on a branch of its own. \
     The person works elsewhere and sees only what you commit and what you write here. Commit as you get things \
