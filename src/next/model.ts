@@ -292,7 +292,47 @@ export interface ReadProfiles {
   /** A workspace's profile id, by the workspace's id. */
   defaults: Record<string, string>;
   /** The runtimes a profile may name, and the variable each reads its key from. */
-  runtimes: { id: string; name: string; key: string }[];
+  runtimes: Offered[];
+}
+
+/** `conversation::Offered` in the core. */
+export interface Offered {
+  id: string;
+  name: string;
+  key: string;
+  /** The variables that take it to an account other than its own login's. An older daemon does not say. */
+  elsewhere?: string[];
+}
+
+/** `usage::LimitWindow` in the core. */
+export interface LimitWindow {
+  id: string;
+  label: string;
+  /** Unknown when `null`, which is not zero. */
+  usedFraction: number | null;
+  amount: { used: number; limit: number | null; unit: string } | null;
+  resetsAt: number | null;
+  state: "ok" | "near" | "exhausted" | "unknown";
+  /** Where the number comes from (ADR-0009). */
+  source: "unknown" | "estimated" | "observed" | "reported";
+  note: string | null;
+}
+
+/** `usage::AiUsage` in the core: what the login of a runtime has left. */
+export interface Usage {
+  /** The runtime's id. */
+  provider: string;
+  plan: string | null;
+  windows: LimitWindow[];
+  /** What is paid for beyond the plan, in words. Never part of a window. */
+  credit?: string | null;
+  error: string | null;
+}
+
+/** A runtime and what it reports: `null` when it is not on the machine. */
+export interface RuntimeUsage {
+  runtime: Offered;
+  usage: Usage | null;
 }
 
 /** `machine::Limits` in the core. */
