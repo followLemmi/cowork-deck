@@ -30,7 +30,7 @@ path = "src/bin/cowork_task.rs"
 # the core buildable on a machine with neither (ADR-0019).
 [dependencies]
 portable-pty = "0.9"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "signal", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
