@@ -334,3 +334,23 @@ it("makes an agent profile that keeps no key, and starts a project's agents with
   expect(agent().textContent).toContain("Work is removed");
   expect(chosen()).toEqual([true]);
 });
+
+it("makes a profile for Codex, and says when the project's rules keep it out", async () => {
+  await click("Settings of relay");
+  const agent = () => page.querySelector<HTMLElement>(".agent-part")!;
+  const field = (name: string) => [...agent().querySelectorAll(".entry")].find((f) => f.querySelector(".name")?.textContent === name);
+  await click("New profile", agent());
+  await click("A command", agent());
+  const runtime = field("Runtime")!.querySelector("select")!;
+  await act(async () => {
+    runtime.value = "codex";
+    runtime.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(field("Given as")!.querySelector("input")!.value).toBe("OPENAI_API_KEY");
+  expect(field("Edits"), "Codex has no such choice").toBeUndefined();
+  await click("Its own login", agent());
+  type(field("Name")!.querySelector("input")!, "Cx");
+  await click("Save the profile", agent());
+  expect(agent().querySelector("[role=alert]")!.textContent).toContain("rules do not let Codex work on it");
+  expect(agent().querySelector(".profile:last-child .dim")!.textContent).toBe("Codex · its own model · its own login");
+});

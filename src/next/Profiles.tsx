@@ -29,11 +29,11 @@ function host(address: string): string {
 
 /** One line about a profile, for the list. */
 function about(p: Profile, runtimes: ReadProfiles["runtimes"]): string {
-  const runtime = runtimes.find((r) => r.id === p.runtime)?.name ?? p.runtime;
+  const runtime = runtimes.find((r) => r.id === p.runtime);
   const key = !p.credential ? "its own login"
     : p.credential.from.kind === "variable" ? `key from $${p.credential.from.name}`
     : "key from a command";
-  return [runtime, p.model ?? "its own model", p.endpoint && host(p.endpoint), p.permissions === "edits" && "edits without asking", key]
+  return [runtime?.name ?? p.runtime, p.model ?? "its own model", p.endpoint && host(p.endpoint), runtime?.edits && p.permissions === "edits" && "edits without asking", key]
     .filter(Boolean).join(" · ");
 }
 
@@ -81,17 +81,36 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
   const chosen = read.profiles.find((p) => p.id === read.defaults[id]) ?? null;
   const failed = (why: unknown) => say({ text: messageOf(why), bad: true });
 
-  const choose = (to: string | null) => deck.chooseProfile(id, to).then((read) => {
-    setRead(read);
-    const p = read.profiles.find((p) => p.id === to);
-    say({ text: p ? `Its next agents start with ${p.name}.` : `Its next agents start with ${runtime.name}'s own settings.`, bad: false });
-  }, failed);
+  /** What is chosen, and what the project's rules make of it. */
+  const chose = async (name: string, by: string, saved = "") => {
+    const { rules, runtimes } = await deck.readRules(id);
+    const text = rules.runtimes.includes(by) ? `This project's next agents start with ${name}.`
+      : `${name} is chosen, but this project's rules do not let ${runtimes.find(([r]) => r === by)?.[1] ?? by} work on it. Allow it above, under Who may work on it.`;
+    say({ text: saved + text, bad: !rules.runtimes.includes(by) });
+  };
+  const choose = async (to: string | null) => {
+    try {
+      const read = await deck.chooseProfile(id, to);
+      setRead(read);
+      const p = read.profiles.find((p) => p.id === to);
+      await chose(p ? p.name : `${runtime.name}'s own settings`, p?.runtime ?? runtime.id);
+    } catch (why) {
+      failed(why);
+    }
+  };
 
+  const keyOf = (id: string) => read.runtimes.find((r) => r.id === id)?.key ?? runtime.key;
   const blank = (): Profile => ({
     id: "", name: "", runtime: runtime.id, endpoint: null, model: null, permissions: "ask", env: [], credential: null,
   });
   const change = (to: Partial<Draft>) => { say(null); edit({ ...draft!, ...to }); };
   const changeProfile = (to: Partial<Profile>) => change({ profile: { ...draft!.profile, ...to } });
+
+  const changeRuntime = (to: string) => change({
+    profile: { ...draft!.profile, runtime: to },
+    // The last one's own variable is of no use to this one, and one a person wrote is theirs.
+    variable: draft!.variable === keyOf(draft!.profile.runtime) ? keyOf(to) : draft!.variable,
+  });
 
   const save = async () => {
     try {
@@ -100,7 +119,8 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
       const mine = !draft!.profile.id && !chosen;
       setRead(mine ? await deck.chooseProfile(id, saved.id) : await deck.readProfiles());
       edit(null);
-      say({ text: mine ? `Saved. This project's next agents start with ${saved.name}.` : "Saved. It holds from the next agent that starts.", bad: false });
+      if (mine || chosen?.id === saved.id) await chose(saved.name, saved.runtime, "Saved. ");
+      else say({ text: "Saved. It holds from the next agent that starts.", bad: false });
     } catch (why) {
       failed(why);
     }
@@ -140,7 +160,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
                 <span className="dim">{about(p, read.runtimes)}</span>
               </span>
             </label>
-            <Button look="plain" aria-label={`Change ${p.name}`} onClick={() => { say(null); edit(draftOf(p, runtime.key)); }}>Change</Button>
+            <Button look="plain" aria-label={`Change ${p.name}`} onClick={() => { say(null); edit(draftOf(p, keyOf(p.runtime))); }}>Change</Button>
           </li>
         ))}
       </ul>
@@ -160,7 +180,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
           {read.runtimes.length > 1 && (
             <label className="entry">
               <span className="name">Runtime</span>
-              <select value={draft.profile.runtime} onChange={(e) => changeProfile({ runtime: e.target.value })}>
+              <select value={draft.profile.runtime} onChange={(e) => changeRuntime(e.target.value)}>
                 {read.runtimes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
             </label>
@@ -175,11 +195,11 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
             <input className="mono" value={draft.profile.endpoint ?? ""} placeholder={`https://… or ${keyRuntime.name}'s own`} spellCheck={false}
               onChange={(e) => changeProfile({ endpoint: e.target.value })} />
           </label>
-          <div className="entry">
+          {keyRuntime.edits && <div className="entry">
             <span className="name">Edits</span>
             <Choice label="Edits" hidden value={draft.profile.permissions} options={EDITS} onChange={(to) => changeProfile({ permissions: to })} />
             <span className="dim wide">Commands, pushes and everything in the project's rules are asked about either way.</span>
-          </div>
+          </div>}
           <div className="entry">
             <span className="name">Key</span>
             <Choice label="Key" hidden value={draft.key} options={KEYS} onChange={(to) => change({ key: to })} />
@@ -194,7 +214,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
           {draft.key === "command" && (
             <label className="entry">
               <span className="name">Command</span>
-              <input className="mono" value={draft.line} placeholder="secret-tool lookup service anthropic" spellCheck={false}
+              <input className="mono" value={draft.line} placeholder="secret-tool lookup service work-key" spellCheck={false}
                 onChange={(e) => change({ line: e.target.value })} />
               <span className="dim wide">It prints the key. It runs with sh each time an agent starts, so a password manager's command works too.</span>
             </label>

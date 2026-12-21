@@ -19,6 +19,11 @@ fn main() {
         memory(&args[2], &args[3], args.get(4).map(String::as_str).unwrap_or("-"));
         return;
     }
+    // `gate <port> <word>`: a runtime's hook before a tool, which waits for the
+    // deck's answer and refuses without one.
+    if args[1] == "gate" {
+        std::process::exit(gate(&args[2], &args[3]));
+    }
     let kind = &args[1];
     let port = &args[2];
     let session = &args[3];
@@ -167,6 +172,37 @@ fn memory(port: &str, session: &str, workspace: &str) {
     }
     // Exit 0 with this on stdout is what folds it into the turn's context.
     println!("{reply}");
+}
+
+/// Bring what the hook was asked to the deck (`conversation/door.rs`) and print the
+/// answer. It waits for as long as the deck does, which may be for a person.
+///
+/// **Everything that goes wrong is a no.** The hook is what keeps an agent to the
+/// deck's rules, and 2 is the exit code that refuses the call, with what is on stderr
+/// as the reason.
+fn gate(port: &str, word: &str) -> i32 {
+    let answer = (|| -> std::io::Result<String> {
+        let mut asked = String::new();
+        std::io::stdin().read_to_string(&mut asked)?;
+        // One line of it: a line break in JSON is a space, and one in a text is escaped.
+        let asked = asked.replace(['\n', '\r'], " ");
+        let port = port.parse().map_err(std::io::Error::other)?;
+        let mut stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5))?;
+        stream.write_all(format!("{word}\n{asked}\n").as_bytes())?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    })();
+    match answer {
+        Ok(answer) if !answer.trim().is_empty() => {
+            println!("{answer}");
+            0
+        }
+        _ => {
+            eprintln!("cowork-deck could not be asked about this, so it was not run.");
+            2
+        }
+    }
 }
 
 #[cfg(test)]

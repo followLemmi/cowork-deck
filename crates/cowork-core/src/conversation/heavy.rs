@@ -105,7 +105,7 @@ pub struct Asked {
     pub command: String,
     pub key: Option<Key>,
     /// What lets it run, as the hook would have said without the queue.
-    pub go: serde_json::Value,
+    pub go: Vec<serde_json::Value>,
 }
 
 struct Waiting {
@@ -274,7 +274,7 @@ mod tests {
     fn asked(session: &str, call: &str, key: Option<&str>) -> Asked {
         Asked {
             session: session.into(), request: format!("r-{call}"), call: call.into(), command: "npm test".into(),
-            key: key.map(|k| ("npm test".to_string(), k.to_string())), go: serde_json::json!({}),
+            key: key.map(|k| ("npm test".to_string(), k.to_string())), go: Vec::new(),
         }
     }
 
