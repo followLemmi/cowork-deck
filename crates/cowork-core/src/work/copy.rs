@@ -13,7 +13,7 @@ const FETCH: Duration = Duration::from_secs(15);
 type Env = [(String, String)];
 
 /// Run git and say what it printed, or what it complained of.
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = command(dir, args).output().map_err(|e| format!("git could not be started: {e}"))?;
     if !out.status.success() {
         return Err(crate::gh::redact(String::from_utf8_lossy(&out.stderr).trim()));
@@ -21,7 +21,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
-fn command(dir: &Path, args: &[&str]) -> Command {
+pub(super) fn command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(dir).stdin(std::process::Stdio::null());
     // Nobody is there to be asked, in a terminal or in a window.
@@ -34,7 +34,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
 }
 
 /// Whether there is such a branch, tag or commit.
-fn known(repo: &Path, name: &str) -> bool {
+pub(super) fn known(repo: &Path, name: &str) -> bool {
     git(repo, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).is_ok()
 }
 
@@ -281,7 +281,7 @@ pub fn make(copy: &mut Copy, env: &Env) -> Result<Option<String>, String> {
 }
 
 /// The remote and the branch on it that work starts from and goes back to.
-fn main_branch(repo: &Path) -> Option<(String, String)> {
+pub(super) fn main_branch(repo: &Path) -> Option<(String, String)> {
     let remotes = git(repo, &["remote"]).ok()?;
     let remote = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next())?.to_string();
     let head = git(repo, &["symbolic-ref", "--quiet", "--short", &format!("refs/remotes/{remote}/HEAD")]).ok();

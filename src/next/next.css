@@ -134,7 +134,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 /* What scrolls is cut where the bar begins, so nothing shows above it. */
 .session { height: 100%; padding-top: 8px; }
 .session .bar { position: absolute; z-index: 1; inset: 8px 8px auto; display: flex; align-items: center; gap: 16px; min-height: 44px; padding: 7px 16px; border-radius: 12px; }
-.session .bar h2 { flex: 1; font-weight: 600; }
+.session .bar h2 { flex: 1; min-width: 9em; font-weight: 600; }
 .session .page { padding-top: 76px; }
 .facts > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 10px 14px; }
 .facts dt { color: var(--mid); }
@@ -229,6 +229,43 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 ::placeholder { color: var(--mid); opacity: 1; }
 .go { display: flex; flex-wrap: wrap; gap: 6px; }
 .button:disabled { opacity: 0.45; cursor: default; filter: none; }
+
+/* --- what a task has changed --- */
+
+.chat .changes.page > * { max-width: 1040px; margin-inline: auto; }
+.changes .all { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; padding: 72px 0 28px; }
+.changes .sum { padding: 0 2px; }
+.changes .files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.file > .line { min-height: 40px; }
+.file > .line .icon { width: 14px; color: var(--dim); }
+.file > .line[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.file .size { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.file .plus { color: var(--done); }
+.file .minus { color: var(--err); }
+.file .mine { padding: 1px 8px; border-radius: 9px; font-size: 12px; color: var(--accent); box-shadow: inset 0 0 0 1px currentColor; white-space: nowrap; }
+.file .none { padding: 11px 14px; }
+.lines { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; padding: 4px 0; }
+.hunk { min-width: max-content; content-visibility: auto; contain-intrinsic-block-size: auto 400px; }
+.within { position: sticky; left: 0; max-width: 80ch; padding: 5px 14px; font-size: 12px; color: var(--dim); }
+.codeline { display: grid; grid-template-columns: 46px 46px minmax(0, 1fr); font: 12.5px/1.6 "Geist Mono", ui-monospace, monospace; }
+.codeline .num { min-height: 1.6em; padding: 0 10px 0 0; text-align: right; color: var(--dim); font: inherit; font-size: 11.5px; line-height: 20px; user-select: none; -webkit-user-select: none; }
+.codeline .code { padding: 0 14px 0 20px; white-space: pre; tab-size: 4; user-select: text; -webkit-user-select: text; position: relative; }
+.codeline.added { background: color-mix(in srgb, var(--done) 13%, transparent); }
+.codeline.removed { background: color-mix(in srgb, var(--err) 12%, transparent); }
+.codeline.added .code::before, .codeline.removed .code::before { content: "+"; position: absolute; left: 6px; color: var(--done); }
+.codeline.removed .code::before { content: "−"; color: var(--err); }
+.codeline .at { position: relative; cursor: pointer; border-radius: 0; }
+.codeline .at::before { content: "+"; position: absolute; right: -11px; top: 1px; z-index: 1; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; font: 600 14px/1 Geist, sans-serif; color: var(--on-accent); background: var(--accent-fill); opacity: 0; }
+.codeline:hover .at::before, .codeline .at:focus-visible::before { opacity: 1; }
+.write, .lines .said, .lines .adrift { position: sticky; left: 0; width: min(640px, calc(100% - 28px)); margin: 6px 14px; }
+.write { display: grid; gap: 8px; padding: 10px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--accent); }
+.write textarea { width: 100%; resize: vertical; outline: 0; line-height: 1.5; }
+.said { display: block; padding: 8px 12px; border-radius: 10px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.said:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
+.adrift .said { position: static; width: 100%; margin: 6px 0 0; }
+.adrift .dim { overflow-wrap: anywhere; font-size: 12.5px; }
+section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 11px 14px; }
+.tell { background: var(--solid); display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 16px; border-radius: 14px; }
 
 /* It stands over what scrolls under it, and grows upwards. */
 .dock { position: sticky; z-index: 1; bottom: 0; display: grid; justify-items: center; gap: 8px; pointer-events: none; }
