@@ -1,8 +1,9 @@
 //! The agent's process: started, fed, listened to and ended.
 
 use super::model::{Activity, Body};
-use super::{claude, lock, Conversation};
-use serde_json::{json, Value};
+use super::runtime::Start;
+use super::{instructions, lock, Conversation};
+use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -72,7 +73,8 @@ impl Conversation {
     fn spawn(self: &Arc<Self>, launch: Launch, input: mpsc::Receiver<Value>) -> Result<String, String> {
         let core = &self.shared.core;
         let ws = launch.workspace_id.as_deref();
-        let (program, mut env) = core.agent_command(ws);
+        let runtime = self.shared.runtime.clone();
+        let (program, mut env) = self.shared.agent(ws);
         let mut task = None;
         if let Some(id) = &launch.task {
             self.copying(&launch, true);
@@ -84,23 +86,25 @@ impl Conversation {
             }
             self.copying(&launch, false);
             env = crate::work::with_port(&env, taken.port);
-            task = Some(claude::task_prompt(recipe.as_ref(), taken.port, taken.agent, launch.agent));
+            task = Some(instructions::task_prompt(recipe.as_ref(), taken.port, taken.agent, launch.agent));
         }
         if !Path::new(&launch.cwd).is_dir() {
             return Err(format!("There is no folder {}.", launch.cwd));
         }
         #[cfg(test)]
         let program = self.shared.program.clone().or(program);
-        let program = program.ok_or("Claude Code was not found on this machine.")?;
+        let program = program.ok_or_else(|| format!("{} was not found on this machine.", runtime.name()))?;
         let session = self.session();
-        let args = claude::args(task, crate::memory::session_args(ws), recall(core, &session, ws), launch.resume.as_deref());
+        let resume = launch.resume.as_deref().filter(|_| runtime.capabilities().resume);
+        let start = Start { core, workspace: ws, session: &session, resume, instructions: instructions::instructions(task) };
+        let args = runtime.args(&start);
 
         // In the agents' slice, where there is one. Not in a test, which runs its own.
         let sliced = cfg!(not(test)) && super::machine::ceiling();
         let mut command = super::machine::command(&program, sliced);
         command.args(args).envs(env).current_dir(&launch.cwd);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        for name in claude::inherited(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok())) {
+        for name in runtime.unset(&mut std::env::vars_os().filter_map(|(k, _)| k.into_string().ok())) {
             command.env_remove(name);
         }
         // A process session of its own, so that whatever it starts can be found and
@@ -178,16 +182,6 @@ impl Conversation {
         let complaint = complaint.join().unwrap_or_default();
         Ok(if complaint.is_empty() { format!("Claude Code ended unexpectedly ({status}).") } else { complaint })
     }
-}
-
-/// The hook that adds what memory has on a message to it. See
-/// [`crate::hooks::build_settings_json`].
-fn recall(core: &crate::core::Core, session: &str, workspace: Option<&str>) -> Option<String> {
-    if core.listener_port == 0 {
-        return None;
-    }
-    let command = crate::hooks::memory_command(&core.reporter_path, core.listener_port, session, workspace);
-    Some(json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": command }] }] } }).to_string())
 }
 
 /// End these and whatever they started. Waits for that, for two seconds or so.

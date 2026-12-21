@@ -1,11 +1,12 @@
-//! Claude Code, spoken to over its stdin and stdout: the one place that knows what
-//! its messages look like (ADR-0020).
+//! Claude Code, spoken to over its stdin and stdout: the one place that knows where
+//! it is, how it is started and what its messages look like (ADR-0020).
 //!
 //! What it sends becomes items in the [`Log`], and whatever calls for more than
 //! that comes back as [`Heard`].
 
 use super::chat::Verdict;
 use super::log::Log;
+use super::runtime::{Capabilities, Heard, Listener, Of, Runtime, Said, Start};
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -15,74 +16,16 @@ const GATE: &str = "gate";
 /// The name of our hook after a command, which says it is over.
 const RAN: &str = "ran";
 
-const CHAT: &str = "This is a chat. You may read and discuss the code but not change anything. Its issues, \
-    pull requests and their checks are yours to read too, in this repository, with `gh` commands that only read: \
-    `gh issue list`, `gh pr view`, `gh pr checks`, `gh run view --log-failed`, and `gh api` on a quoted \
-    'repos/{owner}/{repo}/...' path.\n\nWhen the person asks for a plan, or for the work to be broken into tasks, \
-    end your reply with it in a fenced code block whose language is `plan`, holding JSON: {\"title\": the goal, \
-    \"tasks\": [{\"title\": ..., \"brief\": what to build and how to tell it is done, \"after\": [the numbers, \
-    counting from 1, of the tasks whose pull requests are to be merged before it starts]}]}. Make each task the size \
-    of one pull request, in the order they are to be done. The person edits the plan and makes the tasks of it; \
-    you cannot make them yourself.";
-
-const TASK: &str = "You work on a task, in a copy of the project that is yours alone, on a branch of its own. \
-    The person works elsewhere and sees only what you commit and what you write here. Commit as you get things \
-    done, the way this project does. The branch has a provisional name: before your first commit, rename it to \
-    say what the task is, the way this project names branches. Do not switch to another one, and do not make \
-    further worktrees. You may do anything inside the copy. What reaches beyond it, such as pushing, pull \
-    requests, containers, databases and connected services, is put to the person when you try it, so try it \
-    only when it is wanted.";
-
-/// What every agent is told of the tasks it notices along the way (ADR-0029).
-const FILE_TASK: &str = "When the person asks you to make a task of something, as an aside to what you are \
-    doing, end your reply with it in a fenced code block whose language is `task`, holding JSON: {\"title\": ..., \
-    \"brief\": what to build and how to tell it is done}. The person sees a card and makes the task with one \
-    click; nothing starts, and you go on with what you were doing. You cannot make it yourself.";
-
-/// What an agent at work on a task is told: [`TASK`], and what the project's recipe
-/// says of its checks and port, and of a setup that failed.
-pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>, agent: Option<u32>) -> String {
-    let mut prompt = match agent {
-        None => TASK.to_string(),
-        Some(n) => HELPER.replace("{n}", &n.to_string()),
-    };
-    if let Some(checks) = recipe.map(|r| &r.checks).filter(|c| !c.is_empty()) {
-        let list = checks.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
-        prompt.push_str(&format!("\n\nThe project decides whether work is right with these commands, run in this \
-            folder: {list}. Run them before you say the work is done."));
-    }
-    if port != 0 {
-        prompt.push_str(&format!("\n\nThis copy has a port of its own, {port}, in ${}. Start a server on it rather \
-            than on the project's usual one, which another copy may be using.", crate::work::recipe::PORT));
-    }
-    if let Some(setup) = setup {
-        prompt.push_str("\n\n");
-        prompt.push_str(&setup);
-    }
-    prompt
-}
-
-/// What another agent on a task is told in place of [`TASK`].
-const HELPER: &str = "You are agent {n} on a task that other agents work on too. You work in a copy of the project \
-    that is yours alone, on a branch of your own. Commit as you get things done, the way this project does. Keep \
-    the branch's name, do not push it, and open no pull request: when you stop, cowork-deck brings your commits \
-    into the task's branch, and the task's first agent sees to the pull request. If your work conflicts with \
-    theirs you are told, and asked to settle it in your branch. Do not switch to another branch, and do not make \
-    further worktrees. You may do anything inside the copy. What reaches beyond it is put to the person when you \
-    try it.";
-
-/// How it is started, after the program's name. `task` is what one at work on a task
-/// is told, and a chat is `None`.
-pub fn args(task: Option<String>, memory: Vec<String>, settings: Option<String>, resume: Option<&str>) -> Vec<String> {
+/// How it is started, after the program's name. `told` is from
+/// [`super::instructions::instructions`].
+fn args(told: String, memory: Vec<String>, settings: Option<String>, resume: Option<&str>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
         "--permission-mode", "default",
     ].map(String::from).into();
     // Only the last of two such prompts is taken, so they go in one.
-    let mut prompt = task.unwrap_or_else(|| CHAT.to_string());
-    prompt.push_str("\n\n");
-    prompt.push_str(FILE_TASK);
+    let mut prompt = told;
     let mut memory = memory.into_iter();
     while let Some(arg) = memory.next() {
         if arg == "--append-system-prompt" {
@@ -105,7 +48,7 @@ pub fn args(task: Option<String>, memory: Vec<String>, settings: Option<String>,
 
 /// The variables an agent must not inherit when we run inside another one, or it
 /// takes itself for a part of that.
-pub fn inherited(vars: impl Iterator<Item = String>) -> Vec<String> {
+fn inherited(vars: &mut dyn Iterator<Item = String>) -> Vec<String> {
     let all: Vec<String> = vars.collect();
     if !all.iter().any(|v| v == "CLAUDECODE") {
         return Vec::new();
@@ -116,13 +59,13 @@ pub fn inherited(vars: impl Iterator<Item = String>) -> Vec<String> {
 
 /// Whether it ended because it has no such conversation to resume. It deletes old
 /// ones by itself after a month.
-pub fn forgotten(complaint: &str) -> bool {
+fn forgotten(complaint: &str) -> bool {
     complaint.contains("No conversation found")
 }
 
 /// The first thing to send. Nothing may be asked of it before this was answered,
 /// because until then our hook is not in place.
-pub fn initialize(id: &str) -> Value {
+fn initialize(id: &str) -> Value {
     request(id, json!({
         "subtype": "initialize",
         "hooks": {
@@ -132,17 +75,17 @@ pub fn initialize(id: &str) -> Value {
     }))
 }
 
-pub fn interrupt(id: &str) -> Value {
+fn interrupt(id: &str) -> Value {
     request(id, json!({ "subtype": "interrupt" }))
 }
 
 /// Under a name of ours, which comes back with the end of the turn it began.
-pub fn message(name: &str, text: &str) -> Value {
+fn message(name: &str, text: &str) -> Value {
     json!({ "type": "user", "uuid": name, "message": { "role": "user", "content": text }, "parent_tool_use_id": null })
 }
 
 /// A name for a message. It has to look like a UUID.
-pub fn name() -> String {
+fn name() -> String {
     let n = u128::from(ulid::Ulid::generate());
     let hex = format!("{:032x}", (n & !(0xf << 76) & !(0x3 << 62)) | (4 << 76) | (2 << 62));
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
@@ -156,13 +99,13 @@ fn respond(id: &str, response: Value) -> Value {
     json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": response } })
 }
 
-pub fn unsupported(id: &str) -> Value {
+fn unsupported(id: &str) -> Value {
     let response = json!({ "subtype": "error", "request_id": id, "error": "cowork-deck does not do this" });
     json!({ "type": "control_response", "response": response })
 }
 
 /// What our hook says.
-pub fn verdict(id: &str, verdict: &Verdict) -> Value {
+fn verdict(id: &str, verdict: &Verdict) -> Value {
     let (decision, why) = match verdict {
         Verdict::Fine => return respond(id, json!({})),
         Verdict::Yes => ("allow", ""),
@@ -175,7 +118,7 @@ pub fn verdict(id: &str, verdict: &Verdict) -> Value {
 }
 
 /// Our hook lets the call run as changed here: at once, or once the person allows it.
-pub fn changed(id: &str, allowed: bool, why: &str, input: &Value) -> Value {
+fn changed(id: &str, allowed: bool, why: &str, input: &Value) -> Value {
     let decision = if allowed { "allow" } else { "ask" };
     respond(id, json!({ "hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why,
@@ -184,23 +127,23 @@ pub fn changed(id: &str, allowed: bool, why: &str, input: &Value) -> Value {
 }
 
 /// Our hook refuses, for a reason that is not always the same.
-pub fn deny(id: &str, why: &str) -> Value {
+fn deny(id: &str, why: &str) -> Value {
     respond(id, json!({ "hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why,
     } }))
 }
 
 /// Our hook after a command has nothing to say.
-pub fn heard(id: &str) -> Value {
+fn heard(id: &str) -> Value {
     respond(id, json!({}))
 }
 
-pub fn refuse(id: &str, why: &str) -> Value {
+fn refuse(id: &str, why: &str) -> Value {
     respond(id, json!({ "behavior": "deny", "message": why }))
 }
 
 /// What a person said to `ask`.
-pub fn reply(ask: &Ask, reply: &Reply) -> Value {
+fn reply(ask: &Ask, reply: &Reply) -> Value {
     if !reply.allow {
         let why = reply.message.as_deref().filter(|m| !m.trim().is_empty());
         return refuse(&ask.id, why.unwrap_or(
@@ -218,43 +161,80 @@ pub fn reply(ask: &Ask, reply: &Reply) -> Value {
     respond(&ask.id, response)
 }
 
-/// What a message asks of whoever runs the conversation.
-#[derive(Debug, PartialEq)]
-pub enum Heard {
-    /// It is in the log, or is of no interest.
-    Nothing,
-    /// The name it has for this conversation, to resume it by.
-    Session(String),
-    /// It answered a request of ours.
-    Answered { id: String, error: Option<String> },
-    /// Our hook is asked about a tool. `call` names the call, and `subagent` says a
-    /// subagent makes it.
-    Gate { id: String, tool: String, input: Value, call: String, subagent: bool },
-    /// A command is over, and printed this.
-    Ran { id: String, call: String, printed: String },
-    Ask(Ask),
-    /// What it asked needs no answer any more.
-    Withdrawn(String),
-    /// It asks for something we do not do.
-    Unsupported(String),
-    /// The main agent is at something, whoever set it off.
-    Busy(Activity),
-    /// The turn is over: the one these messages began, or one it began by itself when
-    /// a subagent in the background was done.
-    Over { stopped: bool, error: Option<String>, of: Of },
+/// The adapter. Claude Code runs as the person's own unmodified binary, with its
+/// `stream-json` interface on stdin and stdout.
+pub struct ClaudeCode;
+
+impl Runtime for ClaudeCode {
+    fn id(&self) -> &'static str {
+        "claude"
+    }
+
+    fn name(&self) -> &'static str {
+        "Claude Code"
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { resume: true, interrupt: true, gate: true, ran: true, subagents: true, memory: true }
+    }
+
+    fn locate(&self) -> Option<(String, Vec<(String, String)>)> {
+        let found = crate::core::launch::which_claude()?;
+        // An npm-installed one is a script for `node`, which is on the PATH it was found by.
+        let env = found.path_env.map(|p| vec![("PATH".to_string(), p)]).unwrap_or_default();
+        Some((found.program, env))
+    }
+
+    fn args(&self, start: &Start) -> Vec<String> {
+        let memory = crate::memory::session_args(start.workspace);
+        args(start.instructions.clone(), memory, recall(start.core, start.session, start.workspace), start.resume)
+    }
+
+    fn unset(&self, inherited: &mut dyn Iterator<Item = String>) -> Vec<String> {
+        self::inherited(inherited)
+    }
+
+    fn name_message(&self) -> String {
+        name()
+    }
+
+    fn say(&self, said: Said) -> Value {
+        match said {
+            Said::Start { id } => initialize(id),
+            Said::Message { name, text } => message(name, text),
+            Said::Interrupt { id } => interrupt(id),
+            Said::Reply { ask, reply: r } => reply(ask, r),
+            Said::Gate { id, verdict: v } => verdict(id, v),
+            Said::Changed { id, allowed, why, input } => changed(id, allowed, why, input),
+            Said::Deny { id, why } => deny(id, why),
+            Said::Heard { id } => heard(id),
+            Said::Refuse { id, why } => refuse(id, why),
+            Said::Unsupported { id } => unsupported(id),
+        }
+    }
+
+    fn listener(&self) -> Box<dyn Listener> {
+        Box::<Reader>::default()
+    }
+
+    fn forgotten(&self, complaint: &str) -> bool {
+        forgotten(complaint)
+    }
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Of {
-    Messages(Vec<String>),
-    Itself,
-    /// It does not say, as older ones do not.
-    Unsaid,
+/// The hook that adds what memory has on a message to it. See
+/// [`crate::hooks::build_settings_json`].
+fn recall(core: &crate::core::Core, session: &str, workspace: Option<&str>) -> Option<String> {
+    if core.listener_port == 0 {
+        return None;
+    }
+    let command = crate::hooks::memory_command(&core.reporter_path, core.listener_port, session, workspace);
+    Some(json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": command }] }] } }).to_string())
 }
 
 /// What has to be remembered between two messages.
 #[derive(Default)]
-pub struct Reader {
+struct Reader {
     /// Calls to tools and subagents, by its id for them.
     calls: HashMap<String, u64>,
     /// Subagents, by its other id for them.
@@ -285,8 +265,8 @@ fn output(content: &Value) -> Option<String> {
     (!all.is_empty()).then(|| cut(all))
 }
 
-impl Reader {
-    pub fn read(&mut self, m: &Value, log: &mut Log) -> Heard {
+impl Listener for Reader {
+    fn read(&mut self, m: &Value, log: &mut Log) -> Heard {
         let kind = m["type"].as_str().unwrap_or_default();
         match kind {
             "stream_event" if m["parent_tool_use_id"].is_null() => self.stream(&m["event"], log),
@@ -328,7 +308,9 @@ impl Reader {
             }
         }
     }
+}
 
+impl Reader {
     /// What it writes, as it writes it.
     fn stream(&mut self, e: &Value, log: &mut Log) -> Heard {
         match e["type"].as_str() {
@@ -664,10 +646,10 @@ mod tests {
     #[test]
     fn the_two_prompts_are_one_and_nothing_is_taken_for_a_server() {
         let memory = ["--mcp-config", "{}", "--append-system-prompt", "Remember."].map(String::from).to_vec();
-        let args = args(None, memory, None, Some("abc"));
+        let args = args(super::super::instructions::instructions(None), memory, None, Some("abc"));
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         let at = args.iter().position(|a| a == "--append-system-prompt").unwrap();
-        assert!(args[at + 1].contains(CHAT) && args[at + 1].contains("Remember."));
+        assert!(args[at + 1].contains(super::super::instructions::CHAT) && args[at + 1].contains("Remember."));
         let servers = args.iter().position(|a| a == "--mcp-config").unwrap();
         assert!(args[servers + 2].starts_with("--"));
         assert_eq!(args[args.len() - 2..], ["--resume", "abc"]);
@@ -699,7 +681,7 @@ mod tests {
 
     #[test]
     fn only_a_nested_run_loses_its_variables() {
-        let vars = |all: &[&str]| inherited(all.iter().map(|v| v.to_string()).collect::<Vec<_>>().into_iter());
+        let vars = |all: &[&str]| inherited(&mut all.iter().map(|v| v.to_string()));
         assert!(vars(&["CLAUDE_CODE_USE_BEDROCK", "PATH"]).is_empty());
         assert_eq!(vars(&["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR", "PATH"]), ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
     }

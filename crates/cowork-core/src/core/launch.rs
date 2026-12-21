@@ -330,16 +330,14 @@ fn git_identity(env: &[(String, String)]) -> Option<String> {
 }
 
 impl Core {
-    /// Claude Code, if it is here, and the environment an agent that needs no
-    /// terminal is started in: the workspace's account and the login shell's PATH,
-    /// for the reasons [`Core::start_session`] gives. Blocks for up to some seconds.
-    pub(crate) fn agent_command(&self, workspace_id: Option<&str>) -> (Option<String>, Vec<(String, String)>) {
+    /// The environment an agent that needs no terminal is started in, whatever runs
+    /// it: the workspace's account and the login shell's PATH, for the reasons
+    /// [`Core::start_session`] gives. Blocks for up to some seconds.
+    pub(crate) fn agent_env(&self, workspace_id: Option<&str>) -> Vec<(String, String)> {
         let ws = workspace_id.and_then(|id| self.store().workspaces().into_iter().find(|w| w.id == id));
         let mut env = self.session_auth(workspace_id, ws.and_then(|w| w.github).as_ref()).env;
-        let found = which_claude();
-        let path = found.as_ref().and_then(|f| f.path_env.clone()).or_else(which::login_path);
-        env.extend(path.map(|p| ("PATH".to_string(), p)));
-        (found.map(|f| f.program), env)
+        env.extend(which::login_path().map(|p| ("PATH".to_string(), p)));
+        env
     }
 
     /// Start an agent session, or resume one, held by `holder`.
