@@ -16,7 +16,8 @@ fn main() -> std::process::ExitCode {
 mod unix {
     use cowork_core::daemon::{self, Daemon, Ear};
     use cowork_core::instance::{self, Held};
-    use cowork_core::wire::client;
+    use cowork_core::peer::{self, Peers, Reach, Ticket};
+    use cowork_core::wire::client::{self, Client};
     use cowork_core::wire::hello::Hello;
     use serde_json::Value;
     use std::path::{Path, PathBuf};
@@ -24,38 +25,78 @@ mod unix {
     use tokio::signal::unix::{signal, SignalKind};
 
     const USAGE: &str = "\
-Usage: cowork-deckd [--dir <config directory>] [status]
+Usage: cowork-deckd [--dir <config directory>] [<command>]
 
-Runs the deck's core with no window. `status` asks the one that is running what it
-is doing, which is worth knowing before stopping it.
+Runs the deck's core with no window. With a command, asks the one that is running.
+
+  status [--on <machine id>]   what it is doing, which is worth knowing before
+                               stopping it; --on asks another machine instead
+  invite                       a code another machine can pair with this one by
+  pair <ticket>                pair this machine with the one that showed <ticket>
+  devices                      the machines paired with this one
+  unpair <machine id>          take one off, and close what it has open
 
   --dir <path>   the config directory, when it is not the app's own
   --version      the release this is
   --help         this";
 
+    enum Command {
+        Status(Option<String>),
+        Invite,
+        Pair(String),
+        Devices,
+        Unpair(String),
+    }
+
     enum Wanted {
         Run(PathBuf, bool),
-        Status(PathBuf),
+        Ask(PathBuf, Command),
         Say(String),
     }
 
     fn wanted(args: impl Iterator<Item = String>) -> Result<Wanted, String> {
-        let (mut dir, mut status, mut for_app) = (None, false, false);
+        let (mut dir, mut command, mut on, mut for_app) = (None, None, None, false);
         let mut args = args;
+        let one = |what: &str, args: &mut dyn Iterator<Item = String>| args.next().ok_or(format!("{what} is missing"));
         while let Some(arg) = args.next() {
-            match arg.as_str() {
+            let next = match arg.as_str() {
                 "--help" | "-h" => return Ok(Wanted::Say(USAGE.into())),
                 "--version" | "-V" => return Ok(Wanted::Say(format!("cowork-deckd {}", cowork_core::version()))),
-                "--dir" => dir = Some(PathBuf::from(args.next().ok_or("--dir needs a path")?)),
+                "--dir" => {
+                    dir = Some(PathBuf::from(one("--dir's path", &mut args)?));
+                    continue;
+                }
+                "--on" => {
+                    on = Some(one("--on's machine id", &mut args)?);
+                    continue;
+                }
                 // Not in the usage: it says that the app may replace this one.
-                "--for-app" => for_app = true,
-                "status" => status = true,
+                "--for-app" => {
+                    for_app = true;
+                    continue;
+                }
+                "status" => Command::Status(None),
+                "invite" => Command::Invite,
+                "pair" => Command::Pair(one("the ticket", &mut args)?),
+                "devices" => Command::Devices,
+                "unpair" => Command::Unpair(one("the machine id", &mut args)?),
                 other => return Err(format!("`{other}` is not something this knows\n\n{USAGE}")),
+            };
+            if command.replace(next).is_some() {
+                return Err(format!("one command at a time\n\n{USAGE}"));
             }
         }
+        let command = match (command, on) {
+            (Some(Command::Status(_)), on) => Some(Command::Status(on)),
+            (_, Some(_)) => return Err("--on goes with status".into()),
+            (command, None) => command,
+        };
         let dir = dir.or_else(cowork_core::config_dir)
             .ok_or("there is no home directory to find the configuration in; say where with --dir")?;
-        Ok(if status { Wanted::Status(dir) } else { Wanted::Run(dir, for_app) })
+        Ok(match command {
+            Some(command) => Wanted::Ask(dir, command),
+            None => Wanted::Run(dir, for_app),
+        })
     }
 
     pub fn main() -> ExitCode {
@@ -65,7 +106,7 @@ is doing, which is worth knowing before stopping it.
                 println!("{text}");
                 Ok(())
             }
-            Wanted::Status(dir) => runtime()?.block_on(status(&dir)),
+            Wanted::Ask(dir, command) => runtime()?.block_on(ask(&dir, command)),
             Wanted::Run(dir, for_app) => runtime()?.block_on(run(dir, for_app)),
         });
         match done {
@@ -85,7 +126,19 @@ is doing, which is worth knowing before stopping it.
 
         // Unlike the app, which starts without the claim when it cannot be made: a
         // person can see two windows, and nobody sees two daemons.
-        match instance::hold(&dir) {
+        // A window asks whether the directory is taken by taking it for an instant
+        // (`daemon::local`), and a daemon it started a moment before may be just then
+        // making its own claim. A holder that is really there holds on; one that
+        // only looked lets go again.
+        let mut held = instance::hold(&dir);
+        for _ in 0..20 {
+            if !matches!(held, Ok(Held::Theirs)) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            held = instance::hold(&dir);
+        }
+        match held {
             Ok(Held::Ours) => {}
             Ok(Held::Theirs) => {
                 return Err(format!("{} is in use, by the app or by another cowork-deckd", dir.display()));
@@ -96,11 +149,16 @@ is doing, which is worth knowing before stopping it.
         let listener = daemon::listen(&dir).map_err(|e| format!("could not listen on {} ({e})", path.display()))?;
 
         let (ear, due) = Ear::new();
+        let dir_of_peers = dir.clone();
         let core = cowork_core::boot::start(dir, ear.clone()).await;
         let daemon = Daemon::new(core, ear, for_app);
         let launching = daemon.clone();
         std::thread::spawn(move || launching.launch_due(due));
         tokio::spawn(daemon.clone().serve(listener));
+        match Peers::open(&dir_of_peers, Reach::Host) {
+            Ok(peers) => daemon.open_to(peers),
+            Err(e) => eprintln!("warning: other machines cannot connect ({e})"),
+        }
         println!("cowork-deckd {} is listening on {}", cowork_core::version(), path.display());
 
         tokio::select! {
@@ -116,12 +174,82 @@ is doing, which is worth knowing before stopping it.
         std::process::exit(0);
     }
 
-    async fn status(dir: &Path) -> Result<(), String> {
+    /// A client of the daemon of `dir`.
+    async fn here(dir: &Path) -> Result<(Client, Hello), String> {
         let path = daemon::socket(dir);
         let stream = tokio::net::UnixStream::connect(&path).await
             .map_err(|e| format!("nothing answers on {} ({e})", path.display()))?;
-        let me = Hello::client(cowork_core::version());
-        let (client, _, core) = client::connect(stream, &me).await.map_err(|e| e.to_string())?;
+        let (client, _, core) = client::connect(stream, &Hello::client(cowork_core::version())).await.map_err(|e| e.to_string())?;
+        Ok((client, core))
+    }
+
+    /// An endpoint for this machine to reach others by, with its own key.
+    async fn calling(dir: &Path) -> Result<iroh::Endpoint, String> {
+        let key = peer::key(dir).map_err(|e| format!("could not read this machine's key ({e})"))?;
+        peer::endpoint(key, Reach::Client, vec![]).await
+    }
+
+    async fn ask(dir: &Path, command: Command) -> Result<(), String> {
+        let call = |client: Client, method: &'static str, params: Value| async move {
+            client.call(method, params).await.map_err(|e| e.message)
+        };
+        match command {
+            Command::Status(None) => {
+                let (client, core) = here(dir).await?;
+                status(client, core).await
+            }
+            Command::Status(Some(id)) => {
+                let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
+                let ep = calling(dir).await?;
+                let (conn, stream) = peer::connect(&ep, host.into()).await?;
+                let greeted = client::connect(stream, &Hello::client(cowork_core::version())).await;
+                let (client, core) = match greeted {
+                    Ok((client, _, core)) => (client, core),
+                    Err(e) => {
+                        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), conn.closed()).await;
+                        return Err(peer::closed_because(&conn).unwrap_or_else(|| e.to_string()));
+                    }
+                };
+                println!("reached {} {}", host.fmt_short(), if peer::is_direct(&conn) { "directly" } else { "through a relay" });
+                status(client, core).await
+            }
+            Command::Invite => {
+                let invitation = call(here(dir).await?.0, "pair_device", Value::Null).await?;
+                println!("Pair another machine with this one by running, on it:\n");
+                println!("  cowork-deckd pair {}\n", invitation["ticket"].as_str().unwrap_or("?"));
+                println!("The code is {} and is good once, for {} minutes.", invitation["code"].as_str().unwrap_or("?"),
+                    invitation["expiresInS"].as_u64().unwrap_or(600) / 60);
+                println!("A machine paired with it can do here all that you can: run commands, read and change files.");
+                Ok(())
+            }
+            Command::Pair(ticket) => {
+                let ticket: Ticket = ticket.parse()?;
+                let ep = calling(dir).await?;
+                let host = peer::pair(&ep, ticket.host.into(), &ticket.code, &peer::machine_name()).await?;
+                println!("Paired with {host}. Reach it with: cowork-deckd status --on {}", ticket.host);
+                ep.close().await;
+                Ok(())
+            }
+            Command::Devices => {
+                let devices = call(here(dir).await?.0, "list_devices", Value::Null).await?;
+                let devices = devices.as_array().cloned().unwrap_or_default();
+                if devices.is_empty() {
+                    println!("No machine is paired with this one.");
+                }
+                for d in devices {
+                    println!("{}  {}", d["id"].as_str().unwrap_or("?"), d["name"].as_str().unwrap_or("?"));
+                }
+                Ok(())
+            }
+            Command::Unpair(id) => {
+                let was = call(here(dir).await?.0, "revoke_device", serde_json::json!({ "id": id })).await?;
+                println!("{}", if was == Value::Bool(true) { "Unpaired, and its connections are closed." } else { "No machine with that id is paired." });
+                Ok(())
+            }
+        }
+    }
+
+    async fn status(client: Client, core: Hello) -> Result<(), String> {
         let answer = client.call("list_sessions", Value::Null).await.map_err(|e| e.to_string())?;
         let chats = client.call("list_conversations", Value::Null).await.map_err(|e| e.to_string())?;
         println!("cowork-deckd {} is running", core.version);

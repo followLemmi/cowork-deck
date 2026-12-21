@@ -6,6 +6,7 @@ use crate::wire::client::{self, Arrival, Arrivals, Client};
 use crate::wire::message::Code;
 use serde_json::{json, Value};
 use std::future::Future;
+use tokio::net::UnixStream;
 
 struct Deck {
     daemon: Arc<Daemon>,
@@ -329,4 +330,66 @@ async fn the_socket_is_closed_to_others_and_a_dead_one_is_replaced() {
     UnixStream::connect(socket(dir.path())).await.unwrap();
     let mode = std::fs::metadata(dir.path().join("run")).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
+}
+
+/// Another machine, with a key of its own, on this one's loopback.
+async fn device() -> (tempfile::TempDir, iroh::Endpoint) {
+    let dir = tempfile::tempdir().unwrap();
+    let key = crate::peer::key(dir.path()).unwrap();
+    let ep = crate::peer::endpoint(key, crate::peer::Reach::Here, vec![]).await.unwrap();
+    (dir, ep)
+}
+
+/// A device's connection, as far as it gets: the protocol, or why it was refused.
+async fn from_device(ep: &iroh::Endpoint, host: iroh::EndpointAddr) -> Result<(Client, Arrivals), String> {
+    let (conn, stream) = crate::peer::connect(ep, host).await?;
+    match client::connect(stream, &Hello::client("1")).await {
+        Ok((client, arrivals, _)) => Ok((client, arrivals)),
+        Err(e) => {
+            let _ = soon("the close", conn.closed()).await;
+            Err(crate::peer::closed_because(&conn).unwrap_or_else(|| e.to_string()))
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_revoked() {
+    let deck = deck().await;
+    let peers = crate::peer::Peers::open(deck.dir.path(), crate::peer::Reach::Here).unwrap();
+    deck.daemon.open_to(peers.clone());
+    assert!(peers.addr().is_none(), "nothing paired, so on no network");
+    let (here, _) = deck.client().await;
+    assert_eq!(here.call("list_devices", Value::Null).await.unwrap(), json!([]));
+
+    let invitation = here.call("pair_device", Value::Null).await.unwrap();
+    let ticket: crate::peer::Ticket = invitation["ticket"].as_str().unwrap().parse().unwrap();
+    assert_eq!((ticket.host, ticket.code.as_str()), (peers.id(), invitation["code"].as_str().unwrap()));
+    let host = peers.addr().expect("bound for the code");
+
+    let (_laptop_dir, laptop) = device().await;
+    let refused = from_device(&laptop, host.clone()).await.err().expect("not paired yet");
+    assert!(refused.contains("not paired"), "{refused}");
+    let wrong = crate::peer::pair(&laptop, host.clone(), "AAAA-AAAA", "Laptop").await.unwrap_err();
+    assert!(wrong.contains("not the code"), "{wrong}");
+    crate::peer::pair(&laptop, host.clone(), &ticket.code, "Laptop").await.unwrap();
+    let (_phone_dir, phone) = device().await;
+    let again = crate::peer::pair(&phone, host.clone(), &ticket.code, "Phone").await.unwrap_err();
+    assert!(again.contains("not waiting"), "a code pairs once: {again}");
+
+    let (there, mut arrivals) = from_device(&laptop, host.clone()).await.unwrap();
+    run(&there, "far", "echo over-the-peer").await;
+    there.call("attach_session", json!({ "session": "far" })).await.unwrap();
+    until(&mut arrivals, "over-the-peer").await;
+    for method in ["list_devices", "pair_device"] {
+        let said = there.call(method, Value::Null).await.unwrap_err();
+        assert!(said.message.contains("at the machine itself"), "{method}: {said:?}");
+    }
+    let listed = here.call("list_devices", Value::Null).await.unwrap();
+    let id = laptop.id().to_string();
+    assert_eq!((listed[0]["id"].as_str(), listed[0]["name"].as_str()), (Some(id.as_str()), Some("Laptop")));
+
+    assert_eq!(here.call("revoke_device", json!({ "id": id })).await.unwrap(), json!(true));
+    soon("the revoked connection to close", async { while arrivals.recv().await.is_some() {} }).await;
+    let refused = from_device(&laptop, host).await.err().expect("revoked");
+    assert!(refused.contains("not paired"), "{refused}");
 }

@@ -106,10 +106,18 @@ async fn connect(dir: &Path) -> Option<Result<Attached, Refused>> {
 async fn started(dir: &Path, from: &Path) -> Result<Attached, Failed> {
     let did_not = |e: io::Error| Failed::DidNotStart(e.to_string());
     // Asked before anything is written, since the holder may be using `bin`.
-    if held(dir).map_err(did_not)? {
+    let mut looks = 0;
+    while held(dir).map_err(did_not)? {
         // A daemon between taking the directory and listening, or a whole other app.
-        let waited = answer(dir, None, Duration::from_secs(3)).await;
-        return waited.unwrap_or(Err(Failed::InUse));
+        if let Some(found) = answer(dir, None, Duration::from_secs(3)).await {
+            return found;
+        }
+        // Or another window asking the same question, which takes the directory
+        // for an instant to do so. Then it is free again, and one starts after all.
+        looks += 1;
+        if looks == 3 {
+            return Err(Failed::InUse);
+        }
     }
     let (owned, from) = (dir.to_path_buf(), from.to_path_buf());
     let program = tokio::task::spawn_blocking(move || put_in_place(&owned, &from)).await

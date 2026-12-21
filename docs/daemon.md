@@ -113,6 +113,33 @@ writes its log to `run/deckd.log` in the same directory. After an update it is r
 as soon as it has no session running. One that systemd or launchd started is left alone, whatever its
 release. No released app attaches yet.
 
+## Other machines
+
+Another machine reaches the daemon by its key, from any network, with no port opened and no VPN
+(ADR-0023). Each machine has a key in `device.key` of its config directory, readable only by its owner.
+The daemon lets in only the machines in `devices.json` beside it.
+
+A machine is added there by a code. On the machine that is to be reached:
+
+```bash
+cowork-deckd invite
+```
+
+prints a ticket. On the other machine, `cowork-deckd pair <ticket>` pairs it. The code is good once and for
+ten minutes, and three wrong guesses end it. **A paired machine can do there all that you can**: run
+commands, read and change files. It cannot pair or unpair others. Only someone at the machine itself can.
+
+```bash
+cowork-deckd devices                 # the machines paired with this one
+cowork-deckd unpair <machine id>     # take one off; what it has open is closed at once
+cowork-deckd status --on <machine id>   # from a paired machine: is it there, and how is it reached
+```
+
+The connection goes straight between the two machines where it can, and through a relay where it cannot.
+The relay forwards what it cannot read. Until there is a relay of our own (#575), the relays and the lookup
+that finds a machine by its key are iroh's public ones. They see which keys talk, when and how much, and
+never what is said. A daemon with nothing paired opens no connection at all until a code is asked for.
+
 ## Conversations
 
 A chat with an agent is run by the daemon, which talks to `claude` itself and shows no terminal. What was
