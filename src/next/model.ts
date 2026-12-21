@@ -246,6 +246,30 @@ export interface Known {
   goals: Goal[] | null;
   /** Tests, builds and containers that run on the machine, then those that wait. An older daemon has none. */
   heavy?: Heavy[] | null;
+  /** What the agents may take of the machine, and take now. An older daemon does not say. */
+  machine?: MachineState | null;
+}
+
+/** `machine::Limits` in the core. */
+export interface Limits {
+  /** Agents at work at once that change code (tasks), and that only read (chats). */
+  changing: number;
+  reading: number;
+  /** The share of memory all agents together may take, in percent. */
+  memory: number;
+  /** What one container gets, in gigabytes and processors. */
+  containerMemory: number;
+  containerCpus: number;
+}
+
+/** `machine::Machine` in the core. */
+export interface MachineState {
+  limits: Limits;
+  atWork: { changing: number; reading: number; waiting: number };
+  /** The agents run in a slice that holds them to their share of memory. */
+  ceiling: boolean;
+  memoryTotal: number | null;
+  memoryLeft: number | null;
 }
 
 /** `heavy::Line` in the core. */

@@ -1,5 +1,7 @@
 /** Every session by what it needs, the ones that wait for a person first. */
-import { ago, byStatus, STATUS_WORD, type Goal, type Heavy, type Session } from "./model";
+import { useState } from "react";
+import { ago, byStatus, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session } from "./model";
+import { messageOf } from "./host";
 import type { Place } from "./App";
 import { Button, Icon, Mark } from "./parts";
 
@@ -62,10 +64,79 @@ function Machine({ heavy, sessions, now, go }: { heavy: Heavy[]; sessions: Sessi
   );
 }
 
-export function Overview({ sessions, goals, heavy = [], canChat, now, go, goTask }: {
+const LIMITS: { key: keyof Limits; label: string; unit: string; min: number; max: number }[] = [
+  { key: "changing", label: "Tasks at work at once", unit: "", min: 1, max: 16 },
+  { key: "reading", label: "Chats at work at once", unit: "", min: 1, max: 16 },
+  { key: "memory", label: "Memory for all agents", unit: "%", min: 25, max: 95 },
+  { key: "containerMemory", label: "Memory for one container", unit: "GB", min: 1, max: 256 },
+  { key: "containerCpus", label: "Processors for one container", unit: "", min: 1, max: 128 },
+];
+
+/** How many agents are at work on the machine and what they may take of it, which
+ *  the person can change (ADR-0028). */
+function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits: Limits) => Promise<void> }) {
+  const [draft, setDraft] = useState<Limits | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { limits, atWork } = machine;
+  const held = machine.ceiling
+    ? `Together the agents get at most ${limits.memory}% of memory, and the processor serves you first.`
+    : "Nothing on this machine can hold the agents to a share of memory, so only the number at work and the queue of tests and builds do. Their processes still give way to yours.";
+  const submit = async (limits: Limits) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await save!(limits);
+      setDraft(null);
+    } catch (why) {
+      setProblem(messageOf(why));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="group this-machine" aria-label="This machine">
+      <h3>
+        <span>This machine</span>
+        <span className="dim">
+          Tasks {atWork.changing} of {limits.changing} · Chats {atWork.reading} of {limits.reading}
+          {atWork.waiting > 0 && ` · ${atWork.waiting} waiting for room`}
+        </span>
+      </h3>
+      {draft ? (
+        <form className="limits" onSubmit={(e) => { e.preventDefault(); void submit(draft); }}>
+          {LIMITS.map(({ key, label, unit, min, max }) => (
+            <label key={key}>
+              <span>{label}</span>
+              <span className="amount">
+                <input className="field" type="number" min={min} max={max} step={1} value={draft[key]}
+                  onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} />
+                <span className="dim" aria-hidden={!unit}>{unit}</span>
+              </span>
+            </label>
+          ))}
+          {problem && <p className="bad" role="alert">{problem}</p>}
+          <div className="actions">
+            <Button look="filled" type="submit" disabled={busy}>Save</Button>
+            <Button look="edged" disabled={busy} onClick={() => { setDraft(null); setProblem(null); }}>Cancel</Button>
+          </div>
+        </form>
+      ) : (
+        <p className="held">
+          {held}{" "}
+          {save && <Button look="plain" onClick={() => setDraft(limits)}>Change the limits</Button>}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function Overview({ sessions, goals, heavy = [], machine, saveLimits, canChat, now, go, goTask }: {
   sessions: Session[];
   goals: Goal[];
   heavy?: Heavy[];
+  machine?: MachineState | null;
+  saveLimits?: (limits: Limits) => Promise<void>;
   canChat: boolean;
   now: number;
   go: (to: Place) => void;
@@ -104,6 +175,7 @@ export function Overview({ sessions, goals, heavy = [], canChat, now, go, goTask
           </ul>
         </section>
       ))}
+      {machine && <ThisMachine machine={machine} save={saveLimits} />}
     </div>
   );
 }

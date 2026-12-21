@@ -167,3 +167,21 @@ it("shows what the machine runs for the agents, and who waits for it", async () 
   await click("npm test");
   expect(page.querySelector("main h2")?.textContent).toBe("Index notes by their headings");
 });
+
+it("says how many agents are at work on the machine, and changes what they may take of it", async () => {
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => {
+    void deck.connect();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+  const section = () => page.querySelector('[aria-label="This machine"]')!;
+  expect(section().querySelector("h3")?.textContent).toBe("This machineTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room");
+  expect(section().textContent).toContain("at most 75% of memory");
+  await click("Change the limits");
+  const tasks = section().querySelector<HTMLInputElement>('input[type="number"]')!;
+  type(tasks, "5");
+  await click("Save");
+  expect(section().querySelector("form")).toBeNull();
+  expect(section().querySelector("h3")?.textContent).toContain("Tasks 3 of 5");
+});

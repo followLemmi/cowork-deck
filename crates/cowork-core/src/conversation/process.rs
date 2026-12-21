@@ -5,7 +5,7 @@ use super::{claude, lock, Conversation};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -95,7 +95,9 @@ impl Conversation {
         let session = self.session();
         let args = claude::args(task, crate::memory::session_args(ws), recall(core, &session, ws), launch.resume.as_deref());
 
-        let mut command = Command::new(program);
+        // In the agents' slice, where there is one. Not in a test, which runs its own.
+        let sliced = cfg!(not(test)) && super::machine::ceiling();
+        let mut command = super::machine::command(&program, sliced);
         command.args(args).envs(env).current_dir(&launch.cwd);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for name in claude::inherited(std::env::vars_os().filter_map(|(k, _)| k.into_string().ok())) {
@@ -106,9 +108,17 @@ impl Conversation {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            // Safety: `setsid` is safe to call between fork and exec.
+            // Safety: `setsid` and `setpriority` are safe to call between fork and exec.
+            // Lower in line for the processor than the person's own, here and in all it
+            // starts. Not being able to is no reason not to start.
             unsafe {
-                command.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+                command.pre_exec(|| {
+                    if libc::setsid() < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    libc::setpriority(libc::PRIO_PROCESS, 0, super::machine::NICE);
+                    Ok(())
+                });
             }
         }
         let mut child = command.spawn().map_err(|e| format!("Claude Code could not be started: {e}"))?;
