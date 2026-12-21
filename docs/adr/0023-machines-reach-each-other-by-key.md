@@ -73,6 +73,21 @@ added delay. Not yet measured between two real networks or on macOS.
 - **The allow list works as decided.** An unknown key is refused, and removing a
   device closed its live connection within a second.
 
+## What running our relay settled (#575)
+
+- **It is the app's default**, compiled in from two release secrets, so its
+  address and token are not in the source. `relay.json` sets another, and a host's
+  pairing ticket carries its relay and token to the machine that pairs.
+- **A device learns its public address from one of iroh's relays**, which is
+  added for the asking and removed, now and every five minutes. With ours as its
+  only relay the direct path still came up.
+- **The free plan is the limit, not the money.** Durable Objects take 100,000
+  requests a day there, and Cloudflare does not say whether its 20:1 count for
+  WebSocket messages applies to that day. So the relay counts each message as a
+  request and drops what a device sends past a day's share. An idle machine costs
+  about 5,800 messages a day in pings alone. Per device it also holds 4 MiB/s,
+  which kept a relayed transfer to 37 Mbit/s. Figures are in `relay/README.md`.
+
 ## Alternatives considered
 
 **Embed Tailscale.** `tsnet` is for Go programs. The Rust implementation calls
