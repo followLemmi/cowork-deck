@@ -101,6 +101,10 @@ jobs:
       matrix:
         platform: [ubuntu-22.04, macos-latest]
     runs-on: ${{ matrix.platform }}
+    env:
+      # Full debug info fills the runner's disk, and a full disk fails a job whose every
+      # step has passed. This still names the line in a backtrace.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     # Named by OS family rather than by runner label, and that is load-bearing:
     # a required status check is matched by name, so `rust (ubuntu-22.04)` would
     # silently stop being required the day this matrix moves to 24.04 — the check
