@@ -6,6 +6,7 @@
 
 use super::chat::Verdict;
 use super::log::Log;
+use crate::work::profiles::{Permissions, Profile};
 use super::runtime::{Capabilities, Heard, Listener, Of, Runtime, Said, Start};
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
@@ -18,12 +19,19 @@ const RAN: &str = "ran";
 
 /// How it is started, after the program's name. `told` is from
 /// [`super::instructions::instructions`].
-fn args(told: String, memory: Vec<String>, settings: Option<String>, resume: Option<&str>) -> Vec<String> {
+fn args(told: String, memory: Vec<String>, settings: Option<String>, resume: Option<&str>, profile: Option<&Profile>) -> Vec<String> {
+    let mode = match profile.map(|p| p.permissions) {
+        Some(Permissions::Edits) => "acceptEdits",
+        Some(Permissions::Ask) | None => "default",
+    };
     let mut args: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
-        "--permission-mode", "default",
+        "--permission-mode", mode,
     ].map(String::from).into();
+    if let Some(model) = profile.and_then(|p| p.model.as_deref()) {
+        args.extend(["--model".into(), model.into()]);
+    }
     // Only the last of two such prompts is taken, so they go in one.
     let mut prompt = told;
     let mut memory = memory.into_iter();
@@ -187,7 +195,15 @@ impl Runtime for ClaudeCode {
 
     fn args(&self, start: &Start) -> Vec<String> {
         let memory = crate::memory::session_args(start.workspace);
-        args(start.instructions.clone(), memory, recall(start.core, start.session, start.workspace), start.resume)
+        args(start.instructions.clone(), memory, recall(start.core, start.session, start.workspace), start.resume, start.profile)
+    }
+
+    fn endpoint(&self, address: &str) -> Vec<(String, String)> {
+        vec![("ANTHROPIC_BASE_URL".into(), address.into())]
+    }
+
+    fn key(&self) -> &'static str {
+        "ANTHROPIC_API_KEY"
     }
 
     fn unset(&self, inherited: &mut dyn Iterator<Item = String>) -> Vec<String> {
@@ -646,13 +662,24 @@ mod tests {
     #[test]
     fn the_two_prompts_are_one_and_nothing_is_taken_for_a_server() {
         let memory = ["--mcp-config", "{}", "--append-system-prompt", "Remember."].map(String::from).to_vec();
-        let args = args(super::super::instructions::instructions(None), memory, None, Some("abc"));
+        let args = args(super::super::instructions::instructions(None), memory, None, Some("abc"), None);
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
+        assert!(args.windows(2).any(|w| w == ["--permission-mode", "default"]));
+        assert!(!args.iter().any(|a| a == "--model"));
         let at = args.iter().position(|a| a == "--append-system-prompt").unwrap();
         assert!(args[at + 1].contains(super::super::instructions::CHAT) && args[at + 1].contains("Remember."));
         let servers = args.iter().position(|a| a == "--mcp-config").unwrap();
         assert!(args[servers + 2].starts_with("--"));
         assert_eq!(args[args.len() - 2..], ["--resume", "abc"]);
+    }
+
+    #[test]
+    fn a_profile_chooses_the_model_and_how_freely_it_edits() {
+        let profile = Profile { name: "Work".into(), model: Some("claude-sonnet-5-5".into()), permissions: Permissions::Edits, ..Profile::default() };
+        let args = args(super::super::instructions::instructions(None), Vec::new(), None, None, Some(&profile));
+        assert!(args.windows(2).any(|w| w == ["--permission-mode", "acceptEdits"]));
+        assert!(args.windows(2).any(|w| w == ["--model", "claude-sonnet-5-5"]));
+        assert_eq!(ClaudeCode.endpoint("https://llm.example.com"), [("ANTHROPIC_BASE_URL".to_string(), "https://llm.example.com".to_string())]);
     }
 
     #[test]

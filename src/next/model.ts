@@ -268,6 +268,33 @@ export interface ReadRules {
   runtimes: [string, string][];
 }
 
+/** `profiles::Source`: where a key is read from. */
+export type KeySource = { kind: "variable"; name: string } | { kind: "command"; line: string };
+
+/** `profiles::Profile` in the core. It holds where a key is read from, never a key. */
+export interface Profile {
+  /** Empty for one not saved yet. */
+  id: string;
+  name: string;
+  runtime: string;
+  /** The runtime's own when there is none. */
+  endpoint: string | null;
+  model: string | null;
+  permissions: "ask" | "edits";
+  env: { name: string; value: string }[];
+  /** The runtime's own login when there is none. */
+  credential: { variable: string; from: KeySource } | null;
+}
+
+/** What `read_profiles` answers. */
+export interface ReadProfiles {
+  profiles: Profile[];
+  /** A workspace's profile id, by the workspace's id. */
+  defaults: Record<string, string>;
+  /** The runtimes a profile may name, and the variable each reads its key from. */
+  runtimes: { id: string; name: string; key: string }[];
+}
+
 /** `machine::Limits` in the core. */
 export interface Limits {
   /** Agents at work at once that change code (tasks), and that only read (chats). */

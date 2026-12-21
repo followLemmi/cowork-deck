@@ -11,6 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 /// writes down how it was started.
 const AGENT: &str = r#"#!/bin/sh
 { printf '%s' "$*" | tr '\n' ' '; echo; } >> "$0.args"
+printf 'url=%s key=%s extra=%s\n' "$ANTHROPIC_BASE_URL" "$ANTHROPIC_API_KEY" "$EXTRA" >> "$0.env"
 out() { printf '%s\n' "$1"; }
 say() { out '{"type":"assistant","message":{"content":[{"type":"text","text":"'"$1"'"}]}}'; }
 over() { out '{"type":"result","subtype":"success","is_error":false}'; }
@@ -100,6 +101,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
         places: super::machine::Places::default(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         rules: crate::work::rules::AllRules::open(dir.join("rules")),
+        profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
         program: Some(dir.join("agent").to_string_lossy().into_owned()),
@@ -808,6 +810,42 @@ async fn a_task_s_container_gets_its_label_and_limits_and_is_asked_about() {
     let (deck, _dir, _shop) = Deck::with_project();
     let (a, _) = deck.task(None, "container");
     assert_eq!(rest(&a).await.last().unwrap(), "limited and asked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_s_profile_starts_its_agents_with_its_model_endpoint_and_key() {
+    use crate::work::profiles::{Credential, Permissions, Profile, Source, Var};
+    let (deck, _dir, _shop) = Deck::with_project();
+    let profile = deck.all.save_profile(Profile {
+        name: "Work".into(),
+        endpoint: Some("https://llm.example.com".into()),
+        model: Some("m-1".into()),
+        permissions: Permissions::Edits,
+        env: vec![Var { name: "EXTRA".into(), value: "x".into() }],
+        credential: Some(Credential { variable: "ANTHROPIC_API_KEY".into(), from: Source::Command { line: "echo the-key".into() } }),
+        ..Profile::default()
+    }).unwrap();
+    deck.all.choose_profile("w", Some(&profile.id)).unwrap();
+    let listed = deck.all.start(Some("w".into()), "hello".into()).unwrap();
+    rest(&deck.all.get(&listed.session).unwrap()).await;
+    let started = deck.starts().pop().unwrap();
+    assert!(started.contains("--permission-mode acceptEdits") && started.contains("--model m-1"), "{started}");
+    let env = std::fs::read_to_string(deck.dir.path().join("agent.env")).unwrap();
+    assert_eq!(env.lines().last().unwrap(), "url=https://llm.example.com key=the-key extra=x");
+
+    // A key that cannot be read is said, and nothing runs without it.
+    let broken = Profile { credential: Some(Credential { variable: "ANTHROPIC_API_KEY".into(), from: Source::Command { line: "exit 4".into() } }), ..profile };
+    deck.all.save_profile(broken).unwrap();
+    let listed = deck.all.start(Some("w".into()), "hello".into()).unwrap();
+    let said = rest(&deck.all.get(&listed.session).unwrap()).await;
+    assert!(said.iter().any(|s| s.contains("The key of the profile Work could not be read")), "{said:?}");
+    assert_eq!(std::fs::read_to_string(deck.dir.path().join("agent.env")).unwrap().lines().count(), 1);
+
+    // Back to the runtime's own settings.
+    deck.all.choose_profile("w", None).unwrap();
+    let listed = deck.all.start(Some("w".into()), "hello".into()).unwrap();
+    rest(&deck.all.get(&listed.session).unwrap()).await;
+    assert!(deck.starts().pop().unwrap().contains("--permission-mode default"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

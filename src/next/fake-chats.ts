@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Goal, Issue, Limits, Listed, MachineState, Plan, Pull, Recipe, Rules, Standing, Task } from "./model";
+import type { Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -126,6 +126,14 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
   const rules = new Map<string, Rules>();
+  const profiles: Profile[] = [];
+  const defaults: Record<string, string> = {};
+  let profileIds = 0;
+  const readProfiles = () => ({
+    profiles: profiles.map((p) => ({ ...p })),
+    defaults: { ...defaults },
+    runtimes: [{ id: "claude", name: "Claude Code", key: "ANTHROPIC_API_KEY" }],
+  });
   const goals = new Map<string, Goal>();
   const GB = 1024 ** 3;
   const machine: MachineState = {
@@ -381,6 +389,34 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       const saved = rules.get(String(workspaceId));
       const strict: Rules = { push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", runtimes: ["claude"] };
       return { rules: saved ?? strict, saved: !!saved, runtimes: [["claude", "Claude Code"]] };
+    },
+    read_profiles() {
+      return readProfiles();
+    },
+    save_profile({ profile }) {
+      const p = { ...(profile as Profile) };
+      if (!p.name.trim()) throw new Error("A profile needs a name.");
+      if (/\bsk-[\w-]{16,}/.test(JSON.stringify(p))) {
+        throw new Error("It looks like a key, and a profile does not keep keys. Give it as the profile's key instead, which says where the key is read from.");
+      }
+      p.name = p.name.trim();
+      if (!p.id) {
+        p.id = `p${++profileIds}`;
+        profiles.push(p);
+      } else {
+        profiles.splice(profiles.findIndex((q) => q.id === p.id), 1, p);
+      }
+      return { ...p };
+    },
+    remove_profile({ id }) {
+      profiles.splice(profiles.findIndex((p) => p.id === id), 1);
+      for (const [w, p] of Object.entries(defaults)) if (p === id) delete defaults[w];
+      return readProfiles();
+    },
+    choose_profile({ workspaceId, id }) {
+      if (id) defaults[String(workspaceId)] = String(id);
+      else delete defaults[String(workspaceId)];
+      return readProfiles();
     },
     save_rules({ workspaceId, rules: to }) {
       rules.set(String(workspaceId), { ...(to as Rules) });
