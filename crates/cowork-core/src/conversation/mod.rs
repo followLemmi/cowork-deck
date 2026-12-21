@@ -30,11 +30,13 @@ mod claude;
 mod containers;
 mod disk;
 pub mod heavy;
+mod instructions;
 mod log;
 pub mod machine;
 pub mod model;
 pub mod plan;
 mod process;
+pub mod runtime;
 mod task;
 mod tasks;
 
@@ -46,7 +48,7 @@ use crate::events::StatePayload;
 use crate::model::SessionState;
 use crate::wire::message::{Code, WireError};
 use chat::Verdict;
-use claude::{Heard, Of, Reader};
+use runtime::{Heard, Listener, Of, Runtime, Said};
 use crate::work::Tasks;
 use disk::{Disk, Meta, Work};
 use log::Log;
@@ -77,8 +79,6 @@ const GOING_ON: Duration = Duration::from_secs(5);
 
 const TITLE: usize = 120;
 
-/// The runtime these conversations are with, as a project's rules name it.
-const RUNTIME: &str = "claude";
 
 fn failed(why: impl Into<String>) -> WireError {
     WireError::new(Code::Failed, why)
@@ -95,6 +95,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What all conversations share.
 struct Shared {
     core: Arc<Core>,
+    /// What the agents run in.
+    runtime: Arc<dyn Runtime>,
     disk: Disk,
     tasks: Tasks,
     goals: crate::work::goals::Goals,
@@ -148,7 +150,7 @@ struct State {
     meta: Meta,
     /// Read from disk when it is first needed.
     log: Option<Log>,
-    reader: Reader,
+    reader: Box<dyn Listener>,
     /// The main agent is working on something. Subagents may be without it.
     turn: bool,
     /// The message that is to be answered, by the name it was sent under.
@@ -212,6 +214,7 @@ impl Conversations {
         let dir = core.store().dir.clone();
         let all = Conversations::over(Shared {
             core,
+            runtime: runtime::all().remove(0),
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
             goals: crate::work::goals::Goals::open(dir.join("goals")),
@@ -439,7 +442,7 @@ fn tend(all: Weak<Conversations>) {
         for told in &told {
             let (asked, message) = match told {
                 heavy::Told::Go(a) => (a, a.go.clone()),
-                heavy::Told::No(a, why) => (a, claude::deny(&a.request, why)),
+                heavy::Told::No(a, why) => (a, all.shared.runtime.say(Said::Deny { id: &a.request, why })),
             };
             if let Ok(c) = all.get(&asked.session) {
                 c.with(|st| tell(st, message));
@@ -478,6 +481,17 @@ impl Shared {
         Ok(())
     }
 
+    /// Where the runtime is, and the environment an agent of a workspace runs in: the
+    /// workspace's account, the login shell's PATH and what the runtime needs.
+    fn agent(&self, workspace_id: Option<&str>) -> (Option<String>, Vec<(String, String)>) {
+        let mut env = self.core.agent_env(workspace_id);
+        let program = self.runtime.locate().map(|(program, own)| {
+            env.extend(own);
+            program
+        });
+        (program, env)
+    }
+
     /// The rules of a workspace, or the strict ones for a chat about nothing.
     fn rules(&self, workspace_id: Option<&str>) -> crate::work::rules::Rules {
         workspace_id.map(|w| self.rules.get(w)).unwrap_or_default()
@@ -485,7 +499,7 @@ impl Shared {
 
     /// Whether the project's rules let our runtime work on it, before anything begins.
     fn may_run(&self, workspace_id: Option<&str>) -> Result<(), WireError> {
-        match self.rules(workspace_id).refuses(RUNTIME) {
+        match self.rules(workspace_id).refuses(self.runtime.id()) {
             Some(why) => Err(failed(why)),
             None => Ok(()),
         }
@@ -566,7 +580,7 @@ impl Conversation {
                 saved: Some(meta.clone()).filter(|m| m.runtime_session.is_some()),
                 meta,
                 log: None,
-                reader: Reader::default(),
+                reader: shared.runtime.listener(),
                 turn: false,
                 owed: None,
                 going_on: None,
@@ -737,7 +751,7 @@ impl Conversation {
             if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref()))) {
                 st.allowed.insert(permit(&ask.tool, why));
             }
-            tell(st, claude::reply(&ask, &reply));
+            tell(st, self.shared.runtime.say(Said::Reply { ask: &ask, reply: &reply }));
             Ok(())
         })
     }
@@ -763,10 +777,10 @@ impl Conversation {
         st.turn = true;
         st.going_on = None;
         st.stopping = None;
-        let name = claude::name();
+        let name = self.shared.runtime.name_message();
         let told = [std::mem::take(&mut st.meta.unheard), text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
         let told = told.join("\n\n");
-        let message = claude::message(&name, &told);
+        let message = self.shared.runtime.say(Said::Message { name: &name, text: &told });
         st.owed = Some(name);
         st.meta.unheard = told;
         let limits = self.shared.limits.get();
@@ -800,10 +814,10 @@ impl Conversation {
 
     fn launch(self: &Arc<Self>, st: &mut State, first: Value) {
         st.activity = Some(Activity::Starting);
-        st.reader = Reader::default();
+        st.reader = self.shared.runtime.listener();
         st.children += 1;
         let (child, input) = Child::new(st.children, first);
-        child.tell(claude::initialize(process::FIRST));
+        child.tell(self.shared.runtime.say(Said::Start { id: process::FIRST }));
         let launch = process::Launch {
             number: st.children,
             workspace_id: st.meta.workspace_id.clone(),
@@ -830,7 +844,9 @@ impl Conversation {
         st.stopping = Some(Instant::now());
         st.asks.clear();
         match &mut st.child {
-            Some(child) if child.first.is_none() => child.tell(claude::interrupt("stop")),
+            Some(child) if child.first.is_none() && self.shared.runtime.capabilities().interrupt => {
+                child.tell(self.shared.runtime.say(Said::Interrupt { id: "stop" }))
+            }
             // It has not begun, so there is nothing to interrupt but the start.
             _ => {
                 self.end_child(st);
@@ -865,24 +881,24 @@ impl Conversation {
         let recipe = checks.iter().any(|c| !c.trim().is_empty() && line.contains(c.trim()));
         let rules = self.shared.rules(st.meta.workspace_id.as_deref());
         let allowed = recipe || *verdict == Verdict::Yes || rules.allows(crate::work::rules::Approval::Containers);
-        Some(claude::changed(id, allowed, containers::ASK, &updated))
+        Some(self.shared.runtime.say(Said::Changed { id, allowed, why: containers::ASK, input: &updated }))
     }
 
     /// Run a heavy command when the machine's queue says so, or say why not.
     #[allow(clippy::too_many_arguments)]
     fn queue(&self, st: &State, line: String, id: String, call: String, subagent: bool, input: &Value, go: Value) {
         if subagent {
-            return tell(st, claude::deny(&id, heavy::SUBAGENT));
+            return tell(st, self.shared.runtime.say(Said::Deny { id: &id, why: heavy::SUBAGENT }));
         }
         if input["run_in_background"].as_bool() == Some(true) {
-            return tell(st, claude::deny(&id, heavy::BACKGROUND));
+            return tell(st, self.shared.runtime.say(Said::Deny { id: &id, why: heavy::BACKGROUND }));
         }
         let key = heavy::key(&line, heavy::files_of(Path::new(&st.meta.cwd)));
         let command: String = line.trim().chars().take(200).collect();
         let asked = heavy::Asked { session: st.meta.session.clone(), go, request: id, call, command, key };
         match self.shared.heavy.ask(asked, Instant::now()) {
             Some(heavy::Told::Go(a)) => tell(st, a.go),
-            Some(heavy::Told::No(a, why)) => tell(st, claude::deny(&a.request, &why)),
+            Some(heavy::Told::No(a, why)) => tell(st, self.shared.runtime.say(Said::Deny { id: &a.request, why: &why })),
             None => {}
         }
         (self.shared.listed)();
@@ -988,20 +1004,20 @@ impl Conversation {
             Heard::Gate { id, tool, input, call, subagent } => {
                 let rules = self.shared.rules(st.meta.workspace_id.as_deref());
                 let verdict = st.may(&tool, &input, &rules);
-                let go = self.contained(st, &tool, &input, &verdict, &id).unwrap_or_else(|| claude::verdict(&id, &verdict));
+                let go = self.contained(st, &tool, &input, &verdict, &id).unwrap_or_else(|| self.shared.runtime.say(Said::Gate { id: &id, verdict: &verdict }));
                 match self.heavy(st, &tool, &input, matches!(verdict, Verdict::Yes | Verdict::Fine)) {
                     Some(line) => self.queue(st, line, id, call, subagent, &input, go),
                     None => tell(st, go),
                 }
             }
             Heard::Ran { id, call, printed } => {
-                tell(st, claude::heard(&id));
+                tell(st, self.shared.runtime.say(Said::Heard { id: &id }));
                 self.shared.heavy.done(&st.meta.session, &call, &printed, Instant::now());
                 (self.shared.listed)();
             }
             Heard::Ask(mut ask) => match st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref())) {
                 // The hook has refused it, so this is not to come. If it does, no.
-                Verdict::No(why) => tell(st, claude::refuse(&ask.id, why)),
+                Verdict::No(why) => tell(st, self.shared.runtime.say(Said::Refuse { id: &ask.id, why })),
                 _ if st.stopping.is_some() => {}
                 verdict => {
                     // Ours is remembered here, and the rest by Claude Code.
@@ -1010,7 +1026,7 @@ impl Conversation {
                 }
             },
             Heard::Withdrawn(id) => st.asks.retain(|a| a.id != id),
-            Heard::Unsupported(id) => tell(st, claude::unsupported(&id)),
+            Heard::Unsupported(id) => tell(st, self.shared.runtime.say(Said::Unsupported { id: &id })),
             Heard::Busy(activity) => {
                 // Of its own accord as well, when a subagent in the background is done.
                 self.shared.places.claim(&st.meta.session, st.kind());
@@ -1026,7 +1042,7 @@ impl Conversation {
                 };
                 // It was at something of its own when our message came, and that comes
                 // next. Unless it is to stop, and then it is not to begin.
-                if error.as_deref().is_some_and(claude::forgotten) && self.start_over(st) {
+                if error.as_deref().is_some_and(|e| self.shared.runtime.forgotten(e)) && self.start_over(st) {
                     return;
                 }
                 if !ours {
