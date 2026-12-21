@@ -291,9 +291,8 @@ export interface ReadProfiles {
   profiles: Profile[];
   /** A workspace's profile id, by the workspace's id. */
   defaults: Record<string, string>;
-  /** The runtimes a profile may name, the variable each reads its key from, and whether
-   *  it can be told to edit without asking. */
-  runtimes: { id: string; name: string; key: string; edits: boolean }[];
+  /** The runtimes a profile may name, and the variable each reads its key from. */
+  runtimes: { id: string; name: string; key: string }[];
 }
 
 /** `machine::Limits` in the core. */

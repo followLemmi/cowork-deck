@@ -48,8 +48,7 @@ impl Runtime for Codex {
 
     fn capabilities(&self) -> Capabilities {
         // Its subagents are turned off, since nothing here shows them yet.
-        // What it may edit is the hook's to say, so it has no such choice of its own.
-        Capabilities { resume: true, interrupt: true, gate: true, asks: false, ran: true, edits: false, subagents: false, memory: false }
+        Capabilities { resume: true, interrupt: true, gate: true, asks: false, ran: true, subagents: false, memory: false }
     }
 
     fn locate(&self) -> Option<(String, Vec<(String, String)>)> {
@@ -321,7 +320,7 @@ impl Talk {
                 })).collect();
                 let input = json!({ "questions": questions });
                 Heard::Ask(Ask {
-                    id, item: None, tool: "AskUserQuestion".into(), input: cut_all(&input), whole: input,
+                    id, call: String::new(), item: None, tool: "AskUserQuestion".into(), input: cut_all(&input), whole: input,
                     reason: None, by: None, can_always: false, always: Value::Null,
                 })
             }
@@ -507,6 +506,7 @@ impl Link for Talk {
             Said::Changed { id, why, .. } | Said::Deny { id, why } => self.answer(id, Answer::No(why)),
             // Nobody waits: that a command is over is said and not asked.
             Said::Heard { .. } => Vec::new(),
+            Said::Refuse { id, why } if self.asked.contains_key(id) => self.answer(id, Answer::No(why)),
             Said::Refuse { id, .. } => vec![result(id, json!({ "answers": {} }))],
             Said::Unsupported { id } => {
                 vec![json!({ "id": its(id), "error": { "code": -32601, "message": "cowork-deck does not do this" } })]
@@ -601,7 +601,7 @@ mod tests {
         assert_eq!((tool.as_str(), &input["file_path"]), ("Edit", &json!("/w/a.txt")));
         assert_eq!(input["paths"], json!(["/w/a.txt", "/w/src/b.rs", "/etc/c", "/w/d e"]));
         let (_, input) = in_our_words("apply_patch", &json!({ "command": "rubbish" }), Path::new("/w"));
-        assert_eq!(super::super::task::may("Edit", &input, Path::new("/w")), Verdict::Ask("This file is outside the task's own copy of the project."));
+        assert_eq!(super::super::task::may("Edit", &input, Path::new("/w"), false), Verdict::Ask("This file is outside the task's own copy of the project."));
     }
 
     #[test]

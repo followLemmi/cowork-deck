@@ -54,7 +54,7 @@ use runtime::{Heard, Link, Of, Runtime, Said};
 use crate::work::Tasks;
 use disk::{Disk, Meta, Work};
 use log::Log;
-use model::{Activity, Ask, Body, Item, Listed, Queued, Reply};
+use model::{Activity, Ask, Body, Item, Listed, Mode, Queued, Reply};
 use process::{Child, Message};
 use serde::Serialize;
 use serde_json::Value;
@@ -200,6 +200,9 @@ pub struct Head {
     asks: Vec<Ask>,
     queue: Vec<Queued>,
     held: bool,
+    /// What the agent runs in, for a person to read, and how far it goes unasked.
+    runtime: &'static str,
+    mode: Mode,
 }
 
 /// The agent profiles, which workspace uses which, and the runtimes to make one for.
@@ -217,8 +220,6 @@ pub struct Offered {
     id: &'static str,
     name: &'static str,
     key: &'static str,
-    /// Whether a profile can have it edit without asking.
-    edits: bool,
 }
 
 /// What [`Conversation::read`] answers.
@@ -347,24 +348,33 @@ impl Conversations {
         Profiles {
             profiles: book.profiles,
             defaults: book.defaults,
-            runtimes: self.shared.runtimes.iter().map(|r| Offered { id: r.id(), name: r.name(), key: r.key(), edits: r.capabilities().edits }).collect(),
+            runtimes: self.shared.runtimes.iter().map(|r| Offered { id: r.id(), name: r.name(), key: r.key() }).collect(),
         }
     }
 
     pub fn save_profile(&self, profile: crate::work::profiles::Profile) -> Result<crate::work::profiles::Profile, WireError> {
         let ids: Vec<&str> = self.shared.runtimes.iter().map(|r| r.id()).collect();
-        self.shared.profiles.save(profile, &ids).map_err(failed)
+        let saved = self.shared.profiles.save(profile, &ids).map_err(failed)?;
+        self.look_again();
+        Ok(saved)
     }
 
     pub fn remove_profile(&self, id: &str) -> Result<Profiles, WireError> {
         self.shared.profiles.remove(id).map_err(failed)?;
+        self.look_again();
         Ok(self.profiles())
     }
 
     /// `None` for the runtime's own settings.
     pub fn choose_profile(&self, workspace_id: &str, id: Option<&str>) -> Result<Profiles, WireError> {
         self.shared.profiles.set_default(workspace_id, id).map_err(failed)?;
+        self.look_again();
         Ok(self.profiles())
+    }
+
+    /// How far each agent goes may have changed, and whoever looks at one is to see it.
+    fn look_again(&self) {
+        self.each().iter().for_each(|c| c.with(|_| ()));
     }
 
     pub fn list(&self) -> Vec<Listed> {
@@ -502,7 +512,7 @@ fn tend(all: Weak<Conversations>) {
             if let Ok(c) = all.get(&asked.session) {
                 c.with(|st| match told {
                     heavy::Told::Go(a) => pass(st, a.go.clone()),
-                    heavy::Told::No(a, why) => tell(st, Said::Deny { id: &a.request, why }),
+                    heavy::Told::No(a, why) => turn_away(st, a, why),
                 });
             }
         }
@@ -630,11 +640,12 @@ impl State {
     }
 
     /// Whether the agent may do this, as far as that is ours to say.
-    /// `rules` are the project's, which let some of what a task asks about go ahead.
-    fn may(&self, tool: &str, input: &Value, rules: &crate::work::rules::Rules) -> Verdict {
+    /// `rules` are the project's, which let some of what a task asks about go ahead, and
+    /// `asks` is for a task whose every change is asked about.
+    fn may(&self, tool: &str, input: &Value, rules: &crate::work::rules::Rules, asks: bool) -> Verdict {
         let verdict = match &self.meta.work {
             None => chat::may(tool, input),
-            Some(work) => task::may(tool, input, Path::new(&work.copy)),
+            Some(work) => task::may(tool, input, Path::new(&work.copy), asks),
         };
         match verdict {
             Verdict::Ask(why) if self.allowed.contains(&permit(tool, why)) => Verdict::Yes,
@@ -643,8 +654,10 @@ impl State {
         }
     }
 
-    fn head(&self) -> Head {
+    fn head(&self, runtime: &'static str, mode: Mode) -> Head {
         Head {
+            runtime,
+            mode,
             listed: self.listed(),
             busy: self.turn,
             activity: self.activity,
@@ -686,6 +699,36 @@ impl Conversation {
         })
     }
 
+    fn head(&self, st: &State) -> Head {
+        st.head(self.runtime.name(), self.mode(st))
+    }
+
+    /// How far its agent goes unasked. As its profile has it now, so that it holds from
+    /// the agent's next step.
+    fn mode(&self, st: &State) -> Mode {
+        use crate::work::profiles::Permissions;
+        if st.meta.work.is_none() {
+            return Mode::Reads;
+        }
+        let profile = st.meta.workspace_id.as_deref().and_then(|w| self.shared.profiles.of(w)).filter(|p| p.runtime == self.runtime.id());
+        match profile.map(|p| p.permissions).unwrap_or_default() {
+            Permissions::Ask => Mode::Asks,
+            Permissions::Edits => Mode::Edits,
+        }
+    }
+
+    /// The checks a person wrote down for its project.
+    fn checks(&self, st: &State) -> Vec<String> {
+        st.meta.workspace_id.as_ref().and_then(|w| self.shared.recipes.get(w)).map(|r| r.checks).unwrap_or_default()
+    }
+
+    fn may(&self, st: &State, tool: &str, input: &Value) -> Verdict {
+        let rules = self.shared.rules(st.meta.workspace_id.as_deref());
+        // A check just as the person wrote it down is no news to them.
+        let check = tool == "Bash" && input["command"].as_str().is_some_and(|line| self.checks(st).iter().any(|c| c.trim() == line.trim()));
+        st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check)
+    }
+
     fn session(&self) -> String {
         lock(&self.state).meta.session.clone()
     }
@@ -712,7 +755,7 @@ impl Conversation {
         if st.removed {
             return;
         }
-        let (head, before) = (st.head(), st.said.take());
+        let (head, before) = (self.head(st), st.said.take());
         let state = head.listed.state;
         if before.as_ref() != Some(&head) {
             if let Some(log) = &mut st.log {
@@ -764,7 +807,7 @@ impl Conversation {
         if st.removed {
             return Err(gone());
         }
-        let head = st.head();
+        let head = self.head(&st);
         let log = self.log(&mut st);
         let (items, rev) = log.after(since);
         Ok(Update { head, items: items.into_iter().cloned().collect(), rev, more: rev < log.rev() })
@@ -835,10 +878,15 @@ impl Conversation {
                 return Err(failed("this was answered already, or is not asked any more"));
             };
             let ask = st.asks.remove(at);
-            if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref()))) {
+            if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, self.may(st, &ask.tool, &ask.whole)) {
                 st.allowed.insert(permit(&ask.tool, why));
             }
-            tell(st, Said::Reply { ask: &ask, reply: &reply });
+            let said = say(st, Said::Reply { ask: &ask, reply: &reply });
+            // Allowed, it still waits for its turn on the machine.
+            match self.heavy(st, &ask.tool, &ask.whole, reply.allow) {
+                Some(line) => self.queue(st, line, ask.id, ask.call, true, said),
+                None => pass(st, said),
+            }
             Ok(())
         })
     }
@@ -942,7 +990,7 @@ impl Conversation {
     /// The command line, if this is a heavy command that would run now.
     fn heavy(&self, st: &State, tool: &str, input: &Value, runs: bool) -> Option<String> {
         let line = input["command"].as_str().filter(|_| tool == "Bash" && runs)?;
-        let checks = st.meta.workspace_id.as_ref().and_then(|w| self.shared.recipes.get(w)).map(|r| r.checks).unwrap_or_default();
+        let checks = self.checks(st);
         heavy::is_heavy(line, &checks).then(|| line.to_string())
     }
 
@@ -962,7 +1010,7 @@ impl Conversation {
         if let Some(changed) = changed {
             updated["command"] = Value::String(changed);
         }
-        let checks = st.meta.workspace_id.as_ref().and_then(|w| self.shared.recipes.get(w)).map(|r| r.checks).unwrap_or_default();
+        let checks = self.checks(st);
         let recipe = checks.iter().any(|c| !c.trim().is_empty() && line.contains(c.trim()));
         let rules = self.shared.rules(st.meta.workspace_id.as_deref());
         let allowed = recipe || *verdict == Verdict::Yes || rules.allows(crate::work::rules::Approval::Containers);
@@ -970,20 +1018,14 @@ impl Conversation {
     }
 
     /// Run a heavy command when the machine's queue says so, or say why not.
-    #[allow(clippy::too_many_arguments)]
-    fn queue(&self, st: &mut State, line: String, id: String, call: String, subagent: bool, input: &Value, go: Vec<Value>) {
-        if subagent {
-            return tell(st, Said::Deny { id: &id, why: heavy::SUBAGENT });
-        }
-        if input["run_in_background"].as_bool() == Some(true) {
-            return tell(st, Said::Deny { id: &id, why: heavy::BACKGROUND });
-        }
+    /// `go` is what lets it, and `asked` whether that is a person's answer.
+    fn queue(&self, st: &mut State, line: String, id: String, call: String, asked: bool, go: Vec<Value>) {
         let key = heavy::key(&line, heavy::files_of(Path::new(&st.meta.cwd)));
         let command: String = line.trim().chars().take(200).collect();
-        let asked = heavy::Asked { session: st.meta.session.clone(), go, request: id, call, command, key };
+        let asked = heavy::Asked { session: st.meta.session.clone(), go, request: id, asked, call, command, key };
         match self.shared.heavy.ask(asked, Instant::now()) {
             Some(heavy::Told::Go(a)) => pass(st, a.go),
-            Some(heavy::Told::No(a, why)) => tell(st, Said::Deny { id: &a.request, why: &why }),
+            Some(heavy::Told::No(a, why)) => turn_away(st, &a, &why),
             None => {}
         }
         (self.shared.listed)();
@@ -1097,8 +1139,15 @@ impl Conversation {
                 self.over(st, false, Some(why));
             }
             Heard::Gate { id, tool, input, call, item, subagent } => {
-                let rules = self.shared.rules(st.meta.workspace_id.as_deref());
-                let verdict = st.may(&tool, &input, &rules);
+                let verdict = self.may(st, &tool, &input);
+                let line = self.heavy(st, &tool, &input, !matches!(verdict, Verdict::No(_)));
+                // Before a person is asked for nothing.
+                if line.is_some() && subagent {
+                    return tell(st, Said::Deny { id: &id, why: heavy::SUBAGENT });
+                }
+                if line.is_some() && input["run_in_background"] == true {
+                    return tell(st, Said::Deny { id: &id, why: heavy::BACKGROUND });
+                }
                 let changed = self.contained(st, &tool, &input, &verdict);
                 let why = match (&changed, &verdict) {
                     (Some((allowed, _)), _) => (!allowed).then_some(containers::ASK),
@@ -1109,7 +1158,7 @@ impl Conversation {
                     // One that is to stop is not asked about, and stops.
                     if st.stopping.is_none() {
                         let (reason, always) = (Some(why.to_string()), changed.map_or(Value::Null, |(_, input)| input));
-                        st.asks.push(Ask { id, item, tool, input: model::cut_all(&input), whole: input, reason, by: None, can_always: true, always });
+                        st.asks.push(Ask { id, call, item, tool, input: model::cut_all(&input), whole: input, reason, by: None, can_always: true, always });
                     }
                     return;
                 }
@@ -1117,8 +1166,9 @@ impl Conversation {
                     Some((allowed, input)) => Said::Changed { id: &id, allowed: *allowed, why: containers::ASK, input },
                     None => Said::Gate { id: &id, verdict: &verdict },
                 });
-                match self.heavy(st, &tool, &input, matches!(verdict, Verdict::Yes | Verdict::Fine)) {
-                    Some(line) => self.queue(st, line, id, call, subagent, &input, go),
+                // One a person is asked about waits its turn once they have said yes.
+                match line.filter(|_| why.is_none()) {
+                    Some(line) => self.queue(st, line, id, call, false, go),
                     None => pass(st, go),
                 }
             }
@@ -1127,7 +1177,7 @@ impl Conversation {
                 self.shared.heavy.done(&st.meta.session, &call, &printed, Instant::now());
                 (self.shared.listed)();
             }
-            Heard::Ask(mut ask) => match st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref())) {
+            Heard::Ask(mut ask) => match self.may(st, &ask.tool, &ask.whole) {
                 // The hook has refused it, so this is not to come. If it does, no.
                 Verdict::No(why) => tell(st, Said::Refuse { id: &ask.id, why }),
                 _ if st.stopping.is_some() => {}
@@ -1218,10 +1268,17 @@ impl Conversation {
     }
 }
 
-/// What allowing something for the rest of the conversation covers: a tool, and with
-/// commands only those that ask for the same reason.
+/// What allowing something for the rest of the conversation covers: a tool, or any that
+/// writes files, where it asks for the same reason.
 fn permit(tool: &str, why: &str) -> String {
-    if tool == "Bash" { format!("{tool}: {why}") } else { tool.into() }
+    let tool = if task::EDITS.contains(&tool) { "Edit" } else { tool };
+    format!("{tool}: {why}")
+}
+
+/// The machine's queue does not let it run.
+fn turn_away(st: &mut State, asked: &heavy::Asked, why: &str) {
+    let id = &asked.request;
+    tell(st, if asked.asked { Said::Refuse { id, why } } else { Said::Deny { id, why } });
 }
 
 fn say(st: &mut State, said: Said) -> Vec<Value> {

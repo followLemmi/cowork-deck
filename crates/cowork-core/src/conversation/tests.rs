@@ -893,7 +893,7 @@ async fn a_project_s_profile_starts_its_agents_with_its_model_endpoint_and_key()
         name: "Work".into(),
         endpoint: Some("https://llm.example.com".into()),
         model: Some("m-1".into()),
-        permissions: Permissions::Edits,
+        permissions: Permissions::Ask,
         env: vec![Var { name: "EXTRA".into(), value: "x".into() }],
         credential: Some(Credential { variable: "ANTHROPIC_API_KEY".into(), from: Source::Command { line: "echo the-key".into() } }),
         ..Profile::default()
@@ -902,7 +902,7 @@ async fn a_project_s_profile_starts_its_agents_with_its_model_endpoint_and_key()
     let listed = deck.all.start(Some("w".into()), "hello".into()).unwrap();
     rest(&deck.all.get(&listed.session).unwrap()).await;
     let started = deck.starts().pop().unwrap();
-    assert!(started.contains("--permission-mode acceptEdits") && started.contains("--model m-1"), "{started}");
+    assert!(started.contains("--permission-mode default") && started.contains("--model m-1"), "{started}");
     let env = std::fs::read_to_string(deck.dir.path().join("agent.env")).unwrap();
     assert_eq!(env.lines().last().unwrap(), "url=https://llm.example.com key=the-key extra=x");
 
@@ -1079,4 +1079,42 @@ async fn codex_that_does_not_ask_the_deck_does_not_run() {
     std::fs::remove_file(deck.dir.path().join("cowork_report")).unwrap();
     let all = rest(&deck.chat("hello")).await;
     assert!(all.last().unwrap().contains("cowork_report"), "{all:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_that_asks_has_every_change_of_a_task_asked_about_from_the_next_step() {
+    use crate::work::{profiles::{Permissions, Profile}, recipe::Recipe};
+    let (deck, _dir) = codex();
+    let (c, _) = deck.task(None, "remove");
+    assert_eq!(rest(&c).await.last().unwrap(), "ran", "a free hand in its own copy");
+    assert_eq!(lock(&c.state).said.as_ref().unwrap().mode, Mode::Edits);
+
+    let profile = deck.all.profiles().profiles.remove(0);
+    deck.all.save_profile(Profile { permissions: Permissions::Ask, ..profile }).unwrap();
+    assert_eq!(lock(&c.state).said.as_ref().unwrap().mode, Mode::Asks, "it is seen at once");
+    c.send("remove".into(), false).unwrap();
+    until(&c, "the question", |h, _| h.asks.len() == 1).await;
+    let ask = lock(&c.state).asks[0].clone();
+    c.answer(&ask.id, Reply { allow: true, ..Reply::default() }).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "ran");
+    c.send("look".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "ran", "reading is no change");
+
+    // A heavy one, allowed, waits for the one that runs.
+    let other = heavy::Asked { session: "x".into(), request: "r".into(), asked: false, call: "o".into(), command: "cargo test".into(), key: None, go: Vec::new() };
+    assert!(deck.all.shared.heavy.ask(other, Instant::now()).is_some());
+    c.send("heavy".into(), false).unwrap();
+    until(&c, "the question", |h, _| h.asks.len() == 1).await;
+    let ask = lock(&c.state).asks[0].clone();
+    c.answer(&ask.id, Reply { allow: true, ..Reply::default() }).unwrap();
+    assert_eq!(deck.all.heavy().iter().map(|l| l.running).collect::<Vec<_>>(), [true, false]);
+    deck.all.shared.heavy.forget("x", Instant::now());
+    assert_eq!(rest(&c).await.last().unwrap(), "ran");
+
+    // And one the person wrote down as a check is not asked about.
+    deck.all.save_recipe("w", Some(Recipe { checks: vec!["npm test".into()], ..Recipe::default() })).unwrap();
+    c.send("heavy".into(), false).unwrap();
+    assert!(["ran", "refused"].contains(&rest(&c).await.last().unwrap().as_str()));
+    assert!(lock(&c.state).asks.is_empty());
+    assert_eq!(lock(&deck.chat("hello").state).said.as_ref().unwrap().mode, Mode::Reads);
 }

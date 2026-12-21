@@ -348,8 +348,8 @@ to keep.
 
 ### Agent profiles
 
-A profile says how a project's agents are started: a runtime, a model, an endpoint, whether they edit
-files without asking, extra variables, and where their key is read from (ADR-0020). The profiles are this
+A profile says how a project's agents are started: a runtime, a model, an endpoint, how freely they
+work in a task, extra variables, and where their key is read from (ADR-0020). The profiles are this
 machine's, in `<config>/profiles.json` with each workspace's choice beside them, and do not travel with
 sync. They are read with `read_profiles`, written with `save_profile{profile}` (no id makes a new one),
 removed with `remove_profile{id}`, and chosen with `choose_profile{workspaceId, id}`, where a null id
@@ -360,8 +360,7 @@ goes back to the runtime's own settings. A project without one starts its agents
   agent starts and is given to that process alone. When it cannot be read, the agent does not start and
   the conversation says why, without the key. A profile with a value shaped like a key anywhere in it, a
   variable named like one, or an endpoint with a login or query in it is refused.
-- **Edits.** `ask` or `edits`; for Claude Code that is `--permission-mode default` or `acceptEdits`. Our
-  hook and the project's rules hold above either. Codex has no such choice, so it is not offered.
+- **Permissions.** `edits` or `ask`, below.
 - **Endpoint.** For Claude Code, `ANTHROPIC_BASE_URL`; for Codex, a model provider in its configuration,
   which has to speak the Responses API. The variable a key is given as defaults to the runtime's own,
   `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
@@ -369,6 +368,33 @@ goes back to the runtime's own settings. A project without one starts its agents
 A profile takes effect from the next agent that starts. The project's rules are checked against the
 profile's runtime. A conversation keeps the runtime it began with, whatever the profile becomes: only
 that runtime has what was said in it.
+
+### How far an agent goes unasked
+
+There are three modes. The deck's hook keeps to them, not the agent's prompt, so each means the same in
+every runtime. A conversation says which it is in, as `mode` beside `runtime`, and the window shows both
+under the message box.
+
+| Mode | Where | Without asking | A person is asked | Refused |
+| --- | --- | --- | --- | --- |
+| `reads` | every chat | reading files, commands that only read | connected services, skills | everything that changes something |
+| `edits` | a task, unless its profile says `ask` | edits and commands in the task's own copy | what reaches beyond the copy, unless the project's rules allow it | another working copy |
+| `ask` (`asks`) | a task whose profile says `ask` | reading, and the recipe's checks exactly as written | every edit, every command not known to only read, and the above | another working copy |
+
+A changed profile holds from the agent's next step. An agent allowed "for this conversation" is allowed
+that kind of thing for that reason only: edits in the copy do not cover a file outside it.
+
+What each runtime adds:
+
+- **Claude Code** is started with `--permission-mode default`. The person's own settings still apply
+  where the hook has nothing against a call. Its `plan`, `acceptEdits` and `bypassPermissions` modes are
+  not used: the first is what a chat is for, and the hook stands above the others.
+- **Codex** is started with `approvalPolicy: untrusted`, and its approvals are answered as the hook
+  decided. A chat also has its `read-only` sandbox with the network open. A task has none
+  (`danger-full-access`), because the project's tools need the machine, as with Claude Code.
+
+A command that hides what it does, in a script say, is not seen through. In a task the modes are a
+safeguard against an agent that goes further than was meant, not a fence.
 
 ### Codex
 
