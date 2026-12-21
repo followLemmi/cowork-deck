@@ -12,6 +12,8 @@ use std::collections::HashMap;
 
 /// The name of our hook, which it calls before every tool.
 const GATE: &str = "gate";
+/// The name of our hook after a command, which says it is over.
+const RAN: &str = "ran";
 
 const CHAT: &str = "This is a chat. You may read and discuss the code but not change anything. Its issues, \
     pull requests and their checks are yours to read too, in this repository, with `gh` commands that only read: \
@@ -123,7 +125,10 @@ pub fn forgotten(complaint: &str) -> bool {
 pub fn initialize(id: &str) -> Value {
     request(id, json!({
         "subtype": "initialize",
-        "hooks": { "PreToolUse": [{ "matcher": "", "hookCallbackIds": [GATE], "timeout": 600 }] },
+        "hooks": {
+            "PreToolUse": [{ "matcher": "", "hookCallbackIds": [GATE], "timeout": 600 }],
+            "PostToolUse": [{ "matcher": "Bash", "hookCallbackIds": [RAN] }],
+        },
     }))
 }
 
@@ -169,6 +174,18 @@ pub fn verdict(id: &str, verdict: &Verdict) -> Value {
     } }))
 }
 
+/// Our hook refuses, for a reason that is not always the same.
+pub fn deny(id: &str, why: &str) -> Value {
+    respond(id, json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why,
+    } }))
+}
+
+/// Our hook after a command has nothing to say.
+pub fn heard(id: &str) -> Value {
+    respond(id, json!({}))
+}
+
 pub fn refuse(id: &str, why: &str) -> Value {
     respond(id, json!({ "behavior": "deny", "message": why }))
 }
@@ -201,8 +218,11 @@ pub enum Heard {
     Session(String),
     /// It answered a request of ours.
     Answered { id: String, error: Option<String> },
-    /// Our hook is asked about a tool.
-    Gate { id: String, tool: String, input: Value },
+    /// Our hook is asked about a tool. `call` names the call, and `subagent` says a
+    /// subagent makes it.
+    Gate { id: String, tool: String, input: Value, call: String, subagent: bool },
+    /// A command is over, and printed this.
+    Ran { id: String, call: String, printed: String },
     Ask(Ask),
     /// What it asked needs no answer any more.
     Withdrawn(String),
@@ -477,7 +497,18 @@ impl Reader {
                 id,
                 tool: text(&r["input"]["tool_name"]).unwrap_or_default(),
                 input: r["input"]["tool_input"].clone(),
+                call: text(&r["input"]["tool_use_id"]).unwrap_or_default(),
+                subagent: r["input"]["agent_id"].as_str().is_some_and(|a| !a.is_empty()),
             },
+            Some("hook_callback") if r["callback_id"] == RAN => {
+                let out = &r["input"]["tool_response"];
+                // A call that failed has its error as a string.
+                let printed = match out.as_str() {
+                    Some(error) => error.to_string(),
+                    None => [&out["stdout"], &out["stderr"]].iter().filter_map(|o| o.as_str()).collect::<Vec<_>>().join("\n"),
+                };
+                Heard::Ran { id, call: text(&r["input"]["tool_use_id"]).unwrap_or_default(), printed }
+            }
             Some("can_use_tool") => {
                 let by = r["agent_id"].as_str().and_then(|a| self.tasks.get(a)).and_then(|&i| log.body(i));
                 let tool = text(&r["tool_name"]).unwrap_or_default();
