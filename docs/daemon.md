@@ -346,6 +346,28 @@ A project with no rules written down, and one whose rules cannot be read, is str
 about and only Claude Code works on it. A chat about nothing in particular has no project and no rules
 to keep.
 
+### Agent profiles
+
+A profile says how a project's agents are started: a runtime, a model, an endpoint, whether they edit
+files without asking, extra variables, and where their key is read from (ADR-0020). The profiles are this
+machine's, in `<config>/profiles.json` with each workspace's choice beside them, and do not travel with
+sync. They are read with `read_profiles`, written with `save_profile{profile}` (no id makes a new one),
+removed with `remove_profile{id}`, and chosen with `choose_profile{workspaceId, id}`, where a null id
+goes back to the runtime's own settings. A project without one starts its agents as the runtime would.
+
+- **No key is kept.** A key is a reference, per ADR-0001: a variable of the daemon's environment, or a
+  command that prints it, such as `secret-tool lookup …` or a password manager's. It is read each time an
+  agent starts and is given to that process alone. When it cannot be read, the agent does not start and
+  the conversation says why, without the key. A profile with a value shaped like a key anywhere in it, a
+  variable named like one, or an endpoint with a login or query in it is refused.
+- **Edits.** `ask` or `edits`; for Claude Code that is `--permission-mode default` or `acceptEdits`. Our
+  hook and the project's rules hold above either.
+- **Endpoint.** For Claude Code, `ANTHROPIC_BASE_URL`. The variable a key is given as defaults to the
+  runtime's own, `ANTHROPIC_API_KEY`.
+
+A profile takes effect from the next agent that starts. The project's rules are checked against the
+profile's runtime.
+
 ## Schedules
 
 A scenario on a schedule runs whether or not anybody is attached, in the workspace it is pinned to. Its

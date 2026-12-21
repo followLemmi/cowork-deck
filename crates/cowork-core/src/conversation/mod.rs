@@ -107,6 +107,7 @@ struct Shared {
     places: machine::Places,
     recipes: crate::work::recipe::Recipes,
     rules: crate::work::rules::AllRules,
+    profiles: crate::work::profiles::Profiles,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
     /// No new work is taken. Set and read under the lock on `Conversations::all`
@@ -196,6 +197,23 @@ pub struct Head {
     held: bool,
 }
 
+/// The agent profiles, which workspace uses which, and the runtimes to make one for.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profiles {
+    profiles: Vec<crate::work::profiles::Profile>,
+    defaults: std::collections::BTreeMap<String, String>,
+    runtimes: Vec<Offered>,
+}
+
+/// A runtime a profile may name, and the variable it reads its key from.
+#[derive(Debug, Serialize)]
+pub struct Offered {
+    id: &'static str,
+    name: &'static str,
+    key: &'static str,
+}
+
 /// What [`Conversation::read`] answers.
 #[derive(Debug, Serialize)]
 pub struct Update {
@@ -223,6 +241,7 @@ impl Conversations {
             places: machine::Places::default(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
+            profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
             #[cfg(test)]
@@ -309,6 +328,31 @@ impl Conversations {
         machine::hold(&limits).map_err(|why| failed(format!("saved, but the agents' share of memory is not held to it ({why})")))?;
         (self.shared.listed)();
         Ok(self.machine())
+    }
+
+    pub fn profiles(&self) -> Profiles {
+        let book = self.shared.profiles.book();
+        Profiles {
+            profiles: book.profiles,
+            defaults: book.defaults,
+            runtimes: runtime::all().iter().map(|r| Offered { id: r.id(), name: r.name(), key: r.key() }).collect(),
+        }
+    }
+
+    pub fn save_profile(&self, profile: crate::work::profiles::Profile) -> Result<crate::work::profiles::Profile, WireError> {
+        let ids: Vec<&str> = runtime::all().iter().map(|r| r.id()).collect();
+        self.shared.profiles.save(profile, &ids).map_err(failed)
+    }
+
+    pub fn remove_profile(&self, id: &str) -> Result<Profiles, WireError> {
+        self.shared.profiles.remove(id).map_err(failed)?;
+        Ok(self.profiles())
+    }
+
+    /// `None` for the runtime's own settings.
+    pub fn choose_profile(&self, workspace_id: &str, id: Option<&str>) -> Result<Profiles, WireError> {
+        self.shared.profiles.set_default(workspace_id, id).map_err(failed)?;
+        Ok(self.profiles())
     }
 
     pub fn list(&self) -> Vec<Listed> {
@@ -497,12 +541,32 @@ impl Shared {
         workspace_id.map(|w| self.rules.get(w)).unwrap_or_default()
     }
 
-    /// Whether the project's rules let our runtime work on it, before anything begins.
+    /// Whether the project's rules let its runtime work on it, before anything begins.
     fn may_run(&self, workspace_id: Option<&str>) -> Result<(), WireError> {
-        match self.rules(workspace_id).refuses(self.runtime.id()) {
-            Some(why) => Err(failed(why)),
-            None => Ok(()),
+        let profile = workspace_id.and_then(|w| self.profiles.of(w));
+        let runtime = profile.as_ref().map_or(self.runtime.id(), |p| p.runtime.as_str());
+        if let Some(why) = self.rules(workspace_id).refuses(runtime) {
+            return Err(failed(why));
         }
+        match profile {
+            Some(p) if p.runtime != self.runtime.id() => Err(failed(format!("The profile {} runs in a runtime this deck cannot start yet.", p.name))),
+            _ => Ok(()),
+        }
+    }
+
+    /// What an agent started with a profile has in its environment beside the rest:
+    /// its variables, its endpoint and its key, which is read now and kept nowhere.
+    fn profiled(&self, profile: &crate::work::profiles::Profile) -> Result<Vec<(String, String)>, String> {
+        let mut env: Vec<(String, String)> = profile.env.iter().map(|v| (v.name.clone(), v.value.clone())).collect();
+        if let Some(address) = &profile.endpoint {
+            env.extend(self.runtime.endpoint(address));
+        }
+        if let Some(credential) = &profile.credential {
+            let key = crate::work::profiles::read_key(credential, crate::which::login_path().as_deref())
+                .map_err(|why| format!("The key of the profile {} could not be read: {why}.", profile.name))?;
+            env.push((credential.variable.clone(), key));
+        }
+        Ok(env)
     }
 }
 

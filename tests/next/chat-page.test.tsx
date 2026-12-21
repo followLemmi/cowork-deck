@@ -221,7 +221,7 @@ it("drafts a recipe that nothing runs until it is saved, and checks a task by it
   await click("Check", page.querySelector(".bar")!);
   expect(feed()).toContain("no checks");
 
-  await click("Recipe and rules of relay");
+  await click("Settings of relay");
   expect(page.querySelector("main")!.textContent).toContain("A draft read from the project");
   const [files, , checks] = page.querySelectorAll<HTMLTextAreaElement>(".recipe textarea");
   expect(files.value).toBe(".env");
@@ -240,7 +240,7 @@ it("drafts a recipe that nothing runs until it is saved, and checks a task by it
   expect(failed.textContent).toContain("npx vitest run");
   expect(failed.querySelector("pre")!.textContent).toContain("expected 0 to be null");
 
-  await click("Recipe and rules of relay");
+  await click("Settings of relay");
   await click("Forget it");
   expect(page.querySelector("main")!.textContent).toContain("Forgotten");
 });
@@ -288,7 +288,7 @@ it("adds an agent to a task, shows it under the task, and what became of its wor
 });
 
 it("starts a project strict, and lets the person say what its agents do without asking", async () => {
-  await click("Recipe and rules of relay");
+  await click("Settings of relay");
   const rules = () => page.querySelector<HTMLElement>(".rules")!;
   expect(rules().textContent).toContain("so the project is strict");
   const pressed = () => [...rules().querySelectorAll(".rule")].map((r) => r.querySelector("[aria-pressed=true]")!.textContent);
@@ -300,4 +300,37 @@ it("starts a project strict, and lets the person say what its agents do without 
   expect(pressed()[0]).toBe("Go ahead");
   expect(rules().textContent).toContain("who may see the code");
   expect(button("Save", rules()).disabled).toBe(true);
+});
+
+it("makes an agent profile that keeps no key, and starts a project's agents with it", async () => {
+  await click("Settings of relay");
+  const agent = () => page.querySelector<HTMLElement>(".agent-part")!;
+  const chosen = () => [...agent().querySelectorAll<HTMLInputElement>("input[type=radio]")].map((r) => r.checked);
+  const field = (name: string) => [...agent().querySelectorAll(".entry")]
+    .find((f) => f.querySelector(".name")?.textContent === name)!.querySelector<HTMLInputElement>("input, textarea")!;
+  expect(agent().textContent).toContain("Claude Code's own settings");
+  expect(chosen()).toEqual([true]);
+
+  await click("New profile", agent());
+  type(field("Name"), "Work");
+  type(field("Model"), "claude-sonnet-5-5");
+  await click("A command", agent());
+  expect(field("Given as").value).toBe("ANTHROPIC_API_KEY");
+  type(field("Command"), "echo sk-ant-api03-abcdefghijklmnopqrstuv");
+  await click("Save the profile", agent());
+  expect(agent().querySelector("[role=alert]")!.textContent).toContain("a profile does not keep keys");
+
+  type(field("Command"), "secret-tool lookup service anthropic");
+  await click("Without asking", agent());
+  await click("Save the profile", agent());
+  expect(agent().textContent).toContain("Saved. This project's next agents start with Work.");
+  expect(chosen()).toEqual([false, true]);
+  expect(agent().querySelector(".profile:last-child .dim")!.textContent)
+    .toBe("Claude Code · claude-sonnet-5-5 · edits without asking · key from a command");
+
+  await click("Change Work", agent());
+  expect(field("Command").value).toBe("secret-tool lookup service anthropic");
+  await click("Remove it", agent());
+  expect(agent().textContent).toContain("Work is removed");
+  expect(chosen()).toEqual([true]);
 });

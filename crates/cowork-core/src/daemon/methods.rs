@@ -58,6 +58,7 @@ pub const OWN: &[&str] = &[
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
+    "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -246,6 +247,7 @@ pub const HERE: &[&str] = &[
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
+    "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -625,6 +627,29 @@ impl Attached {
                 struct P { workspace_id: String, rules: crate::work::rules::Rules }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.save_rules(&p.workspace_id, p.rules))
+            }
+            "read_profiles" => {
+                read::<Nothing>(params)?;
+                work(move || Ok::<_, WireError>(daemon.conversations.profiles()))
+            }
+            "save_profile" => {
+                #[derive(Deserialize)]
+                struct P { profile: crate::work::profiles::Profile }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.save_profile(p.profile))
+            }
+            "remove_profile" => {
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.remove_profile(&p.id))
+            }
+            "choose_profile" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, id: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.choose_profile(&p.workspace_id, p.id.as_deref()))
             }
             "read_recipe" => {
                 #[derive(Deserialize)]
