@@ -48,6 +48,12 @@ const PLAN = `Three pull requests, each of which can be reviewed on its own. The
 
 Support asked for the order number first, so the search is in the third.`;
 
+const NOTICED = `Noted. I'll stay on the headings.
+
+\`\`\`task
+{ "title": "Keep emoji in imported headings", "brief": "The importer drops a heading that starts with an emoji, so its notes are filed under the one above. Done when a vault with such headings imports with all of them." }
+\`\`\``;
+
 const PLANNING: New[] = [
   { kind: "person", text: "Support wants to see every refund and its attempts. Break it into tasks." },
   read("src/settle.ts"), read("src/routes/payments.ts"),
@@ -163,6 +169,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       { kind: "merge", agent: 2, files: ["tests/headings.test.ts", "tests/fixtures/deep.md"], commit: "4f1c2a9e", conflict: null, settled: null },
       { kind: "merge", agent: 2, files: ["src/index.ts"], commit: null, settled: null,
         conflict: "src/index.ts\n  const key = heading.text\n<<<<<<< index-headings\n    .trim().toLowerCase();\n=======\n    .normalize(\"NFC\").trim();\n>>>>>>> index-headings-agent-2\n  return key;" },
+      { kind: "person", text: "Make a task: the importer drops headings that start with an emoji." },
+      { kind: "text", text: NOTICED },
       { kind: "merge", agent: 2, files: ["src/index.ts"], commit: "9b07d31c", conflict: null,
         settled: "--- a/src/index.ts\n+++ b/src/index.ts\n@@ -12,3 +12,3 @@\n   const key = heading.text\n-    .trim().toLowerCase();\n+    .normalize(\"NFC\").trim().toLowerCase();\n   return key;" },
     ], { task: index });
@@ -236,7 +244,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     changed(f, { state: "working", busy: true, activity: first, held: false });
     f.timer = setTimeout(() => {
       if (/ask/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: [question, permission] });
-      else write(f, /long/i.test(text) ? Array(12).fill(ANSWER).join("\n\n") : /plan|tasks/i.test(text) && !f.head.task ? PLAN : ANSWER);
+      else write(f, /long/i.test(text) ? Array(12).fill(ANSWER).join("\n\n") : /make a task/i.test(text) ? NOTICED : /plan|tasks/i.test(text) && !f.head.task ? PLAN : ANSWER);
     }, 900);
   };
 
@@ -274,6 +282,21 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       setTimeout(() => { goal.summary = "The page only reads. Attempts are kept in a table of their own, written on every try. Support finds a refund by its order number."; tell("sessions://changed", null); }, 1500);
       tell("sessions://changed", null);
       return { goal, tasks: ids.map((id) => tasks.get(id)), note: null };
+    },
+    plan_task({ session, title, brief }) {
+      const from = get(session).head;
+      const goal = from.task ? goals.get(tasks.get(from.task)?.goal ?? "") : [...goals.values()].reverse().find((g) => g.chat === from.session);
+      const n = 300 + tasks.size;
+      const id = addTask(String(title), from.workspaceId!, 0, String(title).toLowerCase().replace(/\W+/g, "-"), 0, 0, {
+        chat: from.session, planned: { brief: String(brief) },
+        issue: { id: String(n), title: String(title), url: `https://github.com/acme/${from.workspaceId}/issues/${n}` },
+      });
+      if (goal) {
+        goal.tasks.push(id);
+        tasks.get(id)!.goal = goal.id;
+      }
+      tell("sessions://changed", null);
+      return { task: tasks.get(id), note: null };
     },
     start_planned({ task, text }) {
       const t = tasks.get(String(task))!;

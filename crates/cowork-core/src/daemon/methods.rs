@@ -56,7 +56,7 @@ pub const OWN: &[&str] = &[
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
-    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned",
+    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -243,7 +243,7 @@ pub const HERE: &[&str] = &[
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
-    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned",
+    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -488,6 +488,12 @@ impl Attached {
                 struct P { chat: String, plan: crate::conversation::plan::Plan }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.create_plan(&p.chat, p.plan))
+            }
+            "plan_task" => {
+                #[derive(Deserialize)]
+                struct P { session: String, title: String, #[serde(default)] brief: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.plan_task(&p.session, crate::conversation::plan::Step { title: p.title, brief: p.brief, after: Vec::new() }))
             }
             "list_goals" => {
                 read::<Nothing>(params)?;
