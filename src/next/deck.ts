@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Listed, Placed, Plan, Recipe, Reported, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Recipe, Reported, Standing, Task, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -95,6 +95,12 @@ export class Deck {
   };
 
   /** Pause a goal, so that its next task waits for the person, or let it go on. */
+  /** Change what the agents may take of the machine. */
+  readonly saveLimits = async (limits: Limits): Promise<void> => {
+    await this.host.call("save_limits", { limits });
+    await this.refresh();
+  };
+
   readonly holdGoal = async (goal: string, held: boolean): Promise<void> => {
     await this.host.call("hold_goal", { goal, held });
     await this.refresh();
@@ -227,7 +233,7 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, tasks, goals, heavy] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, tasks, goals, heavy, machine] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
@@ -235,9 +241,10 @@ export class Deck {
         unlessOld<Task[]>("list_tasks"),
         unlessOld<Goal[]>("list_goals"),
         unlessOld<Heavy[]>("list_heavy"),
+        unlessOld<MachineState>("read_machine"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, tasks, goals, heavy }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, tasks, goals, heavy, machine }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);
