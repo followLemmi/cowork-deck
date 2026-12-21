@@ -1,6 +1,6 @@
 /** Where everything is: each workspace with the sessions in it. A row keeps its
  *  place whatever happens to the session; what needs a person is `Overview`'s. */
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import type { Place } from "./App";
 import { Look } from "./Look";
 import { waitingFor, type Session, type Workspace } from "./model";
@@ -14,6 +14,8 @@ interface Props {
   canTask: boolean;
   place: Place;
   go: (to: Place) => void;
+  /** Which machine this is, under the header. */
+  machine?: ReactNode;
 }
 
 /** Arrows go from row to row, so that the list is not walked by Tab alone. */
@@ -27,7 +29,7 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go }: Props) {
+export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   const sessions = all.filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
@@ -52,6 +54,7 @@ export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go
         <h1>Cowork</h1>
         <Look />
       </header>
+      {machine}
       <nav aria-label="Sessions" onKeyDown={walk}>
         <button type="button" className="row" aria-current={place.at === "overview" || undefined} onClick={() => go({ at: "overview" })}>
           <Icon name="overview" />

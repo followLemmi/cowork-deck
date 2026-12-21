@@ -3,17 +3,20 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Core, Heard, Host } from "./host";
 
-export const tauriHost: Host = {
-  attach(heard) {
-    const channel = new Channel<Heard>();
-    channel.onmessage = heard;
-    return invoke<Core>("deck_attach", { heard: channel });
-  },
-  call(method, params = {}) {
-    return invoke("deck_call", { method, params });
-  },
-  open(url) {
-    // The browser comes to the front, or there is none to say it in.
-    openUrl(url).catch((why) => console.warn("could not open", url, why));
-  },
-};
+/** To the daemon of `machine`, by its id, or of this machine. */
+export function tauriHost(machine: string | null): Host {
+  return {
+    attach(heard) {
+      const channel = new Channel<Heard>();
+      channel.onmessage = heard;
+      return invoke<Core>("deck_attach", { machine, heard: channel });
+    },
+    call(method, params = {}) {
+      return invoke("deck_call", { machine, method, params });
+    },
+    open(url) {
+      // The browser comes to the front, or there is none to say it in.
+      openUrl(url).catch((why) => console.warn("could not open", url, why));
+    },
+  };
+}

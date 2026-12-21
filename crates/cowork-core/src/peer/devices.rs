@@ -76,12 +76,7 @@ impl Devices {
     /// The list at `path`. A file that cannot be read is an error and not an empty
     /// list: the next pairing would write over whatever was in it.
     pub fn open(path: &Path) -> io::Result<Devices> {
-        let list = match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        Ok(Devices { path: path.to_path_buf(), list: Mutex::new(list), code: Mutex::new(None) })
+        Ok(Devices { path: path.to_path_buf(), list: Mutex::new(read_list(path)?), code: Mutex::new(None) })
     }
 
     pub fn list(&self) -> Vec<Device> {
@@ -149,12 +144,26 @@ impl Devices {
     }
 
     fn write(&self, list: &[Device]) -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        let text = serde_json::to_string_pretty(list).map_err(io::Error::other)?;
-        crate::store::Store::write_atomic(&self.path, &text)?;
-        // Whoever can write it can let a machine in.
-        std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600))
+        write_list(&self.path, list)
     }
+}
+
+/// A list of machines at `path`. One that cannot be read is an error and not an
+/// empty list, or the next change would write over whatever was in it.
+pub(super) fn read_list(path: &Path) -> io::Result<Vec<Device>> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+pub(super) fn write_list(path: &Path, list: &[Device]) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let text = serde_json::to_string_pretty(list).map_err(io::Error::other)?;
+    crate::store::Store::write_atomic(&path.to_path_buf(), &text)?;
+    // Whoever can write the list of devices can let a machine in.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
 #[cfg(test)]

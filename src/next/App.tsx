@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Deck, DeckState } from "./deck";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
+import { MachineLine, MachinesPage, type Looking } from "./Machines";
 import { OpenLink } from "./Markdown";
 import { sessionsOf, type Session } from "./model";
 import { New } from "./New";
@@ -41,22 +42,26 @@ export type Place =
   | { at: "overview" }
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session }
-  | { at: "recipe"; workspace: string };
+  | { at: "recipe"; workspace: string }
+  | { at: "machines" };
 
 const OVERVIEW: Place = { at: "overview" };
 
-export function App({ deck }: { deck: Deck }) {
+/** `looking`: which machine this is, where there are others to look at. */
+export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
   const state = useSyncExternalStore(deck.watch, deck.read);
   const [place, go] = useState<Place>(OVERVIEW);
   const now = useNow();
   const { link, known } = state;
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);
+  // Another machine that cannot be had leaves the way back to this one open.
+  const back = looking?.current ? () => looking.choose(null) : undefined;
 
-  if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} />;
+  if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} />;
   if (!known) {
     return state.problem
-      ? <Failed why={{ kind: "refused", message: state.problem }} retry={() => void deck.connect()} />
-      : <Connecting />;
+      ? <Failed why={{ kind: "refused", message: state.problem }} retry={() => void deck.connect()} back={back} />
+      : <Connecting back={back} />;
   }
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
@@ -67,7 +72,8 @@ export function App({ deck }: { deck: Deck }) {
   return (
     <OpenLink value={deck.host.open}>
     <div className="shell">
-      <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go} />
+      <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go}
+        machine={looking && <MachineLine looking={looking} direct={state.direct} go={() => go({ at: "machines" })} />} />
       <main className="stage">
         {here.at === "new" ? (
           <New key={here.joining?.id ?? here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
@@ -75,6 +81,7 @@ export function App({ deck }: { deck: Deck }) {
             start={async (what, text) => go({ at: "session", id: await deck.start(what, text) })}
             join={async (task, text) => go({ at: "session", id: await deck.addAgent(task, text) })} issues={deck.listIssues} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
+          : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
           : current ? <SessionPage key={current.id} session={current} />
           : <Overview sessions={sessions} canChat={canChat} now={now} go={go} />}

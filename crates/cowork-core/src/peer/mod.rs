@@ -17,10 +17,15 @@
 //! code is first asked for, or at start when the list is not empty.
 
 pub mod devices;
+pub mod hosts;
+
+/// For a client of [`Caller`], which names machines and holds connections.
+pub use iroh::endpoint::Connection;
+pub use iroh::EndpointId;
 
 use devices::{Device, Devices};
-use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use iroh::endpoint::{presets, RecvStream, SendStream};
+use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
@@ -160,6 +165,9 @@ pub struct Peers {
     key: SecretKey,
     reach: Reach,
     pub devices: Devices,
+    /// The machines this one paired with, and the way to them.
+    pub hosts: hosts::Hosts,
+    caller: Caller,
     endpoint: tokio::sync::OnceCell<Endpoint>,
     /// Every connection of a paired device, until it closes.
     live: Mutex<Vec<Connection>>,
@@ -186,7 +194,17 @@ impl Peers {
     pub fn open(dir: &Path, reach: Reach) -> io::Result<Arc<Peers>> {
         let key = key(dir)?;
         let devices = Devices::open(&dir.join("devices.json"))?;
-        Ok(Arc::new(Peers { key, reach, devices, endpoint: Default::default(), live: Default::default() }))
+        let hosts = hosts::Hosts::open(&dir.join("hosts.json"))?;
+        let caller = Caller::new(key.clone(), reach.calling());
+        Ok(Arc::new(Peers { key, reach, devices, hosts, caller, endpoint: Default::default(), live: Default::default() }))
+    }
+
+    /// Pair this machine with `host` by the code it showed, and keep it among the
+    /// machines this one may reach.
+    pub async fn pair_with(&self, host: EndpointAddr, code: &str) -> Result<Device, String> {
+        let id = host.id.to_string();
+        let name = self.caller.pair(host, code, &machine_name()).await?;
+        self.hosts.add(&id, &name).map_err(|e| format!("paired, but could not keep it ({e})"))
     }
 
     pub fn id(&self) -> EndpointId {
@@ -325,12 +343,56 @@ pub async fn connect(ep: &Endpoint, host: EndpointAddr) -> Result<(Connection, S
     Ok((conn, tokio::io::join(recv, send)))
 }
 
+impl Reach {
+    /// How one that is this reaches out to others.
+    pub fn calling(self) -> Reach {
+        match self {
+            Reach::Host | Reach::Client => Reach::Client,
+            Reach::Here => Reach::Here,
+        }
+    }
+}
+
+/// This machine's way out to the machines it paired with: one endpoint for all of
+/// them, with this machine's key, bound when it is first needed.
+pub struct Caller {
+    key: SecretKey,
+    reach: Reach,
+    endpoint: tokio::sync::OnceCell<Endpoint>,
+}
+
+impl Caller {
+    pub fn new(key: SecretKey, reach: Reach) -> Caller {
+        Caller { key, reach, endpoint: Default::default() }
+    }
+
+    async fn endpoint(&self) -> Result<&Endpoint, String> {
+        self.endpoint.get_or_try_init(|| endpoint(self.key.clone(), self.reach, vec![])).await
+    }
+
+    /// A stream of the protocol with `host`, which must have paired this machine.
+    pub async fn connect(&self, host: EndpointAddr) -> Result<(Connection, Stream), String> {
+        connect(self.endpoint().await?, host).await
+    }
+
+    /// Pair with `host` as `name`; what the host calls itself, on a yes.
+    pub async fn pair(&self, host: EndpointAddr, code: &str, name: &str) -> Result<String, String> {
+        pair(self.endpoint().await?, host, code, name).await
+    }
+}
+
 /// Why a host closed a connection, in words, if it said.
 pub fn closed_because(conn: &Connection) -> Option<String> {
     match conn.close_reason()? {
         iroh::endpoint::ConnectionError::ApplicationClosed(c) => Some(String::from_utf8_lossy(&c.reason).into_owned()),
         other => Some(other.to_string()),
     }
+}
+
+/// Whether the host closed it because this machine is not, or no longer, paired.
+pub fn not_paired(conn: &Connection) -> bool {
+    matches!(conn.close_reason(), Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+        if c.error_code == NOT_PAIRED.into() || c.error_code == REVOKED.into())
 }
 
 /// Whether a connection goes straight to the other machine or through a relay.
