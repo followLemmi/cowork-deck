@@ -21,6 +21,20 @@ exists but has not started yet has no state.
 
 ## Decision
 
+**A chat sees everything a task would start from, and changes nothing.** Planning
+needs more than code, so a chat reads:
+
+- the project's code on any branch, and its history, as it does today;
+- the workspace's tracker: issues, goals and their comments, through the deck's
+  tools, so that ADR-0025's scope holds;
+- pull requests, their reviews and diffs, and the results of their checks;
+- the project's memory and the web.
+
+Its only way to change something is a draft the person turns into a goal or a task.
+A comment, a label, or a move on the tracker is still asked for, as ADR-0025 says.
+Nothing that writes a file, builds or runs tests is allowed, because a chat has no
+working copy of its own to do it in.
+
 **A chat can end in a plan.** The agent drafts the tasks in the conversation: a
 title, what to build and when it is done, in order, with "after" links where one
 task needs another merged. The person edits, removes and reorders them, then creates
