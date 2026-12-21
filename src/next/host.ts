@@ -1,4 +1,5 @@
-/** What the interface stands on: one connection to one daemon.
+/** What the interface stands on: one connection to one daemon, of this machine or
+ *  of another that paired it.
  *
  *  Everything in `src/next` is written against this and nothing else, so that the
  *  same interface can reach another machine's daemon, or run in a browser. The app's
@@ -15,11 +16,13 @@ export interface Core {
 /** What the daemon sends unasked. `closed` is the last thing a connection says. */
 export type Heard =
   | { kind: "event"; event: string; data: unknown }
+  /** Whether the connection to another machine goes straight to it or through a relay. */
+  | { kind: "route"; direct: boolean }
   | { kind: "closed" };
 
 /** Why there is no connection. `message` is for a person. */
 export interface NotAttached {
-  kind: "version" | "refused" | "inUse" | "didNotStart";
+  kind: "version" | "refused" | "inUse" | "didNotStart" | "unreachable" | "notPaired";
   message: string;
 }
 

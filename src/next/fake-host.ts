@@ -2,7 +2,9 @@
  *
  *  `npm run dev`, then `/next.html`. `?fail=inUse` (or another kind of failure)
  *  shows that screen, `?empty` a deck with nothing in it, `?lose` a connection
- *  that breaks after a moment, `?old` a daemon of an earlier release. */
+ *  that breaks after a moment, `?old` a daemon of an earlier release. Another
+ *  machine is `machine`: a server with one project, reached through a relay at
+ *  first and then directly. */
 import { fakeChats } from "./fake-chats";
 import type { Heard, Host, NotAttached } from "./host";
 import type { Info, Placed, Reported, Workspace } from "./model";
@@ -27,7 +29,17 @@ const started: [title: string, workspace: string | null, state: Reported, minute
   ["Look through the logs", null, "idle", 1500],
 ];
 
-export function fakeHost(ask: URLSearchParams): Host {
+/** What a machine looks like to another, as the daemon lists it. */
+export interface Machine {
+  id: string;
+  name: string;
+  pairedMs: number;
+}
+
+const SERVER: Machine = { id: "5e7a0c".padEnd(64, "0"), name: "build-server", pairedMs: Date.now() - 3 * 86_400_000 };
+
+export function fakeHost(ask: URLSearchParams, machine: string | null = null): Host {
+  if (machine) return otherMachine(machine === SERVER.id);
   const now = Date.now();
   const sessions: Info[] = ask.has("empty") ? [] : started.map(([, workspaceId, state, minutes], i) => ({
     session: `s${i}`,
@@ -40,6 +52,33 @@ export function fakeHost(ask: URLSearchParams): Host {
     exit: state === "ended" ? { session: `s${i}`, ok: false, code: 101, signal: null, unknown: false } : null,
   }));
   const placed: Placed[] = started.map(([name], i) => ({ sessionId: `s${i}`, name }));
+  // Pairing, as far as the window sees it.
+  let hosts: Machine[] = ask.has("empty") ? [] : [SERVER];
+  let devices: Machine[] = ask.has("empty") ? [] : [{ id: "a1b2c3".padEnd(64, "0"), name: "travel-laptop", pairedMs: now - 20 * 86_400_000 }];
+  const machines: Record<string, (p: Record<string, unknown>) => unknown> = {
+    this_device: () => ({ id: "d00d".padEnd(64, "f"), name: "workstation" }),
+    list_hosts: () => hosts,
+    list_devices: () => devices,
+    pair_device: () => ({ code: "7PVX-YW9B", ticket: `${"d00d".padEnd(64, "f")}:7PVX-YW9B`, expiresInS: 600 }),
+    revoke_device: ({ id }) => {
+      const was = devices.some((d) => d.id === id);
+      devices = devices.filter((d) => d.id !== id);
+      return was;
+    },
+    pair_with: ({ ticket }) => {
+      const [id, code] = String(ticket).trim().split(":");
+      if (!/^[0-9a-f]{64}$/.test(id ?? "")) throw { code: "bad-params", message: "the first half of the ticket is not a machine's id" };
+      if (code !== "7PVX-YW9B") throw { code: "failed", message: "that is not the code this machine showed" };
+      const host = { id, name: "home-desktop", pairedMs: Date.now() };
+      hosts = [...hosts.filter((h) => h.id !== id), host];
+      return host;
+    },
+    forget_host: ({ id }) => {
+      const was = hosts.some((h) => h.id === id);
+      hosts = hosts.filter((h) => h.id !== id);
+      return was;
+    },
+  };
   const answers: Record<string, unknown> = {
     list_workspaces: ask.has("empty") ? [] : workspaces,
     list_sessions: { you: "client-1", sessions },
@@ -63,7 +102,37 @@ export function fakeHost(ask: URLSearchParams): Host {
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
       if (method in chats) return structuredClone(await chats[method](params)) as T;
+      if (method in machines) return structuredClone(machines[method](params)) as T;
       if (!(method in answers)) throw { code: "unknown-method", message: `there is no method \`${method}\`` };
+      return structuredClone(answers[method]) as T;
+    },
+    open(url) {
+      window.open(url, "_blank", "noreferrer");
+    },
+  };
+}
+
+/** The server: one project and nothing running, through a relay and then direct.
+ *  Any other machine has unpaired this one. */
+function otherMachine(lets: boolean): Host {
+  const chats = fakeChats(() => {}, true);
+  const answers: Record<string, unknown> = {
+    list_workspaces: [{ id: "deploy", name: "deploy", color: "#7fb7be", path: "/srv/deploy" }],
+    list_sessions: { you: "client-2", sessions: [] },
+    load_layout: [],
+    session_snapshots: {},
+  };
+  return {
+    async attach(heard) {
+      await new Promise((r) => setTimeout(r, 300));
+      if (!lets) throw { kind: "notPaired", message: "this device is not paired with the machine" } satisfies NotAttached;
+      setTimeout(() => heard({ kind: "route", direct: false }), 0);
+      setTimeout(() => heard({ kind: "route", direct: true }), 2000);
+      return { version: "0.6.0", outdated: false };
+    },
+    async call<T>(method: string, params: Record<string, unknown> = {}) {
+      if (method in chats) return structuredClone(await chats[method](params)) as T;
+      if (!(method in answers)) throw { code: "failed", message: "devices are paired and unpaired at the machine itself" };
       return structuredClone(answers[method]) as T;
     },
     open(url) {

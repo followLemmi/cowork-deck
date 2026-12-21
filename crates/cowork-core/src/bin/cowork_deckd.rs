@@ -32,7 +32,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
   status [--on <machine id>]   what it is doing, which is worth knowing before
                                stopping it; --on asks another machine instead
   invite                       a code another machine can pair with this one by
-  pair <ticket>                pair this machine with the one that showed <ticket>
+  pair <ticket>                pair this machine with the one that showed <ticket>,
+                               and keep it among the machines the window offers
   devices                      the machines paired with this one
   unpair <machine id>          take one off, and close what it has open
 
@@ -201,15 +202,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             Command::Status(Some(id)) => {
                 let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
                 let ep = calling(dir).await?;
-                let (conn, stream) = peer::connect(&ep, host.into()).await?;
-                let greeted = client::connect(stream, &Hello::client(cowork_core::version())).await;
-                let (client, core) = match greeted {
-                    Ok((client, _, core)) => (client, core),
-                    Err(e) => {
-                        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), conn.closed()).await;
-                        return Err(peer::closed_because(&conn).unwrap_or_else(|| e.to_string()));
-                    }
-                };
+                let (conn, client, _, core) = peer::attach(&ep, host.into(), &Hello::client(cowork_core::version())).await?;
                 println!("reached {} {}", host.fmt_short(), if peer::is_direct(&conn) { "directly" } else { "through a relay" });
                 status(client, core).await
             }
@@ -223,11 +216,10 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 Ok(())
             }
             Command::Pair(ticket) => {
-                let ticket: Ticket = ticket.parse()?;
-                let ep = calling(dir).await?;
-                let host = peer::pair(&ep, ticket.host.into(), &ticket.code, &peer::machine_name()).await?;
-                println!("Paired with {host}. Reach it with: cowork-deckd status --on {}", ticket.host);
-                ep.close().await;
+                // Checked here, so that a mistyped one is said before a daemon is asked.
+                let parsed: Ticket = ticket.parse()?;
+                let host = call(here(dir).await?.0, "pair_with", serde_json::json!({ "ticket": ticket })).await?;
+                println!("Paired with {}. Reach it with: cowork-deckd status --on {}", host["name"].as_str().unwrap_or("it"), parsed.host);
                 Ok(())
             }
             Command::Devices => {

@@ -1,0 +1,229 @@
+/** The other machines: which this window is looking at, and which are paired with
+ *  this one either way (ADR-0023). What is paired is always this machine's to say,
+ *  so all of it is asked of this machine's daemon, whichever one is looked at. */
+import { useState, useSyncExternalStore } from "react";
+import type { Host } from "./host";
+import { messageOf } from "./host";
+import { Button, Icon } from "./parts";
+
+/** A machine as the daemon lists it, either way round. */
+export interface Machine {
+  id: string;
+  name: string;
+  pairedMs: number;
+}
+
+interface Invitation {
+  code: string;
+  ticket: string;
+  expiresInS: number;
+}
+
+export interface MachinesState {
+  /** This machine, once its daemon has said. */
+  me: { id: string; name: string } | null;
+  /** The machines this one reaches. */
+  hosts: Machine[];
+  /** The machines that reach this one. */
+  devices: Machine[];
+  /** Why none of this can be done, as the daemon said. */
+  unable: string | null;
+}
+
+/** What this machine's daemon knows of the others. */
+export class Machines {
+  private state: MachinesState = { me: null, hosts: [], devices: [], unable: null };
+  private watchers = new Set<() => void>();
+
+  constructor(private readonly host: Host) {}
+
+  readonly read = (): MachinesState => this.state;
+  readonly watch = (tell: () => void): (() => void) => {
+    this.watchers.add(tell);
+    return () => this.watchers.delete(tell);
+  };
+
+  readonly load = async (): Promise<void> => {
+    try {
+      const [me, hosts, devices] = await Promise.all([
+        this.host.call<{ id: string; name: string }>("this_device"),
+        this.host.call<Machine[]>("list_hosts"),
+        this.host.call<Machine[]>("list_devices"),
+      ]);
+      this.set({ me, hosts, devices, unable: null });
+    } catch (why) {
+      this.set({ unable: messageOf(why) });
+    }
+  };
+
+  /** Pair this machine with the one that showed `ticket`. */
+  readonly pair = async (ticket: string): Promise<Machine> => {
+    const host = await this.host.call<Machine>("pair_with", { ticket: ticket.trim() });
+    await this.load();
+    return host;
+  };
+  readonly forget = async (id: string): Promise<void> => {
+    await this.host.call("forget_host", { id });
+    await this.load();
+  };
+  /** A code for one more machine to pair with this one by. */
+  readonly invite = () => this.host.call<Invitation>("pair_device");
+  /** Its open connections are closed at once. */
+  readonly unpair = async (id: string): Promise<void> => {
+    await this.host.call("revoke_device", { id });
+    await this.load();
+  };
+
+  private set(change: Partial<MachinesState>): void {
+    this.state = { ...this.state, ...change };
+    for (const tell of this.watchers) tell();
+  }
+}
+
+/** Which machine the window shows, and how to show another. */
+export interface Looking {
+  machines: Machines;
+  /** The id of the one shown, or `null` for this one. */
+  current: string | null;
+  choose: (machine: string | null) => void;
+}
+
+/** Under the sidebar's header: which machine this is, and the way to the others. */
+export function MachineLine({ looking, direct, go }: { looking: Looking; direct: boolean | null; go: () => void }) {
+  const { me, hosts } = useSyncExternalStore(looking.machines.watch, looking.machines.read);
+  const { current, choose } = looking;
+  const here = `This machine${me ? ` · ${me.name}` : ""}`;
+  return (
+    <div className="machine">
+      <Icon name="machine" />
+      {hosts.length > 0 ? (
+        <span className="pick">
+          <select aria-label="Machine" value={current ?? ""} onChange={(e) => choose(e.target.value || null)}>
+            <option value="">{here}</option>
+            {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+          </select>
+          <Icon name="chevron" />
+        </span>
+      ) : <span className="cut">{here}</span>}
+      {current && direct !== null && (
+        <span className={`route ${direct ? "direct" : ""}`} title={direct ? "Straight to the machine" : "Through a relay, which cannot read what passes"}>
+          {direct ? "direct" : "relayed"}
+        </span>
+      )}
+      <Button className="square" aria-label="Machines" title="Pair machines" onClick={go}><Icon name="plus" /></Button>
+    </div>
+  );
+}
+
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** The machines paired with this one, either way, and pairing another. */
+export function MachinesPage({ looking }: { looking: Looking }) {
+  const { machines } = looking;
+  const { me, hosts, devices, unable } = useSyncExternalStore(machines.watch, machines.read);
+  const [ticket, setTicket] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [sure, setSure] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const act = async (what: () => Promise<unknown>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await what();
+    } catch (why) {
+      setProblem(messageOf(why));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (unable) {
+    return (
+      <div className="blank machines">
+        <h2>Machines</h2>
+        <p>This machine's background service cannot pair machines: {unable}</p>
+      </div>
+    );
+  }
+  const copy = (text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {});
+  };
+  return (
+    <div className="page scroll machines">
+      <h2 className="title">Machines</h2>
+      <p className="lead">
+        Machines reach each other by key, from any network, with no port opened. The connection goes straight between them where it can, and
+        through a relay where it cannot; the relay forwards what it cannot read.
+      </p>
+      {problem && <p className="bad" role="alert">{problem}</p>}
+
+      <section aria-labelledby="reaches">
+        <h3 id="reaches">Machines this one reaches</h3>
+        {hosts.length === 0 && <p className="aside">None yet.</p>}
+        <ul className="list">
+          {hosts.map((h) => (
+            <li key={h.id}>
+              <span className="name">{h.name}</span>
+              <span className="mono dim" title={h.id}>{h.id.slice(0, 10)}</span>
+              <span className="dim">since {day(h.pairedMs)}</span>
+              <Button look="edged" onClick={() => looking.choose(h.id)}>Open</Button>
+              <Button look="edged" disabled={busy} title="Only from this list: the machine still lets this one in until it is unpaired there"
+                onClick={() => void act(() => machines.forget(h.id))}>Forget</Button>
+            </li>
+          ))}
+        </ul>
+        <form className="pair" onSubmit={(e) => {
+          e.preventDefault();
+          void act(async () => {
+            await machines.pair(ticket);
+            setTicket("");
+          });
+        }}>
+          <label htmlFor="ticket">Reach another machine. On it, choose “Let a machine in”, and paste here what it shows.</label>
+          <div className="row-of">
+            <input id="ticket" className="mono" spellCheck={false} autoComplete="off" placeholder="Ticket" value={ticket} onChange={(e) => setTicket(e.target.value)} />
+            <Button look="filled" type="submit" disabled={busy || !ticket.trim()}>Pair</Button>
+          </div>
+        </form>
+      </section>
+
+      <section aria-labelledby="reached">
+        <h3 id="reached">Machines that reach {me ? me.name : "this one"}</h3>
+        {devices.length === 0 && <p className="aside">None yet.</p>}
+        <ul className="list">
+          {devices.map((d) => (
+            <li key={d.id}>
+              <span className="name">{d.name}</span>
+              <span className="mono dim" title={d.id}>{d.id.slice(0, 10)}</span>
+              <span className="dim">since {day(d.pairedMs)}</span>
+              {sure === d.id ? (
+                <Button look="edged" className="danger" disabled={busy} onClick={() => void act(async () => { await machines.unpair(d.id); setSure(null); })}>
+                  Unpair, and close what it has open
+                </Button>
+              ) : (
+                <Button look="edged" onClick={() => setSure(d.id)}>Unpair</Button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {invitation ? (
+          <div className="invitation" role="status">
+            <p>On the other machine, paste this on its Machines page, or run <span className="mono">cowork-deckd pair</span> with it:</p>
+            <div className="row-of">
+              <code className="ticket">{invitation.ticket}</code>
+              <Button look="edged" onClick={() => copy(invitation.ticket)}>{copied ? "Copied" : "Copy"}</Button>
+            </div>
+            <p>The code in it is <strong className="mono">{invitation.code}</strong>. It is good once, for {Math.round(invitation.expiresInS / 60)} minutes.</p>
+            <p className="warn">A machine paired with it can do here all that you can: run commands, and read and change files.</p>
+          </div>
+        ) : (
+          <Button look="edged" disabled={busy} onClick={() => void act(async () => { setCopied(false); setInvitation(await machines.invite()); })}>
+            Let a machine in
+          </Button>
+        )}
+      </section>
+    </div>
+  );
+}

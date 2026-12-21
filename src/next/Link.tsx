@@ -21,24 +21,37 @@ const ADVICE: Record<NotAttached["kind"], { title: string; what: string }> = {
     title: "The background service did not start",
     what: "Sessions run in it, so there is nothing to show without it.",
   },
+  notPaired: {
+    title: "The machine does not let this one in",
+    what: "It was unpaired there. Pair this machine with it again on the Machines page.",
+  },
+  unreachable: {
+    title: "The machine cannot be reached",
+    what: "It may be asleep, off, or without a network. Its sessions go on where it is.",
+  },
 };
 
-export function Connecting() {
+/** `back` goes to this machine, while another is what is connected to. */
+export function Connecting({ back }: { back?: () => void }) {
   return (
     <main className="blank" aria-busy="true">
       <p className="word is-working" role="status"><Mark status="working" label={false} />Connecting</p>
+      {back && <Button look="edged" onClick={back}>Back to this machine</Button>}
     </main>
   );
 }
 
-export function Failed({ why, retry }: { why: NotAttached; retry: () => void }) {
+export function Failed({ why, retry, back }: { why: NotAttached; retry: () => void; back?: () => void }) {
   const { title, what } = ADVICE[why.kind];
   return (
     <main className="blank" role="alert">
       <h1>{title}</h1>
       <p>{what}</p>
       {why.kind !== "inUse" && <p className="mono said">{why.message}</p>}
-      <Button look="filled" onClick={retry}>Try again</Button>
+      <div className="row-of">
+        <Button look="filled" onClick={retry}>Try again</Button>
+        {back && <Button look="edged" onClick={back}>Back to this machine</Button>}
+      </div>
     </main>
   );
 }

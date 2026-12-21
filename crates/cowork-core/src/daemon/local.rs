@@ -59,6 +59,8 @@ pub enum Failed {
     InUse,
     /// It could not be put in place or started, or it stopped at once.
     DidNotStart(String),
+    /// Another machine's, which could not be reached.
+    Unreachable(String),
 }
 
 impl std::fmt::Display for Failed {
@@ -67,6 +69,7 @@ impl std::fmt::Display for Failed {
             Failed::Refused(why) => why.fmt(f),
             Failed::InUse => f.write_str("Another cowork-deck is using this configuration. Close it and try again."),
             Failed::DidNotStart(why) => write!(f, "The background service did not start: {why}"),
+            Failed::Unreachable(why) => write!(f, "The machine could not be reached: {why}"),
         }
     }
 }
