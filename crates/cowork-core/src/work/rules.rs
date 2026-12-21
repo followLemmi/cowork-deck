@@ -31,7 +31,7 @@ pub enum Approval {
 }
 
 /// The runtimes there are, by the name the rules use and the one a person reads.
-pub const RUNTIMES: &[(&str, &str)] = &[("claude", "Claude Code")];
+pub const RUNTIMES: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex")];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

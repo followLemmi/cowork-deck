@@ -27,8 +27,10 @@
 
 mod chat;
 mod claude;
+mod codex;
 mod containers;
 mod disk;
+mod door;
 pub mod heavy;
 mod instructions;
 mod log;
@@ -48,12 +50,12 @@ use crate::events::StatePayload;
 use crate::model::SessionState;
 use crate::wire::message::{Code, WireError};
 use chat::Verdict;
-use runtime::{Heard, Listener, Of, Runtime, Said};
+use runtime::{Heard, Link, Of, Runtime, Said};
 use crate::work::Tasks;
 use disk::{Disk, Meta, Work};
 use log::Log;
 use model::{Activity, Ask, Body, Item, Listed, Queued, Reply};
-use process::Child;
+use process::{Child, Message};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -95,8 +97,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What all conversations share.
 struct Shared {
     core: Arc<Core>,
-    /// What the agents run in.
-    runtime: Arc<dyn Runtime>,
+    /// What agents can run in, and first what they do unless a profile says otherwise.
+    runtimes: Vec<Arc<dyn Runtime>>,
     disk: Disk,
     tasks: Tasks,
     goals: crate::work::goals::Goals,
@@ -113,7 +115,7 @@ struct Shared {
     /// No new work is taken. Set and read under the lock on `Conversations::all`
     /// or after it, and by whoever is about to start a process.
     closed: AtomicBool,
-    /// What to run in place of Claude Code.
+    /// What to run in place of a runtime.
     #[cfg(test)]
     program: Option<String>,
 }
@@ -142,6 +144,8 @@ fn title_of(text: &str) -> String {
 
 pub struct Conversation {
     shared: Arc<Shared>,
+    /// By [`Meta::runtime`].
+    runtime: Arc<dyn Runtime>,
     state: Mutex<State>,
     /// The log's count, for those who wait for it to move.
     rev: watch::Sender<u64>,
@@ -151,7 +155,8 @@ struct State {
     meta: Meta,
     /// Read from disk when it is first needed.
     log: Option<Log>,
-    reader: Box<dyn Listener>,
+    /// The talk with `child`, once that has been started.
+    link: Option<Box<dyn Link>>,
     /// The main agent is working on something. Subagents may be without it.
     turn: bool,
     /// The message that is to be answered, by the name it was sent under.
@@ -162,7 +167,7 @@ struct State {
     asks: Vec<Ask>,
     activity: Option<Activity>,
     /// What it is to be told once it has a place on the machine.
-    waiting: Option<Value>,
+    waiting: Option<Message>,
     child: Option<Child>,
     /// How many processes there have been.
     children: u64,
@@ -212,6 +217,8 @@ pub struct Offered {
     id: &'static str,
     name: &'static str,
     key: &'static str,
+    /// Whether a profile can have it edit without asking.
+    edits: bool,
 }
 
 /// What [`Conversation::read`] answers.
@@ -232,7 +239,7 @@ impl Conversations {
         let dir = core.store().dir.clone();
         let all = Conversations::over(Shared {
             core,
-            runtime: runtime::all().remove(0),
+            runtimes: runtime::all(),
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
             goals: crate::work::goals::Goals::open(dir.join("goals")),
@@ -286,8 +293,13 @@ impl Conversations {
 
     fn over(shared: Shared) -> Arc<Conversations> {
         let shared = Arc::new(shared);
-        let all = shared.disk.all().into_iter().map(|meta| {
-            let c = Conversation::new(&shared, meta);
+        let all = shared.disk.all().into_iter().filter_map(|meta| {
+            let Some(runtime) = shared.runtime(&meta.runtime) else {
+                // Left where it is: it may be of a later release.
+                eprintln!("warning: nothing here runs {}, which the conversation {} is with", meta.runtime, meta.session);
+                return None;
+            };
+            let c = Conversation::new(&shared, meta, runtime);
             c.with(|st| {
                 if matches!(st.meta.state, SessionState::Working | SessionState::WaitingInput) {
                     st.meta.state = SessionState::Idle;
@@ -295,7 +307,7 @@ impl Conversations {
                     c.log(st).push(None, Body::Note { text: "This was cut off when cowork-deck stopped.".into() });
                 }
             });
-            (c.session(), c)
+            Some((c.session(), c))
         }).collect();
         let this = Arc::new(Conversations { shared, all: Mutex::new(all) });
         let weak = Arc::downgrade(&this);
@@ -335,12 +347,12 @@ impl Conversations {
         Profiles {
             profiles: book.profiles,
             defaults: book.defaults,
-            runtimes: runtime::all().iter().map(|r| Offered { id: r.id(), name: r.name(), key: r.key() }).collect(),
+            runtimes: self.shared.runtimes.iter().map(|r| Offered { id: r.id(), name: r.name(), key: r.key(), edits: r.capabilities().edits }).collect(),
         }
     }
 
     pub fn save_profile(&self, profile: crate::work::profiles::Profile) -> Result<crate::work::profiles::Profile, WireError> {
-        let ids: Vec<&str> = runtime::all().iter().map(|r| r.id()).collect();
+        let ids: Vec<&str> = self.shared.runtimes.iter().map(|r| r.id()).collect();
         self.shared.profiles.save(profile, &ids).map_err(failed)
     }
 
@@ -392,6 +404,7 @@ impl Conversations {
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
         let Beginning { title, workspace_id, cwd, work, note, text, told } = new;
+        let runtime = self.shared.runtime_for(workspace_id.as_deref())?;
         let meta = Meta {
             session: ulid::Ulid::generate().to_string(),
             title,
@@ -399,13 +412,14 @@ impl Conversations {
             cwd,
             started_ms: chrono::Utc::now().timestamp_millis(),
             state: SessionState::Idle,
+            runtime: runtime.id().into(),
             runtime_session: None,
             queue: Vec::new(),
             held: false,
             unheard: told,
             work,
         };
-        let c = Conversation::new(&self.shared, meta);
+        let c = Conversation::new(&self.shared, meta, runtime);
         {
             let mut all = lock(&self.all);
             self.shared.open_for_work()?;
@@ -484,12 +498,12 @@ fn tend(all: Weak<Conversations>) {
         let Some(all) = all.upgrade() else { return };
         let told = all.shared.heavy.tick(Instant::now());
         for told in &told {
-            let (asked, message) = match told {
-                heavy::Told::Go(a) => (a, a.go.clone()),
-                heavy::Told::No(a, why) => (a, all.shared.runtime.say(Said::Deny { id: &a.request, why })),
-            };
+            let (heavy::Told::Go(asked) | heavy::Told::No(asked, _)) = told;
             if let Ok(c) = all.get(&asked.session) {
-                c.with(|st| tell(st, message));
+                c.with(|st| match told {
+                    heavy::Told::Go(a) => pass(st, a.go.clone()),
+                    heavy::Told::No(a, why) => tell(st, Said::Deny { id: &a.request, why }),
+                });
             }
         }
         if !told.is_empty() {
@@ -525,11 +539,23 @@ impl Shared {
         Ok(())
     }
 
+    fn runtime(&self, id: &str) -> Option<Arc<dyn Runtime>> {
+        self.runtimes.iter().find(|r| r.id() == id).cloned()
+    }
+
+    /// What a new conversation in a workspace runs in: its profile says, if it has one.
+    fn runtime_for(&self, workspace_id: Option<&str>) -> Result<Arc<dyn Runtime>, WireError> {
+        match workspace_id.and_then(|w| self.profiles.of(w)) {
+            Some(p) => self.runtime(&p.runtime).ok_or_else(|| failed(format!("The profile {} is for {}, which this cowork-deck cannot start.", p.name, p.runtime))),
+            None => Ok(self.runtimes[0].clone()),
+        }
+    }
+
     /// Where the runtime is, and the environment an agent of a workspace runs in: the
     /// workspace's account, the login shell's PATH and what the runtime needs.
-    fn agent(&self, workspace_id: Option<&str>) -> (Option<String>, Vec<(String, String)>) {
+    fn agent(&self, workspace_id: Option<&str>, runtime: &dyn Runtime) -> (Option<String>, Vec<(String, String)>) {
         let mut env = self.core.agent_env(workspace_id);
-        let program = self.runtime.locate().map(|(program, own)| {
+        let program = runtime.locate().map(|(program, own)| {
             env.extend(own);
             program
         });
@@ -543,23 +569,19 @@ impl Shared {
 
     /// Whether the project's rules let its runtime work on it, before anything begins.
     fn may_run(&self, workspace_id: Option<&str>) -> Result<(), WireError> {
-        let profile = workspace_id.and_then(|w| self.profiles.of(w));
-        let runtime = profile.as_ref().map_or(self.runtime.id(), |p| p.runtime.as_str());
-        if let Some(why) = self.rules(workspace_id).refuses(runtime) {
-            return Err(failed(why));
-        }
-        match profile {
-            Some(p) if p.runtime != self.runtime.id() => Err(failed(format!("The profile {} runs in a runtime this deck cannot start yet.", p.name))),
-            _ => Ok(()),
-        }
+        self.let_in(workspace_id, &*self.runtime_for(workspace_id)?)
+    }
+
+    fn let_in(&self, workspace_id: Option<&str>, runtime: &dyn Runtime) -> Result<(), WireError> {
+        self.rules(workspace_id).refuses(runtime.id()).map_or(Ok(()), |why| Err(failed(why)))
     }
 
     /// What an agent started with a profile has in its environment beside the rest:
     /// its variables, its endpoint and its key, which is read now and kept nowhere.
-    fn profiled(&self, profile: &crate::work::profiles::Profile) -> Result<Vec<(String, String)>, String> {
+    fn profiled(&self, profile: &crate::work::profiles::Profile, runtime: &dyn Runtime) -> Result<Vec<(String, String)>, String> {
         let mut env: Vec<(String, String)> = profile.env.iter().map(|v| (v.name.clone(), v.value.clone())).collect();
         if let Some(address) = &profile.endpoint {
-            env.extend(self.runtime.endpoint(address));
+            env.extend(runtime.endpoint(address));
         }
         if let Some(credential) = &profile.credential {
             let key = crate::work::profiles::read_key(credential, crate::which::login_path().as_deref())
@@ -635,16 +657,17 @@ impl State {
 }
 
 impl Conversation {
-    fn new(shared: &Arc<Shared>, meta: Meta) -> Arc<Conversation> {
+    fn new(shared: &Arc<Shared>, meta: Meta, runtime: Arc<dyn Runtime>) -> Arc<Conversation> {
         Arc::new(Conversation {
             shared: shared.clone(),
+            runtime,
             rev: watch::Sender::new(0),
             state: Mutex::new(State {
                 // What is on disk has been said; a new one has not.
                 saved: Some(meta.clone()).filter(|m| m.runtime_session.is_some()),
                 meta,
                 log: None,
-                reader: shared.runtime.listener(),
+                link: None,
                 turn: false,
                 owed: None,
                 going_on: None,
@@ -815,7 +838,7 @@ impl Conversation {
             if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref()))) {
                 st.allowed.insert(permit(&ask.tool, why));
             }
-            tell(st, self.shared.runtime.say(Said::Reply { ask: &ask, reply: &reply }));
+            tell(st, Said::Reply { ask: &ask, reply: &reply });
             Ok(())
         })
     }
@@ -825,7 +848,7 @@ impl Conversation {
             return Err(gone());
         }
         self.shared.open_for_work()?;
-        self.shared.may_run(st.meta.workspace_id.as_deref())
+        self.shared.let_in(st.meta.workspace_id.as_deref(), &*self.runtime)
     }
 
     /// Give the agent something to do. It must have nothing.
@@ -841,10 +864,10 @@ impl Conversation {
         st.turn = true;
         st.going_on = None;
         st.stopping = None;
-        let name = self.shared.runtime.name_message();
+        let name = self.runtime.name_message();
         let told = [std::mem::take(&mut st.meta.unheard), text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
         let told = told.join("\n\n");
-        let message = self.shared.runtime.say(Said::Message { name: &name, text: &told });
+        let message = Message { name: name.clone(), text: told.clone() };
         st.owed = Some(name);
         st.meta.unheard = told;
         let limits = self.shared.limits.get();
@@ -857,12 +880,12 @@ impl Conversation {
     }
 
     /// Tell the agent what it is to do now that it has a place.
-    fn go(self: &Arc<Self>, st: &mut State, message: Value) {
+    fn go(self: &Arc<Self>, st: &mut State, message: Message) {
         match &st.child {
-            Some(child) => {
+            Some(_) => {
                 st.meta.unheard.clear();
                 st.activity = Some(Activity::Thinking);
-                child.tell(message);
+                tell(st, message.said());
             }
             None => self.launch(st, message),
         }
@@ -876,12 +899,11 @@ impl Conversation {
         }
     }
 
-    fn launch(self: &Arc<Self>, st: &mut State, first: Value) {
+    fn launch(self: &Arc<Self>, st: &mut State, first: Message) {
         st.activity = Some(Activity::Starting);
-        st.reader = self.shared.runtime.listener();
+        st.link = None;
         st.children += 1;
         let (child, input) = Child::new(st.children, first);
-        child.tell(self.shared.runtime.say(Said::Start { id: process::FIRST }));
         let launch = process::Launch {
             number: st.children,
             workspace_id: st.meta.workspace_id.clone(),
@@ -907,10 +929,8 @@ impl Conversation {
         // Its answer comes with the end of the turn.
         st.stopping = Some(Instant::now());
         st.asks.clear();
-        match &mut st.child {
-            Some(child) if child.first.is_none() && self.shared.runtime.capabilities().interrupt => {
-                child.tell(self.shared.runtime.say(Said::Interrupt { id: "stop" }))
-            }
+        match &st.child {
+            Some(child) if child.first.is_none() && self.runtime.capabilities().interrupt => tell(st, Said::Interrupt { id: "stop" }),
             // It has not begun, so there is nothing to interrupt but the start.
             _ => {
                 self.end_child(st);
@@ -926,10 +946,11 @@ impl Conversation {
         heavy::is_heavy(line, &checks).then(|| line.to_string())
     }
 
-    /// What our hook answers a command that starts a container: it is run with the
-    /// task's label and limits in it, and the person is asked unless the project's
-    /// recipe has it among its checks. `None` for any other call.
-    fn contained(&self, st: &State, tool: &str, input: &Value, verdict: &Verdict, id: &str) -> Option<Value> {
+    /// What a command that starts a container becomes: it is run with the task's label
+    /// and limits in it, and the person is asked unless the project's recipe has it
+    /// among its checks. Whether they need not be, and its input. `None` for any other
+    /// call.
+    fn contained(&self, st: &State, tool: &str, input: &Value, verdict: &Verdict) -> Option<(bool, Value)> {
         let line = input["command"].as_str().filter(|l| tool == "Bash" && containers::starts(l))?;
         if matches!(verdict, Verdict::No(_)) {
             return None;
@@ -945,24 +966,24 @@ impl Conversation {
         let recipe = checks.iter().any(|c| !c.trim().is_empty() && line.contains(c.trim()));
         let rules = self.shared.rules(st.meta.workspace_id.as_deref());
         let allowed = recipe || *verdict == Verdict::Yes || rules.allows(crate::work::rules::Approval::Containers);
-        Some(self.shared.runtime.say(Said::Changed { id, allowed, why: containers::ASK, input: &updated }))
+        Some((allowed, updated))
     }
 
     /// Run a heavy command when the machine's queue says so, or say why not.
     #[allow(clippy::too_many_arguments)]
-    fn queue(&self, st: &State, line: String, id: String, call: String, subagent: bool, input: &Value, go: Value) {
+    fn queue(&self, st: &mut State, line: String, id: String, call: String, subagent: bool, input: &Value, go: Vec<Value>) {
         if subagent {
-            return tell(st, self.shared.runtime.say(Said::Deny { id: &id, why: heavy::SUBAGENT }));
+            return tell(st, Said::Deny { id: &id, why: heavy::SUBAGENT });
         }
         if input["run_in_background"].as_bool() == Some(true) {
-            return tell(st, self.shared.runtime.say(Said::Deny { id: &id, why: heavy::BACKGROUND }));
+            return tell(st, Said::Deny { id: &id, why: heavy::BACKGROUND });
         }
         let key = heavy::key(&line, heavy::files_of(Path::new(&st.meta.cwd)));
         let command: String = line.trim().chars().take(200).collect();
         let asked = heavy::Asked { session: st.meta.session.clone(), go, request: id, call, command, key };
         match self.shared.heavy.ask(asked, Instant::now()) {
-            Some(heavy::Told::Go(a)) => tell(st, a.go),
-            Some(heavy::Told::No(a, why)) => tell(st, self.shared.runtime.say(Said::Deny { id: &a.request, why: &why })),
+            Some(heavy::Told::Go(a)) => pass(st, a.go),
+            Some(heavy::Told::No(a, why)) => tell(st, Said::Deny { id: &a.request, why: &why }),
             None => {}
         }
         (self.shared.listed)();
@@ -1006,7 +1027,7 @@ impl Conversation {
 
     fn fail(&self, st: &mut State, text: String) {
         let log = self.log(st);
-        // Claude Code says some errors as the agent's words as well.
+        // Some runtimes say some errors as the agent's words as well.
         if !matches!(log.last(), Some(Body::Failure { .. })) {
             log.push(None, Body::Failure { text });
         }
@@ -1027,22 +1048,27 @@ impl Conversation {
         let Ok(m) = serde_json::from_slice::<Value>(line) else {
             return;
         };
+        self.heard(number, &m);
+    }
+
+    fn heard(self: &Arc<Self>, number: u64, m: &Value) {
         let mut st = lock(&self.state);
         let st = &mut *st;
         if st.child.as_ref().is_none_or(|c| c.number != number) {
             return;
         }
         self.log(st);
-        let State { log, reader, .. } = st;
+        let State { log, link: Some(link), .. } = st else { return };
         let log = log.as_mut().expect("it was just read");
         let before = log.subagent_running();
-        let heard = reader.read(&m, log);
+        let heard = link.read(m, log);
+        let passing = link.passing(m);
         if before && !log.subagent_running() && !st.turn {
             st.going_on = Some(Instant::now());
         }
         self.heed(st, heard);
         // Its text while it is written is not worth a write for every word.
-        self.settle(st, m["type"] != "stream_event");
+        self.settle(st, !passing);
     }
 
     fn heed(self: &Arc<Self>, st: &mut State, heard: Heard) {
@@ -1051,46 +1077,68 @@ impl Conversation {
             Heard::Session(name) => st.meta.runtime_session = Some(name),
             Heard::Answered { id, error } if id == process::FIRST => match error {
                 None => {
-                    if let Some(child) = &mut st.child {
-                        if let Some(first) = child.first.take() {
-                            child.tell(first);
-                            st.meta.unheard.clear();
-                        }
+                    if let Some(first) = st.child.as_mut().and_then(|c| c.first.take()) {
+                        tell(st, first.said());
+                        st.meta.unheard.clear();
                     }
                     st.activity = Some(Activity::Thinking);
                 }
+                Some(why) if self.runtime.forgotten(&why) && self.start_over(st) => {}
                 Some(why) => {
                     self.end_child(st);
-                    self.over(st, false, Some(format!("Claude Code did not start: {why}")));
+                    self.over(st, false, Some(format!("{} did not start: {why}", self.runtime.name())));
                 }
             },
             Heard::Answered { .. } => {}
-            Heard::Gate { id, tool, input, call, subagent } => {
+            Heard::Tell(messages) => pass(st, messages),
+            Heard::Unasked(what) => {
+                self.end_child(st);
+                let why = format!("{} did something without asking cowork-deck, and was ended for it: {what}", self.runtime.name());
+                self.over(st, false, Some(why));
+            }
+            Heard::Gate { id, tool, input, call, item, subagent } => {
                 let rules = self.shared.rules(st.meta.workspace_id.as_deref());
                 let verdict = st.may(&tool, &input, &rules);
-                let go = self.contained(st, &tool, &input, &verdict, &id).unwrap_or_else(|| self.shared.runtime.say(Said::Gate { id: &id, verdict: &verdict }));
+                let changed = self.contained(st, &tool, &input, &verdict);
+                let why = match (&changed, &verdict) {
+                    (Some((allowed, _)), _) => (!allowed).then_some(containers::ASK),
+                    (None, Verdict::Ask(why)) => Some(*why),
+                    _ => None,
+                };
+                if let (Some(why), false) = (why, self.runtime.capabilities().asks) {
+                    // One that is to stop is not asked about, and stops.
+                    if st.stopping.is_none() {
+                        let (reason, always) = (Some(why.to_string()), changed.map_or(Value::Null, |(_, input)| input));
+                        st.asks.push(Ask { id, item, tool, input: model::cut_all(&input), whole: input, reason, by: None, can_always: true, always });
+                    }
+                    return;
+                }
+                let go = say(st, match &changed {
+                    Some((allowed, input)) => Said::Changed { id: &id, allowed: *allowed, why: containers::ASK, input },
+                    None => Said::Gate { id: &id, verdict: &verdict },
+                });
                 match self.heavy(st, &tool, &input, matches!(verdict, Verdict::Yes | Verdict::Fine)) {
                     Some(line) => self.queue(st, line, id, call, subagent, &input, go),
-                    None => tell(st, go),
+                    None => pass(st, go),
                 }
             }
             Heard::Ran { id, call, printed } => {
-                tell(st, self.shared.runtime.say(Said::Heard { id: &id }));
+                tell(st, Said::Heard { id: &id });
                 self.shared.heavy.done(&st.meta.session, &call, &printed, Instant::now());
                 (self.shared.listed)();
             }
             Heard::Ask(mut ask) => match st.may(&ask.tool, &ask.whole, &self.shared.rules(st.meta.workspace_id.as_deref())) {
                 // The hook has refused it, so this is not to come. If it does, no.
-                Verdict::No(why) => tell(st, self.shared.runtime.say(Said::Refuse { id: &ask.id, why })),
+                Verdict::No(why) => tell(st, Said::Refuse { id: &ask.id, why }),
                 _ if st.stopping.is_some() => {}
                 verdict => {
-                    // Ours is remembered here, and the rest by Claude Code.
+                    // Ours is remembered here, and the rest by the runtime.
                     ask.can_always |= matches!(verdict, Verdict::Ask(_));
                     st.asks.push(ask);
                 }
             },
             Heard::Withdrawn(id) => st.asks.retain(|a| a.id != id),
-            Heard::Unsupported(id) => tell(st, self.shared.runtime.say(Said::Unsupported { id: &id })),
+            Heard::Unsupported(id) => tell(st, Said::Unsupported { id: &id }),
             Heard::Busy(activity) => {
                 // Of its own accord as well, when a subagent in the background is done.
                 self.shared.places.claim(&st.meta.session, st.kind());
@@ -1106,7 +1154,7 @@ impl Conversation {
                 };
                 // It was at something of its own when our message came, and that comes
                 // next. Unless it is to stop, and then it is not to begin.
-                if error.as_deref().is_some_and(|e| self.shared.runtime.forgotten(e)) && self.start_over(st) {
+                if error.as_deref().is_some_and(|e| self.runtime.forgotten(e)) && self.start_over(st) {
                     return;
                 }
                 if !ours {
@@ -1127,9 +1175,9 @@ impl Conversation {
         let first = st.child.as_mut().and_then(|c| c.first.take());
         let (Some(first), true) = (first, st.meta.runtime_session.take().is_some()) else { return false };
         self.end_child(st);
-        let text = "Claude Code does not have this conversation any more, so the agent goes on without \
-            what was said above.";
-        self.log(st).push(None, Body::Note { text: text.into() });
+        let text = format!("{} does not have this conversation any more, so the agent goes on without \
+            what was said above.", self.runtime.name());
+        self.log(st).push(None, Body::Note { text });
         self.launch(st, first);
         true
     }
@@ -1176,10 +1224,19 @@ fn permit(tool: &str, why: &str) -> String {
     if tool == "Bash" { format!("{tool}: {why}") } else { tool.into() }
 }
 
-fn tell(st: &State, message: Value) {
+fn say(st: &mut State, said: Said) -> Vec<Value> {
+    st.link.as_mut().map(|l| l.say(said)).unwrap_or_default()
+}
+
+fn pass(st: &State, messages: Vec<Value>) {
     if let Some(child) = &st.child {
-        child.tell(message);
+        messages.into_iter().for_each(|m| child.tell(m));
     }
+}
+
+fn tell(st: &mut State, said: Said) {
+    let messages = say(st, said);
+    pass(st, messages);
 }
 
 fn take_queued(st: &mut State, id: &str) -> Result<Queued, WireError> {

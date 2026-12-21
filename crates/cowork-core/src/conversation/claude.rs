@@ -7,7 +7,7 @@
 use super::chat::Verdict;
 use super::log::Log;
 use crate::work::profiles::{Permissions, Profile};
-use super::runtime::{Capabilities, Heard, Listener, Of, Runtime, Said, Start};
+use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Start};
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -183,7 +183,7 @@ impl Runtime for ClaudeCode {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { resume: true, interrupt: true, gate: true, ran: true, subagents: true, memory: true }
+        Capabilities { resume: true, interrupt: true, gate: true, asks: true, ran: true, edits: true, subagents: true, memory: true }
     }
 
     fn locate(&self) -> Option<(String, Vec<(String, String)>)> {
@@ -193,9 +193,10 @@ impl Runtime for ClaudeCode {
         Some((found.program, env))
     }
 
-    fn args(&self, start: &Start) -> Vec<String> {
+    fn open(&self, start: &Start) -> Result<Opened, String> {
         let memory = crate::memory::session_args(start.workspace);
-        args(start.instructions.clone(), memory, recall(start.core, start.session, start.workspace), start.resume, start.profile)
+        let args = args(start.instructions.clone(), memory, recall(start.core, start.session, start.workspace), start.resume, start.profile);
+        Ok(Opened { args, link: Box::<Reader>::default(), door: None })
     }
 
     fn endpoint(&self, address: &str) -> Vec<(String, String)> {
@@ -212,25 +213,6 @@ impl Runtime for ClaudeCode {
 
     fn name_message(&self) -> String {
         name()
-    }
-
-    fn say(&self, said: Said) -> Value {
-        match said {
-            Said::Start { id } => initialize(id),
-            Said::Message { name, text } => message(name, text),
-            Said::Interrupt { id } => interrupt(id),
-            Said::Reply { ask, reply: r } => reply(ask, r),
-            Said::Gate { id, verdict: v } => verdict(id, v),
-            Said::Changed { id, allowed, why, input } => changed(id, allowed, why, input),
-            Said::Deny { id, why } => deny(id, why),
-            Said::Heard { id } => heard(id),
-            Said::Refuse { id, why } => refuse(id, why),
-            Said::Unsupported { id } => unsupported(id),
-        }
-    }
-
-    fn listener(&self) -> Box<dyn Listener> {
-        Box::<Reader>::default()
     }
 
     fn forgotten(&self, complaint: &str) -> bool {
@@ -281,7 +263,26 @@ fn output(content: &Value) -> Option<String> {
     (!all.is_empty()).then(|| cut(all))
 }
 
-impl Listener for Reader {
+impl Link for Reader {
+    fn say(&mut self, said: Said) -> Vec<Value> {
+        vec![match said {
+            Said::Start { id } => initialize(id),
+            Said::Message { name, text } => message(name, text),
+            Said::Interrupt { id } => interrupt(id),
+            Said::Reply { ask, reply: r } => reply(ask, r),
+            Said::Gate { id, verdict: v } => verdict(id, v),
+            Said::Changed { id, allowed, why, input } => changed(id, allowed, why, input),
+            Said::Deny { id, why } => deny(id, why),
+            Said::Heard { id } => heard(id),
+            Said::Refuse { id, why } => refuse(id, why),
+            Said::Unsupported { id } => unsupported(id),
+        }]
+    }
+
+    fn passing(&self, m: &Value) -> bool {
+        m["type"] == "stream_event"
+    }
+
     fn read(&mut self, m: &Value, log: &mut Log) -> Heard {
         let kind = m["type"].as_str().unwrap_or_default();
         match kind {
@@ -505,6 +506,7 @@ impl Reader {
                 tool: text(&r["input"]["tool_name"]).unwrap_or_default(),
                 input: r["input"]["tool_input"].clone(),
                 call: text(&r["input"]["tool_use_id"]).unwrap_or_default(),
+                item: by_call(&r["input"]["tool_use_id"]),
                 subagent: r["input"]["agent_id"].as_str().is_some_and(|a| !a.is_empty()),
             },
             Some("hook_callback") if r["callback_id"] == RAN => {

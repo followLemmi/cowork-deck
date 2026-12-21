@@ -21,6 +21,12 @@ const NO_COPIES: &str = "This task has its own copy of the project already, and 
 /// `copy` is the root of the task's copy.
 pub fn may(tool: &str, input: &Value, copy: &Path) -> Verdict {
     match tool {
+        // Several files in one edit.
+        "Edit" if input["paths"].is_array() => {
+            let paths: Vec<_> = input["paths"].as_array().into_iter().flatten().map(|p| p.as_str()).collect();
+            let all = !paths.is_empty() && paths.iter().all(|p| p.is_some_and(|p| ours(Path::new(p), copy)));
+            if all { Verdict::Yes } else { Verdict::Ask(OUTSIDE) }
+        }
         "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
             let path = ["file_path", "notebook_path"].iter().find_map(|k| input[k].as_str());
             match path {

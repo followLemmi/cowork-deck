@@ -18,6 +18,10 @@ pub struct Meta {
     pub cwd: String,
     pub started_ms: i64,
     pub state: SessionState,
+    /// What the agent runs in, by its id. It keeps it, whatever the project's profile
+    /// becomes: only that runtime has what was said.
+    #[serde(default = "before_there_were_two")]
+    pub runtime: String,
     /// What the runtime calls it.
     pub runtime_session: Option<String>,
     pub queue: Vec<Queued>,
@@ -30,6 +34,10 @@ pub struct Meta {
     /// The task it works on. Without one it is a chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<Work>,
+}
+
+fn before_there_were_two() -> String {
+    "claude".into()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

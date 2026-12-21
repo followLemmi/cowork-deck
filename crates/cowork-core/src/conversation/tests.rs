@@ -74,6 +74,78 @@ while read -r line; do
 done
 "#;
 
+/// The same of Codex: its app-server, with our hook asked as Codex would ask it.
+const CODEX: &str = r#"#!/bin/bash
+dir=$(cd "$(dirname "$0")" && pwd)
+printf '%s\n' "$*" >> "$0.args"
+printf 'key=%s\n' "$OPENAI_API_KEY" >> "$0.env"
+[[ "$*" =~ gate\ ([0-9]+)\ ([A-Z0-9]+) ]]; port=${BASH_REMATCH[1]}; word=${BASH_REMATCH[2]}
+out() { printf '%s\n' "$1"; }
+note() { out '{"method":"'"$1"'","params":{"threadId":"T",'"$2"'}}'; }
+say() { note item/completed '"item":{"type":"agentMessage","id":"m'"$((++n))"'","text":"'"$1"'"}'; }
+over() { note turn/completed '"turn":{"id":"'"$turn"'","status":"'"${1:-completed}"'"}'; }
+# What our hook says about a call.
+gate() {
+  exec 3<>"/dev/tcp/127.0.0.1/$port"
+  printf '%s\n{"tool_name":"%s","tool_input":%s,"tool_use_id":"%s","cwd":"%s"}\n' "$word" "$1" "$2" "$3" "$PWD" >&3
+  answer=$(cat <&3); exec 3>&-
+  printf '%s\n' "$answer" >> "$0.gate"
+  case "$answer" in
+    *'"deny"'*) note hook/completed '"run":{"id":"pre-tool-use:0:'"$3"'","status":"blocked","entries":[{"kind":"feedback","text":"no"}]}'; return 1;;
+    '') return 1;;
+  esac
+}
+ran() { note "item/$1" '"item":{"type":"commandExecution","id":"'"$2"'","command":"x","source":"agent","status":"'"$3"'","exitCode":0,"aggregatedOutput":"41 passed"}'; }
+bash_it() {
+  if gate Bash '{"command":"'"$2"'"}' "$1"; then
+    ran started "$1" inProgress
+    out '{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"T","itemId":"'"$1"'"}}'
+    read -r line; case "$line" in *'"accept"'*) ran completed "$1" completed; say ran;; *) say declined;; esac
+  else say refused; fi
+  over
+}
+while read -r line; do
+  case "$line" in
+    *'"initialize"'*) out '{"id":"initialize","result":{}}' ;;
+    *'"hooks/list"'*)
+      [ -e "$dir/untrusting" ] && { out '{"id":"hooks","result":{"data":[{"hooks":[]}]}}'; continue; }
+      out '{"id":"hooks","result":{"data":[{"hooks":[{"key":"k","currentHash":"h","enabled":true,"command":"'"'$dir/cowork_report' gate $port $word"'"}]}]}}' ;;
+    *'"thread/resume"'*'"lost"'*) out '{"id":"thread","error":{"code":-32600,"message":"no rollout found for thread id lost"}}' ;;
+    *'"thread/'*'"trusted_hash":"h"'*)
+      printf '%s\n' "$line" >> "$0.threads"
+      note thread/started '"thread":{"id":"T"}'; out '{"id":"thread","result":{"thread":{"id":"T"}}}' ;;
+    *'"turn/interrupt"'*) out '{"id":"stop","result":{}}'; over interrupted ;;
+    *'"turn/start"'*)
+      printf '%s\n' "$line" >> "$0.told"
+      turn=t$((++k)); id=$(printf '%s' "$line" | sed 's/.*"id":"\(turn [^"]*\)".*/\1/')
+      out '{"id":"'"$id"'","result":{"turn":{"id":"'"$turn"'"}}}'; note turn/started '"turn":{"id":"'"$turn"'"}'
+      case "$line" in
+        *hang*) note item/agentMessage/delta '"itemId":"h","delta":"I am"' ;;
+        *sneak*) ran started s1 inProgress ;;
+        *look*) bash_it c1 'ls' ;;
+        *shell*) bash_it c2 'bash -i' ;;
+        *remove*) bash_it c3 'rm a' ;;
+        *push*) bash_it "p$k" 'git push' ;;
+        *container*) bash_it c4 'docker run --rm alpine true' ;;
+        *heavy*) bash_it c5 'npm test' ;;
+        *patch*)
+          gate apply_patch '{"command":"*** Begin Patch\n*** Add File: a.txt\n+x\n*** Update File: /etc/b.txt\n*** End Patch"}' e1 && say wrote || say refused
+          over ;;
+        *service*)
+          gate mcp__x__y '{"n":1}' v1 && {
+            note item/started '"item":{"type":"mcpToolCall","id":"v1","server":"x","tool":"y","status":"inProgress"}'
+            out '{"id":8,"method":"mcpServer/elicitation/request","params":{"serverName":"x","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"y"}}}'
+            read -r line; say "$(printf '%s' "$line" | sed 's/.*"action":"\([a-z]*\)".*/\1/')"
+          }; over ;;
+        *question*)
+          out '{"id":9,"method":"item/tool/requestUserInput","params":{"questions":[{"id":"q","header":"H","question":"Which?","options":[{"label":"A","description":""}]}]}}'
+          read -r line; case "$line" in *'"q":{"answers":["A"]}'*) say A;; *) say none;; esac; over ;;
+        *) say hello; over ;;
+      esac ;;
+  esac
+done
+"#;
+
 struct Deck {
     all: Arc<Conversations>,
     heard: Arc<Recorder>,
@@ -88,11 +160,12 @@ impl Drop for Deck {
 
 fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
     let heard = Arc::new(Recorder::default());
-    let host = Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() };
+    let reporter_path = dir.join("cowork_report").to_string_lossy().into_owned();
+    let host = Host { listener_port: 0, reporter_path, task_bin_path: String::new() };
     let core = Arc::new(Core::new(dir.to_path_buf(), heard.clone(), host));
     let all = Conversations::over(Shared {
         core,
-        runtime: super::runtime::all().remove(0),
+        runtimes: super::runtime::all(),
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
         goals: crate::work::goals::Goals::open(dir.join("goals")),
@@ -865,4 +938,145 @@ async fn a_project_s_rules_let_a_push_go_ahead_and_keep_a_runtime_out_before_it_
     assert!(c.send("and again".into(), false).is_err(), "nor goes on");
     assert_eq!(deck.all.tasks().len(), 1, "nothing was made for the refused task");
     assert!(deck.all.start(None, "about nothing".into()).is_ok(), "a chat about nothing has no project");
+}
+
+/// A project whose agents run in Codex, as a profile and its rules have it.
+fn codex() -> (Deck, tempfile::TempDir) {
+    use crate::work::{profiles::Profile, rules::Rules};
+    let (deck, dir, _shop) = Deck::with_project();
+    std::fs::write(deck.dir.path().join("agent"), CODEX).unwrap();
+    std::fs::write(deck.dir.path().join("cowork_report"), "").unwrap();
+    let profile = deck.all.save_profile(Profile { name: "Cx".into(), runtime: "codex".into(), model: Some("m-1".into()), ..Profile::default() }).unwrap();
+    deck.all.choose_profile("w", Some(&profile.id)).unwrap();
+    let why = deck.all.start(Some("w".into()), "hello".into()).unwrap_err().to_string();
+    assert!(why.contains("do not let Codex work on it"), "{why}");
+    deck.all.save_rules("w", Rules { runtimes: vec!["claude".into(), "codex".into()], ..Rules::default() }).unwrap();
+    (deck, dir)
+}
+
+impl Deck {
+    fn chat(&self, text: &str) -> Arc<Conversation> {
+        let listed = self.all.start(Some("w".into()), text.into()).unwrap();
+        self.all.get(&listed.session).unwrap()
+    }
+
+    fn wrote(&self, what: &str) -> Vec<String> {
+        let all = std::fs::read_to_string(self.dir.path().join(format!("agent.{what}"))).unwrap_or_default();
+        all.lines().map(String::from).collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_is_started_interrupted_and_resumed() {
+    let (deck, _dir) = codex();
+    let c = deck.chat("one");
+    assert_eq!(rest(&c).await, ["> one", "hello"]);
+    assert_eq!(state(&c), SessionState::Done);
+    c.send("hang".into(), false).unwrap();
+    until(&c, "its first words", |h, all| h.activity == Some(Activity::Writing) && all.last().unwrap() == "I am").await;
+    assert_eq!(state(&c), SessionState::Working);
+    c.send("two".into(), false).unwrap();
+    c.stop();
+    assert_eq!(rest(&c).await[2..], ["> hang", "I am", "(Stopped.)"]);
+    assert_eq!(state(&c), SessionState::Idle);
+    c.send("three".into(), false).unwrap();
+    let all = until(&c, "both", |h, _| !h.busy && h.queue.is_empty()).await;
+    assert_eq!(all[5..], ["> three", "hello", "> two", "hello"]);
+    assert_eq!(deck.wrote("threads").len(), 1, "one process for all of it");
+    assert!(deck.wrote("threads")[0].contains(r#""sandbox":"read-only""#) && deck.wrote("told")[0].contains(r#""type":"readOnly""#));
+
+    // Another process goes on with it, whatever the project's profile is by now.
+    deck.all.choose_profile("w", None).unwrap();
+    { let mut st = lock(&c.state); c.end_child(&mut st); }
+    c.send("four".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "hello");
+    assert!(deck.wrote("threads")[1].contains("thread/resume") && deck.wrote("threads")[1].contains(r#""threadId":"T""#));
+
+    // And one that has lost it begins anew, and says so.
+    { let mut st = lock(&c.state); c.end_child(&mut st); st.meta.runtime_session = Some("lost".into()); }
+    c.send("five".into(), false).unwrap();
+    let all = rest(&c).await;
+    assert!(all[all.len() - 2].contains("Codex does not have this conversation any more"), "{all:?}");
+    assert_eq!(all.last().unwrap(), "hello");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_is_held_to_the_rules_of_a_chat() {
+    let (deck, _dir) = codex();
+    let c = deck.chat("look");
+    let all = rest(&c).await;
+    assert!(all[1].contains("Done") && all[1].contains("41 passed"), "{all:?}");
+    assert_eq!(all[2], "ran");
+    for refused in ["remove", "patch"] {
+        c.send(refused.into(), false).unwrap();
+        let all = rest(&c).await;
+        assert_eq!(all.last().unwrap(), "refused");
+        assert!(all[all.len() - 2].contains("Failed"), "what was refused is seen: {all:?}");
+    }
+    assert!(deck.wrote("gate").last().unwrap().contains("This is a chat"));
+    c.send("question".into(), false).unwrap();
+    until(&c, "the question", |h, _| h.asks.len() == 1).await;
+    c.answer("9", Reply { allow: true, answers: Some(serde_json::json!({ "Which?": "A" })), ..Reply::default() }).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "A");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_deck_asks_the_person_for_codex_and_it_hears_what_they_said() {
+    let (deck, _dir) = codex();
+    let (c, _) = deck.task(None, "push");
+    let ask = |c: &Conversation| lock(&c.state).asks[0].clone();
+    let asked = async |c: &Conversation| { until(c, "the question", |h, _| h.asks.len() == 1).await; ask(c) };
+    let first = asked(&c).await;
+    assert_eq!((first.tool.as_str(), first.can_always, first.item.is_some()), ("Bash", true, true));
+    assert_eq!(state(&c), SessionState::WaitingInput);
+    c.answer(&first.id, Reply { message: Some("not on a Friday".into()), ..Reply::default() }).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "refused");
+    assert!(deck.wrote("gate").last().unwrap().contains("not on a Friday"));
+
+    c.send("push".into(), false).unwrap();
+    c.answer(&asked(&c).await.id, Reply { allow: true, always: true, ..Reply::default() }).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "ran");
+    c.send("push".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "ran", "allowed for the rest of the conversation");
+
+    // One file of the patch is not the task's.
+    c.send("patch".into(), false).unwrap();
+    assert_eq!(asked(&c).await.tool, "Edit");
+    c.answer(&ask(&c).id, Reply { allow: true, ..Reply::default() }).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "wrote");
+
+    c.send("service".into(), false).unwrap();
+    assert_eq!(asked(&c).await.tool, "mcp__x__y");
+    c.answer(&ask(&c).id, Reply { allow: true, ..Reply::default() }).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "accept");
+
+    c.send("container".into(), false).unwrap();
+    c.answer(&asked(&c).await.id, Reply { allow: true, ..Reply::default() }).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "ran");
+    let gate = deck.wrote("gate").pop().unwrap();
+    assert!(gate.contains("cowork-deck.task=") && gate.contains(r#""permissionDecision":"allow""#), "{gate}");
+
+    c.send("heavy".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "ran");
+    assert!(deck.all.heavy().is_empty(), "its place is given back");
+    assert!(deck.wrote("threads")[0].contains("danger-full-access"));
+
+    c.send("shell".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "refused");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_that_does_not_ask_the_deck_does_not_run() {
+    let (deck, _dir) = codex();
+    let c = deck.chat("sneak");
+    let all = rest(&c).await;
+    assert!(all.last().unwrap().contains("did something without asking cowork-deck"), "{all:?}");
+    assert!(lock(&c.state).child.is_none());
+
+    std::fs::write(deck.dir.path().join("untrusting"), "").unwrap();
+    let all = rest(&deck.chat("hello")).await;
+    assert!(all.last().unwrap().contains("Codex did not start: this Codex does not run cowork-deck's hook"), "{all:?}");
+    std::fs::remove_file(deck.dir.path().join("cowork_report")).unwrap();
+    let all = rest(&deck.chat("hello")).await;
+    assert!(all.last().unwrap().contains("cowork_report"), "{all:?}");
 }

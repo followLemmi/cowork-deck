@@ -46,7 +46,8 @@ const ABOUT = ["description", "file_path", "pattern", "command", "query", "url",
 /** What a step is about, in a line. */
 export function subject(input: Record<string, unknown>, cwd: string): string {
   const said = ABOUT.map((key) => input?.[key]).find((v) => typeof v === "string" && v);
-  return String(said ?? "").replaceAll(`${cwd}/`, "");
+  const more = Array.isArray(input?.paths) ? input.paths.length - 1 : 0;
+  return String(said ?? "").replaceAll(`${cwd}/`, "") + (more > 0 ? ` and ${more} more` : "");
 }
 
 /** A step in full: what it was given, unless its line has said all of that, and what
@@ -54,9 +55,10 @@ export function subject(input: Record<string, unknown>, cwd: string): string {
 export function whole({ input, output, progress }: Of<"tool">): string {
   const keys = Object.keys(input ?? {});
   const given = typeof input?.command === "string" ? `$ ${input.command}`
+    : typeof input?.patch === "string" ? input.patch
     : keys.length === 1 && ABOUT.includes(keys[0]) ? ""
     : JSON.stringify(input, null, 2);
-  const came = output || (progress === "running" ? "" : "Nothing came back.");
+  const came = output || (progress === "running" || input?.patch ? "" : "Nothing came back.");
   return [given, came].filter(Boolean).join("\n\n");
 }
 
