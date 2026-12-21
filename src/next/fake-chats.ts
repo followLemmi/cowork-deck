@@ -2,7 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
-import type { Goal, Issue, Listed, Plan, Pull, Recipe, Standing, Task } from "./model";
+import type { Goal, Issue, Limits, Listed, MachineState, Plan, Pull, Recipe, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -126,6 +126,12 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
   const goals = new Map<string, Goal>();
+  const GB = 1024 ** 3;
+  const machine: MachineState = {
+    limits: { changing: 3, reading: 4, memory: 75, containerMemory: 4, containerCpus: 2 },
+    atWork: empty ? { changing: 0, reading: 0, waiting: 0 } : { changing: 3, reading: 1, waiting: 1 },
+    ceiling: true, memoryTotal: 32 * GB, memoryLeft: 19 * GB,
+  };
   const addGoal = (title: string, workspaceId: string, chat: string | null, ids: string[], summary: string | null = null): Goal => {
     const goal = { id: `goal${goals.size}`, title, workspaceId, chat, createdMs: Date.now(), tasks: ids, summary };
     goals.set(goal.id, goal);
@@ -276,6 +282,11 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
         { session: on("Index notes by their headings"), command: "npm test", sinceMs: Date.now() - 2 * MIN, running: true },
         { session: on("Keep the order of imported notes"), command: "npx vitest run tests/import", sinceMs: Date.now() - MIN, running: false },
       ];
+    },
+    read_machine: () => ({ ...machine, limits: { ...machine.limits } }),
+    save_limits({ limits }) {
+      machine.limits = { ...(limits as Limits) };
+      return machine;
     },
     create_plan({ chat, plan }) {
       const from = get(chat).head;

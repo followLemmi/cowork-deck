@@ -166,8 +166,12 @@ impl Conversations {
 
     /// Forget a task with its conversations and its copy. See [`crate::work::Tasks::remove`].
     pub fn remove_task(&self, id: &str, meant: bool) -> Result<(), WireError> {
+        let folders: Vec<String> = self.on_task(id).iter().map(|c| lock(&c.state).meta.cwd.clone()).collect();
         self.shared.tasks.remove(id, meant, || self.put_away(id, true)).map_err(failed)?;
         self.shared.goals.forget_task(id);
+        // Docker's, and nothing waits for it.
+        let task = id.to_string();
+        std::thread::spawn(move || super::containers::remove(&task, &folders));
         for c in self.on_task(id) {
             self.forget(&c.session())?;
         }

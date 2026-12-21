@@ -174,6 +174,15 @@ pub fn verdict(id: &str, verdict: &Verdict) -> Value {
     } }))
 }
 
+/// Our hook lets the call run as changed here: at once, or once the person allows it.
+pub fn changed(id: &str, allowed: bool, why: &str, input: &Value) -> Value {
+    let decision = if allowed { "allow" } else { "ask" };
+    respond(id, json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": why,
+        "updatedInput": input,
+    } }))
+}
+
 /// Our hook refuses, for a reason that is not always the same.
 pub fn deny(id: &str, why: &str) -> Value {
     respond(id, json!({ "hookSpecificOutput": {

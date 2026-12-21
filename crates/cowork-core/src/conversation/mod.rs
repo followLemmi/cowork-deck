@@ -27,9 +27,11 @@
 
 mod chat;
 mod claude;
+mod containers;
 mod disk;
 pub mod heavy;
 mod log;
+pub mod machine;
 pub mod model;
 pub mod plan;
 mod process;
@@ -95,6 +97,9 @@ struct Shared {
     goals: crate::work::goals::Goals,
     /// Tests, builds and containers, one at a time on this machine.
     heavy: heavy::Queue,
+    /// What the agents may take of this machine, and who is at work.
+    limits: machine::Settings,
+    places: machine::Places,
     recipes: crate::work::recipe::Recipes,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
@@ -149,6 +154,8 @@ struct State {
     going_on: Option<Instant>,
     asks: Vec<Ask>,
     activity: Option<Activity>,
+    /// What it is to be told once it has a place on the machine.
+    waiting: Option<Value>,
     child: Option<Child>,
     /// How many processes there have been.
     children: u64,
@@ -205,6 +212,8 @@ impl Conversations {
             tasks: Tasks::open(dir.join("work")),
             goals: crate::work::goals::Goals::open(dir.join("goals")),
             heavy: heavy::Queue::default(),
+            limits: machine::Settings::open(dir.join("limits.json")),
+            places: machine::Places::default(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
@@ -212,6 +221,12 @@ impl Conversations {
             program: None,
         });
         all.watch_in_background();
+        let limits = all.shared.limits.get();
+        std::thread::spawn(move || {
+            if let Err(why) = machine::hold(&limits) {
+                eprintln!("warning: the agents' memory is not held to a share of this machine's ({why})");
+            }
+        });
         all
     }
 
@@ -264,6 +279,28 @@ impl Conversations {
     /// The tests, builds and containers that run on this machine, and those that wait.
     pub fn heavy(&self) -> Vec<heavy::Line> {
         self.shared.heavy.list()
+    }
+
+    /// What the agents may take of this machine, and what they take now.
+    pub fn machine(&self) -> machine::Machine {
+        let limits = self.shared.limits.get();
+        let memory = machine::memory();
+        machine::Machine {
+            at_work: self.shared.places.counted(),
+            ceiling: machine::ceiling(),
+            memory_total: memory.map(|m| m.0),
+            memory_left: memory.map(|m| m.1),
+            limits,
+        }
+    }
+
+    /// Change the machine's limits. Those at work keep their places; the memory share
+    /// holds from now on.
+    pub fn save_limits(&self, limits: machine::Limits) -> Result<machine::Machine, WireError> {
+        let limits = self.shared.limits.save(limits).map_err(failed)?;
+        machine::hold(&limits).map_err(|why| failed(format!("saved, but the agents' share of memory is not held to it ({why})")))?;
+        (self.shared.listed)();
+        Ok(self.machine())
     }
 
     pub fn list(&self) -> Vec<Listed> {
@@ -345,8 +382,10 @@ impl Conversations {
         let pids = {
             let mut st = lock(&c.state);
             st.removed = true;
+            st.waiting = None;
             st.child.take().and_then(|c| c.pid)
         };
+        self.shared.places.leave(session);
         // It writes nothing more, whatever it still does.
         self.shared.disk.remove(session).map_err(|e| failed(format!("could not remove it ({e})")))?;
         lock(&self.all).remove(session);
@@ -403,6 +442,13 @@ fn tend(all: Weak<Conversations>) {
         if !told.is_empty() {
             (all.shared.listed)();
         }
+        let limits = all.shared.limits.get();
+        for session in all.shared.places.admit(&limits, machine::short()) {
+            match all.get(&session) {
+                Ok(c) => c.with(|st| c.admitted(st)),
+                Err(_) => all.shared.places.leave(&session),
+            }
+        }
         let mut rested = HashSet::new();
         for c in all.each() {
             c.tend(Instant::now());
@@ -435,6 +481,11 @@ fn something(text: String) -> Result<String, WireError> {
 }
 
 impl State {
+    /// A task's agent changes code, a chat's only reads.
+    fn kind(&self) -> machine::Kind {
+        if self.meta.work.is_some() { machine::Kind::Changing } else { machine::Kind::Reading }
+    }
+
     /// The state to show: somebody is needed, something goes on, or how it ended.
     fn shown(&self) -> SessionState {
         if !self.asks.is_empty() {
@@ -500,6 +551,7 @@ impl Conversation {
                 going_on: None,
                 asks: Vec::new(),
                 activity: None,
+                waiting: None,
                 child: None,
                 children: 0,
                 stopping: None,
@@ -694,15 +746,33 @@ impl Conversation {
         let told = told.join("\n\n");
         let message = claude::message(&name, &told);
         st.owed = Some(name);
+        st.meta.unheard = told;
+        let limits = self.shared.limits.get();
+        if !self.shared.places.take(&st.meta.session, st.kind(), &limits, machine::short()) {
+            st.activity = Some(Activity::Waiting);
+            st.waiting = Some(message);
+            return;
+        }
+        self.go(st, message);
+    }
+
+    /// Tell the agent what it is to do now that it has a place.
+    fn go(self: &Arc<Self>, st: &mut State, message: Value) {
         match &st.child {
             Some(child) => {
+                st.meta.unheard.clear();
                 st.activity = Some(Activity::Thinking);
                 child.tell(message);
             }
-            None => {
-                st.meta.unheard = told;
-                self.launch(st, message);
-            }
+            None => self.launch(st, message),
+        }
+    }
+
+    /// A place has been given to it, which it may no longer want.
+    fn admitted(self: &Arc<Self>, st: &mut State) {
+        match st.waiting.take() {
+            Some(message) if st.turn => self.go(st, message),
+            _ => self.shared.places.leave(&st.meta.session),
         }
     }
 
@@ -730,6 +800,10 @@ impl Conversation {
         if st.stopping.is_some() {
             return;
         }
+        // It has had no place yet, so nothing has begun.
+        if st.waiting.take().is_some() {
+            return self.over(st, true, None);
+        }
         // Its answer comes with the end of the turn.
         st.stopping = Some(Instant::now());
         st.asks.clear();
@@ -750,9 +824,30 @@ impl Conversation {
         heavy::is_heavy(line, &checks).then(|| line.to_string())
     }
 
+    /// What our hook answers a command that starts a container: it is run with the
+    /// task's label and limits in it, and the person is asked unless the project's
+    /// recipe has it among its checks. `None` for any other call.
+    fn contained(&self, st: &State, tool: &str, input: &Value, verdict: &Verdict, id: &str) -> Option<Value> {
+        let line = input["command"].as_str().filter(|l| tool == "Bash" && containers::starts(l))?;
+        if matches!(verdict, Verdict::No(_)) {
+            return None;
+        }
+        let limits = self.shared.limits.get();
+        let task = st.meta.work.as_ref().map_or(st.meta.session.as_str(), |w| w.task.as_str());
+        let changed = containers::limited(line, task, limits.container_memory, limits.container_cpus);
+        let mut updated = input.clone();
+        if let Some(changed) = changed {
+            updated["command"] = Value::String(changed);
+        }
+        let checks = st.meta.workspace_id.as_ref().and_then(|w| self.shared.recipes.get(w)).map(|r| r.checks).unwrap_or_default();
+        let recipe = checks.iter().any(|c| !c.trim().is_empty() && line.contains(c.trim()));
+        let allowed = recipe || *verdict == Verdict::Yes;
+        Some(claude::changed(id, allowed, containers::ASK, &updated))
+    }
+
     /// Run a heavy command when the machine's queue says so, or say why not.
     #[allow(clippy::too_many_arguments)]
-    fn queue(&self, st: &State, line: String, id: String, call: String, subagent: bool, input: &Value, verdict: &Verdict) {
+    fn queue(&self, st: &State, line: String, id: String, call: String, subagent: bool, input: &Value, go: Value) {
         if subagent {
             return tell(st, claude::deny(&id, heavy::SUBAGENT));
         }
@@ -761,7 +856,7 @@ impl Conversation {
         }
         let key = heavy::key(&line, heavy::files_of(Path::new(&st.meta.cwd)));
         let command: String = line.trim().chars().take(200).collect();
-        let asked = heavy::Asked { session: st.meta.session.clone(), go: claude::verdict(&id, verdict), request: id, call, command, key };
+        let asked = heavy::Asked { session: st.meta.session.clone(), go, request: id, call, command, key };
         match self.shared.heavy.ask(asked, Instant::now()) {
             Some(heavy::Told::Go(a)) => tell(st, a.go),
             Some(heavy::Told::No(a, why)) => tell(st, claude::deny(&a.request, &why)),
@@ -779,6 +874,8 @@ impl Conversation {
     /// The main agent has finished, one way or another.
     fn over(&self, st: &mut State, stopped: bool, error: Option<String>) {
         self.shared.heavy.forget(&st.meta.session, Instant::now());
+        self.shared.places.leave(&st.meta.session);
+        st.waiting = None;
         st.rested = st.meta.work.is_some();
         let stopped = st.stopping.take().is_some() || stopped;
         st.turn = false;
@@ -867,9 +964,10 @@ impl Conversation {
             Heard::Answered { .. } => {}
             Heard::Gate { id, tool, input, call, subagent } => {
                 let verdict = st.may(&tool, &input);
+                let go = self.contained(st, &tool, &input, &verdict, &id).unwrap_or_else(|| claude::verdict(&id, &verdict));
                 match self.heavy(st, &tool, &input, matches!(verdict, Verdict::Yes | Verdict::Fine)) {
-                    Some(line) => self.queue(st, line, id, call, subagent, &input, &verdict),
-                    None => tell(st, claude::verdict(&id, &verdict)),
+                    Some(line) => self.queue(st, line, id, call, subagent, &input, go),
+                    None => tell(st, go),
                 }
             }
             Heard::Ran { id, call, printed } => {
@@ -891,6 +989,7 @@ impl Conversation {
             Heard::Unsupported(id) => tell(st, claude::unsupported(&id)),
             Heard::Busy(activity) => {
                 // Of its own accord as well, when a subagent in the background is done.
+                self.shared.places.claim(&st.meta.session, st.kind());
                 st.turn = true;
                 st.going_on = None;
                 st.activity = Some(activity);

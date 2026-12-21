@@ -111,6 +111,8 @@ pub struct Queued {
 pub enum Activity {
     /// The task's copy of the project is being made.
     Copying,
+    /// It waits for a place among the agents at work on this machine.
+    Waiting,
     Starting,
     Thinking,
     /// It is writing out a call to a tool.

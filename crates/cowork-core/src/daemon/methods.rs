@@ -57,6 +57,7 @@ pub const OWN: &[&str] = &[
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
+    "read_machine", "save_limits",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -244,6 +245,7 @@ pub const HERE: &[&str] = &[
     "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
+    "read_machine", "save_limits",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -504,6 +506,16 @@ impl Attached {
             "list_heavy" => {
                 read::<Nothing>(params)?;
                 now(ok(self.daemon.conversations.heavy()))
+            }
+            "read_machine" => {
+                read::<Nothing>(params)?;
+                work(move || Ok::<_, WireError>(daemon.conversations.machine()))
+            }
+            "save_limits" => {
+                #[derive(Deserialize)]
+                struct P { limits: crate::conversation::machine::Limits }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.save_limits(p.limits))
             }
             "list_goals" => {
                 read::<Nothing>(params)?;

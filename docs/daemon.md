@@ -251,7 +251,29 @@ a time. `list_heavy` says what runs and what waits, and the overview shows it.
   Its own conversation may run it again.
 - A subagent may not run one, and one may not run in the background, where its end cannot be seen.
 
-A heavy command hidden in a script is not recognised.
+A heavy command hidden in a script is not recognised; the memory share below still holds it.
+
+### What the agents may take of the machine
+
+The rest of ADR-0028. Every number is a setting of the machine, in `limits.json` in its store:
+`read_machine` says them with what is at work and how much memory is left, and `save_limits{limits}`
+changes them. The overview shows them and lets the person change them.
+
+- **Places.** An agent at work holds a place from the message it is given to the end of its answer: three at
+  once that change code (tasks) and four that only read (chats). A message that finds none waits, says
+  "Waiting for room on this machine", and goes in the order it came once a place is free. Stopping it then
+  gives up its turn. While less than a tenth of the memory is left, nothing new begins, unless no agent at
+  all is at work.
+- **Memory and processor.** On Linux every agent process starts with `systemd-run --user --scope` in
+  `cowork-agents.slice`, which holds all of them and what they start to 75% of the memory and gives the
+  processor to the person first (`CPUWeight=20`). It needs no administrator, and the share is set on the
+  slice again whenever it changes. Without a user's systemd, and on macOS, there is no such share, and the
+  overview says so. Everywhere the agents' processes start ten steps lower in line for the processor.
+- **Containers.** Docker's daemon runs them, so neither the slice nor ending an agent reaches them.
+  `docker run` and `docker compose up` ask the person first, unless the recipe's checks have them. A
+  `docker run` runs with the task's label and the limits of one container (4 GB and 2 processors) unless
+  it sets its own. When the task is removed, its containers go with it: those with its label, and those
+  Compose started in its copy. Compose's own are not limited.
 
 ### Several agents
 
