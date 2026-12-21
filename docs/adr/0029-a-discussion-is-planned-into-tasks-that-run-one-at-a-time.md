@@ -26,7 +26,8 @@ needs more than code, so a chat reads:
 
 - the project's code on any branch, and its history, as it does today;
 - the workspace's tracker: issues, goals and their comments, through the deck's
-  tools, so that ADR-0025's scope holds;
+  tools or, for GitHub, `gh` commands that only read the workspace's own
+  repository, so that ADR-0025's scope holds;
 - pull requests, their reviews and diffs, and the results of their checks;
 - the project's memory and the web.
 
