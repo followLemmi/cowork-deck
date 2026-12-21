@@ -150,7 +150,7 @@ impl Devices {
 
 /// A list of machines at `path`. One that cannot be read is an error and not an
 /// empty list, or the next change would write over whatever was in it.
-pub(super) fn read_list(path: &Path) -> io::Result<Vec<Device>> {
+pub(super) fn read_list<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Vec<T>> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
@@ -158,7 +158,7 @@ pub(super) fn read_list(path: &Path) -> io::Result<Vec<Device>> {
     }
 }
 
-pub(super) fn write_list(path: &Path, list: &[Device]) -> io::Result<()> {
+pub(super) fn write_list<T: serde::Serialize>(path: &Path, list: &[T]) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let text = serde_json::to_string_pretty(list).map_err(io::Error::other)?;
     crate::store::Store::write_atomic(&path.to_path_buf(), &text)?;

@@ -336,7 +336,7 @@ async fn the_socket_is_closed_to_others_and_a_dead_one_is_replaced() {
 async fn device() -> (tempfile::TempDir, iroh::Endpoint) {
     let dir = tempfile::tempdir().unwrap();
     let key = crate::peer::key(dir.path()).unwrap();
-    let ep = crate::peer::endpoint(key, crate::peer::Reach::Here, vec![]).await.unwrap();
+    let ep = crate::peer::endpoint(key, crate::peer::Reach::Here, &crate::peer::relay::Relays::Public, vec![]).await.unwrap();
     (dir, ep)
 }
 
@@ -402,8 +402,8 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
             }
         }
     });
-    let code = laptop_peers.invite().unwrap().code;
-    let paired = peers.pair_with(laptop_peers.addr().unwrap(), &code).await.unwrap();
+    let ticket: crate::peer::Ticket = laptop_peers.invite().unwrap().ticket.parse().unwrap();
+    let paired = peers.pair_with_at(&ticket, laptop_peers.addr().unwrap()).await.unwrap();
     assert_eq!(paired.id, laptop.id().to_string(), "one key per machine, whichever way it is reached");
     let hosts = here.call("list_hosts", Value::Null).await.unwrap();
     assert_eq!(hosts[0]["id"], json!(paired.id));
