@@ -313,3 +313,36 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .merge.line .icon { width: 14px; }
 .merge > summary { gap: 10px; padding: 9px 12px 9px 14px; font-size: 13.5px; }
 .feed .merge pre { max-height: 320px; margin: 0 12px 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* --- machines --- */
+
+.machine { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 4px 4px 4px 10px; border-radius: 10px; background: var(--hover); color: var(--mid); font-size: 12.5px; }
+.machine > .icon { width: 14px; flex: none; }
+.machine .pick { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+.machine .pick .icon { position: absolute; right: 4px; width: 11px; transform: rotate(90deg); pointer-events: none; }
+.machine select { appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; height: 24px; padding: 0 20px 0 0; color: var(--fg); font-weight: 500; text-overflow: ellipsis; }
+.machine select option { background: var(--raised); }
+.machine > .cut { flex: 1; min-width: 0; }
+.machine .route { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: var(--dim); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.machine .route.direct { color: var(--done); }
+.machine .button.square { flex: none; }
+
+.machines .lead { margin-top: 6px; color: var(--mid); text-wrap: pretty; }
+.machines > .bad { margin-top: 16px; }
+.machines section { margin-top: 30px; display: grid; gap: 12px; justify-items: start; }
+.machines h3 { font-size: 14px; font-weight: 600; }
+.machines .aside { width: 100%; }
+.machines .list { list-style: none; width: 100%; display: grid; gap: 6px; }
+.machines .list:empty { display: none; }
+.machines .list li { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border-radius: 10px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.machines .list .name { font-weight: 500; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.machines .list .dim:last-of-type { margin-right: auto; white-space: nowrap; }
+.machines .pair { width: 100%; display: grid; gap: 8px; margin-top: 6px; color: var(--mid); }
+.row-of { display: flex; align-items: center; gap: 8px; width: 100%; }
+.blank .row-of { width: auto; justify-content: center; }
+.machines input { flex: 1; min-width: 0; height: 34px; padding: 0 12px; border-radius: 9px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); outline: 0; }
+.machines input:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
+.machines .invitation { width: 100%; display: grid; gap: 10px; padding: 14px 16px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.machines .ticket { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--hover); font-family: "Geist Mono", ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.machines .warn { color: var(--mid); }
+.button.danger { background: none; color: var(--err); box-shadow: inset 0 0 0 1px var(--err); }

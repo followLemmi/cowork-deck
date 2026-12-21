@@ -6,16 +6,20 @@
 //!
 //! The frontend's whole access to the machine is [`deck_attach`] and [`deck_call`].
 //! Neither knows any method by name. What can be called is the daemon's business
-//! (`cowork_core::daemon::methods`), and the same frontend is to reach another
-//! machine's daemon, or run in a browser, where these two do not exist.
+//! (`cowork_core::daemon::methods`). Both take a `machine`: none for this one's
+//! daemon, or the id of another that paired this one, reached through
+//! `cowork_core::peer` with this machine's key.
 
 use cowork_core::daemon::local::{self, Failed};
-use cowork_core::wire::client::{Arrival, Client};
+use cowork_core::peer::{self, Caller, Reach};
+use cowork_core::wire::client::{Arrival, Arrivals, Client};
 use cowork_core::wire::hello::{Hello, Refused};
 use cowork_core::wire::message::{Code, WireError};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
@@ -26,14 +30,19 @@ pub fn wanted() -> bool {
     std::env::args_os().skip(1).any(|a| a == "--next")
 }
 
-/// The connection of the page that attached last. A page that was reloaded attaches
-/// again, and the connection it left is closed by being replaced here.
+/// The connection to each machine, by its id or `""` for this one, as the page
+/// attached last. A page that was reloaded attaches again, and the connection it
+/// left is closed by being replaced here.
 #[derive(Default)]
-struct Deck(Mutex<Option<Client>>);
+struct Deck {
+    clients: Mutex<HashMap<String, Client>>,
+    /// The way out to other machines, made when one is first asked for.
+    caller: tokio::sync::OnceCell<Caller>,
+}
 
 impl Deck {
-    fn client(&self) -> std::sync::MutexGuard<'_, Option<Client>> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn clients(&self) -> std::sync::MutexGuard<'_, HashMap<String, Client>> {
+        self.clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -42,6 +51,9 @@ impl Deck {
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Heard {
     Event { event: String, data: Value },
+    /// Whether the connection to another machine goes straight to it or through a
+    /// relay. Said when it is made and whenever that changes.
+    Route { direct: bool },
     /// The connection is gone, and nothing follows this.
     Closed,
 }
@@ -69,45 +81,79 @@ impl From<Failed> for NotAttached {
             Failed::Refused(_) => "refused",
             Failed::InUse => "inUse",
             Failed::DidNotStart(_) => "didNotStart",
+            Failed::Unreachable(_) => "unreachable",
         };
         NotAttached { kind, message: why.to_string() }
     }
 }
 
-/// Connect to this machine's daemon, starting it if need be. What it sends unasked
-/// goes to `heard`, for as long as the connection lasts.
+/// Connect to the daemon of `machine`, or to this machine's, starting it if need
+/// be. What it sends unasked goes to `heard`, for as long as the connection lasts.
 #[tauri::command]
-async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, heard: Channel<Heard>) -> Result<Attached, NotAttached> {
+async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<String>, heard: Channel<Heard>) -> Result<Attached, NotAttached> {
     let did_not = |why: String| NotAttached::from(Failed::DidNotStart(why));
     let dir = app.path().app_config_dir().map_err(|e| did_not(e.to_string()))?;
-    let program = std::env::current_exe().map_err(|e| did_not(e.to_string()))?;
-    // A file is in some directory, so this is never the root's `None`.
-    let from = program.parent().unwrap_or(&program);
+    let Some(machine) = machine.filter(|m| !m.is_empty()) else {
+        let program = std::env::current_exe().map_err(|e| did_not(e.to_string()))?;
+        // A file is in some directory, so this is never the root's `None`.
+        let from = program.parent().unwrap_or(&program);
+        let found = local::attach(&dir, from).await?;
+        deck.clients().insert(String::new(), found.client);
+        tauri::async_runtime::spawn(pass_on(found.arrivals, heard, None));
+        return Ok(Attached { core: found.core, outdated: found.outdated });
+    };
 
-    let found = local::attach(&dir, from).await?;
-    let mut arrivals = found.arrivals;
-    *deck.client() = Some(found.client);
-    tauri::async_runtime::spawn(async move {
-        while let Some(arrival) = arrivals.recv().await {
-            let _ = match arrival {
-                Arrival::Event { event, data } => heard.send(Heard::Event { event, data }),
-                // It comes to who asks for it, and this window does not yet.
-                Arrival::Output { .. } | Arrival::OutputEnd { .. } => Ok(()),
-                Arrival::Refused(why) => {
-                    eprintln!("warning: the daemon and this window misunderstand each other: {why}");
-                    Ok(())
-                }
-            };
-        }
-        let _ = heard.send(Heard::Closed);
-    });
-    Ok(Attached { core: found.core, outdated: found.outdated })
+    let unreachable = |why: String| NotAttached::from(Failed::Unreachable(why));
+    let host: peer::EndpointId = machine.parse().map_err(|_| unreachable(format!("`{machine}` is not a machine's id")))?;
+    let caller = deck.caller.get_or_try_init(|| async {
+        peer::key(&dir).map(|key| Caller::new(key, Reach::Client)).map_err(|e| format!("this machine has no key ({e})"))
+    }).await.map_err(unreachable)?;
+    let (conn, client, arrivals, core) = caller.attach(host.into(), &Hello::client(cowork_core::version())).await
+        .map_err(|why| match why {
+            peer::Unreached::NotPaired(said) => NotAttached { kind: "notPaired", message: said },
+            peer::Unreached::Unreachable(said) => unreachable(said),
+        })?;
+    deck.clients().insert(machine, client);
+    let outdated = core.version != cowork_core::version();
+    tauri::async_runtime::spawn(pass_on(arrivals, heard, Some(conn)));
+    Ok(Attached { core, outdated })
 }
 
-/// Call a method of the daemon.
+/// What the daemon sends, to the page, until the connection ends. Over a peer
+/// connection also which way it goes, looked at every two seconds.
+async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, conn: Option<peer::Connection>) {
+    let mut said: Option<bool> = None;
+    let mut look = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            arrival = arrivals.recv() => {
+                let Some(arrival) = arrival else { break };
+                let _ = match arrival {
+                    Arrival::Event { event, data } => heard.send(Heard::Event { event, data }),
+                    // It comes to who asks for it, and this window does not yet.
+                    Arrival::Output { .. } | Arrival::OutputEnd { .. } => Ok(()),
+                    Arrival::Refused(why) => {
+                        eprintln!("warning: the daemon and this window misunderstand each other: {why}");
+                        Ok(())
+                    }
+                };
+            }
+            _ = look.tick(), if conn.is_some() => {
+                let direct = conn.as_ref().is_some_and(peer::is_direct);
+                if said != Some(direct) {
+                    said = Some(direct);
+                    let _ = heard.send(Heard::Route { direct });
+                }
+            }
+        }
+    }
+    let _ = heard.send(Heard::Closed);
+}
+
+/// Call a method of the daemon of `machine`, or of this machine's.
 #[tauri::command]
-async fn deck_call(deck: State<'_, Deck>, method: String, params: Value) -> Result<Value, WireError> {
-    let client = deck.client().clone();
+async fn deck_call(deck: State<'_, Deck>, machine: Option<String>, method: String, params: Value) -> Result<Value, WireError> {
+    let client = deck.clients().get(machine.as_deref().unwrap_or("")).cloned();
     match client {
         Some(client) => client.call(&method, params).await,
         None => Err(WireError::new(Code::Closed, "There is no connection yet.")),
@@ -139,6 +185,7 @@ mod tests {
         let event = Heard::Event { event: "sessions://changed".into(), data: Value::Null };
         assert_eq!(json!(event), json!({ "kind": "event", "event": "sessions://changed", "data": null }));
         assert_eq!(json!(Heard::Closed), json!({ "kind": "closed" }));
+        assert_eq!(json!(Heard::Route { direct: true }), json!({ "kind": "route", "direct": true }));
 
         let attached = json!(Attached { core: Hello::core("0.6.0"), outdated: true });
         assert_eq!(attached["version"], "0.6.0");

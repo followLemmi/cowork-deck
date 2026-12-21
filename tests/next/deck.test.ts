@@ -90,6 +90,23 @@ describe("Deck", () => {
     expect(deck.read().link.at).toBe("open");
   });
 
+  it("waits for another machine that went away, and hears which way it is reached", async () => {
+    const d = daemon();
+    const deck = new Deck(d.host);
+    await deck.connect();
+    d.tell({ kind: "route", direct: false });
+    expect(deck.read().direct).toBe(false);
+    d.attach = () => Promise.reject({ kind: "unreachable", message: "timed out" });
+    d.tell({ kind: "closed" });
+    await vi.advanceTimersByTimeAsync(PAUSE + 10);
+    expect(d.attached).toBe(2);
+    expect(deck.read().link.at).toBe("lost");
+    expect(deck.read().known).not.toBeNull();
+    d.attach = async () => ({ version: "1", outdated: false });
+    await vi.advanceTimersByTimeAsync(PAUSE + 10);
+    expect(deck.read().link.at).toBe("open");
+  });
+
   it("does not take a connection for open that closed while it was made", async () => {
     const d = daemon();
     const deck = new Deck(d.host);
