@@ -107,6 +107,18 @@ const question: Ask = {
   ] }] },
 };
 
+/** An issue the agent wants to file, and one it then wants to move. */
+const FOOTER = { title: "The footer of an empty invoice covers its total", body: "An invoice without lines draws its footer over the total.\n\n**Seen in** `invoice.ts`, with a customer who has no orders.\n\nDone when:\n- the total can be read\n- a test draws an invoice without lines" };
+const issues: Ask[] = [
+  { id: "i1", item: null, tool: "mcp__cowork__create_issue", input: FOOTER, reason: "In the GitHub issues of this repository.", by: null, canAlways: false },
+  { id: "i2", item: null, tool: "mcp__cowork__move_issue", input: { id: "212", title: "Say what is wrong with an empty invoice", state: "Closed" }, reason: "In the GitHub issues of this repository.", by: null, canAlways: false },
+];
+/** What the tracker answers once it is allowed. */
+const tracked = (tool: string, input: Record<string, unknown>) => {
+  const at = (id: string) => ({ id, title: input.title, url: `https://github.com/harbor/shop/issues/${id}` });
+  return tool === issues[0].tool ? { created: at("231") } : { moved: at("212"), state: "closed" };
+};
+
 const plan: Ask = {
   id: "s1", item: null, tool: "mcp__cowork__start_sessions", reason: null, by: null, canAlways: false, about: "plan",
   input: {
@@ -471,6 +483,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     changed(f, { state: "working", busy: true, activity: first, held: false });
     f.timer = setTimeout(() => {
       if (/ask/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: [question, permission] });
+      else if (/file an issue/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: issues });
       else write(f, /long/i.test(text) ? Array(12).fill(ANSWER).join("\n\n") : /make a task/i.test(text) ? NOTICED : /plan|tasks/i.test(text) && !f.head.task ? PLAN : ANSWER);
     }, 900);
   };
@@ -783,7 +796,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       const f = get(session);
       const asks = f.head.asks.filter((a) => a.id !== ask);
       const asked = f.head.asks.find((a) => a.id === ask);
-      const { answers } = reply as { answers?: Record<string, string> };
+      const { answers, allow } = reply as { answers?: Record<string, string>; allow: boolean };
+      if (asked && allow && issues.some((i) => i.id === asked.id)) put(f, { kind: "tool", tool: asked.tool, input: asked.input, progress: "done", output: JSON.stringify(tracked(asked.tool, asked.input)) });
       if (asked && answers) put(f, { kind: "tool", tool: asked.tool, input: { ...asked.input, answers }, progress: "done", output: "" });
       changed(f, asks.length ? { asks } : { asks, state: "working", activity: "thinking" });
       if (asks.length === 0) write(f, "Thank you. That is what I needed to know.");

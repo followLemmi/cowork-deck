@@ -1,9 +1,11 @@
 /** What was said and done in a conversation. */
 import { memo, type ReactNode } from "react";
 import { Attachments } from "./Attachments";
-import { blocksOf, subject, summary, thousands, toolName, whole, type Block } from "./blocks";
+import { blocksOf, subject, summary, thousands, toolName, whole, type Block, type TrackedOne } from "./blocks";
 import { DOING, type Head, Item, Of, Question } from "./chat";
 import { useMachine } from "./elsewhere";
+import { Link } from "./Markdown";
+import { issueName } from "./New";
 import { PlannedText } from "./Plan";
 import type { Status } from "./model";
 import { Icon, Mark } from "./parts";
@@ -105,6 +107,17 @@ function Merge({ item }: { item: Of<"merge"> }) {
   );
 }
 
+/** An issue that was filed or moved, which a person may want to go to. */
+function Tracked({ issue, state }: TrackedOne) {
+  const name = [issue.id && issueName(issue), issue.title].filter(Boolean).join(" ");
+  return (
+    <p className="merge line">
+      <Icon name="issue" />
+      <span className="cut" title={issue.title}>{state ? "Moved" : "Filed"} {issue.url ? <Link to={issue.url}>{name}</Link> : issue.title}{state && ` to ${state}`}</span>
+    </p>
+  );
+}
+
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
     case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className={item.from ? "me theirs" : "me"}>{item.from && <From from={item.from} />}{item.text}</div>}</>;
@@ -128,6 +141,7 @@ export function Blocks({ items, cwd, parent }: { items: Item[]; cwd: string; par
       case "steps": return <Steps key={b.id} steps={b.steps} cwd={cwd} />;
       case "started": return <Started key={b.id} started={b.started} />;
       case "sent": return <Sent key={b.id} sent={b.sent} />;
+      case "tracked": return <Tracked key={b.id} {...b.tracked} />;
       case "answered": return <Answered key={b.id} item={b.item} />;
       case "subagent": return <Subagent key={b.id} item={b.item} inside={b.inside} cwd={cwd} />;
     }

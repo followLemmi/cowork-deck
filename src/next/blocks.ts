@@ -1,14 +1,23 @@
 /** What is drawn of a conversation: its items, with the steps between two texts
  *  taken together and what a subagent did put inside it. */
 import type { Item, Of } from "./chat";
+import type { Issue } from "./model";
 
 export type Block =
   | { kind: "item"; id: number; item: Of<"person" | "text" | "note" | "failure" | "merge" | "other"> }
   | { kind: "steps"; id: number; steps: Of<"tool">[] }
   | { kind: "started"; id: number; started: StartedOne[] }
   | { kind: "sent"; id: number; sent: SentOne }
+  | { kind: "tracked"; id: number; tracked: TrackedOne }
   | { kind: "answered"; id: number; item: Of<"tool"> }
   | { kind: "subagent"; id: number; item: Of<"subagent">; inside: Item[] };
+
+/** An issue the agent filed, or moved into another state. */
+export interface TrackedOne {
+  issue: Issue;
+  /** Where it was moved to. A new one is nowhere else yet. */
+  state?: string;
+}
 
 export interface StartedOne {
   id: string;
@@ -34,6 +43,8 @@ const UNSEEN = /^(ToolSearch|TodoWrite|Task(Create|Get|List|Update|Output)|mcp__
 const START = "mcp__cowork__start_sessions";
 const WAIT = "mcp__cowork__wait_for_sessions";
 const SEND = "mcp__cowork__send_message";
+export const CREATE = "mcp__cowork__create_issue";
+export const MOVE = "mcp__cowork__move_issue";
 
 /** What a call of `name` came back with, if that was what it does. */
 function cameOf<T>({ tool, output, progress }: Of<"tool">, name: string): Partial<T> | null {
@@ -57,6 +68,14 @@ function sentBy(item: Of<"tool">): SentOne | null {
   return id && to ? { id, to, title: title ?? "", machine, text: String(item.input?.text ?? "") } : null;
 }
 
+/** The issue a call filed or moved, if it did. */
+function trackedBy(item: Of<"tool">): TrackedOne | null {
+  const created = cameOf<{ created: Partial<Issue> }>(item, CREATE)?.created;
+  if (created?.title) return { issue: { id: "", ...created, title: created.title } };
+  const { moved, state } = cameOf<{ moved: Issue; state: string }>(item, MOVE) ?? {};
+  return moved && state ? { issue: moved, state } : null;
+}
+
 export function blocksOf(items: Item[], parent?: number): Block[] {
   const blocks: Block[] = [];
   for (const item of items) {
@@ -72,12 +91,14 @@ export function blocksOf(items: Item[], parent?: number): Block[] {
     } else if (item.tool === "AskUserQuestion") {
       // While it is open, it is asked below the conversation.
       if (item.progress !== "running") blocks.push({ kind: "answered", id, item });
-    } else if ([START, WAIT, SEND].includes(item.tool) && item.progress === "running") {
+    } else if ([START, WAIT, SEND, CREATE, MOVE].includes(item.tool) && item.progress === "running") {
       // Asked about below the conversation, or said there as what goes on.
     } else if (startedBy(item)) {
       blocks.push({ kind: "started", id, started: startedBy(item)! });
     } else if (sentBy(item)) {
       blocks.push({ kind: "sent", id, sent: sentBy(item)! });
+    } else if (trackedBy(item)) {
+      blocks.push({ kind: "tracked", id, tracked: trackedBy(item)! });
     } else if (!UNSEEN.test(item.tool)) {
       const last = blocks[blocks.length - 1];
       if (last?.kind === "steps") last.steps.push(item);
@@ -93,6 +114,10 @@ const OURS: Record<string, string> = {
   [WAIT]: "Wait for sessions",
   [SEND]: "Write to a session",
   mcp__cowork__stop_session: "Stop a session",
+  mcp__cowork__list_issues: "List the issues",
+  mcp__cowork__read_issue: "Read an issue",
+  [CREATE]: "File an issue",
+  [MOVE]: "Move an issue",
 };
 
 /** A tool's name without what connects it. */
@@ -102,7 +127,7 @@ export function toolName(tool: string): string {
 }
 
 /** What a step can be about, the plainest first. */
-const ABOUT = ["description", "file_path", "pattern", "command", "query", "url", "skill"];
+const ABOUT = ["description", "file_path", "pattern", "command", "query", "url", "skill", "title", "id"];
 
 /** What a step is about, in a line. */
 export function subject(input: Record<string, unknown>, cwd: string): string {
@@ -133,6 +158,10 @@ const DID: Record<string, (n: number) => string> = {
   [SEND]: (n) => (n === 1 ? "wrote to a session" : `wrote to sessions ${n} times`),
   [WAIT]: () => "waited for its sessions",
   mcp__cowork__stop_session: (n) => `stopped ${n === 1 ? "a session" : `${n} sessions`}`,
+  mcp__cowork__list_issues: () => "looked through the issues",
+  mcp__cowork__read_issue: (n) => `read ${n === 1 ? "an issue" : `${n} issues`}`,
+  [CREATE]: (n) => `filed ${n === 1 ? "an issue" : `${n} issues`}`,
+  [MOVE]: (n) => `moved ${n === 1 ? "an issue" : `${n} issues`}`,
   Skill: (n) => `used ${n === 1 ? "a skill" : `${n} skills`}`,
 };
 

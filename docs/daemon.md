@@ -269,6 +269,19 @@ version keeps without using it; a field beside `github` it would have ignored, a
 A list with several entries is kept as it is and none of them is used until the person chooses one. A tracker
 that this version does not know is kept in the same way.
 
+An agent whose project has a tracker is given four tools for it, on the `cowork` server that also has those for
+[other sessions](#sessions-that-start-sessions): `list_issues`, `read_issue`, `create_issue` and `move_issue`.
+None of them takes a tracker, a project or a repository. The core takes the tracker from the workspace the
+conversation is in, so an agent has no way to name another, and an id that is not of that tracker is not found.
+That holds for another project's card in the same folder too. A session that reviews has none of them.
+
+Reading asks nobody. Filing an issue and moving one ask the person every time, in a chat and in a task alike,
+with the text or the issue's name and the tracker in view. What was allowed is done once, and a call that comes
+in any other way is refused. An issue has to have been read before it is moved, which is how the question can
+say what it is called. A card that an agent filed carries `origin: session` and the session's id; GitHub has no
+place for that. The scope is a guard and no sandbox: an agent with a shell can still run `gh` itself, and a
+command that changes something on GitHub is asked about as any other is.
+
 ### From an issue
 
 `list_issues{workspaceId}` lists the open issues of the workspace's tracker: a folder of cards, or GitHub

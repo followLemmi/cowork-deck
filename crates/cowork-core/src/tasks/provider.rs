@@ -56,6 +56,8 @@ pub trait TaskProvider {
         let _ = limit;
         self.list(project)
     }
+    /// One card of the project, as it stands. Changes nothing.
+    fn read(&self, project: &str, id: &str) -> Result<Task, TaskError>;
     fn create(&self, draft: TaskDraft) -> Result<Task, TaskError>;
     fn resolve(&self, id: &str) -> Result<Task, TaskError>;
     fn update(&self, id: &str, patch: TaskPatch) -> Result<Task, TaskError>;
