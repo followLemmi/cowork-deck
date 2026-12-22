@@ -155,6 +155,14 @@ impl Conversations {
         self.shared.tasks.look(id).map_err(failed)
     }
 
+    pub fn changes_of(&self, id: &str) -> Result<crate::work::changes::Changes, WireError> {
+        self.shared.tasks.changes(id).map_err(failed)
+    }
+
+    pub fn patch_of(&self, id: &str, path: &str, was: Option<&str>) -> Result<crate::work::changes::Patch, WireError> {
+        self.shared.tasks.patch(id, path, was).map_err(failed)
+    }
+
     /// Set a task down as done and delete its copy, or leave the copy if it holds what
     /// is not committed. The next message takes the task up again.
     pub fn finish_task(&self, id: &str) -> Result<Standing, WireError> {
