@@ -8,7 +8,7 @@
 import { fakeChats, HERE, SERVER } from "./fake-chats";
 import { fakeShells } from "./fake-shell";
 import type { Heard, Host, NotAttached } from "./host";
-import type { Info, Placed, Reported, Tracker, Workspace } from "./model";
+import type { Info, JiraAccount, JiraProject, Placed, Reported, Tracker, Workspace } from "./model";
 import type { Machine } from "./Machines";
 
 const MIN = 60_000;
@@ -25,6 +25,8 @@ const TRACKERS: Record<string, Workspace["tracker"]> = {
   harbor: { providers: [{ type: "github" }, { type: "fs", root: { kind: "path", path: "/home/dev/Documents" } }] },
   infrastructure: { providers: [{ type: "jira" }] },
 };
+
+const JIRA: JiraProject[] = [{ key: "BILL", name: "Billing" }, { key: "OPS", name: "Operations" }, { key: "SHOP", name: "Shop" }];
 
 const started: [title: string, workspace: string | null, state: Reported, minutes: number][] = [
   ["Stop retrying settled refunds", "relay", "working", 18],
@@ -146,6 +148,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
 
 /** A made-up disk with the projects on it, and the methods that look through it. */
 function fakeProjects(workspaces: Workspace[], tell: (event: string) => void): Record<string, (p: Record<string, unknown>) => unknown> {
+  const jira: JiraAccount[] = [];
   const HOME = "/home/dev";
   const repositories = new Set([...workspaces.map((w) => w.path), `${HOME}/work/ledger`]);
   const folders = new Set(["/", "/home", HOME, `${HOME}/Documents`, `${HOME}/Downloads`, `${HOME}/work`, `${HOME}/work/scratch`, `${HOME}/work/ledger/web`, ...repositories]);
@@ -190,6 +193,21 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void): R
       repositories.add(at);
       return add(at, workspaceId);
     },
+    list_jira_accounts: () => [...jira],
+    connect_jira: ({ site, email, token }) => {
+      const host = String(site).replace(/^https:\/\//, "").replace(/\/.*/, "");
+      if (!/^[\w-]+(\.atlassian\.net)?$/.test(host)) throw failed("Write the site as acme.atlassian.net. Only Jira Cloud can be connected, by its address at Atlassian.");
+      const at = host.includes(".") ? host : `${host}.atlassian.net`;
+      if (token === "wrong") throw failed(`${at} does not accept this email address and token. A token is copied whole, once, when it is made, and works only with the address of the account it was made in.`);
+      const had = jira.find((a) => a.site === at && a.email === email);
+      if (had) return had;
+      const made: JiraAccount = { id: `jira${jira.length}`, site: at, email: String(email), name: "Dev", held: "keychain" };
+      jira.push(made);
+      return made;
+    },
+    remove_jira_account: ({ id }) => { jira.splice(jira.findIndex((a) => a.id === id), 1); return null; },
+    list_jira_projects: ({ query }) => JIRA.filter((p) => `${p.key} ${p.name}`.toLowerCase().includes(String(query).toLowerCase())),
+    check_jira: ({ scope }) => ({ scope, lacks: (scope as Tracker).project === "OPS" ? ["create issues", "move issues"] : [] }),
     save_tracker: ({ workspaceId, tracker }) => {
       const t = tracker as Tracker | null;
       if (t?.type === "github-repo" && !/^[\w-]+\/[\w.-]+$/.test(t.repo ?? "")) throw failed(`“${t.repo}” is not a repository. Write it as owner/name.`);
