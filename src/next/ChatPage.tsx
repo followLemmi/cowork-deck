@@ -15,6 +15,7 @@ import type { Checked, Issue, Pull, Session, Standing, Task } from "./model";
 import { issueName } from "./New";
 import { STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { ShellPanel, ShellToggle } from "./ShellPanel";
 
 /** How near the end counts as being at it. */
 const NEAR = 80;
@@ -184,6 +185,8 @@ export function ChatPage({ deck, session: s, canTask, go }: {
     say(null);
     return chat.send(text, files);
   };
+  // Where the agent works, as long as that is there. A chat about nothing has no folder.
+  const inShell = s.workspace && (!task || standing?.here) ? { id: s.id, cwd: s.cwd, workspaceId: s.workspace.id } : null;
   const working = head && (head.busy || head.state === "working");
   return (
     <div className="session chat">
@@ -208,6 +211,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
             <Button className="square" aria-label="Add an agent" title="Add an agent, in a copy of its own" onClick={() => go({ at: "new", workspace: null, joining: s })}><Icon name="plus" /></Button>
           )}
         </>}
+        {inShell && <ShellToggle deck={deck} beside={inShell} />}
         {!task && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
         {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
       </header>
@@ -238,6 +242,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           {head && <p className="how dim" title={MODES[head.mode][1]}>{head.runtime} · {MODES[head.mode][0]}</p>}
         </div>
       </div>}
+      {inShell && <ShellPanel deck={deck} beside={inShell} />}
     </div>
   );
 }
