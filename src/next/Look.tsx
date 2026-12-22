@@ -1,6 +1,7 @@
-/** The menu that says how this window looks. */
-import { useEffect, useId, useRef, useState } from "react";
+/** The menu that says how this window looks, and what it tells of. */
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { apply, onSystemChange, resolved, save, saved, type Appearance } from "./appearance";
+import { NoticesIn } from "./notices";
 import { Button, Choice, Icon } from "./parts";
 
 export function Look() {
@@ -9,6 +10,7 @@ export function Look() {
   const around = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const id = useId();
+  const notices = useContext(NoticesIn);
 
   useEffect(() => {
     apply(chosen);
@@ -52,6 +54,10 @@ export function Look() {
           <Choice label="Surfaces" value={resolved(chosen).glass ? "glass" : "solid"}
             onChange={(to) => choose({ glass: to === "glass" })}
             options={[["glass", "Glass"], ["solid", "Solid"]]} />
+          {notices && (
+            <Choice label="Notifications" value={notices.level} onChange={notices.choose}
+              options={[["all", "All"], ["needed", "Needs me"], ["none", "Off"]]} />
+          )}
         </div>
       )}
     </div>

@@ -136,6 +136,17 @@ writes its log to `run/deckd.log` in the same directory. After an update it is r
 as soon as it has no session running. One that systemd or launchd started is left alone, whatever its
 release. No released app attaches yet.
 
+## Notifications
+
+A session that needs an answer, stopped with an error or finished is told of once. While a window is
+attached that window does it, for every machine it has been switched to since it was opened, and not for
+the session on its screen. While no window is attached the daemon does it on its own machine, with
+`notify-send` on Linux and `osascript` on macOS; a server with neither stays silent. What to tell of is
+chosen in the menu at the top of the sidebar, and kept in `notices.json` on the machine the window is on.
+
+A click on a notification of the window brings it to the front with that session, on Linux. On macOS it
+brings the app to the front.
+
 ## Other machines
 
 Another machine reaches the daemon by its key, from any network, with no port opened and no VPN

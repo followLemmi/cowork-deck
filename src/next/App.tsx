@@ -54,9 +54,19 @@ export type Place =
 const OVERVIEW: Place = { at: "overview" };
 
 /** `looking`: which machine this is, where there are others to look at. */
-export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
+export function App({ deck, looking, wanted, seen }: {
+  deck: Deck;
+  looking?: Looking;
+  /** A session asked for from outside, each time anew. */
+  wanted?: { session: string } | null;
+  /** Told which session is on the screen. */
+  seen?: (session: string | null) => void;
+}) {
   const state = useSyncExternalStore(deck.watch, deck.read);
-  const [place, go] = useState<Place>(OVERVIEW);
+  const [place, go] = useState<Place>(wanted ? { at: "session", id: wanted.session } : OVERVIEW);
+  useEffect(() => { if (wanted) go({ at: "session", id: wanted.session }); }, [wanted]);
+  const on = place.at === "session" ? place.id : null;
+  useEffect(() => { seen?.(on); }, [seen, on]);
   const now = useNow();
   const { link, known } = state;
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);

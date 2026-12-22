@@ -60,6 +60,7 @@ pub const OWN: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
+    "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
@@ -250,6 +251,7 @@ pub const HERE: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
+    "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
@@ -564,6 +566,15 @@ impl Attached {
                 struct P { workspace_id: String }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.issues(&p.workspace_id))
+            }
+            // What a person at this machine is told of, whichever machine it happens on.
+            "read_notices" => {
+                read::<Nothing>(params)?;
+                now(ok(super::notices::read(&core.store().dir)))
+            }
+            "save_notices" => {
+                let super::notices::Notices { level } = read(params)?;
+                now(super::notices::save(&core.store().dir, level))
             }
             "look_in_folder" => {
                 #[derive(Deserialize)]

@@ -22,6 +22,7 @@
 pub mod local;
 mod methods;
 mod sessions;
+pub mod notices;
 mod unattended;
 
 #[cfg(test)]
@@ -45,7 +46,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixListener;
 
@@ -55,13 +56,15 @@ pub struct Ear {
     hub: Hub,
     sessions: Sessions,
     due: Mutex<mpsc::Sender<FirePayload>>,
+    /// For [`Daemon::tell_when_alone`], once it is asked for.
+    alone: OnceLock<mpsc::Sender<(Instant, StatePayload)>>,
 }
 
 impl Ear {
     /// And the runs that come due, in order, for [`Daemon::launch_due`].
     pub fn new() -> (Arc<Ear>, mpsc::Receiver<FirePayload>) {
         let (due, to_launch) = mpsc::channel();
-        (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due) }), to_launch)
+        (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due), alone: OnceLock::new() }), to_launch)
     }
 }
 
@@ -70,6 +73,10 @@ impl EventSink for Ear {
     // change never reads the state from before it.
     fn session_state(&self, e: StatePayload) {
         self.sessions.note_state(&e);
+        // Only passed on here: the conversation that says so is held meanwhile.
+        if let Some(alone) = self.alone.get() {
+            let _ = alone.send((Instant::now(), e.clone()));
+        }
         self.hub.session_state(e);
     }
     fn session_exit(&self, e: ExitPayload) {
@@ -137,6 +144,30 @@ impl Daemon {
         let hub = ear.clone();
         let conversations = Conversations::open(core.clone(), move || hub.hub.sessions_changed());
         Arc::new(Daemon { core, ear, conversations, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() })
+    }
+
+    /// Have `say` tell a person of a session that wants them, by a title and a text,
+    /// while no client is attached that would.
+    pub fn tell_when_alone(self: &Arc<Self>, say: impl Fn(&str, &str) + Send + 'static) {
+        let (tx, heard) = mpsc::channel();
+        if self.ear.alone.set(tx).is_err() {
+            return;
+        }
+        let (at, here, daemon) = (self.core.store().dir.clone(), self.clone(), self.clone());
+        let ask = notices::Ask {
+            level: Box::new(move || notices::read(&at).level),
+            alone: Box::new(move || here.ear.hub.nobody()),
+            find: Box::new(move |session, state| {
+                let c = daemon.conversations.list().into_iter().find(|c| c.session == session && c.state == state)?;
+                // What a helper has finished is the task's first agent's to hear of.
+                if c.agent.is_some() && state == crate::model::SessionState::Done {
+                    return None;
+                }
+                let project = daemon.core.workspaces().ok()?.into_iter().find(|w| Some(&w.id) == c.workspace_id.as_ref());
+                Some((c.title, project.map(|w| w.name)))
+            }),
+        };
+        std::thread::spawn(move || notices::tell(heard, notices::PAUSE, ask, say));
     }
 
     /// Let the devices of `peers` in. Where none is paired yet nothing is opened

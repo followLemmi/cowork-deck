@@ -773,6 +773,7 @@ version = "0.6.0"
 dependencies = [
  "chrono",
  "cowork-core",
+ "notify-rust",
  "serde",
  "serde_json",
  "tauri",
