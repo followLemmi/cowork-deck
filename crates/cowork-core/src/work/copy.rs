@@ -21,7 +21,7 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
-pub(super) fn command(dir: &Path, args: &[&str]) -> Command {
+pub(crate) fn command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(dir).stdin(std::process::Stdio::null());
     // Nobody is there to be asked, in a terminal or in a window.

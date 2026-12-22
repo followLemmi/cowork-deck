@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { AddProject } from "./AddProject";
 import type { Deck, DeckState } from "./deck";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
@@ -46,6 +47,8 @@ export type Place =
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session }
   | { at: "recipe"; workspace: string }
+  /** `workspace`: one that has no folder on this machine yet. */
+  | { at: "add"; workspace?: string }
   | { at: "machines" };
 
 const OVERVIEW: Place = { at: "overview" };
@@ -103,6 +106,11 @@ export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
             start={async (what, text) => go({ at: "session", id: await deck.start(what, text) })}
             join={async (task, text) => go({ at: "session", id: await deck.addAgent(task, text) })} issues={deck.listIssues} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
+          : here.at === "add" ? (
+            <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
+              machine={looking?.machines.read().hosts.find((h) => h.id === looking.current)?.name}
+              added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
+          )
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>
@@ -114,7 +122,7 @@ export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
           : current ? <SessionPage key={current.id} session={current} />
-          : <Overview sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} goTask={goTask} />}
+          : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} goTask={goTask} />}
         <Notice state={state} retry={() => void deck.refresh()} />
       </main>
     </div>

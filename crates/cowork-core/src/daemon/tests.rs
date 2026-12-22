@@ -300,6 +300,28 @@ async fn the_others_hear_that_the_list_changed() {
     soon("the close", async { while !changed(&heard.recv().await.unwrap()) {} }).await;
 }
 
+/// A project can be begun from a window on another machine, and the rest hear of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_is_added_and_taken_off_without_a_file_dialog() {
+    let deck = deck().await;
+    let ((a, _a), (_b, mut heard)) = (deck.client().await, deck.client().await);
+    let (_code, shop) = crate::work::copy::tests::project();
+    let changed = |e: &Arrival| matches!(e, Arrival::Event { event, .. } if event == "workspaces://changed");
+    let made = a.call("add_project", json!({ "path": shop })).await.unwrap();
+    soon("the project", async { while !changed(&heard.recv().await.unwrap()) {} }).await;
+    let seen = a.call("look_in_folder", json!({ "path": shop })).await.unwrap();
+    assert_eq!((&seen["project"], &made["name"]), (&json!("shop"), &json!("shop")));
+
+    let task = a.call("start_task", json!({ "workspaceId": made["id"], "text": "Fix the cart" })).await.unwrap();
+    let refused = a.call("remove_project", json!({ "workspaceId": made["id"] })).await.unwrap_err();
+    assert!(refused.message.contains("1 of its tasks is not done"), "{refused:?}");
+    a.call("remove_task", json!({ "task": task["task"], "meant": true })).await.unwrap();
+    a.call("remove_project", json!({ "workspaceId": made["id"] })).await.unwrap();
+    soon("its going", async { while !changed(&heard.recv().await.unwrap()) {} }).await;
+    assert_eq!(a.call("list_workspaces", Value::Null).await.unwrap(), json!([]));
+    assert!(shop.join(".git").exists(), "nothing on disk is touched");
+}
+
 /// An update must not cost anybody a session, nor start one in what is stopping.
 #[tokio::test(flavor = "multi_thread")]
 async fn it_makes_way_only_when_nothing_runs() {
