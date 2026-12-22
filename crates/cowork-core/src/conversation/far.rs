@@ -19,6 +19,7 @@
 //! A message is kept in [`Book`] until the other machine has it, and has an id by which
 //! one that arrives twice is known.
 
+use super::agents;
 use super::model::{Listed, Queued, Sender};
 use super::spawn::Wanted;
 use super::tree::{Above, Held, Origin};
@@ -119,6 +120,9 @@ pub struct Now {
     pub state: SessionState,
     /// It or something it started is not done yet.
     pub live: bool,
+    /// How many of it and what it started are at work at this moment.
+    #[serde(default)]
+    pub working: usize,
     /// Tokens, with those of what it started.
     pub spent: u64,
     #[serde(default)]
@@ -205,6 +209,10 @@ pub struct Far {
     /// Counts what other machines asked for here, beside how things stand. A question of
     /// theirs that is held is answered then, as it may be about more by now.
     turns: AtomicU64,
+    /// Who works there for those here, by machine, as it last said.
+    agents: Mutex<HashMap<String, (Machine, Vec<agents::Agent>)>>,
+    /// When each was last asked about that because somebody looks.
+    pub(super) looked: Mutex<HashMap<String, Instant>>,
 }
 
 /// What the other side needs to start one.
@@ -238,6 +246,9 @@ struct Answer {
     /// `None` for one that is gone.
     sessions: Vec<(String, Option<Now>)>,
     letters: Vec<Letter>,
+    /// The sessions asked about and all below them, as they are at this moment.
+    #[serde(default)]
+    agents: Vec<agents::Agent>,
 }
 
 fn read<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, WireError> {
@@ -257,6 +268,8 @@ impl Far {
             away: Mutex::default(),
             told: Mutex::default(),
             turns: AtomicU64::new(0),
+            agents: Mutex::default(),
+            looked: Mutex::default(),
         }
     }
 
@@ -350,6 +363,16 @@ impl Far {
         lock(&self.away).contains_key(machine)
     }
 
+    pub(super) fn heard_agents(&self) -> Vec<(Machine, Vec<agents::Agent>)> {
+        lock(&self.agents).values().cloned().collect()
+    }
+
+    /// The machine of a session there, be it one started here or one below that.
+    pub(super) fn machine_of(&self, session: &str) -> Option<Machine> {
+        let below = || self.heard_agents().into_iter().find(|(_, all)| all.iter().any(|a| a.session == session)).map(|(m, _)| m);
+        self.child(session).map(|c| c.machine).or_else(below)
+    }
+
     /// Whether there is more to come of it, that is worth waiting for.
     pub fn at_work(&self, session: &str) -> bool {
         let book = lock(&self.book);
@@ -433,7 +456,7 @@ impl Conversations {
             let away = far.is_away(&c.machine.id);
             json!({
                 "session": c.session, "machine": c.machine, "title": c.title, "project": c.project, "task": c.task, "startedMs": c.started_ms,
-                "state": c.now.state, "parent": c.origin.parent, "spent": c.now.spent, "unread": c.now.unread, "away": away,
+                "state": c.now.state, "parent": c.origin.parent, "spent": c.now.spent, "unread": c.now.unread, "working": c.now.working, "away": away,
             })
         }).collect();
         json!({ "sessions": all, "waiting": far.waiting() })
@@ -447,11 +470,7 @@ impl Conversations {
         (self.shared.listed)();
         self.keep(machine.clone());
         // Whoever looks after that machine may be waiting for news of the others.
-        let all = self.clone();
-        std::thread::spawn(move || {
-            let _ = all.shared.far.call(&machine, "far_ask", json!({ "now": true }));
-            all.shared.far.wake(&machine.id);
-        });
+        self.look_at(&machine);
     }
 
     /// Write to a session on another machine: at once if that can be, or else as soon as
@@ -504,6 +523,15 @@ impl Conversations {
         Ok(())
     }
 
+    /// Have what a machine says of its sessions asked for now.
+    pub(super) fn look_at(self: &Arc<Self>, machine: &Machine) {
+        let (all, machine) = (self.clone(), machine.clone());
+        std::thread::spawn(move || {
+            let _ = all.shared.far.call(&machine, "far_ask", json!({ "now": true }));
+            all.shared.far.wake(&machine.id);
+        });
+    }
+
     /// Look after what was started on a machine for as long as there is any of it.
     fn keep(self: &Arc<Self>, machine: Machine) {
         let far = &self.shared.far;
@@ -550,6 +578,7 @@ impl Conversations {
         let told: HashMap<String, u64> = children.iter().map(|c| (c.session.clone(), far.told(&c.session))).collect();
         last.sessions = children.iter().map(|c| (c.session.clone(), self.shared.held(&c.origin.above))).collect();
         let said: Answer = serde_json::from_value(far.call(machine, "far_ask", json!(last))?).map_err(|e| Missed::Said(failed(e.to_string())))?;
+        lock(&far.agents).insert(machine.id.clone(), (machine.clone(), said.agents));
         let mut whole = true;
         for (session, now) in said.sessions {
             if told.get(&session).copied() != Some(far.told(&session)) {
@@ -598,6 +627,11 @@ impl Conversations {
         if !self.shared.far.arrives(&letter.id) {
             return Ok("already");
         }
+        let (root, title) = {
+            let st = lock(&to.state);
+            (st.root().to_string(), st.meta.title.clone())
+        };
+        self.shared.trees.tell(agents::said(&root, &letter.id, (&letter.from.session, &letter.from.title), (&letter.to, &title), &letter.text));
         Ok(to.receive(Queued { id: letter.id, text: letter.text, files: Vec::new(), from: Some(letter.from) })?.1)
     }
 
@@ -655,16 +689,23 @@ impl Conversations {
                 let ends = |now: &[Option<Now>]| asked.sessions.iter().zip(now).map(|((s, _), now)| {
                     (s.clone(), now.clone().map(|now| self.with_its_end(s, now)))
                 }).collect::<Vec<_>>();
+                // Those below them count by how they stand. What each is at is told as it is
+                // when there is something else to tell.
+                let kin = || {
+                    let below = asked.sessions.iter().filter(|(s, _)| its(s).is_ok()).flat_map(|(s, _)| std::iter::once(s.clone()).chain(self.shared.trees.below(s)));
+                    below.collect::<Vec<_>>()
+                };
+                let stand = || kin().iter().filter_map(|s| self.get(s).ok()).map(|c| (c.session(), lock(&c.state).shown())).collect::<Vec<_>>();
                 let mut seen = look();
                 let mut sessions = ends(&seen);
                 loop {
                     let letters: Vec<_> = lock(&self.shared.far.book).letters.iter().filter(|l| l.machine == from.id).cloned().collect();
-                    let called = name_of(&json!(sessions).to_string());
+                    let called = name_of(&json!([sessions, stand()]).to_string());
                     let live = seen.iter().flatten().any(|n| n.live);
                     let turned = self.shared.far.turns.load(Ordering::SeqCst) != turns;
                     let stopping = self.shared.open_for_work().is_err();
                     if called != asked.seen || !letters.is_empty() || !live || turned || stopping || since.elapsed() > HOLD {
-                        return Ok(json!(Answer { called, sessions, letters }));
+                        return Ok(json!(Answer { called, sessions, letters, agents: self.agents_of(&kin()) }));
                     }
                     std::thread::sleep(LOOK);
                     let now = look();
@@ -683,6 +724,7 @@ impl Conversations {
         let Listed { state, spent, unread, .. } = lock(&c.state).listed();
         Now {
             state,
+            working: usize::from(state == SessionState::Working) + below.iter().filter(|b| lock(&b.state).shown() == SessionState::Working).count(),
             live: c.at_work() || below.iter().any(|b| b.at_work()),
             spent: spent + below.iter().map(|b| lock(&b.state).meta.spent).sum::<u64>(),
             last: None,
@@ -726,6 +768,7 @@ fn look_after(all: Weak<Conversations>, machine: Machine, keeper: &Keeper) {
                 let any = book.children.iter().any(|c| c.machine.id == machine.id);
                 if !any {
                     far.rest(&machine);
+                    lock(&far.agents).remove(&machine.id);
                     keepers.remove(&machine.id);
                     return;
                 }

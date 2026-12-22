@@ -169,7 +169,7 @@ export function Sent({ sent }: { sent: SentOne }) {
 
 /** Asked before a session is stopped that has started others: they do not stop by
  *  themselves. */
-export function StopWhich({ others, stop, close }: { others: Session[]; stop: (below: boolean) => Promise<unknown>; close: () => void }) {
+export function StopWhich({ others, stop, close }: { others: { title: string }[]; stop: (below: boolean) => Promise<unknown>; close: () => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   const which = (below: boolean) => void stop(below).then(close, (why) => setProblem(messageOf(why)));
   return (

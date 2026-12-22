@@ -148,7 +148,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .branch .icon { width: 14px; }
 .holds { white-space: nowrap; }
 .holds::before { content: "·"; margin-right: 6px; }
-.session .bar .square { margin: -7px -9px -7px -8px; }
+.session .bar .square { flex: none; margin: -7px -9px -7px -8px; }
 .sure { display: flex; align-items: center; gap: 6px; margin: -7px -9px -7px 0; white-space: nowrap; }
 .sure .button { height: 26px; }
 /* The question needs the room, and the title says what it is about. */
@@ -612,3 +612,75 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .stop-which { display: grid; gap: 9px; padding: 4px 4px 12px 11px; font-size: 13.5px; }
 .stop-which .go { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 760px) { .starts summary { flex-wrap: wrap; } }
+
+/* --- everyone who is working --- */
+
+.count.at-work { color: var(--mid); font-weight: 400; font-size: 12.5px; }
+.agents-page { display: grid; grid-template-columns: minmax(0, 1fr) 332px; height: 100%; }
+.agents-page .whole { padding: 32px 20px 48px 28px; }
+.agents-page header { display: flex; align-items: center; gap: 14px; min-height: 32px; margin-bottom: 16px; }
+.agents-page .title { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; }
+.agents-page header p { flex: 1; font-variant-numeric: tabular-nums; }
+.agents-page > aside { padding: 32px 24px 32px 20px; border-left: 1px solid var(--line); }
+.agents.sheet > :not(:first-child) { border-top: 0; }
+.node { display: flex; align-items: stretch; gap: 9px; padding: 0 14px 0 8px; min-height: 46px; cursor: default; }
+.node:hover { background: var(--hover); }
+.node[aria-selected="true"] { background: var(--on); }
+[data-theme="light"] .node[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.node:focus-visible { outline-offset: -2px; border-radius: 8px; }
+.node > .mark { align-self: flex-start; margin-top: 7px; }
+.guides { flex: none; margin-right: -9px; background: repeating-linear-gradient(to right, transparent 0 7px, var(--line-2) 7px 8px, transparent 8px 18px); }
+.twist { flex: none; width: 15px; margin-right: -5px; padding-top: 6px; color: var(--dim); }
+.twist .icon { width: 14px; }
+.twist.open .icon { transform: rotate(90deg); }
+.both-lines { flex: 1; display: grid; align-content: center; gap: 1px; min-width: 0; padding: 4px 0; }
+.both-lines > span { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.both-lines .name { flex: 1; font-weight: 500; }
+.both-lines .when { flex: none; color: var(--mid); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.both-lines .two { font-size: 12.5px; color: var(--mid); }
+.both-lines .two > :first-child { flex: 1 1 0; }
+.both-lines .by { flex: 0 1 auto; max-width: 52%; }
+.both-lines .used { flex: none; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.needs { color: var(--wait); }
+.past { margin-top: 18px; }
+.past > button { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 8px; font-weight: 500; color: var(--mid); }
+.past > button:hover { background: var(--hover); }
+.past > button .icon { width: 14px; }
+.past > button[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.past .agents { margin-top: 8px; }
+
+.chosen { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; font-size: 13.5px; }
+.chosen h3 { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.chosen .word { margin-top: -6px; }
+.chosen .step { color: var(--mid); overflow-wrap: anywhere; }
+.chosen dl { display: grid; gap: 5px; }
+.chosen dl > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+.chosen dt { color: var(--mid); }
+.chosen dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.chosen .stop-which { padding: 12px; border-radius: 10px; background: var(--hover); }
+.tell-one { display: grid; gap: 6px; }
+.tell-one .writing { padding: 5px 5px 5px 3px; border-radius: 12px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
+.tell-one .writing:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+.tell-one .writing textarea { font-size: 13.5px; }
+.tell-one .writing .button.square { color: var(--on-accent); }
+
+.letters { margin-top: 8px; }
+.letters h3 { display: flex; gap: 8px; margin-bottom: 8px; font-size: 13.5px; font-weight: 550; }
+.letters ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0; list-style: none; }
+.letters .who { display: flex; align-items: baseline; gap: 6px; color: var(--mid); font-size: 12.5px; }
+.letters .who .cut { flex: 0 1 auto; }
+.letters .when { flex: none; margin-left: auto; color: var(--dim); }
+.letters .words { margin-top: 2px; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+
+.beside { position: absolute; z-index: 1; inset: 60px 8px 8px auto; width: 300px; padding: 0 2px 8px; }
+.beside :is(.by, .used) { display: none; }
+.beside .letters { padding: 8px 10px; }
+.beside > .dim { padding: 12px; }
+.has-beside > .page, .has-beside > .shellbox { margin-right: 308px; }
+@media (max-width: 1080px) {
+  .has-beside > .page, .has-beside > .shellbox { margin-right: 0; }
+  .beside .agents { border-radius: 0; background: none; box-shadow: none; }
+  .beside { padding: 4px; border-radius: 12px; background: var(--solid); box-shadow: inset 0 0 0 0.75px var(--line-2), var(--shadow); }
+  .agents-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 44%); }
+  .agents-page > aside { padding: 18px 28px; border-left: 0; border-top: 1px solid var(--line); }
+}

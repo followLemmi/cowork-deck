@@ -491,6 +491,10 @@ impl Link for Talk {
         }
     }
 
+    fn model(&self, m: &Value) -> Option<String> {
+        text(&m["result"]["model"]).filter(|_| m["id"] == "thread")
+    }
+
     fn spent(&mut self) -> Option<Spent> {
         self.spent.take()
     }

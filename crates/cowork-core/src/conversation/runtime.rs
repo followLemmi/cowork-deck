@@ -144,6 +144,8 @@ pub trait Link: Send {
     fn passing(&self, m: &Value) -> bool;
     /// What the message just read said of tokens, if anything.
     fn spent(&mut self) -> Option<Spent>;
+    /// And which model it named, if it did.
+    fn model(&self, m: &Value) -> Option<String>;
 }
 
 /// How to start a process, and how to talk to it.
