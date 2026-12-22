@@ -286,7 +286,7 @@ impl Conversations {
             workspace_id: Some(task.workspace_id.clone()),
             cwd: task.copy.folder(),
             work: Some(Work { task: task.id.clone(), copy: task.copy.path.clone(), agent: None }),
-            text,
+            words: text.into(),
         });
         if begun.is_err() {
             // As it was, to be begun again.

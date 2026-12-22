@@ -1,5 +1,6 @@
 /** What was said and done in a conversation. */
 import { memo, type ReactNode } from "react";
+import { Attachments } from "./Attachments";
 import { blocksOf, subject, summary, thousands, toolName, whole, type Block } from "./blocks";
 import type { Head, Item, Of, Question } from "./chat";
 import { PlannedText } from "./Plan";
@@ -104,7 +105,7 @@ function Merge({ item }: { item: Of<"merge"> }) {
 
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
-    case "person": return <div className="me">{item.text}</div>;
+    case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className="me">{item.text}</div>}</>;
     case "text": return <PlannedText text={item.text} />;
     case "note": return <p className="aside"><span>{item.text}</span></p>;
     case "failure": return <p className="failure"><Mark status="failed" />{item.text}</p>;

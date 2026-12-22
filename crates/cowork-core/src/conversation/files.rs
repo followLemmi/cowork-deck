@@ -1,0 +1,215 @@
+//! Files a person puts into a conversation.
+//!
+//! They come over the wire and are kept on this machine, because the window may be on
+//! another: a path there means nothing to the agent here. The agent is told where they
+//! are and reads them as it reads any file, so nothing here depends on what it runs in.
+//!
+//! A file is in a folder of its own, which its id names, under `unsent` until the
+//! message it belongs to is sent, and then under the conversation, with which it goes.
+
+use super::model::Attached;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The largest file taken.
+const LIMIT: u64 = 50 << 20;
+/// The largest picture sent back to be looked at. A frame on the wire holds 8 MB.
+const SHOWN: u64 = 5 << 20;
+/// How long one is kept that was never sent.
+const UNSENT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// A file's name in bytes, well below what file systems take.
+const NAME: usize = 200;
+
+pub struct Files(PathBuf);
+
+impl Files {
+    pub fn within(dir: &Path) -> Files {
+        Files(dir.join("files"))
+    }
+
+    fn unsent(&self) -> PathBuf {
+        self.0.join("unsent")
+    }
+
+    /// Take the piece of a file that begins at `at`. The first one makes the file and
+    /// has no `id`.
+    pub fn add(&self, id: Option<&str>, name: &str, at: u64, data: &[u8]) -> Result<Attached, String> {
+        let file = match id {
+            Some(id) => self.find(id, None)?,
+            None => {
+                self.sweep(UNSENT);
+                let id = ulid::Ulid::generate().to_string();
+                let dir = self.unsent().join(&id);
+                let path = dir.join(safe(name));
+                std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, [])).map_err(|e| format!("could not keep it ({e})"))?;
+                attached(id, &path).map_err(|e| e.to_string())?
+            }
+        };
+        if file.size != at {
+            return Err("a part of it was lost on the way".into());
+        }
+        if at + data.len() as u64 > LIMIT {
+            let _ = std::fs::remove_dir_all(self.unsent().join(&file.id));
+            return Err(format!("it is larger than {} MB", LIMIT >> 20));
+        }
+        std::fs::OpenOptions::new().append(true).open(&file.path).and_then(|mut f| f.write_all(data))
+            .map_err(|e| format!("could not keep it ({e})"))?;
+        attached(file.id, Path::new(&file.path)).map_err(|e| e.to_string())
+    }
+
+    /// One that was not sent yet, or was in `session`.
+    pub fn find(&self, id: &str, session: Option<&str>) -> Result<Attached, String> {
+        // It becomes a part of a path.
+        let id = ulid::Ulid::from_string(id).map_err(|_| "there is no such file")?.to_string();
+        let places = [Some(self.unsent()), session.map(|s| self.0.join(s))];
+        places.into_iter().flatten()
+            .find_map(|p| attached(id.clone(), &std::fs::read_dir(p.join(&id)).ok()?.next()?.ok()?.path()).ok())
+            .ok_or_else(|| "an attached file is not there any more. Attach it again.".into())
+    }
+
+    /// Make those that are sent now `session`'s.
+    pub fn keep(&self, session: &str, ids: &[String]) -> Result<Vec<Attached>, String> {
+        ids.iter().map(|id| {
+            let file = self.find(id, Some(session))?;
+            let (from, to) = (self.unsent().join(&file.id), self.0.join(session).join(&file.id));
+            if from.exists() {
+                std::fs::create_dir_all(self.0.join(session)).and_then(|_| std::fs::rename(&from, &to))
+                    .map_err(|e| format!("could not keep {} ({e})", file.name))?;
+            }
+            self.find(id, Some(session))
+        }).collect()
+    }
+
+    /// A picture's type and what is in it.
+    pub fn picture(&self, id: &str, session: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
+        let file = self.find(id, session)?;
+        let kind = kind(&file.name).filter(|_| file.image).ok_or("this is not a picture that can be shown")?;
+        std::fs::read(&file.path).map(|data| (kind, data)).map_err(|e| e.to_string())
+    }
+
+    /// Forget all that were sent in `session`.
+    pub fn remove(&self, session: &str) -> io::Result<()> {
+        match std::fs::remove_dir_all(self.0.join(session)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    fn sweep(&self, older: Duration) {
+        for dir in std::fs::read_dir(self.unsent()).into_iter().flatten().flatten() {
+            let age = dir.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if age.is_some_and(|a| a > older) {
+                let _ = std::fs::remove_dir_all(dir.path());
+            }
+        }
+    }
+}
+
+fn attached(id: String, path: &Path) -> io::Result<Attached> {
+    let size = std::fs::metadata(path)?.len();
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Ok(Attached { id, image: size <= SHOWN && kind(&name).is_some(), name, path: path.to_string_lossy().into_owned(), size })
+}
+
+/// The type of a picture that a window can show.
+fn kind(name: &str) -> Option<&'static str> {
+    Some(match Path::new(name).extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return None,
+    })
+}
+
+/// A name as it can stand in one folder and on one line. The ending is kept.
+fn safe(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control() && *c != '/').collect();
+    let name = name.trim();
+    if matches!(name, "" | "." | "..") {
+        return "file".into();
+    }
+    if name.len() <= NAME {
+        return name.into();
+    }
+    let ending = name.rfind('.').map(|at| &name[at..]).filter(|e| e.len() <= 20).unwrap_or_default();
+    let mut end = NAME - ending.len();
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ending}", &name[..end])
+}
+
+/// What the agent is told: what was written, and where what came with it is.
+pub fn told(text: &str, files: &[Attached]) -> String {
+    if files.is_empty() {
+        return text.into();
+    }
+    let list: Vec<String> = files.iter().map(|f| format!("- {}", f.path)).collect();
+    let list = format!("Attached files, to be read where they are:\n{}", list.join("\n"));
+    if text.trim().is_empty() { list } else { format!("{text}\n\n{list}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_comes_in_pieces_and_goes_with_its_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files::within(dir.path());
+        let first = files.add(None, "shot.PNG", 0, b"ab").unwrap();
+        assert!(files.add(Some(&first.id), "", 1, b"c").is_err(), "a piece is missing");
+        let whole = files.add(Some(&first.id), "", 2, b"cd").unwrap();
+        assert_eq!((whole.size, whole.image), (4, true));
+        assert_eq!(files.picture(&whole.id, None).unwrap(), ("image/png", b"abcd".to_vec()));
+
+        let ids = [whole.id.clone()];
+        let sent = files.keep("s", &ids).unwrap();
+        assert_eq!(std::fs::read(&sent[0].path).unwrap(), b"abcd");
+        assert!(files.find(&whole.id, None).is_err(), "it is the conversation's now");
+        assert_eq!(files.keep("s", &ids).unwrap(), sent, "sent again after it waited");
+        files.remove("s").unwrap();
+        files.remove("s").unwrap();
+        assert!(files.find(&whole.id, Some("s")).is_err());
+    }
+
+    #[test]
+    fn an_id_is_no_path() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Files::within(dir.path()).find("../..", Some("s")).is_err());
+    }
+
+    #[test]
+    fn what_is_too_large_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files::within(dir.path());
+        let first = files.add(None, "a", 0, b"").unwrap();
+        std::fs::File::options().write(true).open(&first.path).unwrap().set_len(LIMIT).unwrap();
+        assert!(files.add(Some(&first.id), "", LIMIT, b"x").unwrap_err().contains("50 MB"));
+        assert!(files.find(&first.id, None).is_err());
+    }
+
+    #[test]
+    fn what_was_never_sent_goes_in_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files::within(dir.path());
+        let left = files.add(None, "a", 0, b"x").unwrap();
+        files.sweep(UNSENT);
+        assert!(files.find(&left.id, None).is_ok());
+        std::thread::sleep(Duration::from_millis(20));
+        files.sweep(Duration::from_millis(1));
+        assert!(files.find(&left.id, None).is_err());
+    }
+
+    #[test]
+    fn a_name_stays_in_its_folder_and_on_its_line() {
+        assert_eq!(safe("../../etc/passwd"), "....etcpasswd");
+        assert_eq!(safe(".."), "file");
+        assert_eq!(safe("a\nb.png"), "ab.png");
+        // Counted in bytes and cut between characters, which ASCII cannot show.
+        let long = safe(&format!("{}.png", "я".repeat(300)));
+        assert!(long.len() <= NAME && long.ends_with("я.png"), "{long}");
+    }
+}

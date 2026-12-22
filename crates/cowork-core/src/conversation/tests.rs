@@ -212,7 +212,7 @@ async fn until(c: &Conversation, what: &str, there: impl Fn(&Head, &[String]) ->
             since = update.rev;
             for i in update.items {
                 let short = match i.body {
-                    Body::Person { text } => format!("> {text}"),
+                    Body::Person { text, .. } => format!("> {text}"),
                     Body::Text { text } => text,
                     Body::Note { text } => format!("({text})"),
                     Body::Failure { text } => format!("! {text}"),
@@ -555,7 +555,7 @@ async fn a_pull_request_is_followed_without_a_model_and_merged_is_done() {
     watch(pr("OPEN", "FAILURE", 0)).await;
     assert_eq!(rest(&c).await.iter().filter(|s| s.contains("Checks failed")).count(), 1, "once");
 
-    c.send(waiting.ask, false).unwrap();
+    c.send(waiting.ask.into(), false).unwrap();
     rest(&c).await;
     assert_eq!(get().waiting, None, "the person took it up");
 
@@ -1117,4 +1117,44 @@ async fn a_profile_that_asks_has_every_change_of_a_task_asked_about_from_the_nex
     assert!(["ran", "refused"].contains(&rest(&c).await.last().unwrap().as_str()));
     assert!(lock(&c.state).asks.is_empty());
     assert_eq!(lock(&deck.chat("hello").state).said.as_ref().unwrap().mode, Mode::Reads);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_goes_with_its_message() {
+    let deck = deck();
+    let attach = |name: &str| deck.all.attach(None, name, 0, "aGk=").unwrap().id;
+    let words = |text: &str, files: &[&String]| Words { text: text.into(), files: files.iter().map(|f| f.to_string()).collect() };
+    let told = || std::fs::read_to_string(deck.dir.path().join("agent.told")).unwrap();
+
+    // A message may be a file and nothing else, and then the chat is named after it.
+    let shot = attach("shot.png");
+    let listed = deck.all.start(None, words("", &[&shot])).unwrap();
+    assert_eq!(listed.title, "shot.png");
+    let c = deck.all.get(&listed.session).unwrap();
+    rest(&c).await;
+    let file = deck.all.shared.disk.1.find(&shot, Some(&listed.session)).unwrap();
+    assert!(told().contains(&file.path), "{}", told());
+    assert_eq!(deck.all.picture(&shot, Some(&listed.session)).unwrap(), "data:image/png;base64,aGk=");
+    assert!(c.told().contains(&file.path), "a task that comes out of the chat knows of it");
+
+    // One that waits keeps its file, and gives it back.
+    c.send("hang".into(), false).unwrap();
+    let log = attach("run.log");
+    c.send(words("look", &[&log]), false).unwrap();
+    let waits = lock(&c.state).meta.queue[0].clone();
+    assert_eq!(waits.files[0].name, "run.log");
+    let back = c.unqueue(&waits.id).unwrap();
+    c.stop();
+    rest(&c).await;
+    c.send(words("look", &[&back.files[0].id]), false).unwrap();
+    rest(&c).await;
+    assert!(told().contains(&back.files[0].path));
+
+    // What is not there is not sent without a word.
+    let gone = ulid::Ulid::generate().to_string();
+    assert!(c.send(words("look", &[&gone]), false).unwrap_err().message.contains("Attach it again"));
+    assert!(c.send(words(" ", &[]), false).is_err());
+
+    deck.all.remove(&listed.session).unwrap();
+    assert!(!std::path::Path::new(&file.path).exists());
 }

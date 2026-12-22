@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AddProject } from "./AddProject";
+import { FilesOf } from "./attach";
+import { useNoStrayDrops } from "./Composer";
 import type { Deck, DeckState } from "./deck";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
@@ -68,6 +70,7 @@ export function App({ deck, looking, wanted, seen }: {
   const on = place.at === "session" ? place.id : null;
   useEffect(() => { seen?.(on); }, [seen, on]);
   const now = useNow();
+  useNoStrayDrops();
   const { link, known } = state;
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);
   // Another machine that cannot be had leaves the way back to this one open.
@@ -103,6 +106,7 @@ export function App({ deck, looking, wanted, seen }: {
   } : null;
   return (
     <OpenLink value={deck.host.open}>
+    <FilesOf value={deck.host}>
     <div className="shell">
       <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go}
         machine={looking && <>
@@ -113,8 +117,8 @@ export function App({ deck, looking, wanted, seen }: {
         {here.at === "new" ? (
           <New key={here.joining?.id ?? here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} canTask={canTask}
-            start={async (what, text) => go({ at: "session", id: await deck.start(what, text) })}
-            join={async (task, text) => go({ at: "session", id: await deck.addAgent(task, text) })} issues={deck.listIssues} />
+            start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
+            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
@@ -136,6 +140,7 @@ export function App({ deck, looking, wanted, seen }: {
         <Notice state={state} retry={() => void deck.refresh()} />
       </main>
     </div>
+    </FilesOf>
     </OpenLink>
   );
 }

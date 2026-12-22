@@ -1,7 +1,8 @@
 /** Where a task or a chat begins. Which of the two is chosen before the first word,
  *  because it decides what the agent may do. */
 import { useEffect, useState } from "react";
-import { addToDraft, Composer } from "./Composer";
+import { Composer } from "./Composer";
+import { addToDraft } from "./drafts";
 import type { Start } from "./deck";
 import type { Issue, Session, Workspace } from "./model";
 import { Choice, Icon } from "./parts";
@@ -25,8 +26,8 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
   /** The task another agent is to join. */
   joining?: Session;
   canTask: boolean;
-  start: (what: Start, text: string) => Promise<unknown>;
-  join?: (task: string, text: string) => Promise<unknown>;
+  start: (what: Start, text: string, files: string[]) => Promise<unknown>;
+  join?: (task: string, text: string, files: string[]) => Promise<unknown>;
   /** The open issues in a workspace's tracker. */
   issues?: (workspaceId: string) => Promise<Issue[]>;
 }) {
@@ -48,7 +49,7 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
       <div className="blank new">
         <h2>Another agent on this task</h2>
         <p>It works beside “{joining.title}” in a copy of its own. What it commits is brought into the task's branch whenever an agent stops, and if both changed the same lines, it is asked to settle that.</p>
-        <Composer id={`join:${id}`} placeholder="What should it do?" send={(text) => join(id, text)} />
+        <Composer id={`join:${id}`} placeholder="What should it do?" send={(text, files) => join(id, text, files)} />
       </div>
     );
   }
@@ -57,7 +58,7 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
       <div className="blank new">
         <h2>Make this chat a task</h2>
         <p>An agent that may change files goes on from “{chat.title}”, and is told what was said there. {SAY.task[1]}</p>
-        <Composer id={draft} placeholder="What needs doing?" send={(text) => start({ kind: "task", chat: chat.id }, text)} />
+        <Composer id={draft} placeholder="What needs doing?" send={(text, files) => start({ kind: "task", chat: chat.id }, text, files)} />
       </div>
     );
   }
@@ -67,7 +68,7 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
       <h2>{title}</h2>
       <p>{what}</p>
       <Composer key={draft} id={draft} placeholder={kind === "task" ? "Describe the task" : "Write a message"}
-        send={(text) => start(kind === "task" ? { kind, workspaceId: id, issue: from?.id } : { kind, workspaceId: id || null }, text)}>
+        send={(text, files) => start(kind === "task" ? { kind, workspaceId: id, issue: from?.id } : { kind, workspaceId: id || null }, text, files)}>
         <div className="about">
           {canTask && here.length > 0 && (
             <Choice label="Begin" hidden value={kind} options={[["task", "Task"], ["chat", "Chat"]]}

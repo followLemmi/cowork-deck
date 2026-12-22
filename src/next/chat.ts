@@ -2,6 +2,7 @@
  *  is `conversation` in the core, which says how following works. */
 import type { Host } from "./host";
 import { codeOf, messageOf } from "./host";
+import type { Attached } from "./attach";
 import type { Listed } from "./model";
 
 export type Progress = "running" | "done" | "failed";
@@ -14,7 +15,8 @@ interface Placed {
 
 /** `Body` in the core. */
 export type Item = Placed & (
-  | { kind: "person" | "text" | "note" | "failure"; text: string }
+  | { kind: "person"; text: string; files?: Attached[] }
+  | { kind: "text" | "note" | "failure"; text: string }
   | { kind: "tool"; tool: string; input: Record<string, unknown>; progress: Progress; output: string | null }
   | { kind: "subagent"; title: string; agentType: string; progress: Progress; now: string | null; tokens: number }
   | { kind: "merge"; agent: number; files: string[]; commit: string | null; conflict: string | null; settled: string | null }
@@ -49,6 +51,7 @@ export interface Reply {
 export interface Queued {
   id: string;
   text: string;
+  files?: Attached[];
 }
 
 export interface Head extends Listed {
@@ -147,7 +150,7 @@ export class Chat {
     return this.host.call(method, { session: this.session, ...params });
   }
 
-  readonly send = (text: string) => this.call("send_message", { text });
+  readonly send = (text: string, files: string[] = []) => this.call("send_message", { text, files });
   readonly sendQueued = (message: string) => this.call("send_queued_message", { message });
   readonly unqueue = (message: string) => this.call("unqueue_message", { message });
   readonly stop = () => this.call("stop_conversation");

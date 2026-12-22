@@ -246,6 +246,8 @@ async fn shown(app: &AppHandle, title: String, body: String) -> bool {
 pub fn run(mut context: tauri::Context) {
     for window in &mut context.config_mut().app.windows {
         window.url = tauri::WebviewUrl::App(PAGE.into());
+        // The page takes files that are dropped on it, and with this on it is not told.
+        window.drag_drop_enabled = false;
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
