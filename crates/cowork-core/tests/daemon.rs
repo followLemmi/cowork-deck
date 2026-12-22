@@ -185,7 +185,9 @@ fn the_first_to_attach_starts_it_and_the_next_one_finds_it() {
     assert!(program.exists() && program.with_file_name("cowork_report").exists());
 }
 
-/// Linux refuses to run a file that some process may still write to.
+/// Linux refuses to run a file that some process may still write to. macOS has no such
+/// refusal to wait out.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_program_still_open_from_its_copying_is_waited_for() {
     let place = Place::new();
