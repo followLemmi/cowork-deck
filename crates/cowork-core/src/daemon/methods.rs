@@ -61,6 +61,8 @@ pub const OWN: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
+    "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
+    "rank_jira_issue", "comment_jira_issue",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -255,6 +257,8 @@ pub const HERE: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
+    "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
+    "rank_jira_issue", "comment_jira_issue",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -828,6 +832,60 @@ impl Attached {
                 struct P { account: String, #[serde(default)] query: String }
                 let p: P = read(params)?;
                 work(move || daemon.core.jira.projects(&p.account, &p.query))
+            }
+            "list_jira_boards" => {
+                #[derive(Deserialize)]
+                struct P { account: String, project: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.boards(&p.account, &p.project))
+            }
+            "open_jira_board" => {
+                #[derive(Deserialize)]
+                struct P { account: String, board: u64 }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.open_board(&p.account, p.board))
+            }
+            "list_jira_cards" => {
+                #[derive(Deserialize)]
+                struct P { account: String, board: u64, #[serde(flatten)] which: crate::jira::board::Which }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.board_cards(&p.account, p.board, &p.which))
+            }
+            "find_jira_issues" => {
+                #[derive(Deserialize)]
+                struct P { account: String, query: String, #[serde(default)] project: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.find(&p.account, &p.query, p.project.as_deref()))
+            }
+            "open_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.open_issue(&p.account, &p.key))
+            }
+            "list_jira_moves" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.issue_moves(&p.account, &p.key))
+            }
+            "move_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, transition: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.move_issue(&p.account, &p.key, &p.transition))
+            }
+            "rank_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, #[serde(default)] before: Option<String>, #[serde(default)] after: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.rank_issue(&p.account, &p.key, p.before.as_deref(), p.after.as_deref()))
+            }
+            "comment_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, body: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.comment(&p.account, &p.key, &p.body))
             }
             "check_jira" => {
                 #[derive(Deserialize)]

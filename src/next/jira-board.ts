@@ -1,0 +1,78 @@
+/** What a Jira board is made of, and what moving a card on it comes to. */
+
+export interface Board { id: number; name: string; sprints: boolean }
+export interface JiraColumn { name: string; states: string[]; max?: number }
+export interface Sprint { id: number; name: string; active: boolean; goal?: string; end?: string }
+export interface Laid { columns: JiraColumn[]; sprints: Sprint[]; filters: { id: number; name: string }[]; ranked: boolean }
+export interface JiraState { id: string; name: string; done: boolean }
+export interface JiraCard {
+  key: string;
+  title: string;
+  url: string;
+  project: string;
+  state: JiraState;
+  kind: string;
+  labels: string[];
+  updated: string;
+  assignee?: { id: string; name: string };
+  priority?: string;
+  /** The epic it is part of, or the issue it is a subtask of. */
+  parent?: { key: string; title: string };
+}
+export interface Cards { cards: JiraCard[]; more: boolean }
+export interface JiraMove { id: string; to: JiraState }
+export interface JiraComment { id: string; by: string; at: string; body: string }
+export interface OpenedIssue {
+  card: JiraCard;
+  body: string;
+  by: string;
+  created: string;
+  subtasks: JiraCard[];
+  attachments: { id: string; name: string; size: number; url: string }[];
+  comments: JiraComment[];
+  /** How many older comments were not read. */
+  earlier: number;
+  moves: JiraMove[];
+}
+export interface Which { sprint?: number; backlog?: boolean; filters: number[] }
+
+/** Whom, what kind and which label is in sight. Empty is everything. */
+export interface Sieve { who: string; kind: string; label: string }
+export const ALL: Sieve = { who: "", kind: "", label: "" };
+export const NOBODY = "nobody";
+
+export const passes = (s: Sieve) => (c: JiraCard) =>
+  (!s.who || (s.who === NOBODY ? !c.assignee : c.assignee?.id === s.who)) && (!s.kind || c.kind === s.kind) && (!s.label || c.labels.includes(s.label));
+
+export const columnOf = (columns: JiraColumn[], c: JiraCard) => columns.findIndex((col) => col.states.includes(c.state.id));
+
+/** Where a card is put: a column, and the one it comes before there, or `null` for the end. */
+export interface Spot { column: number; before: string | null }
+
+/** What it is put beside, for Jira, which keeps one order for all columns. `null`
+ *  where it is where it was, or is alone. `list` is what is in sight of the column. */
+export function besideOf(list: JiraCard[], key: string, before: string | null): { before?: string; after?: string } | null {
+  const was = list.findIndex((c) => c.key === key);
+  const rest = list.filter((c) => c.key !== key);
+  const at = before === null ? rest.length : rest.findIndex((c) => c.key === before);
+  if (at < 0 || was === at || !rest.length) return null;
+  return at < rest.length ? { before: rest[at].key } : { after: rest[at - 1].key };
+}
+
+/** All cards, with one in another state or place. */
+export function put(cards: JiraCard[], key: string, state: JiraState | null, beside: { before?: string; after?: string } | null): JiraCard[] {
+  const card = cards.find((c) => c.key === key);
+  if (!card) return cards;
+  const now = state ? { ...card, state } : card;
+  if (!beside) return cards.map((c) => (c === card ? now : c));
+  const rest = cards.filter((c) => c !== card);
+  const at = rest.findIndex((c) => c.key === (beside.before ?? beside.after));
+  if (at < 0) return cards.map((c) => (c === card ? now : c));
+  rest.splice(beside.before ? at : at + 1, 0, now);
+  return rest;
+}
+
+/** Jira writes a time zone without the colon that not every browser does without. */
+export const timeOf = (at: string) => Date.parse(at.replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+
+export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0].toUpperCase()).join("");

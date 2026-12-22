@@ -1,0 +1,435 @@
+/** Jira: every project and board the account can open. The person's own page, so no
+ *  project's tracker narrows it (ADR-0025). */
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
+import type { Deck } from "./deck";
+import { messageOf } from "./host";
+import {
+  ALL, besideOf, columnOf, initials, NOBODY, passes, put, type Board, type Cards, type JiraCard, type JiraMove, type Laid, type Sieve, type Spot, type Which,
+} from "./jira-board";
+import { JiraIssue } from "./JiraIssue";
+import type { JiraAccount, JiraProject } from "./model";
+import { Button, Icon } from "./parts";
+
+const LAST = "cowork.jira";
+/** How often a board that is looked at is read again. */
+const EVERY = 60_000;
+/** As many projects as the core gives at once. */
+const OFFERED = 50;
+/** How far a press has to go before it is a drag. */
+const SLIP = 5;
+/** How near the edge a drag turns the board. */
+const EDGE = 48;
+
+interface Last { account?: string; project?: string; board?: number }
+
+function lastOf(): Last {
+  try {
+    return JSON.parse(localStorage.getItem(LAST) ?? "{}") as Last;
+  } catch {
+    return {};
+  }
+}
+
+function Pick({ label, value, change, children }: { label: string; value: string; change: (to: string) => void; children: ReactNode }) {
+  return (
+    <span className="jira-pick" data-set={value !== "" || undefined}>
+      <select aria-label={label} value={value} onChange={(e) => change(e.target.value)}>{children}</select>
+      <Icon name="chevron" />
+    </span>
+  );
+}
+
+export function JiraPage({ deck, accounts, now }: { deck: Deck; accounts: JiraAccount[]; now: number }) {
+  const [last, setLast] = useState(lastOf);
+  const [projects, setProjects] = useState<JiraProject[] | null>(null);
+  const [named, name] = useState("");
+  const [boards, setBoards] = useState<Board[] | null>(null);
+  const [problem, say] = useState<string | null>(null);
+  const [query, look] = useState("");
+  const [open, show] = useState<string | null>(null);
+  const [turn, setTurn] = useState(0);
+  const account = accounts.find((a) => a.id === last.account) ?? accounts[0];
+  const project = last.project ?? "";
+  const many = useRef(false);
+
+  const go = (to: Last) => {
+    const next = { ...last, account: account.id, ...to };
+    localStorage.setItem(LAST, JSON.stringify(next));
+    setLast(next);
+    say(null);
+    show(null);
+  };
+
+  useEffect(() => {
+    let left = false;
+    const ask = setTimeout(() => {
+      deck.jiraProjects(account.id, named).then((all) => {
+        if (left) return;
+        if (!named) many.current = all.length >= OFFERED;
+        setProjects(all);
+        // The first time there is nothing to go on with, so the first one it is.
+        setLast((was) => (was.project || !all.length ? was : { ...was, account: account.id, project: all[0].key }));
+      }, (why) => { if (!left) say(messageOf(why)); });
+    }, named ? 300 : 0);
+    return () => { left = true; clearTimeout(ask); };
+  }, [deck, account.id, named]);
+
+  useEffect(() => {
+    if (!project) return;
+    let left = false;
+    setBoards(null);
+    deck.jiraBoards(account.id, project).then((all) => { if (!left) setBoards(all); }, (why) => { if (!left) say(messageOf(why)); });
+    return () => { left = true; };
+  }, [deck, account.id, project]);
+
+  const board = boards?.find((b) => b.id === last.board) ?? boards?.[0];
+  const searching = query.trim() !== "";
+  return (
+    <div className="jira-page">
+      <header>
+        <h2 className="title">Jira</h2>
+        {accounts.length > 1 && (
+          <Pick label="Account" value={account.id} change={(id) => { setProjects(null); setBoards(null); name(""); go({ account: id, project: undefined, board: undefined }); }}>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.site} · {a.email}</option>)}
+          </Pick>
+        )}
+        {many.current && <input className="field jira-named" aria-label="Find a project" placeholder="Find a project" value={named} onChange={(e) => name(e.target.value)} />}
+        <Pick label="Project" value={project} change={(to) => go({ project: to, board: undefined })}>
+          {!projects?.some((p) => p.key === project) && <option value={project}>{project || (projects ? "None that you may see" : "Reading them")}</option>}
+          {projects?.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
+        </Pick>
+        {board && boards!.length > 1 && (
+          <Pick label="Board" value={String(board.id)} change={(id) => go({ board: Number(id) })}>
+            {boards!.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </Pick>
+        )}
+        <input className="field jira-query" type="search" aria-label="Search Jira" placeholder="Search by words or key" value={query} onChange={(e) => look(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Escape") look(""); }} />
+      </header>
+      {problem && <p className="bad jira-said" role="alert">{problem}</p>}
+      <div className="jira-main">
+        {searching ? <Found key={account.id} deck={deck} account={account.id} project={project} query={query.trim()} open={open} show={show} />
+          : board ? <BoardView key={`${account.id} ${board.id}`} deck={deck} account={account} board={board} open={open} show={show} turn={turn} />
+          : boards && <div className="blank"><h2>No board in this project</h2><p>Its issues can be found with the search above.</p></div>}
+        {open && <JiraIssue key={open} deck={deck} account={account.id} id={open} now={now} show={show} changed={() => setTurn((n) => n + 1)} />}
+      </div>
+    </div>
+  );
+}
+
+function Found({ deck, account, project, query, open, show }: {
+  deck: Deck; account: string; project: string; query: string; open: string | null; show: (key: string) => void;
+}) {
+  const [everywhere, widen] = useState(false);
+  const [found, set] = useState<Cards | null>(null);
+  const [problem, say] = useState<string | null>(null);
+  useEffect(() => {
+    let left = false;
+    const ask = setTimeout(() => {
+      deck.findJira(account, query, everywhere ? undefined : project).then((all) => {
+        if (left) return;
+        set(all);
+        say(null);
+      }, (why) => { if (!left) say(messageOf(why)); });
+    }, 350);
+    return () => { left = true; clearTimeout(ask); };
+  }, [deck, account, project, query, everywhere]);
+  return (
+    <section className="jira-found scroll" aria-label="Found">
+      <div className="segments" role="group" aria-label="Where to look">
+        <button type="button" aria-pressed={!everywhere} onClick={() => widen(false)}>In {project}</button>
+        <button type="button" aria-pressed={everywhere} onClick={() => widen(true)}>Everywhere</button>
+      </div>
+      {problem ? <p className="bad" role="alert">{problem}</p>
+        : !found ? <p className="dim">Looking.</p>
+        : !found.cards.length ? <p className="dim">Nothing with these words{everywhere ? "" : ` in ${project}`}.</p>
+        : (
+          <ul className="sheet">
+            {found.cards.map((c) => (
+              <li key={c.key}>
+                <button type="button" className="jira-row" aria-current={open === c.key || undefined} onClick={() => show(c.key)}>
+                  <span className="mono dim">{c.key}</span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      {found?.more && !problem && <p className="dim">There are more. Add a word to narrow it.</p>}
+    </section>
+  );
+}
+
+function Face({ card }: { card: JiraCard }) {
+  return (
+    <>
+      <span className="what">{card.title}</span>
+      {card.parent && <span className="cut dim parent" title={`${card.parent.key} ${card.parent.title}`}>{card.parent.title || card.parent.key}</span>}
+      <span className="foot">
+        <span className="mono dim">{card.key}</span>
+        <span className="cut dim">{[card.kind, card.priority !== "Medium" && card.priority].filter(Boolean).join(" · ")}</span>
+        {card.assignee && <span className="who" title={card.assignee.name} aria-label={`Assigned to ${card.assignee.name}`}>{initials(card.assignee.name)}</span>}
+      </span>
+    </>
+  );
+}
+
+/** Read now, and again while somebody looks. */
+function useCards(deck: Deck, account: string, board: number, which: Which | null, turn: number, still: { current: boolean }) {
+  const [got, set] = useState<Cards | null>(null);
+  const [problem, say] = useState<string | null>(null);
+  /** Counts what is done here, so that an answer from before it is not shown after it. */
+  const done = useRef(0);
+  const asked = JSON.stringify(which);
+  const read = useCallback(async (left: () => boolean) => {
+    const which = JSON.parse(asked) as Which | null;
+    if (!which) return;
+    const at = done.current;
+    try {
+      const cards = await deck.jiraCards(account, board, which);
+      if (left() || at !== done.current || still.current) return;
+      set(cards);
+      say(null);
+    } catch (why) {
+      if (!left()) say(messageOf(why));
+    }
+  }, [deck, account, board, asked, still]);
+  useEffect(() => { set(null); }, [asked]);
+  useEffect(() => {
+    let gone = false;
+    void read(() => gone);
+    const timer = setInterval(() => { if (!document.hidden && !still.current) void read(() => gone); }, EVERY);
+    return () => { gone = true; clearInterval(timer); };
+  }, [read, turn, still]);
+  const change = (f: (cards: JiraCard[]) => JiraCard[]) => {
+    done.current++;
+    set((was) => was && { ...was, cards: f(was.cards) });
+  };
+  return { got, problem, say, change, again: () => read(() => false) };
+}
+
+interface Drag { card: JiraCard; x: number; y: number; dx: number; dy: number; width: number; spot: Spot | null; moves: JiraMove[] | null }
+
+function BoardView({ deck, account, board, open, show, turn }: {
+  deck: Deck; account: JiraAccount; board: Board; open: string | null; show: (key: string) => void; turn: number;
+}) {
+  const [laid, setLaid] = useState<Laid | null>(null);
+  const [failed, fail] = useState<string | null>(null);
+  const [period, setPeriod] = useState("");
+  const [quick, setQuick] = useState<number[]>([]);
+  const [sieve, sift] = useState<Sieve>(ALL);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [asking, ask] = useState<{ card: JiraCard; ways: JiraMove[]; spot: Spot } | null>(null);
+  /** A card is held or on its way, so what is read meanwhile is not shown. */
+  const still = useRef(false);
+  const slid = useRef(false);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let left = false;
+    deck.openJiraBoard(account.id, board.id).then((laid) => {
+      if (left) return;
+      setLaid(laid);
+      if (laid.sprints.length || board.sprints) setPeriod(String(laid.sprints.find((s) => s.active)?.id ?? "backlog"));
+    }, (why) => { if (!left) fail(messageOf(why)); });
+    return () => { left = true; };
+  }, [deck, account.id, board]);
+
+  const which: Which | null = laid && { filters: quick, ...(period === "backlog" ? { backlog: true } : period ? { sprint: Number(period) } : {}) };
+  const { got, problem, say, change, again } = useCards(deck, account.id, board.id, which, turn, still);
+  const cards = got?.cards ?? [];
+  const columns = laid?.columns ?? [];
+  const seen = useMemo(() => {
+    const some = cards.filter(passes(sieve));
+    return columns.map((_, n) => some.filter((c) => columnOf(columns, c) === n));
+  }, [cards, columns, sieve]);
+
+  const people = useMemo(() => [...new Map(cards.flatMap((c) => (c.assignee ? [[c.assignee.id, c.assignee.name] as const] : []))).entries()]
+    .sort((a, b) => Number(b[1] === account.name) - Number(a[1] === account.name) || a[1].localeCompare(b[1])), [cards, account.name]);
+  const kinds = useMemo(() => [...new Set(cards.map((c) => c.kind))].sort(), [cards]);
+  const labels = useMemo(() => [...new Set(cards.flatMap((c) => c.labels))].sort(), [cards]);
+
+  const carry = async (card: JiraCard, spot: Spot, way: JiraMove | null) => {
+    const beside = laid!.ranked ? besideOf(seen[spot.column], card.key, spot.before) : null;
+    if (!way && !beside) return;
+    still.current = true;
+    say(null);
+    change((all) => put(all, card.key, way?.to ?? null, beside));
+    try {
+      if (way) await deck.moveJira(account.id, card.key, way.id);
+      if (beside) await deck.rankJira(account.id, card.key, beside);
+      still.current = false;
+    } catch (why) {
+      still.current = false;
+      await again();
+      say(`${card.key} was not moved. ${messageOf(why)}`);
+    }
+  };
+
+  const drop = async (card: JiraCard, spot: Spot, known: JiraMove[] | null) => {
+    if (columnOf(columns, card) === spot.column) return carry(card, spot, null);
+    const to = columns[spot.column];
+    try {
+      const moves = known ?? await deck.jiraMoves(account.id, card.key);
+      const ways = moves.filter((m) => to.states.includes(m.to.id));
+      if (ways.length > 1) return ask({ card, ways, spot });
+      if (ways.length) return await carry(card, spot, ways[0]);
+      say(`${card.key} cannot go from ${card.state.name} to ${to.name}. ${moves.length ? `Jira lets it go to ${moves.map((m) => m.to.name).join(", ")}.` : "Jira lets it go nowhere from there."}`);
+    } catch (why) {
+      say(messageOf(why));
+    }
+  };
+
+  const spotAt = (x: number, y: number, key: string): Spot | null => {
+    const at = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-column]");
+    if (!at) return null;
+    const next = [...at.querySelectorAll<HTMLElement>("[data-key]")].find((c) => {
+      const box = c.getBoundingClientRect();
+      return c.dataset.key !== key && y < box.top + box.height / 2;
+    });
+    return { column: Number(at.dataset.column), before: next?.dataset.key ?? null };
+  };
+
+  const press = (e: Pressed<HTMLButtonElement>, card: JiraCard) => {
+    if (e.button !== 0 || asking) return;
+    const from = { x: e.clientX, y: e.clientY };
+    const box = e.currentTarget.getBoundingClientRect();
+    let held: Drag | null = null;
+    const move = (e: PointerEvent) => {
+      if (!held) {
+        if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < SLIP) return;
+        held = { card, x: 0, y: 0, dx: from.x - box.left, dy: from.y - box.top, width: box.width, spot: null, moves: null };
+        still.current = true;
+        // Where it cannot go is shown while it is held. The drop asks again if this fails.
+        deck.jiraMoves(account.id, card.key).then((moves) => { if (held) setDrag((held = { ...held, moves })); }, () => {});
+      }
+      const pane = scroller.current?.getBoundingClientRect();
+      if (pane) scroller.current!.scrollLeft += e.clientX > pane.right - EDGE ? 14 : e.clientX < pane.left + EDGE ? -14 : 0;
+      setDrag((held = { ...held, x: e.clientX, y: e.clientY, spot: spotAt(e.clientX, e.clientY, card.key) }));
+    };
+    const over = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key, true);
+      if (held) still.current = false;
+      setDrag(null);
+    };
+    const up = () => {
+      const was = held;
+      over();
+      if (!was) return;
+      // Where the press ends on the card it began on, a click follows that is none.
+      slid.current = true;
+      setTimeout(() => { slid.current = false; });
+      if (was.spot) void drop(card, was.spot, was.moves);
+    };
+    const cancel = () => { over(); held = null; };
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || !held) return;
+      e.stopPropagation();
+      cancel();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key, true);
+  };
+
+  /** Arrows go from card to card, and with Alt they take the card along. */
+  const walk = (e: KeyboardEvent<HTMLElement>, card: JiraCard, column: number, at: number) => {
+    const step = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
+    if (!step || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const [aside, down] = step;
+    const list = seen[column];
+    if (!e.altKey) {
+      const next = down ? list[at + down] : seen[column + aside]?.[Math.min(at, seen[column + aside].length - 1)];
+      if (next) e.currentTarget.closest(".jira-board")!.querySelector<HTMLElement>(`[data-key="${next.key}"]`)?.focus();
+    } else if (aside && columns[column + aside]) {
+      void drop(card, { column: column + aside, before: seen[column + aside][0]?.key ?? null }, null);
+    } else if (down && list[at + down]) {
+      void drop(card, { column, before: down < 0 ? list[at - 1].key : list[at + 2]?.key ?? null }, null);
+    }
+  };
+
+  if (failed) return <div className="blank"><h2>The board could not be opened</h2><p>{failed}</p></div>;
+  const sprint = laid?.sprints.find((s) => String(s.id) === period);
+  const sifted = sieve.who || sieve.kind || sieve.label || quick.length;
+  const lost = got ? cards.filter((c) => columnOf(columns, c) < 0).length : 0;
+  return (
+    <section className="jira-view" aria-label={board.name}>
+      <div className="jira-bar">
+        {period !== "" && (
+          <Pick label="Sprint" value={period} change={setPeriod}>
+            {laid!.sprints.map((s) => <option key={s.id} value={s.id}>{s.name}{s.active ? "" : " (not started)"}</option>)}
+            <option value="backlog">Backlog</option>
+          </Pick>
+        )}
+        <Pick label="Assigned to" value={sieve.who} change={(who) => sift({ ...sieve, who })}>
+          <option value="">Anyone</option>
+          {people.map(([id, name]) => <option key={id} value={id}>{name === account.name ? `${name} (you)` : name}</option>)}
+          <option value={NOBODY}>Nobody</option>
+        </Pick>
+        {kinds.length > 1 && (
+          <Pick label="Type" value={sieve.kind} change={(kind) => sift({ ...sieve, kind })}>
+            <option value="">Any type</option>
+            {kinds.map((k) => <option key={k}>{k}</option>)}
+          </Pick>
+        )}
+        {labels.length > 0 && (
+          <Pick label="Label" value={sieve.label} change={(label) => sift({ ...sieve, label })}>
+            <option value="">Any label</option>
+            {labels.map((l) => <option key={l}>{l}</option>)}
+          </Pick>
+        )}
+        {laid?.filters.map((f) => (
+          <button key={f.id} type="button" className="jira-quick" aria-pressed={quick.includes(f.id)}
+            onClick={() => setQuick(quick.includes(f.id) ? quick.filter((q) => q !== f.id) : [...quick, f.id])}>{f.name}</button>
+        ))}
+        {!!sifted && <Button onClick={() => { sift(ALL); setQuick([]); }}>Show all</Button>}
+        {sprint?.goal && <span className="cut dim goal" title={sprint.goal}>{sprint.goal}</span>}
+      </div>
+      {problem && <p className="bad jira-said" role="alert">{problem}<Button onClick={() => say(null)}>Close</Button></p>}
+      {asking && (
+        <p className="jira-said" role="alertdialog" aria-label={`State of ${asking.card.key}`}>
+          {columns[asking.spot.column].name} has several states. Which one is {asking.card.key} in?
+          {asking.ways.map((w) => <Button key={w.id} look="edged" onClick={() => { ask(null); void carry(asking.card, asking.spot, w); }}>{w.to.name}</Button>)}
+          <Button onClick={() => ask(null)}>Leave it</Button>
+        </p>
+      )}
+      <div className={`jira-board scroll${drag ? " held" : ""}`} ref={scroller}>
+        {columns.map((col, n) => {
+          const list = seen[n];
+          const mine = drag && columnOf(columns, drag.card) === n;
+          const shut = drag?.moves && !mine && !drag.moves.some((m) => col.states.includes(m.to.id));
+          const here = drag?.spot?.column === n && !shut ? drag.spot : null;
+          const line = here && (!mine || laid!.ranked) ? <li key="line" className="line-here" aria-hidden="true" /> : null;
+          return (
+            <section key={n} className={`jira-column${shut ? " shut" : ""}`} aria-label={col.name} data-column={n}>
+              <h3><span className="cut">{col.name}</span><span className={col.max && list.length > col.max ? "bad" : "dim"}>{got && (col.max ? `${list.length} of ${col.max}` : list.length)}</span></h3>
+              <ul className="scroll">
+                {list.flatMap((c, at) => [
+                  here?.before === c.key && line,
+                  <li key={c.key}>
+                    <button type="button" className={`jira-card${drag?.card.key === c.key ? " lifted" : ""}`} data-key={c.key} aria-current={open === c.key || undefined}
+                      onPointerDown={(e) => press(e, c)} onKeyDown={(e) => walk(e, c, n, at)} onClick={() => { if (!slid.current) show(c.key); }}><Face card={c} /></button>
+                  </li>,
+                ])}
+                {here && here.before === null && line}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+      {!got && !problem && <p className="dim jira-said" role="status">Reading the board.</p>}
+      {got && !cards.length && <p className="dim jira-said">{sprint || !period ? "There is nothing on this board." : "The backlog is empty."}</p>}
+      {(got?.more || lost > 0) && (
+        <p className="dim jira-said">
+          {got?.more && "Only the first 500 are shown. "}
+          {lost > 0 && `${lost} ${lost === 1 ? "is" : "are"} in a state that no column of this board has.`}
+        </p>
+      )}
+      {drag && <div className="jira-card ghost" style={{ width: drag.width, transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px)` }}><Face card={drag.card} /></div>}
+    </section>
+  );
+}
