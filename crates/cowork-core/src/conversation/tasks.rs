@@ -71,6 +71,8 @@ impl Conversations {
             cwd: task.copy.folder(),
             work: Some(Work { task: task.id.clone(), copy: task.copy.path, agent: None }),
             words,
+            origin: None,
+            runs: None,
         });
         if begun.is_err() {
             // Nothing was made yet but the note that it is to be.
@@ -103,6 +105,8 @@ impl Conversations {
             cwd: helper.copy.folder(),
             work: Some(Work { task: id.to_string(), copy: helper.copy.path, agent: Some(n) }),
             words,
+            origin: None,
+            runs: None,
         })
     }
 
@@ -337,7 +341,10 @@ impl Conversation {
         let (mut said, mut left) = (Vec::new(), CARRIED);
         for item in self.log(&mut st).all().rev().filter(|i| i.parent.is_none()) {
             let part = match &item.body {
-                Body::Person { text, files } => format!("The person: {}", super::files::told(text, files)),
+                Body::Person { text, files, from } => {
+                    let who = if from.is_some() { "Another session" } else { "The person" };
+                    format!("{who}: {}", super::files::told(text, files))
+                }
                 Body::Text { text } => format!("The agent: {text}"),
                 Body::Tool { tool, input, .. } if tool == "AskUserQuestion" && !input["answers"].is_null() => {
                     format!("The person answered: {}", input["answers"])

@@ -24,6 +24,11 @@ fn main() {
     if args[1] == "gate" {
         std::process::exit(gate(&args[2], &args[3]));
     }
+    // `tools <port> <word>`: a server of the deck's own tools, for a runtime.
+    if args[1] == "tools" {
+        tools(&args[2], &args[3]);
+        return;
+    }
     let kind = &args[1];
     let port = &args[2];
     let session = &args[3];
@@ -186,12 +191,7 @@ fn gate(port: &str, word: &str) -> i32 {
         std::io::stdin().read_to_string(&mut asked)?;
         // One line of it: a line break in JSON is a space, and one in a text is escaped.
         let asked = asked.replace(['\n', '\r'], " ");
-        let port = port.parse().map_err(std::io::Error::other)?;
-        let mut stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5))?;
-        stream.write_all(format!("{word}\n{asked}\n").as_bytes())?;
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer)?;
-        Ok(answer)
+        carry(port, word, &asked)
     })();
     match answer {
         Ok(answer) if !answer.trim().is_empty() => {
@@ -203,6 +203,44 @@ fn gate(port: &str, word: &str) -> i32 {
             2
         }
     }
+}
+
+/// Serve the deck's tools over stdin and stdout, the way the Model Context Protocol
+/// has it, by carrying each request to the deck (`conversation/spawn.rs`) and its
+/// answer back. One may take as long as another session's work does, so each has a
+/// thread of its own. Nothing is known here of what they are.
+fn tools(port: &str, word: &str) {
+    let stdout = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    let mut at_it = Vec::new();
+    for line in std::io::stdin().lines() {
+        let Ok(line) = line else { break };
+        // What has no id is a notice, and none of them changes anything here.
+        let Some(id) = serde_json::from_str::<Value>(&line).ok().and_then(|m| m.get("id").cloned()) else { continue };
+        let (port, word, stdout) = (port.to_string(), word.to_string(), stdout.clone());
+        at_it.retain(|t: &std::thread::JoinHandle<()>| !t.is_finished());
+        at_it.push(std::thread::spawn(move || {
+            let answer = carry(&port, &word, &line).ok().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| {
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": "cowork-deck could not be asked." } }).to_string()
+            });
+            if let Ok(mut out) = stdout.lock() {
+                let _ = writeln!(out, "{answer}").and_then(|()| out.flush());
+            }
+        }));
+    }
+    // It wants nothing more, but may still read what it asked for.
+    for t in at_it {
+        let _ = t.join();
+    }
+}
+
+/// Say the word and a line to the deck, and hear its answer.
+fn carry(port: &str, word: &str, line: &str) -> std::io::Result<String> {
+    let port = port.parse().map_err(std::io::Error::other)?;
+    let mut stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5))?;
+    stream.write_all(format!("{word}\n{line}\n").as_bytes())?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    Ok(answer)
 }
 
 #[cfg(test)]

@@ -40,11 +40,15 @@ pub mod model;
 pub mod plan;
 mod process;
 pub mod runtime;
+mod spawn;
 mod task;
 mod tasks;
+pub mod tree;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod spawn_tests;
 
 use crate::core::Core;
 use crate::events::StatePayload;
@@ -52,18 +56,18 @@ use crate::model::SessionState;
 use crate::wire::message::{Code, WireError};
 use base64::{prelude::BASE64_STANDARD as BASE64, Engine};
 use chat::Verdict;
-use runtime::{Heard, Link, Of, Runtime, Said};
+use runtime::{Heard, Link, Of, Runtime, Said, Spent};
 use crate::work::Tasks;
 use disk::{Disk, Meta, Work};
 use log::Log;
-use model::{Activity, Ask, Body, Item, Listed, Mode, Attached, Queued, Reply, Words};
+use model::{About, Activity, Ask, Body, Item, Listed, Mode, Attached, Queued, Reply, Sender, Words};
 use process::{Child, Message};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -109,6 +113,10 @@ struct Shared {
     /// What the agents may take of this machine, and who is at work.
     limits: machine::Settings,
     places: machine::Places,
+    /// The sessions that sessions started.
+    trees: tree::Trees,
+    /// Whoever holds all of them, for an agent that starts or looks for others.
+    all: OnceLock<Weak<Conversations>>,
     recipes: crate::work::recipe::Recipes,
     rules: crate::work::rules::AllRules,
     profiles: crate::work::profiles::Profiles,
@@ -138,6 +146,10 @@ struct Beginning {
     words: Words,
     /// What the agent is told beside `words`, and before it.
     told: String,
+    /// The session that starts it, if one does, and as its words are marked.
+    origin: Option<(tree::Origin, Sender)>,
+    /// What it runs in, and with which profile, when that is not its workspace's to say.
+    runs: Option<(Arc<dyn Runtime>, Option<String>)>,
 }
 
 pub struct Conversation {
@@ -171,6 +183,11 @@ struct State {
     children: u64,
     /// When it was told to stop, if it has not yet.
     stopping: Option<Instant>,
+    /// How many calls of its agent wait for sessions it started. Its place on the
+    /// machine is theirs meanwhile.
+    waits: u32,
+    /// Plans of sessions a person approved, that were not started yet.
+    approved: Vec<Vec<spawn::Wanted>>,
     /// Since when there has been nothing to do.
     idle: Instant,
     /// What is allowed for the conversation that our own hook would ask about, as
@@ -247,6 +264,8 @@ impl Conversations {
             heavy: heavy::Queue::default(),
             limits: machine::Settings::open(dir.join("limits.json")),
             places: machine::Places::default(),
+            trees: tree::Trees::open(dir.join("trees.json")),
+            all: OnceLock::new(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
             profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
@@ -312,6 +331,9 @@ impl Conversations {
         }).collect();
         let this = Arc::new(Conversations { shared, all: Mutex::new(all) });
         let weak = Arc::downgrade(&this);
+        let _ = this.shared.all.set(weak.clone());
+        // Each writes its line in the ledger, the ones nobody looks at as well.
+        this.look_again();
         std::thread::spawn(move || tend(weak));
         this
     }
@@ -399,7 +421,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, words, told: String::new() })
+        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, words, told: String::new(), origin: None, runs: None })
     }
 
     /// Where a workspace is on this machine.
@@ -413,8 +435,12 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { title, workspace_id, cwd, work, note, words, told } = new;
-        let runtime = self.shared.runtime_for(workspace_id.as_deref())?;
+        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, runs } = new;
+        let (runtime, profile) = match runs {
+            Some(runs) => runs,
+            None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
+        };
+        let (origin, from) = origin.unzip();
         let session = ulid::Ulid::generate().to_string();
         self.shared.open_for_work()?;
         let files = self.shared.disk.1.keep(&session, &words.files).map_err(failed)?;
@@ -431,6 +457,9 @@ impl Conversations {
             held: false,
             unheard: told,
             work,
+            origin,
+            profile,
+            spent: 0,
         };
         let c = Conversation::new(&self.shared, meta, runtime);
         {
@@ -440,7 +469,7 @@ impl Conversations {
                 if let Some(text) = note {
                     c.log(st).push(None, Body::Note { text });
                 }
-                c.begin(st, words.text, files);
+                c.begin(st, words.text, files, from);
             });
             all.insert(c.session(), c.clone());
         }
@@ -480,6 +509,7 @@ impl Conversations {
             st.child.take().and_then(|c| c.pid)
         };
         self.shared.places.leave(session);
+        self.shared.trees.forget(session);
         // It writes nothing more, whatever it still does.
         self.shared.disk.remove(session).map_err(|e| failed(format!("could not remove it ({e})")))?;
         lock(&self.all).remove(session);
@@ -665,6 +695,8 @@ impl State {
             state: self.shown(),
             task: self.meta.work.as_ref().map(|w| w.task.clone()),
             agent: self.meta.work.as_ref().and_then(|w| w.agent),
+            parent: self.meta.origin.as_ref().map(|o| o.parent.clone()),
+            spent: self.meta.spent,
         }
     }
 
@@ -719,6 +751,8 @@ impl Conversation {
                 child: None,
                 children: 0,
                 stopping: None,
+                waits: 0,
+                approved: Vec::new(),
                 idle: Instant::now(),
                 allowed: HashSet::new(),
                 removed: false,
@@ -739,11 +773,30 @@ impl Conversation {
         if st.meta.work.is_none() {
             return Mode::Reads;
         }
-        let profile = st.meta.workspace_id.as_deref().and_then(|w| self.shared.profiles.of(w)).filter(|p| p.runtime == self.runtime.id());
-        match profile.map(|p| p.permissions).unwrap_or_default() {
-            Permissions::Ask => Mode::Asks,
-            Permissions::Edits => Mode::Edits,
-        }
+        let asks = |workspace: Option<&str>, runtime: &str, chosen: Option<&str>| match self.shared.profile(workspace, runtime, chosen) {
+            Ok(profile) => profile.map(|p| p.permissions).unwrap_or_default() == Permissions::Ask,
+            // It was removed, and nobody can say what it had.
+            Err(_) => true,
+        };
+        let above = st.meta.origin.iter().flat_map(|o| &o.above);
+        let strict = asks(st.meta.workspace_id.as_deref(), self.runtime.id(), st.meta.profile.as_deref())
+            || above.into_iter().any(|a| asks(a.workspace_id.as_deref(), &a.runtime, a.profile.as_deref()));
+        if strict { Mode::Asks } else { Mode::Edits }
+    }
+
+    /// The rules its agent goes by: its project's, and nothing freer than those of the
+    /// sessions above it.
+    fn rules(&self, st: &State) -> crate::work::rules::Rules {
+        let above = st.meta.origin.iter().flat_map(|o| &o.above);
+        above.fold(self.shared.rules(st.meta.workspace_id.as_deref()), |rules, a| rules.within(&self.shared.rules(a.workspace_id.as_deref())))
+    }
+
+    /// Whether the sessions it is one of have used what they may.
+    fn spent_all(&self, st: &State) -> bool {
+        st.meta.origin.as_ref().is_some_and(|o| {
+            let now = self.shared.trees.standing(&o.root, &self.shared.limits.get());
+            now.spent >= now.budget
+        })
     }
 
     /// The checks a person wrote down for its project.
@@ -752,10 +805,13 @@ impl Conversation {
     }
 
     fn may(&self, st: &State, tool: &str, input: &Value) -> Verdict {
-        let rules = self.shared.rules(st.meta.workspace_id.as_deref());
+        let rules = self.rules(st);
         // A check just as the person wrote it down is no news to them.
         let check = tool == "Bash" && input["command"].as_str().is_some_and(|line| self.checks(st).iter().any(|c| c.trim() == line.trim()));
-        st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check)
+        match st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check) {
+            Verdict::Yes | Verdict::Fine if self.spent_all(st) && !spawn::OTHERS.contains(&tool) => Verdict::Ask(spawn::BUDGET),
+            verdict => verdict,
+        }
     }
 
     fn session(&self) -> String {
@@ -796,6 +852,10 @@ impl Conversation {
             self.shared.core.events.session_state(StatePayload { session, state });
         }
         st.said = Some(head);
+        if let Some(origin) = &st.meta.origin {
+            let live = matches!(state, SessionState::Working | SessionState::WaitingInput);
+            self.shared.trees.note(&st.meta.session, origin, st.meta.spent, live);
+        }
 
         if save {
             let meta = Meta { state, ..st.meta.clone() };
@@ -850,7 +910,7 @@ impl Conversation {
             let files = self.shared.disk.1.keep(&st.meta.session, &files).map_err(failed)?;
             st.meta.held = false;
             if !st.turn {
-                self.begin(st, text, files);
+                self.begin(st, text, files, None);
                 return Ok(());
             }
             let queued = Queued { id: ulid::Ulid::generate().to_string(), text, files };
@@ -876,7 +936,7 @@ impl Conversation {
                 self.interrupt(st);
                 self.next(st);
             } else {
-                self.begin(st, queued.text, queued.files);
+                self.begin(st, queued.text, queued.files, None);
             }
             Ok(())
         })
@@ -908,8 +968,18 @@ impl Conversation {
                 return Err(failed("this was answered already, or is not asked any more"));
             };
             let ask = st.asks.remove(at);
-            if let (true, true, Verdict::Ask(why)) = (reply.allow, reply.always, self.may(st, &ask.tool, &ask.whole)) {
-                st.allowed.insert(permit(&ask.tool, why));
+            match self.may(st, &ask.tool, &ask.whole) {
+                _ if !reply.allow => {}
+                Verdict::Ask(spawn::PLAN) => self.approve(st, &ask.whole),
+                Verdict::Ask(spawn::BUDGET) => {
+                    if let Some(origin) = &st.meta.origin {
+                        self.shared.trees.extend(&origin.root, &self.shared.limits.get());
+                    }
+                }
+                Verdict::Ask(why) if reply.always && ask.can_always => {
+                    st.allowed.insert(permit(&ask.tool, why));
+                }
+                _ => {}
             }
             let said = say(st, Said::Reply { ask: &ask, reply: &reply });
             // Allowed, it still waits for its turn on the machine.
@@ -930,9 +1000,9 @@ impl Conversation {
     }
 
     /// Give the agent something to do. It must have nothing.
-    fn begin(self: &Arc<Self>, st: &mut State, text: String, files: Vec<Attached>) {
+    fn begin(self: &Arc<Self>, st: &mut State, text: String, files: Vec<Attached>, from: Option<Sender>) {
         let whole = files::told(&text, &files);
-        self.log(st).push(None, Body::Person { text, files });
+        self.log(st).push(None, Body::Person { text, files, from });
         // Whatever its task waited for a person to decide, they have spoken.
         if let Some(work) = &st.meta.work {
             let waited = self.shared.tasks.get(&work.task).is_ok_and(|t| t.waiting.is_some());
@@ -982,6 +1052,7 @@ impl Conversation {
         st.activity = Some(Activity::Starting);
         st.link = None;
         st.children += 1;
+        st.waits = 0;
         let (child, input) = Child::new(st.children, first);
         let launch = process::Launch {
             number: st.children,
@@ -991,6 +1062,7 @@ impl Conversation {
             task: st.meta.work.as_ref().map(|w| w.task.clone()),
             copy: st.meta.work.as_ref().map(|w| w.copy.clone()).unwrap_or_default(),
             agent: st.meta.work.as_ref().and_then(|w| w.agent),
+            profile: st.meta.profile.clone(),
         };
         st.child = Some(child);
         let this = self.clone();
@@ -1043,8 +1115,9 @@ impl Conversation {
         }
         let checks = self.checks(st);
         let recipe = checks.iter().any(|c| !c.trim().is_empty() && line.contains(c.trim()));
-        let rules = self.shared.rules(st.meta.workspace_id.as_deref());
-        let allowed = recipe || *verdict == Verdict::Yes || rules.allows(crate::work::rules::Approval::Containers);
+        let rules = self.rules(st);
+        let allowed = *verdict != Verdict::Ask(spawn::BUDGET)
+            && (recipe || *verdict == Verdict::Yes || rules.allows(crate::work::rules::Approval::Containers));
         Some((allowed, updated))
     }
 
@@ -1073,6 +1146,9 @@ impl Conversation {
         self.shared.heavy.forget(&st.meta.session, Instant::now());
         self.shared.places.leave(&st.meta.session);
         st.waiting = None;
+        st.waits = 0;
+        // What it did not get to start it asks for anew.
+        st.approved.clear();
         st.rested = st.meta.work.is_some();
         let stopped = st.stopping.take().is_some() || stopped;
         st.turn = false;
@@ -1112,7 +1188,7 @@ impl Conversation {
     fn next(self: &Arc<Self>, st: &mut State) {
         if !st.turn && !st.meta.held && !st.meta.queue.is_empty() && self.shared.open_for_work().is_ok() {
             let next = st.meta.queue.remove(0);
-            self.begin(st, next.text, next.files);
+            self.begin(st, next.text, next.files, None);
         }
     }
 
@@ -1136,6 +1212,12 @@ impl Conversation {
         let before = log.subagent_running();
         let heard = link.read(m, log);
         let passing = link.passing(m);
+        match link.spent() {
+            Some(Spent::More(tokens)) => st.meta.spent += tokens,
+            // One that has begun anew counts from nothing, and what it used before is used.
+            Some(Spent::All(tokens)) => st.meta.spent = st.meta.spent.max(tokens),
+            None => {}
+        }
         if before && !log.subagent_running() && !st.turn {
             st.going_on = Some(Instant::now());
         }
@@ -1179,9 +1261,12 @@ impl Conversation {
                 if line.is_some() && input["run_in_background"] == true {
                     return tell(st, Said::Deny { id: &id, why: heavy::BACKGROUND });
                 }
+                if let (Verdict::Ask(spawn::PLAN), Some(why)) = (&verdict, self.plan_refused(st, &input).filter(|_| tool == spawn::START)) {
+                    return tell(st, Said::Deny { id: &id, why: &why });
+                }
                 let changed = self.contained(st, &tool, &input, &verdict);
                 let why = match (&changed, &verdict) {
-                    (Some((allowed, _)), _) => (!allowed).then_some(containers::ASK),
+                    (Some((allowed, _)), v) => (!allowed).then_some(if *v == Verdict::Ask(spawn::BUDGET) { spawn::BUDGET } else { containers::ASK }),
                     (None, Verdict::Ask(why)) => Some(*why),
                     _ => None,
                 };
@@ -1189,12 +1274,14 @@ impl Conversation {
                     // One that is to stop is not asked about, and stops.
                     if st.stopping.is_none() {
                         let (reason, always) = (Some(why.to_string()), changed.map_or(Value::Null, |(_, input)| input));
-                        st.asks.push(Ask { id, call, item, tool, input: model::cut_all(&input), whole: input, reason, by: None, can_always: true, always });
+                        let mut ask = Ask { id, call, item, tool, input: model::cut_all(&input), whole: input, reason, about: None, by: None, can_always: true, always };
+                        self.explain(st, &mut ask, why);
+                        st.asks.push(ask);
                     }
                     return;
                 }
                 let go = say(st, match &changed {
-                    Some((allowed, input)) => Said::Changed { id: &id, allowed: *allowed, why: containers::ASK, input },
+                    Some((allowed, input)) => Said::Changed { id: &id, allowed: *allowed, why: why.unwrap_or(containers::ASK), input },
                     None => Said::Gate { id: &id, verdict: &verdict },
                 });
                 // One a person is asked about waits its turn once they have said yes.
@@ -1214,7 +1301,10 @@ impl Conversation {
                 _ if st.stopping.is_some() => {}
                 verdict => {
                     // Ours is remembered here, and the rest by the runtime.
-                    ask.can_always |= matches!(verdict, Verdict::Ask(_));
+                    if let Verdict::Ask(why) = verdict {
+                        ask.can_always = true;
+                        self.explain(st, &mut ask, why);
+                    }
                     st.asks.push(ask);
                 }
             },
@@ -1222,10 +1312,13 @@ impl Conversation {
             Heard::Unsupported(id) => tell(st, Said::Unsupported { id: &id }),
             Heard::Busy(activity) => {
                 // Of its own accord as well, when a subagent in the background is done.
-                self.shared.places.claim(&st.meta.session, st.kind());
                 st.turn = true;
                 st.going_on = None;
-                st.activity = Some(activity);
+                // While it waits for its sessions, its place is theirs.
+                if st.waits == 0 {
+                    self.shared.places.claim(&st.meta.session, st.kind());
+                    st.activity = Some(activity);
+                }
             }
             Heard::Over { stopped, error, of } => {
                 let ours = match (&st.owed, of) {
@@ -1282,8 +1375,25 @@ impl Conversation {
         })
     }
 
+    /// Let go on what only waited because its tree had used what it may, once a person
+    /// has said in another of its sessions that they go on. What the runtime may have
+    /// rules of the person's about is still asked, as the ordinary question it now is.
+    fn go_on(&self) {
+        let waits = {
+            let st = lock(&self.state);
+            st.asks.iter().filter(|a| a.about == Some(About::Budget))
+                .find_map(|a| Some((a.id.clone(), self.may(&st, &a.tool, &a.whole))).filter(|(_, v)| *v != Verdict::Ask(spawn::BUDGET)))
+        };
+        match waits {
+            Some((id, Verdict::Yes)) => drop(self.answer(&id, Reply { allow: true, ..Reply::default() })),
+            Some((id, _)) => self.with(|st| st.asks.iter_mut().filter(|a| a.id == id).for_each(|a| (a.reason, a.about) = (None, None))),
+            None => {}
+        }
+    }
+
     fn tend(self: &Arc<Self>, now: Instant) {
         let late = |since: Instant, limit| now.saturating_duration_since(since) > limit;
+        self.go_on();
         let mut st = lock(&self.state);
         if st.stopping.is_some_and(|since| late(since, STOPPING)) {
             self.end_child(&mut st);

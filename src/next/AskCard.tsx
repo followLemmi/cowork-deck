@@ -4,6 +4,7 @@ import { subject, toolName } from "./blocks";
 import type { Ask, Question, Reply } from "./chat";
 import { messageOf } from "./host";
 import { Button, Mark } from "./parts";
+import { BudgetCard, PlanCard } from "./Started";
 
 interface Props {
   ask: Ask;
@@ -98,6 +99,12 @@ function Permission({ ask, cwd, answer }: Props) {
   );
 }
 
+function About({ ask, answer }: Props) {
+  const Card = ask.about === "plan" ? PlanCard : BudgetCard;
+  return <Card ask={ask} {...useReply(answer)} />;
+}
+
 export function AskCard(props: Props) {
+  if (props.ask.about) return <About {...props} />;
   return props.ask.tool === "AskUserQuestion" ? <Questions {...props} /> : <Permission {...props} />;
 }

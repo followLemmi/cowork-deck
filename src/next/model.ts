@@ -69,6 +69,10 @@ export interface Listed {
   task?: string | null;
   /** Which of the task's agents it is, if not the first. */
   agent?: number | null;
+  /** The session that started it, which may be gone. A person started one without. */
+  parent?: string | null;
+  /** Tokens it has used. An older daemon does not count. */
+  spent?: number;
 }
 
 /** `Task` in the core's `work`. */
@@ -231,6 +235,10 @@ export interface Session {
   task: Task | null;
   /** Which of the task's agents it is, if not the first. */
   agent: number | null;
+  /** The session that started it, which may be gone. */
+  parent: string | null;
+  /** Tokens it has used, or 0 where nobody counts. */
+  spent: number;
 }
 
 /** How a process ended outranks what it was doing: the last word of an agent that
@@ -283,6 +291,8 @@ export interface Rules {
   merge: "ask" | "allow";
   database: "ask" | "allow";
   containers: "ask" | "allow";
+  /** Its agents may propose to start other sessions. An older daemon has no such rule. */
+  sessions?: boolean;
   runtimes: string[];
 }
 
@@ -371,6 +381,12 @@ export interface Limits {
   /** What one container gets, in gigabytes and processors. */
   containerMemory: number;
   containerCpus: number;
+  /** What the sessions one session starts may come to: how deep, how many at work at
+   *  once, and how many million tokens before a person is asked. An older daemon does
+   *  not say. */
+  treeDepth?: number;
+  treeAgents?: number;
+  treeTokens?: number;
 }
 
 /** `machine::Machine` in the core. */
@@ -411,6 +427,8 @@ export function sessionsOf(known: Known): Session[] {
       exit: info.exit,
       task: null,
       agent: null,
+      parent: null,
+      spent: 0,
     }));
   const tasks = new Map(known.tasks?.map((t) => [t.id, t]));
   const chats = (known.chats ?? []).map((c): Session => {
@@ -431,6 +449,8 @@ export function sessionsOf(known: Known): Session[] {
       exit: null,
       task,
       agent,
+      parent: c.parent ?? null,
+      spent: c.spent ?? 0,
     };
   });
   const planned = (known.tasks ?? []).filter((t) => t.planned).map((t): Session => ({
@@ -445,6 +465,8 @@ export function sessionsOf(known: Known): Session[] {
     exit: null,
     task: t,
     agent: null,
+    parent: null,
+    spent: 0,
   }));
   return [...terminals, ...chats, ...planned].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
 }
@@ -458,6 +480,23 @@ function taskStatus(task: Task | null, status: Status): Status {
   if (task.doneMs) return status === "needsYou" ? status : "done";
   if (task.pull?.state === "OPEN" && status !== "needsYou" && status !== "failed") return "inReview";
   return status;
+}
+
+/** Everything a session set off, itself and through others. */
+export function below(sessions: Session[], id: string): Session[] {
+  const all: Session[] = [];
+  for (let at = [id]; at.length > 0;) {
+    const next = sessions.filter((s) => s.parent && at.includes(s.parent) && !all.includes(s));
+    all.push(...next);
+    at = next.map((s) => s.id);
+  }
+  return all;
+}
+
+/** 950, 38k, 1.2M. */
+export function tokens(n: number): string {
+  if (n < 1000) return String(n);
+  return n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1).replace(".0", "")}M`;
 }
 
 /** Sessions by what they need, without the empty groups. */

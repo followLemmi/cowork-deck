@@ -15,7 +15,7 @@ interface Placed {
 
 /** `Body` in the core. */
 export type Item = Placed & (
-  | { kind: "person"; text: string; files?: Attached[] }
+  | { kind: "person"; text: string; files?: Attached[]; from?: Sender }
   | { kind: "text" | "note" | "failure"; text: string }
   | { kind: "tool"; tool: string; input: Record<string, unknown>; progress: Progress; output: string | null }
   | { kind: "subagent"; title: string; agentType: string; progress: Progress; now: string | null; tokens: number }
@@ -23,6 +23,12 @@ export type Item = Placed & (
   | { kind: "other"; name: string; data: unknown }
 );
 export type Of<K extends Item["kind"]> = Extract<Item, { kind: K }>;
+
+/** A session that says something in place of a person. */
+export interface Sender {
+  session: string;
+  title: string;
+}
 
 export interface Question {
   question: string;
@@ -39,6 +45,8 @@ export interface Ask {
   reason: string | null;
   by: string | null;
   canAlways: boolean;
+  /** Whether to start the sessions in `input`, or whether those started may use more. */
+  about?: "plan" | "budget";
 }
 
 export interface Reply {
@@ -56,7 +64,7 @@ export interface Queued {
 
 export interface Head extends Listed {
   busy: boolean;
-  activity: "copying" | "waiting" | "starting" | "thinking" | "preparing" | "writing" | null;
+  activity: "copying" | "waiting" | "starting" | "thinking" | "sessions" | "preparing" | "writing" | null;
   stopping: boolean;
   asks: Ask[];
   queue: Queued[];
@@ -153,7 +161,8 @@ export class Chat {
   readonly send = (text: string, files: string[] = []) => this.call("send_message", { text, files });
   readonly sendQueued = (message: string) => this.call("send_queued_message", { message });
   readonly unqueue = (message: string) => this.call("unqueue_message", { message });
-  readonly stop = () => this.call("stop_conversation");
+  /** With `below`, whatever it started as well. */
+  readonly stop = (below = false) => this.call("stop_conversation", { below });
   readonly answer = (ask: string, reply: Reply) => this.call("answer_conversation", { ask, reply });
   readonly remove = () => this.call("remove_conversation");
 }
