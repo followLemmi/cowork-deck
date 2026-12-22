@@ -128,6 +128,20 @@ const CHANGED = [
   changed("src/refunds/retry.ts", "changed", 9, 4), changed("tests/refunds/retry.test.ts", "added", 8, 0),
   changed("docs/refunds.md", "renamed", 0, 0, { was: "docs/refund.md" }), changed("docs/flow.png", "changed", 0, 0, { binary: true }),
 ];
+const FILES: Record<string, string> = {
+  "src/refunds/retry.ts": `import { store } from "../store";
+import { gateway } from "../gateway";
+import type { Refund } from "./model";
+
+/** How often a refund is tried before a person is told. */
+const ATTEMPTS = 5;
+
+const pause = (n: number) => new Promise((r) => setTimeout(r, 2 ** n * 1000));
+`,
+  "src/refunds/model.ts": "export interface Refund {\n  id: string;\n  amount: number;\n}\n",
+  "src/store.ts": "export const store = open(\"refunds\");\n",
+  "tests/refunds/retry.test.ts": "import { expect, it } from \"vitest\";\n",
+};
 const PATCHES: Record<string, string> = {
   "src/refunds/retry.ts": `@@ -1,6 +1,7 @@
  import { store } from "../store";
@@ -406,6 +420,15 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     read_changes: () => ({ base: "4f1c2a9e", files: CHANGED, more: 0 }),
     read_patch: ({ path }) => ({ text: PATCHES[String(path)] ?? "", cut: false }),
+    list_files: () => Object.keys(FILES),
+    read_file: ({ path }) => FILES[String(path)] ?? "",
+    write_file({ path, text, from }) {
+      const now = FILES[String(path)] ?? "";
+      if (now !== from) return { saved: false, merged: false, text: now };
+      // What has "agent" in it is changed by one before it can be saved again.
+      FILES[String(path)] = String(text) + (/agent/.test(String(text)) ? "// The agent was here.\n" : "");
+      return { saved: true, merged: false, text };
+    },
     look_at_task: ({ task }) => tasks.get(String(task))!.standing,
     finish_task({ task }) {
       const t = tasks.get(String(task))!;
