@@ -16,7 +16,7 @@
 
 use super::sessions::{Info, Kind, Writer};
 use super::Daemon;
-use crate::conversation::model::Reply;
+use crate::conversation::model::{Reply, Words};
 use crate::core::launch::{which_claude, LaunchRequest};
 use crate::core::sessions::CaptureOnClose;
 use crate::core::{tracker, transcript};
@@ -55,7 +55,7 @@ pub const NOT_SERVED: &[&str] = &[
 pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
-    "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
+    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
@@ -246,7 +246,7 @@ pub const HERE: &[&str] = &[
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
     "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
-    "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
+    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
@@ -422,15 +422,15 @@ impl Attached {
             "start_conversation" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
-                struct P { workspace_id: Option<String>, text: String }
+                struct P { workspace_id: Option<String>, #[serde(flatten)] words: Words }
                 let p: P = read(params)?;
-                now(self.daemon.conversations.start(p.workspace_id, p.text))
+                now(self.daemon.conversations.start(p.workspace_id, p.words))
             }
             "send_message" => {
                 #[derive(Deserialize)]
-                struct P { session: String, text: String, #[serde(default)] now: bool }
+                struct P { session: String, #[serde(flatten)] words: Words, #[serde(default)] now: bool }
                 let p: P = read(params)?;
-                now(self.daemon.conversations.get(&p.session)?.send(p.text, p.now))
+                now(self.daemon.conversations.get(&p.session)?.send(p.words, p.now))
             }
             "send_queued_message" => {
                 let p: Waiting = read(params)?;
@@ -439,6 +439,18 @@ impl Attached {
             "unqueue_message" => {
                 let p: Waiting = read(params)?;
                 now(self.daemon.conversations.get(&p.session)?.unqueue(&p.message))
+            }
+            "attach_file" => {
+                #[derive(Deserialize)]
+                struct P { #[serde(default)] id: Option<String>, #[serde(default)] name: String, at: u64, data: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.attach(p.id.as_deref(), &p.name, p.at, &p.data))
+            }
+            "read_attachment" => {
+                #[derive(Deserialize)]
+                struct P { id: String, #[serde(default)] session: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.picture(&p.id, p.session.as_deref()))
             }
             "stop_conversation" => {
                 self.daemon.conversations.get(&read::<One>(params)?.session)?.stop();
@@ -463,10 +475,10 @@ impl Attached {
                     #[serde(default)] workspace_id: Option<String>,
                     #[serde(default)] chat: Option<String>,
                     #[serde(default)] issue: Option<String>,
-                    text: String,
+                    #[serde(flatten)] words: Words,
                 }
                 let p: P = read(params)?;
-                work(move || daemon.conversations.start_task(p.workspace_id, p.chat, p.issue, p.text))
+                work(move || daemon.conversations.start_task(p.workspace_id, p.chat, p.issue, p.words))
             }
             "look_at_task" => {
                 let OneTask { task } = read(params)?;
@@ -510,9 +522,9 @@ impl Attached {
             }
             "add_agent" => {
                 #[derive(Deserialize)]
-                struct P { task: String, text: String }
+                struct P { task: String, #[serde(flatten)] words: Words }
                 let p: P = read(params)?;
-                work(move || daemon.conversations.add_agent(&p.task, p.text))
+                work(move || daemon.conversations.add_agent(&p.task, p.words))
             }
             "check_task" => {
                 let OneTask { task } = read(params)?;

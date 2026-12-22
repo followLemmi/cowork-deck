@@ -2,7 +2,7 @@
 //! work in their copies. The copies are [`crate::work`]'s.
 
 use super::model::Body;
-use super::{failed, lock, process, something, title_of, Beginning, Conversation, Conversations, Listed, Work};
+use super::{failed, lock, process, Beginning, Conversation, Conversations, Listed, Work, Words};
 use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
@@ -27,11 +27,11 @@ impl Conversations {
     /// Begin a task in a workspace, or out of a chat and then in the chat's. The chat
     /// stays as it is. With `issue`, the work of that issue in the workspace's
     /// tracker, which the task is named after and the agent is told. Runs git.
-    pub fn start_task(&self, workspace_id: Option<String>, chat: Option<String>, issue: Option<String>, text: String) -> Result<Listed, WireError> {
-        let text = something(text)?;
+    pub fn start_task(&self, workspace_id: Option<String>, chat: Option<String>, issue: Option<String>, words: Words) -> Result<Listed, WireError> {
+        let words = self.shared.something(words, None)?;
         let chat = chat.map(|c| self.get(&c)).transpose()?;
         let (title, workspace_id) = match &chat {
-            None => (title_of(&text), workspace_id),
+            None => (self.shared.title_of(&words), workspace_id),
             Some(c) => {
                 let meta = &lock(&c.state).meta;
                 if meta.work.is_some() {
@@ -70,7 +70,7 @@ impl Conversations {
             workspace_id: Some(workspace_id),
             cwd: task.copy.folder(),
             work: Some(Work { task: task.id.clone(), copy: task.copy.path, agent: None }),
-            text,
+            words,
         });
         if begun.is_err() {
             // Nothing was made yet but the note that it is to be.
@@ -88,8 +88,8 @@ impl Conversations {
 
     /// Set another agent to work on a task, in a copy of its own. Its commits are
     /// brought into the task's branch each time an agent on the task stops.
-    pub fn add_agent(&self, id: &str, text: String) -> Result<Listed, WireError> {
-        let text = something(text)?;
+    pub fn add_agent(&self, id: &str, words: Words) -> Result<Listed, WireError> {
+        let words = self.shared.something(words, None)?;
         let task = self.shared.tasks.get(id).map_err(failed)?;
         self.shared.open_for_work()?;
         self.shared.may_run(Some(&task.workspace_id))?;
@@ -98,11 +98,11 @@ impl Conversations {
         self.begin(Beginning {
             note: Some(format!("Agent {n} on “{}”, in a copy of its own.", task.title)),
             told: String::new(),
-            title: title_of(&text),
+            title: self.shared.title_of(&words),
             workspace_id: Some(task.workspace_id),
             cwd: helper.copy.folder(),
             work: Some(Work { task: id.to_string(), copy: helper.copy.path, agent: Some(n) }),
-            text,
+            words,
         })
     }
 
@@ -143,7 +143,7 @@ impl Conversations {
                         let ours = crate::work::copy::look(&task.copy).map_or_else(|_| task.copy.branch.clone(), |s| s.branch);
                         let _ = c.send(format!("cowork-deck: your commits conflict with the task's branch in {list}. Merge \
                             `{ours}` into your branch, settle the conflict so that both sides' intent survives, and commit. \
-                            Your work is brought in when you stop."), false);
+                            Your work is brought in when you stop.").into(), false);
                     }
                 }
             }
@@ -337,7 +337,7 @@ impl Conversation {
         let (mut said, mut left) = (Vec::new(), CARRIED);
         for item in self.log(&mut st).all().rev().filter(|i| i.parent.is_none()) {
             let part = match &item.body {
-                Body::Person { text } => format!("The person: {text}"),
+                Body::Person { text, files } => format!("The person: {}", super::files::told(text, files)),
                 Body::Text { text } => format!("The agent: {text}"),
                 Body::Tool { tool, input, .. } if tool == "AskUserQuestion" && !input["answers"].is_null() => {
                     format!("The person answered: {}", input["answers"])

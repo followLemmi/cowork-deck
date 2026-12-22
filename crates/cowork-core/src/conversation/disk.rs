@@ -1,6 +1,7 @@
 //! Conversations on disk: `<id>.json`, which is written whole, and `<id>.jsonl`,
 //! to which every item is added again when it has changed.
 
+use super::files::Files;
 use super::model::{Item, Queued};
 use crate::model::SessionState;
 use crate::store::Store;
@@ -50,7 +51,7 @@ pub struct Work {
     pub agent: Option<u32>,
 }
 
-pub struct Disk(PathBuf);
+pub struct Disk(PathBuf, pub Files);
 
 impl Disk {
     /// In a directory that only this user can look into.
@@ -63,7 +64,8 @@ impl Disk {
                 eprintln!("warning: could not make {} ({e})", dir.display());
             }
         }
-        Disk(dir)
+        let files = Files::within(&dir);
+        Disk(dir, files)
     }
 
     fn path(&self, session: &str, kind: &str) -> PathBuf {
@@ -111,6 +113,7 @@ impl Disk {
     }
 
     pub fn remove(&self, session: &str) -> io::Result<()> {
+        self.1.remove(session)?;
         // The second is what makes it a conversation, so it goes last.
         for kind in ["jsonl", "json"] {
             match std::fs::remove_file(self.path(session, kind)) {

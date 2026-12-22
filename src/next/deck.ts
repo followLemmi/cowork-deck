@@ -61,9 +61,9 @@ export class Deck {
   };
 
   /** Begin a chat or a task, and say which conversation it is. */
-  readonly start = async (what: Start, text: string): Promise<string> => {
+  readonly start = async (what: Start, text: string, files: string[] = []): Promise<string> => {
     const { kind, ...about } = what;
-    const chat = await this.host.call<Listed>(kind === "task" ? "start_task" : "start_conversation", { ...about, text });
+    const chat = await this.host.call<Listed>(kind === "task" ? "start_task" : "start_conversation", { ...about, text, files });
     if (kind === "task") await this.refresh();
     const { known } = this.state;
     // Now rather than with the next reading, because it is about to be shown.
@@ -74,8 +74,8 @@ export class Deck {
   };
 
   /** Set another agent to work on a task, and say which conversation it is. */
-  readonly addAgent = async (task: string, text: string): Promise<string> => {
-    const chat = await this.host.call<Listed>("add_agent", { task, text });
+  readonly addAgent = async (task: string, text: string, files: string[] = []): Promise<string> => {
+    const chat = await this.host.call<Listed>("add_agent", { task, text, files });
     await this.refresh();
     return chat.session;
   };

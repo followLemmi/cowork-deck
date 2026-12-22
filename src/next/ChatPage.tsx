@@ -4,7 +4,9 @@ import { AskCard } from "./AskCard";
 import { ChangesPage } from "./ChangesPage";
 import type { Place } from "./App";
 import type { Chat, Head, Mode } from "./chat";
-import { addToDraft, Composer } from "./Composer";
+import { Within, type Attached } from "./attach";
+import { Composer } from "./Composer";
+import { addToDraft } from "./drafts";
 import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
 import { Link } from "./Markdown";
@@ -17,7 +19,7 @@ import { Button, Icon, Mark } from "./parts";
 /** How near the end counts as being at it. */
 const NEAR = 80;
 
-function Waiting({ chat, head, edit }: { chat: Chat; head: Head; edit: (text: string) => void }) {
+function Waiting({ chat, head, edit }: { chat: Chat; head: Head; edit: (text: string, files?: Attached[]) => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   const attempt = (done: Promise<unknown>) => {
     setProblem(null);
@@ -29,8 +31,9 @@ function Waiting({ chat, head, edit }: { chat: Chat; head: Head; edit: (text: st
       {problem && <li className="bad" role="alert">{problem}</li>}
       {head.queue.map((q) => (
         <li key={q.id}>
-          <span className="cut" title={q.text}>{q.text}</span>
-          <Button onClick={() => void attempt(chat.unqueue(q.id)).then((done) => { if (done) edit(q.text); })}>Edit</Button>
+          <span className="cut" title={q.text}>{q.text || q.files?.map((f) => f.name).join(", ")}</span>
+          {q.text && !!q.files?.length && <span className="dim" title={q.files.map((f) => f.name).join("\n")}>{q.files.length} file{q.files.length === 1 ? "" : "s"}</span>}
+          <Button onClick={() => void attempt(chat.unqueue(q.id)).then((done) => { if (done) edit(q.text, q.files); })}>Edit</Button>
           <Button title={head.busy ? "Interrupts the agent" : undefined} onClick={() => void attempt(chat.sendQueued(q.id))}>Send now</Button>
         </li>
       ))}
@@ -176,10 +179,10 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   // Whoever reads further up is left there.
   useLayoutEffect(() => { if (atEnd.current && page.current) toEnd(); }, [items, head, changes]);
 
-  const send = (text: string) => {
+  const send = (text: string, files: string[] = []) => {
     atEnd.current = true;
     say(null);
-    return chat.send(text);
+    return chat.send(text, files);
   };
   const working = head && (head.busy || head.state === "working");
   return (
@@ -212,7 +215,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         <ChangesPage deck={deck} task={task.id} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} send={(text) => send(text).then(() => seeChanges(false))} />
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>
-          <Blocks items={items} cwd={s.cwd} />
+          <Within value={s.id}><Blocks items={items} cwd={s.cwd} /></Within>
           {head && <Doing head={head} />}
           {task && <Checks checked={task.checked} running={checking} />}
           {task?.waiting && !working && (
@@ -230,7 +233,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           {behind && <Button look="edged" className="latest" onClick={toEnd}>To the latest</Button>}
           <Composer key={draft} id={chat.session} send={send} stop={working && !head.stopping ? chat.stop : undefined}
             placeholder={head?.busy ? "Write the next message. It waits for the agent" : "Reply"}>
-            {head && <Waiting chat={chat} head={head} edit={(text) => { addToDraft(chat.session, text); setDraft((n) => n + 1); }} />}
+            {head && <Waiting chat={chat} head={head} edit={(text, files) => { addToDraft(chat.session, text, false, files); setDraft((n) => n + 1); }} />}
           </Composer>
           {head && <p className="how dim" title={MODES[head.mode][1]}>{head.runtime} · {MODES[head.mode][0]}</p>}
         </div>

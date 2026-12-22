@@ -24,7 +24,11 @@ pub struct Item {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Body {
     /// What the person wrote. For a subagent, what it was asked.
-    Person { text: String },
+    Person {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Attached>,
+    },
     /// What the agent wrote, in Markdown.
     Text { text: String },
     Tool { tool: String, input: Value, progress: Progress, output: Option<String> },
@@ -106,6 +110,34 @@ pub struct Reply {
 pub struct Queued {
     pub id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
+}
+
+/// A file that came with a message, on the machine the agent is on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attached {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    /// It is a picture, and small enough to be shown.
+    pub image: bool,
+}
+
+/// What a person says: words, files or both. The files were attached before, and are
+/// named by their ids.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Words {
+    pub text: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+impl<T: Into<String>> From<T> for Words {
+    fn from(text: T) -> Words {
+        Words { text: text.into(), files: Vec::new() }
+    }
 }
 
 /// What the agent is at between two items.
