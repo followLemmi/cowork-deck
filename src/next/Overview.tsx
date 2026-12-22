@@ -133,7 +133,9 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
   );
 }
 
-export function Overview({ sessions, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, goTask }: {
+export function Overview({ projects, sessions, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, goTask }: {
+  /** How many there are. */
+  projects?: number;
   sessions: Session[];
   goals: Goal[];
   heavy?: Heavy[];
@@ -145,6 +147,18 @@ export function Overview({ sessions, goals, heavy = [], machine, saveLimits, dec
   go: (to: Place) => void;
   goTask: (task: string) => void;
 }) {
+  if (sessions.length === 0 && projects === 0) {
+    return (
+      <div className="blank">
+        <h2>Begin with a project</h2>
+        <p>A project is a folder with your code. Agents work on its tasks in copies of their own.</p>
+        <div className="row-of">
+          <Button look="filled" onClick={() => go({ at: "add" })}>Add a project</Button>
+          {canChat && <Button look="edged" onClick={() => go({ at: "new", workspace: null })}>Just chat</Button>}
+        </div>
+      </div>
+    );
+  }
   if (sessions.length === 0) {
     return (
       <div className="blank">

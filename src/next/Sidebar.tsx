@@ -83,10 +83,19 @@ export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go
                   <Button className="square add" aria-label={`New in ${w.name}`} title={`New in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
                 )}
               </h2>
+              {!w.path && (
+                <button type="button" className="row dim" aria-current={(place.at === "add" && place.workspace === w.id) || undefined} onClick={() => go({ at: "add", workspace: w.id })}>
+                  <Icon name="folder" /><span className="cut">Choose its folder here</span>
+                </button>
+              )}
               {here.length > 0 && <ul>{rows(here)}</ul>}
             </section>
           );
         })}
+        <button type="button" className="row dim add-one" aria-current={(place.at === "add" && !place.workspace) || undefined} onClick={() => go({ at: "add" })}>
+          <Icon name="folder" />
+          <span className="cut">Add a project</span>
+        </button>
         {elsewhere.length > 0 && (
           <section aria-label="Without a workspace">
             <h2><span className="swatch none" /><span className="cut">Without a workspace</span></h2>

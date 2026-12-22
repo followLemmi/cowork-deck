@@ -339,6 +339,19 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .feed .checks pre { max-height: 320px; margin: 6px 0 8px 22px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .checks details > p { margin: 2px 0 6px 22px; }
 
+/* --- adding a project --- */
+
+.add-project .lead { margin-top: 6px; color: var(--mid); }
+.add-project > .row-of { margin-top: 22px; }
+.add-project > .bad { margin-top: 10px; }
+.add-project .folders { margin-top: 10px; max-height: min(46vh, 480px); overflow-y: auto; }
+.add-project .folders .line { min-height: 36px; padding-block: 6px; }
+.add-project .folders .icon { color: var(--dim); }
+.add-project .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.add-project .asked { display: grid; gap: 8px; margin-top: 16px; color: var(--mid); }
+.add-project > .dim { margin-top: 12px; }
+.sidebar .add-one { margin-top: 10px; }
+
 /* --- a recipe --- */
 
 .recipe .lead { margin-top: 6px; color: var(--mid); }
@@ -358,7 +371,8 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .recipe .runtimes .name { font-weight: 600; padding: 0; }
 .recipe .check { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .recipe .check input { accent-color: var(--accent); width: 15px; height: 15px; }
-.recipe .agent-part { margin-top: 44px; }
+.recipe .agent-part, .recipe .remove-part { margin-top: 44px; }
+.recipe .remove-part .actions { margin-top: 14px; }
 .recipe .profiles { margin-top: 18px; }
 .recipe .profile { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 8px 4px 14px; }
 .recipe .profile label { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 6px 0; cursor: pointer; }

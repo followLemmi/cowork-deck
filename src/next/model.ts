@@ -19,6 +19,19 @@ export interface Exit {
   unknown: boolean;
 }
 
+/** What `look_in_folder` says of a folder on the daemon's machine. */
+export interface Folder {
+  path: string;
+  parent: string | null;
+  /** The repository it is, or is somewhere in. */
+  repository: string | null;
+  /** The project it already is. */
+  project: string | null;
+  folders: { name: string; git: boolean }[];
+  /** There are more than are listed. */
+  more: boolean;
+}
+
 /** One entry of `list_sessions`. */
 export interface Info {
   session: string;

@@ -13,6 +13,7 @@ pub mod github;
 pub mod launch;
 mod limits;
 pub mod platform;
+pub mod projects;
 pub mod schedule;
 pub mod sessions;
 pub mod tracker;
