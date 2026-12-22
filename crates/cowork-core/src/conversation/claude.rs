@@ -444,7 +444,7 @@ impl Reader {
                 Some("text") => {
                     let said = block["text"].as_str().unwrap_or_default();
                     if parent.is_some() {
-                        log.push(parent, Body::Person { text: cut(said) });
+                        log.push(parent, Body::Person { text: cut(said), files: Vec::new() });
                     } else if let Some(printed) = said.strip_prefix("<local-command-stdout>") {
                         let printed = printed.trim_end().trim_end_matches("</local-command-stdout>").trim();
                         if !printed.is_empty() {

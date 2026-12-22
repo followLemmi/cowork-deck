@@ -31,6 +31,7 @@ mod codex;
 mod containers;
 mod disk;
 mod door;
+mod files;
 pub mod heavy;
 mod instructions;
 mod log;
@@ -49,12 +50,13 @@ use crate::core::Core;
 use crate::events::StatePayload;
 use crate::model::SessionState;
 use crate::wire::message::{Code, WireError};
+use base64::{prelude::BASE64_STANDARD as BASE64, Engine};
 use chat::Verdict;
 use runtime::{Heard, Link, Of, Runtime, Said};
 use crate::work::Tasks;
 use disk::{Disk, Meta, Work};
 use log::Log;
-use model::{Activity, Ask, Body, Item, Listed, Mode, Queued, Reply};
+use model::{Activity, Ask, Body, Item, Listed, Mode, Attached, Queued, Reply, Words};
 use process::{Child, Message};
 use serde::Serialize;
 use serde_json::Value;
@@ -133,13 +135,9 @@ struct Beginning {
     work: Option<Work>,
     /// Said to the person before everything else.
     note: Option<String>,
-    text: String,
-    /// What the agent is told beside `text`, and before it.
+    words: Words,
+    /// What the agent is told beside `words`, and before it.
     told: String,
-}
-
-fn title_of(text: &str) -> String {
-    text.trim().lines().next().unwrap_or_default().trim().chars().take(TITLE).collect()
 }
 
 pub struct Conversation {
@@ -394,14 +392,14 @@ impl Conversations {
     }
 
     /// Begin a chat, in a workspace's folder or about nothing in particular.
-    pub fn start(&self, workspace_id: Option<String>, text: String) -> Result<Listed, WireError> {
-        let text = something(text)?;
+    pub fn start(&self, workspace_id: Option<String>, words: Words) -> Result<Listed, WireError> {
+        let words = self.shared.something(words, None)?;
         let cwd = match &workspace_id {
             None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title: title_of(&text), workspace_id, cwd, work: None, note: None, text, told: String::new() })
+        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, words, told: String::new() })
     }
 
     /// Where a workspace is on this machine.
@@ -415,10 +413,13 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { title, workspace_id, cwd, work, note, text, told } = new;
+        let Beginning { title, workspace_id, cwd, work, note, words, told } = new;
         let runtime = self.shared.runtime_for(workspace_id.as_deref())?;
+        let session = ulid::Ulid::generate().to_string();
+        self.shared.open_for_work()?;
+        let files = self.shared.disk.1.keep(&session, &words.files).map_err(failed)?;
         let meta = Meta {
-            session: ulid::Ulid::generate().to_string(),
+            session,
             title,
             workspace_id,
             cwd,
@@ -439,13 +440,27 @@ impl Conversations {
                 if let Some(text) = note {
                     c.log(st).push(None, Body::Note { text });
                 }
-                c.begin(st, text);
+                c.begin(st, words.text, files);
             });
             all.insert(c.session(), c.clone());
         }
         (self.shared.listed)();
         let listed = lock(&c.state).listed();
         Ok(listed)
+    }
+
+    /// Take a piece of a file that is to go with a message. See [`files`].
+    pub fn attach(&self, id: Option<&str>, name: &str, at: u64, data: &str) -> Result<Attached, WireError> {
+        let data = BASE64.decode(data).map_err(|e| WireError::new(Code::BadParams, e.to_string()))?;
+        self.shared.disk.1.add(id, name, at, &data).map_err(failed)
+    }
+
+    /// An attached picture, as the address of an image that has it in it.
+    pub fn picture(&self, id: &str, session: Option<&str>) -> Result<String, WireError> {
+        // It becomes a part of a path.
+        let session = session.map(|s| self.get(s)).transpose()?.map(|c| c.session());
+        let (kind, data) = self.shared.disk.1.picture(id, session.as_deref()).map_err(failed)?;
+        Ok(format!("data:{kind};base64,{}", BASE64.encode(data)))
     }
 
     /// End a chat and forget it, on disk as well.
@@ -551,6 +566,25 @@ impl Shared {
         Ok(())
     }
 
+    /// What was said, if it is anything, and what came with it is there.
+    fn something(&self, words: Words, session: Option<&str>) -> Result<Words, WireError> {
+        if words.text.trim().is_empty() && words.files.is_empty() {
+            return Err(WireError::new(Code::BadParams, "there is nothing in this message"));
+        }
+        for id in &words.files {
+            self.disk.1.find(id, session).map_err(failed)?;
+        }
+        Ok(words)
+    }
+
+    /// The first line, or the first file where there is none.
+    fn title_of(&self, words: &Words) -> String {
+        let line = words.text.trim().lines().next().unwrap_or_default().trim().to_string();
+        let file = || words.files.first().and_then(|id| self.disk.1.find(id, None).ok()).map(|f| f.name);
+        let title = if line.is_empty() { file().unwrap_or_default() } else { line };
+        title.chars().take(TITLE).collect()
+    }
+
     fn runtime(&self, id: &str) -> Option<Arc<dyn Runtime>> {
         self.runtimes.iter().find(|r| r.id() == id).cloned()
     }
@@ -602,13 +636,6 @@ impl Shared {
         }
         Ok(env)
     }
-}
-
-fn something(text: String) -> Result<String, WireError> {
-    if text.trim().is_empty() {
-        return Err(WireError::new(Code::BadParams, "there is nothing in this message"));
-    }
-    Ok(text)
 }
 
 impl State {
@@ -816,16 +843,17 @@ impl Conversation {
     }
 
     /// Say something. It waits while the agent works, or with `now` interrupts it.
-    pub fn send(self: &Arc<Self>, text: String, now: bool) -> Result<(), WireError> {
-        let text = something(text)?;
+    pub fn send(self: &Arc<Self>, words: Words, now: bool) -> Result<(), WireError> {
         self.with(|st| {
+            let Words { text, files } = self.shared.something(words, Some(&st.meta.session))?;
             self.may_work(st)?;
+            let files = self.shared.disk.1.keep(&st.meta.session, &files).map_err(failed)?;
             st.meta.held = false;
             if !st.turn {
-                self.begin(st, text);
+                self.begin(st, text, files);
                 return Ok(());
             }
-            let queued = Queued { id: ulid::Ulid::generate().to_string(), text };
+            let queued = Queued { id: ulid::Ulid::generate().to_string(), text, files };
             if now {
                 st.meta.queue.insert(0, queued);
                 self.interrupt(st);
@@ -848,7 +876,7 @@ impl Conversation {
                 self.interrupt(st);
                 self.next(st);
             } else {
-                self.begin(st, queued.text);
+                self.begin(st, queued.text, queued.files);
             }
             Ok(())
         })
@@ -902,8 +930,9 @@ impl Conversation {
     }
 
     /// Give the agent something to do. It must have nothing.
-    fn begin(self: &Arc<Self>, st: &mut State, text: String) {
-        self.log(st).push(None, Body::Person { text: text.clone() });
+    fn begin(self: &Arc<Self>, st: &mut State, text: String, files: Vec<Attached>) {
+        let whole = files::told(&text, &files);
+        self.log(st).push(None, Body::Person { text, files });
         // Whatever its task waited for a person to decide, they have spoken.
         if let Some(work) = &st.meta.work {
             let waited = self.shared.tasks.get(&work.task).is_ok_and(|t| t.waiting.is_some());
@@ -915,7 +944,7 @@ impl Conversation {
         st.going_on = None;
         st.stopping = None;
         let name = self.runtime.name_message();
-        let told = [std::mem::take(&mut st.meta.unheard), text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
+        let told = [std::mem::take(&mut st.meta.unheard), whole].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>();
         let told = told.join("\n\n");
         let message = Message { name: name.clone(), text: told.clone() };
         st.owed = Some(name);
@@ -1083,7 +1112,7 @@ impl Conversation {
     fn next(self: &Arc<Self>, st: &mut State) {
         if !st.turn && !st.meta.held && !st.meta.queue.is_empty() && self.shared.open_for_work().is_ok() {
             let next = st.meta.queue.remove(0);
-            self.begin(st, next.text);
+            self.begin(st, next.text, next.files);
         }
     }
 

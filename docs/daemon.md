@@ -207,6 +207,11 @@ said is kept in `conversations/` in the config directory, two files for each, an
 there. The process behind a chat ends after ten minutes without work and is started again by the next
 message. A turn that stopping the daemon cut off is marked as such, and the conversation goes on from it.
 
+Files can go with a message: chosen with `+`, pasted, or dropped on the window, up to 50 MB each. They are
+carried to the machine the agent runs on, so this works for another machine too, and are kept in
+`conversations/files/` there until the conversation is removed. The agent is told where they are and reads
+them itself. One that was attached and never sent is deleted after a week.
+
 A chat changes nothing: every tool the agent calls is judged before it runs, by the rules in
 `crates/cowork-core/src/conversation/chat.rs`, and what is not known to only read is refused.
 
