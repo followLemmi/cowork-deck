@@ -3,7 +3,9 @@ import { useState } from "react";
 import { ago, byStatus, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session } from "./model";
 import { messageOf } from "./host";
 import type { Place } from "./App";
+import type { Deck } from "./deck";
 import { Button, Icon, Mark } from "./parts";
+import { UsagePart } from "./Usage";
 
 /** Whether a task is through: its pull request merged, or it marked done. */
 export const through = (s: Session | undefined) => !!s?.task && (s.task.pull?.state === "MERGED" || !!s.task.doneMs);
@@ -131,12 +133,13 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
   );
 }
 
-export function Overview({ sessions, goals, heavy = [], machine, saveLimits, canChat, now, go, goTask }: {
+export function Overview({ sessions, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, goTask }: {
   sessions: Session[];
   goals: Goal[];
   heavy?: Heavy[];
   machine?: MachineState | null;
   saveLimits?: (limits: Limits) => Promise<void>;
+  deck?: Deck;
   canChat: boolean;
   now: number;
   go: (to: Place) => void;
@@ -175,6 +178,7 @@ export function Overview({ sessions, goals, heavy = [], machine, saveLimits, can
           </ul>
         </section>
       ))}
+      {deck && <UsagePart deck={deck} now={now} />}
       {machine && <ThisMachine machine={machine} save={saveLimits} />}
     </div>
   );

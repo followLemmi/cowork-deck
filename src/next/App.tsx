@@ -114,7 +114,7 @@ export function App({ deck, looking }: { deck: Deck; looking?: Looking }) {
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
           : current ? <SessionPage key={current.id} session={current} />
-          : <Overview sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} canChat={canChat} now={now} go={go} goTask={goTask} />}
+          : <Overview sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} goTask={goTask} />}
         <Notice state={state} retry={() => void deck.refresh()} />
       </main>
     </div>

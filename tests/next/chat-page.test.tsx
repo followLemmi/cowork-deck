@@ -354,6 +354,21 @@ it("makes a profile for Codex, and says when the project's rules keep it out", a
   expect(agent().querySelector(".profile:last-child .dim")!.textContent).toBe("Codex · its own model · its own login");
 });
 
+it("shows what each profile has left only where that is the login it uses", async () => {
+  await click("Settings of relay");
+  const agent = () => page.querySelector<HTMLElement>(".agent-part")!;
+  const left = () => [...agent().querySelectorAll(".profile")].map((p) => [...p.querySelectorAll(".dim")].pop()!.textContent);
+  expect(left()).toEqual(["Current session 34% used · Current week 78% used"]);
+  await click("New profile", agent());
+  await click("A command", agent());
+  const field = (name: string) => [...agent().querySelectorAll(".entry")]
+    .find((f) => f.querySelector(".name")?.textContent === name)!.querySelector<HTMLInputElement>("input, textarea")!;
+  type(field("Name"), "Work");
+  type(field("Command"), "secret-tool lookup service anthropic");
+  await click("Save the profile", agent());
+  expect(left()[1]).toBe("Paid by its key, for which Claude Code reports no limits");
+});
+
 it("says of each session what it runs in and how far it goes without asking", async () => {
   await click("Why do we retry refunds");
   expect(page.querySelector(".how")!.textContent).toBe("Claude Code · Reads only");

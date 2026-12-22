@@ -369,6 +369,28 @@ A profile takes effect from the next agent that starts. The project's rules are 
 profile's runtime. A conversation keeps the runtime it began with, whatever the profile becomes: only
 that runtime has what was said in it.
 
+### What is left of the limits
+
+`usage_snapshot{force}` answers what each login on the machine has left. The runtimes are asked
+themselves, at most every five minutes and without spending anything: Claude Code with `claude -p /usage`,
+Codex with `account/read` and `account/rateLimits/read` of a short-lived `codex app-server`. The deck reads
+nobody's credentials, and every number keeps its source (ADR-0009): the window says so where a number
+is not the account's own.
+
+Paid credit is in `credit`, in words, apart from `windows`. It does not refill, so it is never added to a
+limit nor drawn as a share of one.
+
+The numbers are those of the runtime's own login, so the window shows them only for a profile that uses it:
+
+| Profile | What is shown |
+| --- | --- |
+| the runtime's own login | its windows, and its paid credit if there is any |
+| a key | that it is paid by the key, and the runtime reports no limits for it |
+| another endpoint | that the runtime reports no limits for it |
+| a variable that takes it to another account, such as `CODEX_HOME` | that the limits of that account are not read |
+
+Those variables are in `elsewhere` for each runtime in `read_profiles`.
+
 ### How far an agent goes unasked
 
 There are three modes. The deck's hook keeps to them, not the agent's prompt, so each means the same in

@@ -78,6 +78,10 @@ impl Runtime for Codex {
         "OPENAI_API_KEY"
     }
 
+    fn elsewhere(&self) -> &'static [&'static str] {
+        &["CODEX_HOME"]
+    }
+
     fn unset(&self, _inherited: &mut dyn Iterator<Item = String>) -> Vec<String> {
         // What it tells its own commands, when we were started by one.
         ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID", "CODEX_CI", "CODEX_SHELL"].map(String::from).into()

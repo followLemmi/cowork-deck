@@ -149,6 +149,9 @@ pub struct AiUsage {
     /// "Max 20x", "Pro", "API key", "team". Whatever the provider calls it.
     pub plan: Option<String>,
     pub windows: Vec<LimitWindow>,
+    /// What is paid for beyond the plan, in words, where the provider says. Not a
+    /// window, because it does not refill, and never added to one.
+    pub credit: Option<String>,
     /// The **weakest** source among the windows below, so this field can never
     /// over-claim whatever anyone does with it. A row that prints one number
     /// prints that window's own source, not this.
@@ -191,6 +194,7 @@ impl AiUsage {
             account: None,
             plan: None,
             windows,
+            credit: None,
             source,
             fetched_at,
             error: None,
