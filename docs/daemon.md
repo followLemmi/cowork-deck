@@ -387,7 +387,38 @@ without what was read from the cache.
 
 `stop_conversation{session, below}` stops a session, and with `below` all it set off. Without it they go on,
 which the window asks about. The end of a started session is no notification while the one that started it is
-at work. So far they start on the machine the first one runs on.
+at work.
+
+#### On other machines
+
+A session can start others on any machine its own is paired with, in the projects there. `list_projects` names
+those machines and, given one as `machine`, asks it for its projects and agents. `start_sessions` then takes
+the `machine` too, and the plan shows it. Pairing goes one way, so only the machine that starts a session ever
+calls the other:
+
+| Method | For |
+|---|---|
+| `far_projects` | the projects there and who may work in each |
+| `far_start` | start one, under an id the caller chose |
+| `far_message` | hand over a message |
+| `far_stop` | stop one, with what it started |
+| `far_ask` | how they stand and what they wrote. Held for up to 25 seconds while something is at work and nothing is new |
+
+They answer only another machine, and only about the sessions it started. `list_far` is for a window: the
+sessions started from here on other machines, and the messages that wait for a machine.
+
+- **What it may do.** It keeps to the rules of its project there and of everything above it here, whichever is
+  stricter. The latter come with every `far_ask`, so a rule made stricter holds there within half a minute
+  while it works.
+- **Limits.** It is counted on both machines, on each against that machine's own limits.
+- **Messages** go between a session and the one that started it. One that cannot be delivered is kept in
+  `far.json` of the machine it was written on, is shown as waiting, and is delivered once.
+- **Out of reach.** Its sessions are shown so and go on there. They are tried again after 3 seconds and then ever more
+  rarely, up to every 2 minutes, and after an hour every 10. `wait_for_sessions` stops waiting after 2 minutes
+  of it and says so.
+- **At rest.** With nothing at work there, the connection is let go of and the machine is asked once a minute,
+  after an hour every 10. So a relay carries nothing for sessions that are done.
+- **A branch** made there is there. It gets here as any other does, by being pushed.
 
 ### Several agents
 

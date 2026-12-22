@@ -113,6 +113,14 @@ export interface Looking {
   /** The id of the one shown, or `null` for this one. */
   current: string | null;
   choose: (machine: string | null) => void;
+  /** Show a session of one. */
+  visit: (machine: string | null, session: string) => void;
+}
+
+/** How to show the machine of key `id`: `null` for this one, and nothing for one that
+ *  this machine does not reach. */
+export function wayTo({ me, hosts }: MachinesState, id: string): string | null | undefined {
+  return id === me?.id ? null : hosts.find((h) => h.id === id)?.id;
 }
 
 const WAYS: Record<Way, { name: string; means: string }> = {

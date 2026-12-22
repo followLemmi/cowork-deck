@@ -28,6 +28,8 @@ export type Of<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 export interface Sender {
   session: string;
   title: string;
+  /** Where it is, if that is another machine. */
+  machine?: { id: string; name: string };
 }
 
 export interface Question {

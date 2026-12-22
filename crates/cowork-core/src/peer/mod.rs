@@ -263,6 +263,11 @@ impl Peers {
         self.hosts.add(&ticket.host.to_string(), &name, ticket.relay.clone()).map_err(|e| format!("paired, but could not keep it ({e})"))
     }
 
+    /// A machine this one paired with, greeted as `me`.
+    pub async fn attach(&self, host: EndpointId, me: &Hello) -> Result<Reached, Unreached> {
+        self.caller.attach(host, me).await
+    }
+
     /// The relays this machine goes through.
     pub fn relays(&self) -> &Relays {
         &self.relays
@@ -555,6 +560,8 @@ pub struct Caller {
     added: Mutex<Vec<String>>,
     /// The machines last reached over ssh.
     by_ssh: Mutex<HashSet<EndpointId>>,
+    /// Where a test's hosts are, as it has no lookup to find them by.
+    here: Mutex<Vec<EndpointAddr>>,
     /// The ssh that is run, which is a test's own in one.
     pub ssh: OsString,
 }
@@ -570,6 +577,7 @@ impl Caller {
             endpoint: Default::default(),
             added: Default::default(),
             by_ssh: Default::default(),
+            here: Default::default(),
             ssh: "ssh".into(),
         })
     }
@@ -631,7 +639,8 @@ impl Caller {
     pub async fn attach(&self, host: EndpointId, me: &Hello) -> Result<Reached, Unreached> {
         let peer = async {
             let ep = self.endpoint_for(host).await.map_err(Unreached::Unreachable)?;
-            attach(ep, host.into(), me).await
+            let here = lock(&self.here).iter().find(|a| a.id == host).cloned();
+            attach(ep, here.unwrap_or_else(|| host.into()), me).await
         };
         let Some(name) = self.ssh_of(host) else { return peer.await };
         let ssh = async {
@@ -682,6 +691,9 @@ impl Caller {
 
     /// Pair with the host of `ticket` as `name`; what the host calls itself, on a yes.
     pub async fn pair(&self, ticket: &Ticket, at: EndpointAddr, name: &str) -> Result<String, String> {
+        if self.reach == Reach::Here {
+            lock(&self.here).push(at.clone());
+        }
         pair(self.endpoint(ticket.relay.as_ref()).await?, at, &ticket.code, name).await
     }
 }

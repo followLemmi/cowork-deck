@@ -21,6 +21,7 @@
 
 pub mod local;
 mod methods;
+mod road;
 mod sessions;
 pub mod stdio;
 pub mod notices;
@@ -192,13 +193,18 @@ impl Daemon {
             alone: Box::new(move || here.ear.hub.nobody()),
             find: Box::new(move |session, state| {
                 let all = daemon.conversations.list();
+                let waits = |p: &String| all.iter().any(|c| c.session == *p && c.state == crate::model::SessionState::Working);
+                // One that a session here started on another machine wants whoever is here.
+                if let Some(c) = daemon.conversations.far_child(session).filter(|c| c.now.state == state) {
+                    let heard = state == crate::model::SessionState::Done && waits(&c.origin.parent);
+                    return (!heard).then_some((c.title, Some(c.machine.name)));
+                }
                 let c = all.iter().find(|c| c.session == session && c.state == state)?.clone();
                 // What a helper has finished is the task's first agent's to hear of.
                 if c.agent.is_some() && state == crate::model::SessionState::Done {
                     return None;
                 }
                 // And what a session started for itself is for that one, while it is at it.
-                let waits = |p: &String| all.iter().any(|c| c.session == *p && c.state == crate::model::SessionState::Working);
                 if state == crate::model::SessionState::Done && c.parent.as_ref().is_some_and(waits) {
                     return None;
                 }
@@ -213,7 +219,12 @@ impl Daemon {
     /// until a code is asked for.
     pub fn open_to(self: &Arc<Self>, peers: Arc<Peers>) {
         let wanted = peers.wanted();
-        if self.peers.set(peers).is_err() || !wanted {
+        let road = Arc::new(road::Road::new(peers.clone()));
+        if self.peers.set(peers).is_err() {
+            return;
+        }
+        self.conversations.open_road(road);
+        if !wanted {
             return;
         }
         let daemon = self.clone();
@@ -308,7 +319,10 @@ impl Daemon {
         let name = format!("client-{}", self.clients.fetch_add(1, Ordering::Relaxed) + 1);
         // Before its first request is read, so nothing happens between the state it
         // asks for and the changes it hears.
-        self.ear.hub.join(conn.peer());
+        // Another daemon asks for its sessions' sake and has nobody to tell.
+        if conn.client.platform.is_none() {
+            self.ear.hub.join(conn.peer());
+        }
         conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone(), device })).await;
         if !self.core.session_owners.release_window(&name).is_empty() {
             self.ear.hub.sessions_changed();

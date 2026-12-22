@@ -25,17 +25,32 @@ pub struct Origin {
     pub depth: u32,
     /// Every session above it, as far as that says what it may do.
     pub above: Vec<Above>,
+    /// Where the parent is, when that is another machine. See [`super::far`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<super::far::Machine>,
 }
 
 /// What one session's permissions rest on. They are read when they are needed, so
 /// that a rule made stricter holds for what was started before.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Above {
     pub workspace_id: Option<String>,
     pub runtime: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// For those on another machine: what they come to there, together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Held>,
+}
+
+/// What a session holds those below it to, for another machine that cannot read its
+/// rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    pub rules: crate::work::rules::Rules,
+    /// Every change is asked about.
+    pub asks: bool,
 }
 
 /// What a tree may use before a person is asked, and again each time they say yes.
@@ -184,6 +199,13 @@ impl Trees {
         lock(&self.inner).messages.remove(root);
     }
 
+    /// The sessions here of one tree but its root, by when they began.
+    pub fn of(&self, root: &str) -> Vec<String> {
+        let mut all: Vec<String> = lock(&self.inner).lines.iter().filter(|(_, l)| l.root == root).map(|(s, _)| s.clone()).collect();
+        all.sort();
+        all
+    }
+
     /// Everything a session set off, itself and through others, the nearest first.
     pub fn below(&self, session: &str) -> Vec<String> {
         let inner = lock(&self.inner);
@@ -216,7 +238,7 @@ mod tests {
     use super::*;
 
     fn origin(parent: &str, depth: u32) -> Origin {
-        Origin { parent: parent.into(), root: "r".into(), depth, above: Vec::new() }
+        Origin { parent: parent.into(), root: "r".into(), depth, above: Vec::new(), machine: None }
     }
 
     fn limits() -> Limits {

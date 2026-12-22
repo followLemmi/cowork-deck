@@ -2,7 +2,7 @@
  *  does it while one is attached; `daemon/notices.rs` has the rest of the rule. */
 import { createContext } from "react";
 import type { Deck } from "./deck";
-import { sessionsOf, type Known, type Session, type Status } from "./model";
+import { farOf, sessionsOf, type Known, type Session, type Status } from "./model";
 
 /** `Level` in the core: also what is finished, only what cannot go on, or nothing. */
 export type Level = "all" | "needed" | "none";
@@ -30,18 +30,19 @@ export function news(before: Status | undefined, s: Session, level: Level, all: 
 
 /** Listen to a deck, and `say` what is new with the session it is about. `inSight`
  *  says whether the person is looking at one. Returns the way to stop. */
-export function tellOf(deck: Deck, asked: { level: () => Level; inSight: (session: string) => boolean; say: (s: Session, what: string) => void }): () => void {
+export function tellOf(deck: Deck, asked: { level: () => Level; elsewhere?: (machine: string) => boolean; inSight: (session: string) => boolean; say: (s: Session, what: string) => void }): () => void {
   // What was there first is not news, and is kept while the connection is lost.
   let before: Map<string, Status> | null = null;
   let last: Known | null = null;
   const waiting = new Map<string, ReturnType<typeof setTimeout>>();
-  const statuses = () => new Map((last ? sessionsOf(last) : []).map((s) => [s.id, s.status]));
+  const all = () => (last ? [...sessionsOf(last), ...farOf(last)] : []);
+  const statuses = () => new Map(all().map((s) => [s.id, s.status]));
 
   const look = () => {
     const { known } = deck.read();
     if (!known || known === last) return;
     last = known;
-    const sessions = sessionsOf(known);
+    const sessions = all();
     for (const s of before ? sessions : []) {
       const what = news(before!.get(s.id), s, asked.level(), sessions);
       if (before!.get(s.id) !== s.status) {
@@ -52,8 +53,8 @@ export function tellOf(deck: Deck, asked: { level: () => Level; inSight: (sessio
       waiting.set(s.id, setTimeout(() => {
         waiting.delete(s.id);
         // Its title may have come meanwhile.
-        const now = sessionsOf(last!).find((n) => n.id === s.id);
-        if (now?.status === s.status && !asked.inSight(s.id)) asked.say(now, what);
+        const now = all().find((n) => n.id === s.id);
+        if (now?.status === s.status && !asked.inSight(s.id) && !(s.on && asked.elsewhere?.(s.on.id))) asked.say(now, what);
       }, PAUSE));
     }
     before = statuses();
