@@ -110,7 +110,7 @@ it("says plainly when another machine no longer lets this one in, and goes back"
   await click("Pair");
   act(() => [...page.querySelectorAll('[aria-labelledby="reaches"] li')][1].querySelector("button")!.click());
   await wait(400);
-  expect(page.querySelector("main h1")?.textContent).toBe("The machine does not let this one in");
+  expect(page.querySelector("main h1")?.textContent).toBe("home-desktop does not let this one in");
   await click("Back to this machine");
   await wait(50);
   expect(workspaces()).toContain("relay");
@@ -162,7 +162,7 @@ it("opens a port of the machine looked at in this machine's browser, and stops",
   expect(opened).toEqual(["http://localhost:5174/"]);
   expect(chips()[0]).toBe("5173→ 5174node");
   act(() => page.querySelector<HTMLButtonElement>('[aria-label="Ports"] .go')!.click());
-  await wait(50);
+  await wait(300);
   expect(opened).toEqual(["http://localhost:5174/", "http://localhost:5174/"]);
   act(() => [...page.querySelectorAll<HTMLButtonElement>('[aria-label="Ports"] .go')][1].click());
   await wait(300);

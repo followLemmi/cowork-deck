@@ -64,7 +64,7 @@ export function profileUsage(p: Profile | null, runtime: Offered | undefined, al
   if (all === "failed") return "Its limits could not be read";
   if (!all) return "Reading its limits…";
   const usage = all.find((u) => u.runtime.id === runtime?.id)?.usage;
-  if (!usage) return `${name} is not on this machine`;
+  if (!usage) return `${name} is not on the machine`;
   const windows = known(usage).map((w) => `${w.label} ${reading(w)}`);
   if (windows.length === 0) windows.push(silence(name, usage));
   if (usage.credit) windows.push(`Paid: ${usage.credit}`);

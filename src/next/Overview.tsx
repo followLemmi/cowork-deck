@@ -1,6 +1,7 @@
 /** Every session by what it needs, the ones that wait for a person first. */
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { ago, byStatus, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session } from "./model";
+import { Elsewhere } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
@@ -81,9 +82,11 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { limits, atWork } = machine;
+  const elsewhere = useContext(Elsewhere);
+  const name = elsewhere ?? "This machine";
   const held = machine.ceiling
     ? `Together the agents get at most ${limits.memory}% of memory, and the processor serves you first.`
-    : "Nothing on this machine can hold the agents to a share of memory, so only the number at work and the queue of tests and builds do. Their processes still give way to yours.";
+    : `Nothing on ${elsewhere ?? "this machine"} can hold the agents to a share of memory, so only the number at work and the queue of tests and builds do. Their processes still give way to yours.`;
   const submit = async (limits: Limits) => {
     setBusy(true);
     setProblem(null);
@@ -97,9 +100,9 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
     }
   };
   return (
-    <section className="group this-machine" aria-label="This machine">
+    <section className="group this-machine" aria-label={name}>
       <h3>
-        <span>This machine</span>
+        <span>{name}</span>
         <span className="dim">
           Tasks {atWork.changing} of {limits.changing} · Chats {atWork.reading} of {limits.reading}
           {atWork.waiting > 0 && ` · ${atWork.waiting} waiting for room`}
