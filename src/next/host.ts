@@ -39,6 +39,9 @@ export interface Host {
   call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
   /** Show a page in the person's browser. Only for `http` and `https`. */
   open(url: string): void;
+  /** Tell the person outside the window, and whether they clicked on it. Resolves when
+   *  the notification is gone, which may be hours later. */
+  notify(title: string, body: string): Promise<boolean>;
   /** Open `port` of the daemon's machine on this one's `localhost`, and the port it
    *  has here: the same where that was free. Rejects with a message. */
   forward(port: number): Promise<number>;
