@@ -1,0 +1,399 @@
+//! The account, the scope and the refusals, against a server that stands in for Jira.
+//! It answers as the real one is documented to.
+
+use super::*;
+use crate::model::TrackerProvider;
+use crate::tasks::model::TaskError;
+use crate::tasks::provider::TaskProvider;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::Arc;
+
+/// A keychain that is gone with the test. `None` where there is to be none.
+#[derive(Clone, Default)]
+pub(crate) struct Pocket {
+    tokens: Arc<Mutex<HashMap<String, Token>>>,
+    absent: bool,
+}
+
+impl Keychain for Pocket {
+    fn put(&self, id: &str, token: &Token) -> Result<(), String> {
+        if self.absent {
+            return Err("there is none".into());
+        }
+        lock(&self.tokens).insert(id.into(), token.clone());
+        Ok(())
+    }
+
+    fn get(&self, id: &str) -> Result<Token, String> {
+        lock(&self.tokens).get(id).cloned().ok_or_else(|| "it is not there any more".into())
+    }
+
+    fn forget(&self, id: &str) -> Result<(), String> {
+        lock(&self.tokens).remove(id);
+        Ok(())
+    }
+}
+
+const GOOD: &str = "ATATT-good-token";
+
+/// What the server is like.
+#[derive(Clone)]
+struct Site {
+    /// The token it accepts, or that its gateway does.
+    token: String,
+    gateway: Option<String>,
+    /// What the account may not do in SHOP.
+    lacks: Vec<&'static str>,
+    locked: bool,
+    issues: Vec<Value>,
+}
+
+pub(crate) struct FakeJira {
+    pub site: String,
+    like: Arc<Mutex<Site>>,
+    /// Method, path with its query, and body of every request.
+    asked: Arc<Mutex<Vec<(String, String, Value)>>>,
+}
+
+fn issue(key: &str, title: &str, state: &str, done: bool) -> Value {
+    json!({ "id": key.rsplit('-').next(), "key": key, "fields": {
+        "summary": title, "labels": ["web"], "created": "2026-12-01T10:00:00.000+0100", "updated": "2026-12-02T10:00:00.000+0100",
+        "status": { "name": state, "statusCategory": { "key": if done { "done" } else { "new" } } },
+        "issuetype": { "name": "Task" }, "project": { "key": key.split('-').next() },
+        "description": adf::from_markdown("It says **why**."),
+    } })
+}
+
+impl FakeJira {
+    pub(crate) fn start() -> FakeJira {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let issues = vec![
+            issue("SHOP-1", "The pill blinks", "To Do", false), issue("SHOP-2", "Old", "Done", true), issue("BANK-1", "The vault is open", "To Do", false),
+        ];
+        let like = Arc::new(Mutex::new(Site { token: GOOD.into(), gateway: None, lacks: Vec::new(), locked: false, issues }));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (l, a) = (like.clone(), asked.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (l, a) = (l.clone(), a.clone());
+                std::thread::spawn(move || serve(stream, &l, &a));
+            }
+        });
+        FakeJira { site, like, asked }
+    }
+
+    fn change(&self, f: impl FnOnce(&mut Site)) {
+        f(&mut lock(&self.like));
+    }
+
+    fn asked(&self, what: &str) -> Vec<(String, String, Value)> {
+        lock(&self.asked).iter().filter(|(_, path, _)| path.contains(what)).cloned().collect()
+    }
+}
+
+fn serve(stream: std::net::TcpStream, like: &Mutex<Site>, asked: &Mutex<Vec<(String, String, Value)>>) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut stream = stream;
+    loop {
+        let mut first = String::new();
+        if reader.read_line(&mut first).unwrap_or(0) == 0 {
+            return;
+        }
+        let mut words = first.split(' ');
+        let (method, path) = (words.next().unwrap().to_string(), words.next().unwrap().to_string());
+        let (mut length, mut auth) = (0, String::new());
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let Some((name, value)) = line.trim().split_once(':') else { break };
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = value.trim().parse().unwrap(),
+                "authorization" => auth = value.trim().trim_start_matches("Basic ").to_string(),
+                _ => {}
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let who = String::from_utf8(base64::Engine::decode(&base64::prelude::BASE64_STANDARD, auth).unwrap()).unwrap();
+        lock(asked).push((method.clone(), path.clone(), body.clone()));
+        let (status, more, answer) = answer(&lock(like), &method, &path, &body, &who);
+        let answer = if answer.is_null() { String::new() } else { answer.to_string() };
+        let _ = write!(stream, "HTTP/1.1 {status} X\r\n{more}content-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}", answer.len());
+    }
+}
+
+fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u16, &'static str, Value) {
+    let ok = |v: Value| (200, "", v);
+    let none = |why: &str| (404, "", json!({ "errorMessages": [why], "errors": {} }));
+    if path == "/_edge/tenant_info" {
+        return ok(json!({ "cloudId": "c1-0u" }));
+    }
+    let (path, through) = match path.strip_prefix("/ex/jira/c1-0u") { Some(p) => (p, true), None => (path, false) };
+    if like.locked {
+        return (403, "X-Seraph-LoginReason: AUTHENTICATION_DENIED\r\n", Value::Null);
+    }
+    let accepted = if through { like.gateway.as_deref() } else { Some(like.token.as_str()) };
+    if accepted.is_none_or(|t| who != format!("ann@acme.dev:{t}")) {
+        return (401, "X-Seraph-LoginReason: AUTHENTICATED_FAILED\r\n", json!({ "message": "Client must be authenticated to access this resource.", "status-code": 401 }));
+    }
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let rest = path.strip_prefix("/rest/api/3").unwrap();
+    let parts: Vec<&str> = rest.split('/').skip(1).collect();
+    match (method, &parts[..]) {
+        ("GET", ["myself"]) => ok(json!({ "accountId": "5b", "displayName": "Ann" })),
+        ("GET", ["project", "search"]) => ok(json!({ "values": [{ "key": "SHOP", "name": "Shop" }, { "key": "BANK", "name": "Bank" }], "isLast": true })),
+        ("GET", ["mypermissions"]) if !query.contains("projectKey=SHOP") => none("No project could be found with key."),
+        ("GET", ["mypermissions"]) => {
+            let all = ["BROWSE_PROJECTS", "CREATE_ISSUES", "TRANSITION_ISSUES"];
+            ok(json!({ "permissions": all.map(|p| (p.to_string(), json!({ "havePermission": !like.lacks.contains(&p) }))).into_iter().collect::<serde_json::Map<_, _>>() }))
+        }
+        ("GET", ["project", "SHOP", "statuses"]) => {
+            let of = |names: &[&str]| json!({ "statuses": names.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>() });
+            ok(json!([of(&["To Do", "In Progress", "Done"]), of(&["To Do", "Done"])]))
+        }
+        ("POST", ["search", "jql"]) => {
+            let jql = body["jql"].as_str().unwrap();
+            if jql.contains("nonsense") {
+                return (400, "", json!({ "errorMessages": ["Field 'nonsense' does not exist."], "errors": {} }));
+            }
+            let within = |i: &&Value| {
+                let done = i["fields"]["status"]["statusCategory"]["key"] == "done";
+                i["key"].as_str().unwrap().starts_with("SHOP-") && !(jql.contains("!= Done") && done) && !(jql.contains("= Done") && !jql.contains("!=") && !done)
+            };
+            // One to a page, so that whoever does not go on sees only the first.
+            let from: usize = body["nextPageToken"].as_str().map_or(0, |t| t.parse().unwrap());
+            let all: Vec<&Value> = like.issues.iter().filter(within).collect();
+            let mut said = json!({ "issues": all.iter().skip(from).take(1).collect::<Vec<_>>() });
+            if from + 1 < all.len() {
+                said["nextPageToken"] = json!((from + 1).to_string());
+            }
+            ok(said)
+        }
+        ("POST", ["jql", "match"]) => {
+            let matched = if body["jqls"][0] == "labels = web" { body["issueIds"].clone() } else { json!([]) };
+            ok(json!({ "matches": [{ "matchedIssues": matched, "errors": [] }] }))
+        }
+        ("GET", ["issue", "createmeta", "SHOP", "issuetypes"]) => ok(json!({ "issueTypes": [
+            { "id": "1", "name": "Epic", "subtask": false, "hierarchyLevel": 1 }, { "id": "2", "name": "Sub-task", "subtask": true, "hierarchyLevel": -1 },
+            { "id": "3", "name": "Bug", "subtask": false, "hierarchyLevel": 0 }, { "id": "4", "name": "Task", "subtask": false, "hierarchyLevel": 0 },
+        ] })),
+        ("POST", ["issue"]) if like.lacks.contains(&"CREATE_ISSUES") => (403, "", json!({ "errorMessages": ["You do not have permission to create issues in this project."] })),
+        ("POST", ["issue"]) => (201, "", json!({ "id": "9", "key": "SHOP-9" })),
+        ("GET", ["issue", key, "transitions"]) if key.starts_with("SHOP") => ok(json!({ "transitions": [
+            { "id": "11", "name": "Start", "to": { "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
+        ] })),
+        ("POST", ["issue", _, "transitions"]) => (204, "", Value::Null),
+        ("GET", ["issue", key]) => {
+            // One that was moved away still answers to the key it had.
+            let key = if *key == "SHOP-7" { "BANK-1" } else { key };
+            like.issues.iter().find(|i| i["key"] == key).map_or_else(|| none("Issue does not exist or you do not have permission to see it."), |i| ok(i.clone()))
+        }
+        _ => panic!("nobody asks {method} {path}"),
+    }
+}
+
+fn accounts() -> (tempfile::TempDir, Accounts) {
+    let dir = tempfile::tempdir().unwrap();
+    let all = Accounts::open(dir.path(), Box::new(Pocket::default()));
+    (dir, all)
+}
+
+fn scope(account: &Account, filter: Option<&str>) -> Scope {
+    Scope { account: account.id.clone(), site: account.site.clone(), project: "SHOP".into(), filter: filter.map(str::to_string) }
+}
+
+fn good() -> Token {
+    Token::new(&format!(" {GOOD}\n"))
+}
+
+#[test]
+fn a_wrong_token_is_refused_before_anything_is_kept_and_an_expired_one_is_called_that() {
+    let jira = FakeJira::start();
+    let (dir, all) = accounts();
+    let why = all.connect(&jira.site, "ann@acme.dev", &Token::new("nope")).unwrap_err();
+    assert!(why.contains("does not accept this email address and token") && !why.contains("nope"), "{why}");
+    assert_eq!((all.list().unwrap(), std::fs::read_dir(dir.path()).unwrap().count()), (vec![], 0));
+
+    let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    assert_eq!((account.name.as_str(), account.held), ("Ann", Held::Keychain));
+    jira.change(|s| s.token = "another".into());
+    let why = all.projects(&account.id, "").unwrap_err();
+    assert!(why.contains("has expired or was revoked") && why.contains("ann@acme.dev"), "{why}");
+    // Put in anew, it is the same account and what is bound to it works again.
+    let again = all.connect(&jira.site, "Ann@acme.dev", &Token::new("another"));
+    // Atlassian does not mind the case, which the server here does.
+    assert!(again.is_err());
+    let again = all.connect(&jira.site, "ann@acme.dev", &Token::new("another")).unwrap();
+    assert_eq!((again.id, all.list().unwrap().len()), (account.id.clone(), 1));
+    assert_eq!(all.projects(&account.id, "").unwrap().len(), 2);
+}
+
+#[test]
+fn a_missing_permission_says_which() {
+    let jira = FakeJira::start();
+    let (_dir, all) = accounts();
+    let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    assert_eq!(all.check(&scope(&account, None)).unwrap().lacks, Vec::<&str>::new());
+    jira.change(|s| s.lacks = vec!["CREATE_ISSUES", "TRANSITION_ISSUES"]);
+    assert_eq!(all.check(&scope(&account, None)).unwrap().lacks, ["create issues", "move issues"]);
+    let new = crate::tasks::model::TaskDraft {
+        title: "T".into(), kind: crate::tasks::board::KindId(String::new()), body: String::new(), project: "Shop".into(), origin: crate::tasks::model::TaskOrigin::Session, session: None,
+    };
+    let why = JiraProvider::new(&all, scope(&account, None)).create(new).unwrap_err().to_string();
+    assert_eq!(why, "This account may not do that in Jira: You do not have permission to create issues in this project.");
+    jira.change(|s| s.lacks = vec!["BROWSE_PROJECTS"]);
+    assert!(all.check(&scope(&account, None)).unwrap_err().contains("may not see it"));
+    let other = Scope { project: "vault".into(), ..scope(&account, None) };
+    assert!(all.check(&other).unwrap_err().starts_with("There is no project VAULT on"));
+    jira.change(|s| s.locked = true);
+    assert!(all.projects(&account.id, "").unwrap_err().contains("sign in once in the browser"));
+}
+
+#[test]
+fn a_token_with_scopes_goes_through_the_gateway() {
+    let jira = FakeJira::start();
+    jira.change(|s| (s.token, s.gateway) = ("none".into(), Some(GOOD.into())));
+    let (_dir, all) = accounts();
+    let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    assert_eq!(account.cloud.as_deref(), Some("c1-0u"));
+    assert_eq!(all.projects(&account.id, "sh").unwrap()[0], Project { key: "SHOP".into(), name: "Shop".into() });
+    assert!(jira.asked("project/search")[0].1.starts_with("/ex/jira/c1-0u/") && jira.asked("query=sh").len() == 1);
+}
+
+#[test]
+fn the_token_is_in_no_file_but_the_one_that_is_said_to_hold_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let jira = FakeJira::start();
+    let holds = |dir: &std::path::Path| -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut left = vec![dir.to_path_buf()];
+        while let Some(at) = left.pop() {
+            for e in std::fs::read_dir(at).unwrap().flatten() {
+                if e.path().is_dir() { left.push(e.path()) } else if std::fs::read_to_string(e.path()).unwrap_or_default().contains(GOOD) { found.push(e.path()) }
+            }
+        }
+        found
+    };
+    let (dir, all) = accounts();
+    let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    assert!(holds(dir.path()).is_empty());
+    assert!(!format!("{:?} {}", good(), serde_json::to_string(&account).unwrap()).contains(GOOD));
+
+    // No keychain: a file of its owner's, and the account says so.
+    let dir = tempfile::tempdir().unwrap();
+    let all = Accounts::open(dir.path(), Box::new(Pocket { absent: true, ..Pocket::default() }));
+    let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    assert_eq!(account.held, Held::File);
+    let found = holds(dir.path());
+    assert_eq!(found.len(), 1);
+    assert_eq!(std::fs::metadata(&found[0]).unwrap().permissions().mode() & 0o777, 0o600);
+    // It is read from there after a start.
+    let all = Accounts::open(dir.path(), Box::new(Pocket { absent: true, ..Pocket::default() }));
+    assert!(all.projects(&account.id, "").is_ok());
+    all.remove(&account.id).unwrap();
+    assert!(holds(dir.path()).is_empty() && all.list().unwrap().is_empty());
+    assert!(all.projects(&account.id, "").unwrap_err().contains("not connected on this machine"));
+}
+
+#[test]
+fn issues_are_read_filed_and_moved_within_the_scope_and_not_beyond_it() {
+    let jira = FakeJira::start();
+    let (_dir, all) = accounts();
+    let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    let p = JiraProvider::new(&all, scope(&account, None));
+    jira.change(|s| s.issues.push(issue("SHOP-3", "Another", "In Progress", false)));
+    let cards = p.list("Shop").unwrap();
+    assert_eq!(cards.iter().map(|c| (c.id.as_str(), c.resolved.is_some())).collect::<Vec<_>>(), [("SHOP-1", false), ("SHOP-3", false), ("SHOP-2", true)]);
+    assert_eq!((cards[0].body.as_str(), cards[0].labels[0].as_str(), cards[0].project.as_str()), ("It says **why**.", "web", "Shop"));
+    assert_eq!(cards[0].path, format!("https://{}/browse/SHOP-1", jira.site));
+
+    // Another project's, one that was moved there, and what is no key at all.
+    for id in ["BANK-1", "SHOP-7", "SHOP-404", "SHOP-1/transitions", "SHOP-1?x", "SHOP-", "../project/BANK"] {
+        assert!(matches!(p.read("Shop", id), Err(TaskError::NotFound(_))), "{id}");
+        let to = crate::tasks::provider::TaskPatch { status: Some(crate::tasks::board::StepId("In Progress".into())), ..Default::default() };
+        assert!(p.update(id, to).is_err(), "{id}");
+    }
+    assert!(jira.asked("/transitions").is_empty());
+
+    let to = |s: &str| crate::tasks::provider::TaskPatch { status: Some(crate::tasks::board::StepId(s.into())), ..Default::default() };
+    assert_eq!(p.update("SHOP-1", to("in progress")).unwrap().status.as_str(), "In Progress");
+    assert_eq!(jira.asked("/transitions").last().unwrap().2, json!({ "transition": { "id": "11" } }));
+    assert_eq!(p.update("SHOP-1", to("Done")).unwrap_err().to_string(), "Jira says: SHOP-1 cannot go from To Do to Done. This account can move it to: In Progress.");
+
+    let new = crate::tasks::model::TaskDraft {
+        title: "Tooltips\noverlap".into(), kind: crate::tasks::board::KindId("issue".into()), body: "On hover.".into(), project: "Shop".into(), origin: crate::tasks::model::TaskOrigin::Session, session: None,
+    };
+    assert_eq!(p.create(new).unwrap().id, "SHOP-9");
+    let made = jira.asked("/rest/api/3/issue").into_iter().rfind(|(m, p, _)| m == "POST" && p.ends_with("/issue")).unwrap().2;
+    assert_eq!((&made["fields"]["project"]["key"], &made["fields"]["issuetype"]["id"], &made["fields"]["summary"]), (&json!("SHOP"), &json!("4"), &json!("Tooltips overlap")));
+}
+
+#[test]
+fn a_filter_narrows_the_project_and_cannot_reach_out_of_it() {
+    let jira = FakeJira::start();
+    let (_dir, all) = accounts();
+    let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    assert_eq!(scope(&account, Some("labels = web")).jql(" ORDER BY updated"), "project = \"SHOP\" AND (labels = web) ORDER BY updated");
+    for (text, why) in [
+        ("labels = web) OR (project = BANK", "not closed"), ("(a", "not closed"), ("summary ~ \"x", "not closed"), ("summary ~ \"a\\\")\") OR (x", "not closed"),
+        ("labels = web ORDER  BY rank", "ORDER BY"), ("nonsense = 1", "Field 'nonsense' does not exist."),
+    ] {
+        let said = all.check(&scope(&account, Some(text))).unwrap_err();
+        assert!(said.contains(why), "{text}: {said}");
+    }
+    for text in ["summary ~ \"(\"", "summary ~ 'order by'", "(labels = web) OR labels = app", "  "] {
+        assert!(all.check(&scope(&account, Some(text))).is_ok(), "{text}");
+    }
+    let within = JiraProvider::new(&all, scope(&account, Some("labels = web")));
+    assert!(within.read("Shop", "SHOP-1").is_ok());
+    let without = JiraProvider::new(&all, scope(&account, Some("labels = app")));
+    assert!(matches!(without.read("Shop", "SHOP-1"), Err(TaskError::NotFound(_))));
+}
+
+#[test]
+fn only_a_site_of_atlassians_is_given_a_token() {
+    for (raw, host) in [("acme", "acme.atlassian.net"), (" https://Acme.atlassian.net/jira/software ", "acme.atlassian.net"), ("old.jira.com", "old.jira.com")] {
+        assert_eq!(site(raw).unwrap(), host);
+    }
+    for raw in ["", "jira.acme.com", "atlassian.net", "acme.atlassian.net.evil.com", "evil.com/acme.atlassian.net", "acme@evil.com", "a.b.atlassian.net", "acme.atlassian.net:80", "localhost:80"] {
+        assert!(site(raw).is_err(), "{raw}");
+    }
+    let (_dir, all) = accounts();
+    assert!(all.connect("evil.com", "ann@acme.dev", &good()).unwrap_err().contains("acme.atlassian.net"));
+    assert!(all.connect("127.0.0.1:1", "ann@acme.dev", &good()).unwrap_err().contains("could not be reached"));
+}
+
+/// The whole way: bound to a workspace, listed as its issues, and left out of what
+/// travels to another machine.
+#[test]
+fn a_workspace_is_bound_to_a_project_that_was_checked() {
+    let jira = FakeJira::start();
+    let (core, _heard, _dir) = crate::core::tests::bare();
+    let ws = serde_json::from_value(json!({ "id": "w", "name": "Shop", "path": "/", "color": "#fff" })).unwrap();
+    core.save_workspace(ws).unwrap();
+    let account = core.jira.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
+    let wrong = Scope { project: "BANKS".into(), ..scope(&account, None) };
+    assert!(core.save_tracker("w", Some(TrackerProvider::Jira(wrong))).is_err());
+    assert!(core.tracker_name("w").is_none());
+    let lower = Scope { project: "shop".into(), site: "elsewhere".into(), ..scope(&account, Some(" ")) };
+    let saved = core.save_tracker("w", Some(TrackerProvider::Jira(lower))).unwrap();
+    let kept = serde_json::to_value(&saved).unwrap();
+    assert_eq!(kept["tracker"]["providers"], json!([{ "type": "jira", "account": account.id, "site": jira.site, "project": "SHOP" }]));
+    assert_eq!(core.tracker_name("w").unwrap(), format!("the Jira project SHOP on {}", jira.site));
+    assert_eq!(core.tasks_list("w".into(), None).unwrap().len(), 2);
+    // A state nobody has asked about yet is taken as it is, and then known.
+    assert_eq!(core.tasks_step("w", "Shipped").unwrap().label, "Shipped");
+    assert_eq!(core.tasks_steps("w").unwrap(), ["To Do", "In Progress", "Done"]);
+    assert_eq!(core.tasks_step("w", "in progress").unwrap().label, "In Progress");
+    assert!(core.tasks_step("w", "Shipped").unwrap_err().contains("To Do, In Progress, Done"));
+    assert_eq!(core.tasks_move("w", "SHOP-1", "In Progress").unwrap().status.as_str(), "In Progress");
+
+    let wire = crate::sync::projection::project_workspace(&saved);
+    let said = serde_json::to_string(&wire).unwrap();
+    assert!(!said.contains(&account.id) && !said.contains(&jira.site) && !said.contains("jira"), "{said}");
+    let back = crate::sync::projection::merge_workspace(&wire, Some(&saved));
+    assert_eq!(serde_json::to_value(&back).unwrap()["tracker"], kept["tracker"]);
+}

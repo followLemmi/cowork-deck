@@ -60,6 +60,7 @@ pub const OWN: &[&str] = &[
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
+    "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -253,6 +254,7 @@ pub const HERE: &[&str] = &[
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
+    "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -804,6 +806,34 @@ impl Attached {
                 struct P { workspace_id: String, tracker: Option<crate::model::TrackerProvider> }
                 let p: P = read(params)?;
                 work(move || daemon.core.save_tracker(&p.workspace_id, p.tracker).inspect(|_| daemon.ear.workspaces_changed()))
+            }
+            "list_jira_accounts" => {
+                read::<Nothing>(params)?;
+                work(move || daemon.core.jira.list())
+            }
+            "connect_jira" => {
+                #[derive(Deserialize)]
+                struct P { site: String, email: String, token: crate::jira::keep::Token }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.connect(&p.site, &p.email, &p.token))
+            }
+            "remove_jira_account" => {
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.remove(&p.id))
+            }
+            "list_jira_projects" => {
+                #[derive(Deserialize)]
+                struct P { account: String, #[serde(default)] query: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.projects(&p.account, &p.query))
+            }
+            "check_jira" => {
+                #[derive(Deserialize)]
+                struct P { scope: crate::jira::Scope }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.check(&p.scope))
             }
             "read_profiles" => {
                 read::<Nothing>(params)?;

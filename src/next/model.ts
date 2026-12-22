@@ -15,6 +15,26 @@ export interface Tracker {
   type: string;
   root?: { kind: "project" } | { kind: "path"; path: string };
   repo?: string;
+  /** With `type: "jira"`: `Scope` in the core. */
+  account?: string;
+  site?: string;
+  project?: string;
+  filter?: string;
+}
+
+/** A Jira account connected on the machine. */
+export interface JiraAccount {
+  id: string;
+  site: string;
+  email: string;
+  name: string;
+  /** Where its token is: a file is for a machine that has no keychain. */
+  held: "keychain" | "file";
+}
+
+export interface JiraProject {
+  key: string;
+  name: string;
 }
 
 /** What is on record as a workspace's tracker. More than one means that the person

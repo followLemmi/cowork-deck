@@ -438,7 +438,8 @@ impl Core {
                     ws.name.clone(),
                     crate::core::tracker::issue_repo_for(self, &ws.id, repo.as_ref()).ok(),
                 ),
-                None => (None, ws.name.clone(), None),
+                // The old sessions' own commands know nothing of Jira.
+                Some(crate::core::tracker::TrackerKind::Jira(_)) | None => (None, ws.name.clone(), None),
             },
             None => (None, String::new(), None),
         };

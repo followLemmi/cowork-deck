@@ -85,6 +85,8 @@ pub struct Core {
     /// spawn subprocesses, and none of that may happen on the runtime's own
     /// threads.
     pub usage: std::sync::Arc<crate::usage::registry::Registry>,
+    /// The Jira accounts connected on this machine.
+    pub jira: crate::jira::Accounts,
 }
 
 /// What the machine around the core decides, and the core only passes on to the
@@ -102,6 +104,12 @@ impl Core {
     /// Starts nothing: no thread, no process, no listener. Whoever builds it
     /// decides what runs.
     pub fn new(dir: PathBuf, events: Events, host: Host) -> Core {
+        // Not the system's own in a test, which is to leave nothing behind in it.
+        #[cfg(not(test))]
+        let keychain = Box::new(crate::jira::keep::System);
+        #[cfg(test)]
+        let keychain = Box::new(crate::jira::tests::Pocket::default());
+        let jira = crate::jira::Accounts::open(&dir, keychain);
         let store = Store::new(dir);
         // One flag, held here and by the Claude provider inside the registry, so
         // a settings change reaches the provider without rebuilding it.
@@ -125,6 +133,7 @@ impl Core {
             session_owners: Default::default(),
             usage: std::sync::Arc::new(crate::usage::registry(usage_reported.clone())),
             usage_reported,
+            jira,
         }
     }
 }

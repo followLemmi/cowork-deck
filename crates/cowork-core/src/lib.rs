@@ -22,6 +22,7 @@ pub mod gh_pr;
 pub mod helpers;
 pub mod hooks;
 pub mod instance;
+pub mod jira;
 pub mod listener;
 pub mod memory;
 pub mod model;
