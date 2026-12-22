@@ -1,5 +1,6 @@
 /** What a task has changed, and what a person says about it line by line. The other
  *  half is `work::changes` in the core. */
+import type { Finding, Pass } from "./model";
 
 /** `changes::Changed`. */
 export interface Changed {
@@ -88,14 +89,36 @@ export const commentOn = (comments: Comment[], path: string, line: Line) =>
 export const adrift = (comments: Comment[], path: string, hunks: Hunk[]) =>
   comments.filter((c) => c.path === path && !hunks.some((h) => h.lines.some((l) => isAt(c.line, l))));
 
-export const lineName = ({ before, after }: Line) => (after === null ? `line ${before} before the change` : `line ${after}`);
+export const lineName = ({ before, after }: Line) => (before === null && after === null ? "the file" : after === null ? `line ${before} before the change` : `line ${after}`);
 
 /** What the agent is told: where, which line in its own words, since it may have moved, and what about it. */
 export function messageFor(comments: Comment[]): string {
-  const one = (c: Comment) => `${c.path}, ${lineName(c.line)}:\n\n> ${c.line.text.trim() || "(an empty line)"}\n\n${c.text.trim()}`;
+  const quoted = ({ line: l }: Comment) => (l.before === null && l.after === null ? "" : `> ${l.text.trim() || "(an empty line)"}\n\n`);
+  const one = (c: Comment) => `${c.path || "All of it"}, ${lineName(c.line)}:\n\n${quoted(c)}${c.text.trim()}`;
   return comments.length === 1 ? `About your changes, in ${one(comments[0])}`
     : `About your changes:\n\n${comments.map((c, i) => `**${i + 1}.** ${one(c)}`).join("\n\n")}`;
 }
+
+/** What a review left for the person, and which. */
+export interface Note {
+  by: string;
+  finding: Finding;
+}
+
+export const notesFrom = (passes: Pass[]): Note[] =>
+  passes.flatMap((p) => p.findings.filter((f) => !f.asked).map((finding) => ({ by: p.name, finding })));
+
+/** Where a note belongs now: on its line, or where that line went. `null` if it is
+ *  not among what is shown. */
+export function placeOf({ line, code }: Finding, hunks: Hunk[]): Line | null {
+  if (line === null) return null;
+  const same = hunks.flatMap((h) => h.lines).filter((l) => l.after !== null && l.text === code);
+  const far = (l: Line) => Math.abs(l.after! - line);
+  return same.reduce<Line | null>((best, l) => (!best || far(l) < far(best) ? l : best), null);
+}
+
+/** The line a note is about where none is shown for it. */
+export const lineOf = ({ line, code }: Finding): Line => ({ kind: "same", before: null, after: line, text: code });
 
 /** What is not sent yet stays, whatever is looked at in the meantime. */
 export const unsent = new Map<string, Comment[]>();

@@ -6,7 +6,7 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
-import type { Checked, Exit, Far, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
+import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -133,11 +133,16 @@ export class Deck {
   /** With what is not committed only if that is `meant`. */
   readonly removeTask = (task: string, meant: boolean) => this.host.call("remove_task", { task, meant });
 
-  /** Run the checks of its project's recipe in its copy. Takes as long as they do. */
-  readonly checkTask = async (task: string): Promise<Checked> => {
-    const checked = await this.host.call<Checked>("check_task", { task });
+  /** Run its project's checks and reviews, and then offer the pull request. Goes on
+   *  where it was held. */
+  readonly preparePull = (task: string) => this.after("prepare_pull", { task });
+  readonly holdReviews = (task: string) => this.after("hold_reviews", { task });
+  /** `review` is its place in the round. */
+  readonly skipReview = (task: string, review: number) => this.after("skip_review", { task, review });
+  readonly dismissFinding = (task: string, finding: string) => this.after("dismiss_finding", { task, finding });
+  private readonly after = async (method: string, params: Record<string, unknown>): Promise<void> => {
+    await this.host.call(method, params);
     await this.refresh();
-    return checked;
   };
 
   /** What is in a folder of the daemon's machine, or in home there. */
@@ -175,6 +180,8 @@ export class Deck {
   };
   readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
   readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
+  readonly readReviews = (workspaceId: string) => this.host.call<Review[]>("read_reviews", { workspaceId });
+  readonly saveReviews = (workspaceId: string, reviews: Review[]) => this.host.call<Review[]>("save_reviews", { workspaceId, reviews });
   readonly readProfiles = () => this.host.call<ReadProfiles>("read_profiles", {});
   /** The last answer of `readUsage`, to show while the next is on its way. */
   usage: RuntimeUsage[] | null = null;

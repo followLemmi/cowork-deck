@@ -126,6 +126,7 @@ it("knows what is news", () => {
   expect(news("working", s("inReview"), "all")).toBe("Finished");
   expect(news("needsYou", s("finished"), "all")).toBeNull();
   expect(news("working", s("finished", 2), "all")).toBeNull();
+  expect(news("working", { ...s("failed"), review: true }, "all")).toBeNull();
   expect(news("working", s("needsYou", 2), "needed")).toBe("Needs your answer");
   expect(news("working", s("finished"), "needed")).toBeNull();
   expect(news("failed", s("failed"), "all")).toBeNull();

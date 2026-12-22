@@ -57,8 +57,9 @@ pub const OWN: &[&str] = &[
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
+    "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
-    "read_machine", "save_limits", "read_rules", "save_rules", "save_tracker",
+    "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -249,8 +250,9 @@ pub const HERE: &[&str] = &[
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
+    "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
-    "read_machine", "save_limits", "read_rules", "save_rules", "save_tracker",
+    "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -561,6 +563,26 @@ impl Attached {
                 let OneTask { task } = read(params)?;
                 work(move || daemon.conversations.check_task(&task))
             }
+            "prepare_pull" => {
+                let OneTask { task } = read(params)?;
+                work(move || daemon.conversations.prepare_pull(&task))
+            }
+            "hold_reviews" => {
+                let OneTask { task } = read(params)?;
+                work(move || daemon.conversations.hold_reviews(&task))
+            }
+            "skip_review" => {
+                #[derive(Deserialize)]
+                struct P { task: String, review: usize }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.skip_review(&p.task, p.review))
+            }
+            "dismiss_finding" => {
+                #[derive(Deserialize)]
+                struct P { task: String, finding: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.dismiss_finding(&p.task, &p.finding))
+            }
             "create_plan" => {
                 #[derive(Deserialize)]
                 struct P { chat: String, plan: crate::conversation::plan::Plan }
@@ -761,6 +783,20 @@ impl Attached {
                 struct P { workspace_id: String, rules: crate::work::rules::Rules }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.save_rules(&p.workspace_id, p.rules))
+            }
+            "read_reviews" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.reviews(&p.workspace_id))
+            }
+            "save_reviews" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, reviews: Vec<crate::work::reviews::Review> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.save_reviews(&p.workspace_id, p.reviews))
             }
             "save_tracker" => {
                 #[derive(Deserialize)]

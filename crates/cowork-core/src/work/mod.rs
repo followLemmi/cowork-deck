@@ -16,6 +16,7 @@ pub mod files;
 pub mod goals;
 pub mod profiles;
 pub mod recipe;
+pub mod reviews;
 pub mod rules;
 pub mod watch;
 
@@ -75,6 +76,9 @@ pub struct Task {
     /// What it waits for a person to decide, until they say something in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<watch::Waiting>,
+    /// How its pull request is being prepared, or was last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<reviews::Round>,
     /// The issue in the project's tracker it is the work of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<Issue>,
@@ -222,7 +226,7 @@ impl Tasks {
         let taken: Vec<String> = all.values().map(|e| lock(&e.task).copy.path.clone()).collect();
         let copy = copy::plan(project, &title, &id, &taken)?;
         let started_ms = chrono::Utc::now().timestamp_millis();
-        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, pull: None, waiting: None, issue: None, helpers: Vec::new(), goal: None, planned: None };
+        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, round: None, pull: None, waiting: None, issue: None, helpers: Vec::new(), goal: None, planned: None };
         self.save(&task)?;
         all.insert(id, Entry::of(task.clone()));
         Ok(task)
@@ -382,6 +386,26 @@ impl Tasks {
     /// Note down the issue it is the work of.
     pub fn link_issue(&self, id: &str, issue: Issue) -> Result<(), String> {
         self.change(id, |task| task.issue = Some(issue))
+    }
+
+    pub fn round(&self, id: &str, how: impl FnOnce(&mut Option<reviews::Round>)) -> Result<(), String> {
+        self.change(id, |task| {
+            let was = task.round.as_ref().is_some_and(reviews::Round::going);
+            how(&mut task.round);
+            // What it waited for is seen to by what begins now.
+            if !was && task.round.as_ref().is_some_and(reviews::Round::going) {
+                task.waiting = None;
+            }
+        })
+    }
+
+    /// `run` of its round stops here, and waits for a person to decide.
+    pub fn rest_round(&self, id: &str, run: u32, phase: reviews::Phase, why: Option<String>, waiting: watch::Waiting) -> Result<(), String> {
+        self.change(id, |task| {
+            if let Some(r) = task.round.as_mut().filter(|r| r.going() && r.run == run) {
+                (r.phase, r.why, task.waiting) = (phase, why, Some(waiting));
+            }
+        })
     }
 
     /// A person has said something in it, which answers whatever it waited for.

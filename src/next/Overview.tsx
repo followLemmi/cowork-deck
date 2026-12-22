@@ -140,7 +140,7 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
   );
 }
 
-export function Overview({ projects, sessions, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, goTask }: {
+export function Overview({ projects, sessions: all, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, goTask }: {
   /** How many there are. */
   projects?: number;
   sessions: Session[];
@@ -154,6 +154,8 @@ export function Overview({ projects, sessions, goals, heavy = [], machine, saveL
   go: (to: Place) => void;
   goTask: (task: string) => void;
 }) {
+  // A review counts as its task's work, unless it asks something itself.
+  const sessions = all.filter((s) => !s.review || s.status === "needsYou");
   if (sessions.length === 0 && projects === 0) {
     return (
       <div className="blank">
