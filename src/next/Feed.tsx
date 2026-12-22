@@ -7,7 +7,7 @@ import { useMachine } from "./elsewhere";
 import { PlannedText } from "./Plan";
 import type { Status } from "./model";
 import { Icon, Mark } from "./parts";
-import { From, Started } from "./Started";
+import { From, Sent, Started } from "./Started";
 
 /** As `Status` has it, so that a shape means the same everywhere. */
 const SHOWN: Record<Of<"tool">["progress"], Status> = { running: "working", done: "finished", failed: "failed" };
@@ -127,6 +127,7 @@ export function Blocks({ items, cwd, parent }: { items: Item[]; cwd: string; par
       case "item": return <Said key={b.id} item={b.item} />;
       case "steps": return <Steps key={b.id} steps={b.steps} cwd={cwd} />;
       case "started": return <Started key={b.id} started={b.started} />;
+      case "sent": return <Sent key={b.id} sent={b.sent} />;
       case "answered": return <Answered key={b.id} item={b.item} />;
       case "subagent": return <Subagent key={b.id} item={b.item} inside={b.inside} cwd={cwd} />;
     }

@@ -55,6 +55,21 @@ it("more tokens are asked for as that, and a no lets them finish", async () => {
 const tool = (id: number, name: string, progress: Of<"tool">["progress"], output: string | null = null): Item =>
   ({ id, kind: "tool", tool: `mcp__cowork__${name}`, input: {}, progress, output });
 
+it("sessions that wrote enough to each other are let go on, with the next message in view", async () => {
+  const answer = vi.fn(async () => {});
+  act(() => root.render(<AskCard ask={{ ...plan, about: "messages", tool: "mcp__cowork__send_message", input: { to: "x", text: "And you?" }, reason: "They have sent 20." }} cwd="/" answer={answer} />));
+  for (const part of ["go on writing to each other?", "They have sent 20.", "And you?"]) expect(at.textContent).toContain(part);
+  await press("Go on");
+  expect(answer).toHaveBeenCalledWith({ allow: true });
+});
+
+it("a message that was sent is shown as one, and one that was not is a step", () => {
+  const sent = { ...tool(1, "send_message", "done", JSON.stringify({ id: "m", to: "b", title: "B" })), input: { to: "b", text: "Hello" } } as Item;
+  const blocks = blocksOf([sent, tool(2, "send_message", "running"), tool(3, "send_message", "failed", "no")]);
+  expect(blocks.map((b) => b.kind)).toEqual(["sent", "steps"]);
+  expect(blocks[0]).toMatchObject({ sent: { id: "m", to: "b", title: "B", text: "Hello" } });
+});
+
 it("a call that started sessions shows them, and one that did not is a step like any other", () => {
   const started = [{ id: "a", title: "A", project: null }];
   const blocks = blocksOf([
@@ -101,4 +116,24 @@ it("a session shows what it started and leads there and back, and asks which to 
   await press("Stop all of them");
   expect(calls.mock.calls.find(([m]) => m === "stop_conversation")![1]).toMatchObject({ below: true });
   expect(at.querySelector(".stop-which")).toBeNull();
+});
+
+it("a message to a busy session waits in view of both, until the person removes it or lets it in", async () => {
+  const deck = new Deck(fakeHost(new URLSearchParams()));
+  await act(async () => { root.render(<App deck={deck} />); await deck.connect(); });
+  const open = (title: string) => act(async () => {
+    [...at.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent!.includes(title))!.click();
+    await new Promise((r) => setTimeout(r, 80));
+  });
+  await open("Rename a customer everywhere");
+  const sent = () => [...at.querySelectorAll(".me.theirs")].find((m) => m.textContent!.includes("archived"))!;
+  expect(sent().textContent).toContain("To Find “customer” in billing");
+  expect(sent().textContent).toContain("Waits to be read");
+  await open("Find “customer” in billing");
+  const queue = at.querySelector(".queue")!;
+  expect(queue.textContent).toContain("Rename a customer everywhere");
+  expect([...queue.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Remove", "Send now"]);
+  await press("Send now");
+  expect(at.querySelector(".queue")).toBeNull();
+  expect([...at.querySelectorAll(".me.theirs")].pop()!.textContent).toContain("From Rename a customer everywhere");
 });

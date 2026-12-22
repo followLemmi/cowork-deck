@@ -45,8 +45,9 @@ export interface Ask {
   reason: string | null;
   by: string | null;
   canAlways: boolean;
-  /** Whether to start the sessions in `input`, or whether those started may use more. */
-  about?: "plan" | "budget";
+  /** Whether to start the sessions in `input`, or whether those started may use more or
+   *  write to each other again. */
+  about?: "plan" | "budget" | "messages";
 }
 
 export interface Reply {
@@ -60,6 +61,7 @@ export interface Queued {
   id: string;
   text: string;
   files?: Attached[];
+  from?: Sender;
 }
 
 export interface Head extends Listed {
