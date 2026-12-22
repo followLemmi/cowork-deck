@@ -1,7 +1,7 @@
 /** The invented daemon's conversations. An agent in one answers whatever it is told,
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
-import type { Ask, Head, Item } from "./chat";
+import type { Ask, Head, Item, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { Changed } from "./changes";
 import type { Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
@@ -213,7 +213,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const goals = new Map<string, Goal>();
   const GB = 1024 ** 3;
   const machine: MachineState = {
-    limits: { changing: 3, reading: 4, memory: 75, containerMemory: 4, containerCpus: 2, treeDepth: 2, treeAgents: 4, treeTokens: 2 },
+    limits: { changing: 3, reading: 4, memory: 75, containerMemory: 4, containerCpus: 2, treeDepth: 2, treeAgents: 4, treeTokens: 2, treeMessages: 20 },
     atWork: empty ? { changing: 0, reading: 0, waiting: 0 } : { changing: 3, reading: 1, waiting: 1 },
     ceiling: true, memoryTotal: 32 * GB, memoryLeft: 19 * GB,
   };
@@ -294,6 +294,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       { kind: "person", text: "A customer is called an account from now on. What would that take in every project?" },
       { kind: "text", text: "Each project can be looked at by itself, so I propose a session for each." },
       { kind: "tool", tool: "mcp__cowork__start_sessions", input: {}, progress: "done", output: "" },
+      { kind: "tool", tool: "mcp__cowork__send_message", input: { text: "Leave the archived invoices out: nothing reads them any more." }, progress: "done", output: "" },
       { kind: "tool", tool: "mcp__cowork__wait_for_sessions", input: {}, progress: "running", output: null },
     ], { state: "working", busy: true, activity: "sessions", spent: 41_000 });
     const from = { session: lead.head.session, title: lead.head.title };
@@ -304,13 +305,29 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     const far = add("Find “customer” in billing", "billing-api", 14, [
       { kind: "person", text: "List every type, table and endpoint named after a customer. Answer with the list and what each would break.", from },
       read("src/invoice.ts"),
-    ], { parent: from.session, spent: 1_240_000, runtime: "Codex", state: "working", busy: true, activity: "thinking" });
+    ], { parent: from.session, spent: 1_240_000, runtime: "Codex", state: "working", busy: true, activity: "thinking",
+      unread: ["m1"], queue: [{ id: "m1", text: "Leave the archived invoices out: nothing reads them any more.", from }] });
+    const wrote = lead.items[3];
+    if (wrote.kind === "tool") wrote.output = JSON.stringify({ id: "m1", to: far.head.session, title: far.head.title, arrives: "when it is done with what it is at" });
     const start = lead.items[2];
     if (start.kind === "tool") start.output = JSON.stringify({ started: [near, far].map(({ head }) => ({ id: head.session, title: head.title, project: head.workspaceId })) });
     add("Move the invoices to the new ledger", "harbor", 5, [
       { kind: "person", text: "Move the invoices to the new ledger, in the shop and in billing." },
       { kind: "text", text: "The two sides do not depend on each other once the format is fixed, which it is." },
     ], { state: "waitingInput", busy: true, asks: [plan] });
+    const agree = add("Agree on one date format", "atlas", 8, [
+      { kind: "person", text: "The importer and the search write dates differently. Have them settle on one." },
+      { kind: "text", text: "The importer's side answered, and has another question about time zones." },
+    ], { state: "waitingInput", busy: true });
+    const importer = add("The importer's dates", "atlas", 7, [
+      { kind: "person", text: "Which date format does the importer write, and what depends on it?", from: { session: agree.head.session, title: agree.head.title } },
+      { kind: "text", text: "It writes local time without a zone. The export reads it back." },
+    ], { parent: agree.head.session, spent: 52_000 });
+    agree.head = { ...agree.head, asks: [{
+      id: "t1", item: null, tool: "mcp__cowork__send_message", by: null, canAlways: false, about: "messages",
+      reason: "They have sent each other 20 messages since you last wrote to one of them. Letting them go on allows as many again.",
+      input: { to: importer.head.session, text: "Then write UTC with a Z, and keep reading the old form. Does the export need a change for that?" },
+    }] };
     add("What broke last night?", null, 300, [
       { kind: "person", text: "What broke last night?" }, { kind: "failure", text: "You've hit your session limit. It resets at 3 am." },
     ], { state: "error", held: true, queue: [{ id: "w1", text: "And who was told?" }] });
@@ -351,10 +368,10 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     };
     f.timer = setTimeout(more, 30);
   };
-  const begin = (f: Fake, text: string, first: Head["activity"] = "thinking", files: Attached[] = []) => {
+  const begin = (f: Fake, text: string, first: Head["activity"] = "thinking", files: Attached[] = [], from?: Sender) => {
     const task = tasks.get(f.head.task ?? "");
     if (task) Object.assign(task, { doneMs: null, waiting: null });
-    put(f, { kind: "person", text, files });
+    put(f, { kind: "person", text, files, from });
     changed(f, { state: "working", busy: true, activity: first, held: false });
     f.timer = setTimeout(() => {
       if (/ask/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: [question, permission] });
@@ -370,7 +387,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const take = (f: Fake, id: unknown) => {
     const waiting = f.head.queue.find((q) => q.id === id);
     if (!waiting) throw { code: "failed", message: "it has been sent already" };
-    changed(f, { queue: f.head.queue.filter((q) => q !== waiting) });
+    changed(f, { queue: f.head.queue.filter((q) => q !== waiting), unread: f.head.unread?.filter((m) => m !== id) });
     return waiting;
   };
   const attached = new Map<string, { file: Attached; data: string }>();
@@ -562,9 +579,9 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     send_queued_message({ session, message }) {
       const f = get(session);
-      const { text, files } = take(f, message);
+      const { text, files, from } = take(f, message);
       if (f.head.busy) methods.stop_conversation({ session });
-      begin(f, text, "thinking", files);
+      begin(f, text, "thinking", files, from);
     },
     attach_file({ id, name, at, data }) {
       const it = attached.get(String(id)) ?? { file: { id: `f${attached.size}`, name: String(name), path: `/home/dev/.config/cowork-deck/${name}`, size: 0, image: /\.(png|jpe?g|gif|webp)$/i.test(String(name)) }, data: "" };

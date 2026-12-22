@@ -45,6 +45,7 @@ pub fn may(tool: &str, input: &Value) -> Verdict {
         "mcp__cowork-memory__search_memory" | "mcp__cowork-memory__read_note" => Verdict::Yes,
         // Those of [`super::spawn`]. What they start is asked about there, as one plan.
         super::spawn::START => Verdict::Ask(super::spawn::PLAN),
+        super::spawn::SEND => Verdict::Yes,
         _ if super::spawn::OTHERS.contains(&tool) => Verdict::Yes,
         "Skill" => Verdict::Ask("A skill may run commands of its own."),
         _ if READING.contains(&tool) => Verdict::Fine,

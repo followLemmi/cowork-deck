@@ -114,10 +114,10 @@ impl Conversation {
         let program = self.shared.program.clone().or(program);
         let program = program.ok_or_else(|| format!("{} was not found on this machine.", runtime.name()))?;
         let session = self.session();
-        // The tools for sessions of its own, where it may start any. Without the program
-        // that carries what they are asked, it does without them.
+        // The tools for other sessions, where it may start or has any. Without the
+        // program that carries what they are asked, it does without them.
         let reporter = &core.reporter_path;
-        let tools = (self.starts_others() && Path::new(reporter).is_file())
+        let tools = (self.has_tools() && Path::new(reporter).is_file())
             .then(|| Door::open().map(Arc::new)).transpose().map_err(|e| format!("The tools for sessions could not be made ready: {e}."))?;
         let resume = launch.resume.as_deref().filter(|_| runtime.capabilities().resume);
         let start = Start {
@@ -127,7 +127,7 @@ impl Conversation {
             task: launch.task.is_some(),
             session: &session,
             resume,
-            instructions: instructions::instructions(task, tools.is_some()),
+            instructions: instructions::instructions(task, if tools.is_some() { self.told_of_sessions() } else { "" }),
             tools: tools.as_ref().map(|t| t.tools(reporter)),
             profile: profile.as_ref(),
         };
