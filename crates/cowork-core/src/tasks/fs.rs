@@ -147,7 +147,7 @@ impl FsTaskProvider {
     }
 
     /// The one card with this id, refusing the two states we will not write
-    /// into. Shared by `resolve` and `update` so the refusals cannot drift apart.
+    /// into. Shared by `read`, `resolve` and `update` so the refusals cannot drift apart.
     fn writable_card(&self, id: &str) -> Result<Task, TaskError> {
         let cards = self.scan()?;
         let matches: Vec<&Task> = cards.iter().filter(|c| c.id == id).collect();
@@ -183,6 +183,15 @@ impl TaskProvider for FsTaskProvider {
         // make the task disappear without a trace.
         cards.retain(|c| c.damaged.is_some() || c.project == project);
         Ok(cards)
+    }
+
+    /// Other projects keep their cards in the same folder, and those are not found.
+    fn read(&self, project: &str, id: &str) -> Result<Task, TaskError> {
+        let card = self.writable_card(id)?;
+        if card.project != project {
+            return Err(TaskError::NotFound(id.to_string()));
+        }
+        Ok(card)
     }
 
     fn create(&self, draft: TaskDraft) -> Result<Task, TaskError> {

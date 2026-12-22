@@ -15,7 +15,7 @@ use crate::tasks::frontmatter::slugify;
 use crate::tasks::fs::{FsTaskProvider, RootCreation};
 use crate::tasks::migrate::{apply, plan, MigrationPlan, MigrationReport};
 use crate::tasks::board::{BoardConfig, KindId, StepId};
-use crate::tasks::model::{Task, TaskDraft, TaskOrigin};
+use crate::tasks::model::{Task, TaskDraft, TaskError, TaskOrigin};
 use crate::tasks::provider::{ProviderCapabilities, TaskPatch, TaskProvider};
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -628,6 +628,72 @@ impl Core {
         let ws = workspace(self, &workspace_id)?;
         let p = provider_for(self, &ws)?;
         p.resolve(&id).map_err(|e| e.to_string())
+    }
+
+    /// One card of this workspace's own. Another project's in the same folder is not
+    /// found, nor is anything of another tracker.
+    pub fn tasks_read(&self, workspace_id: &str, id: &str) -> Result<Task, String> {
+        let ws = workspace(self, workspace_id)?;
+        provider_for(self, &ws)?.read(&ws.name, id).map_err(|e| match e {
+            TaskError::NotFound(id) => format!("There is no issue {id} in this project's tracker."),
+            e => e.to_string(),
+        })
+    }
+
+    /// File a card for a session, which it is marked with where the tracker can.
+    pub fn tasks_file(&self, workspace_id: &str, title: &str, body: &str, session: &str) -> Result<Task, String> {
+        let ws = workspace(self, workspace_id)?;
+        let kinds = board_for(&ws).config.kinds;
+        // The kind that says the least, where the board has it.
+        let kind = kinds.iter().find(|k| k.id.as_str() == "task").or(kinds.first()).map(|k| k.id.clone());
+        let draft = TaskDraft {
+            title: title.to_string(),
+            kind: kind.unwrap_or(KindId(String::new())),
+            body: body.to_string(),
+            project: ws.name.clone(),
+            origin: TaskOrigin::Session,
+            session: Some(session.to_string()),
+        };
+        provider_for(self, &ws)?.create(draft).map_err(|e| e.to_string())
+    }
+
+    /// Put a card of this workspace's own into another step.
+    pub fn tasks_move(&self, workspace_id: &str, id: &str, to: &str) -> Result<Task, String> {
+        let step = self.tasks_step(workspace_id, to)?.id;
+        let card = self.tasks_read(workspace_id, id)?;
+        if card.status == step {
+            return Ok(card);
+        }
+        self.tasks_update(workspace_id.to_string(), id.to_string(), TaskPatch { status: Some(step), ..TaskPatch::default() })
+    }
+
+    /// The names of the steps a card can be in.
+    pub fn tasks_steps(&self, workspace_id: &str) -> Result<Vec<String>, String> {
+        Ok(board_for(&workspace(self, workspace_id)?).config.step_ids())
+    }
+
+    /// The step called `name`, by its id or as a person sees it.
+    pub fn tasks_step(&self, workspace_id: &str, name: &str) -> Result<crate::tasks::board::Step, String> {
+        let board = board_for(&workspace(self, workspace_id)?).config;
+        let is = |s: &&crate::tasks::board::Step| s.id.as_str() == name || s.label.eq_ignore_ascii_case(name);
+        board.steps.iter().find(is).cloned().ok_or_else(|| {
+            format!("There is no state {name} in this project's tracker. There are {}.", board.step_ids().join(", "))
+        })
+    }
+
+    /// What this workspace's tracker is, in words, if it has one that can be used.
+    /// Asks nobody: the workspace's own repository is not named.
+    pub fn tracker_name(&self, workspace_id: &str) -> Option<String> {
+        let ws = workspace(self, workspace_id).ok()?;
+        Some(match tracker_kind(&ws)? {
+            TrackerKind::Fs { .. } if is_project_root(&ws) => "the cards in this project's folder".to_string(),
+            TrackerKind::Fs { root, .. } => {
+                let home = std::env::var_os("HOME").and_then(|h| Some(format!("~/{}", root.strip_prefix(h).ok()?.display())));
+                format!("the cards in {}", home.unwrap_or_else(|| root.display().to_string()))
+            }
+            TrackerKind::GitHub { repo: Some(repo) } => format!("the GitHub issues of {}", repo.as_str()),
+            TrackerKind::GitHub { repo: None } => "the GitHub issues of this repository".to_string(),
+        })
     }
 
     /// One command for four callers: the card modal's Save, a drag-and-drop, the

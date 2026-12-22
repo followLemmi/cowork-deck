@@ -365,18 +365,24 @@ impl TaskProvider for GhIssueProvider<'_> {
         Ok(cards)
     }
 
-    /// The new issue's number is not knowable: none of the write commands takes
-    /// `--json`. `create` does print the new issue's URL (observed while filing
-    /// #117), so the number is recoverable — and is deliberately not taken from
-    /// there: the refetch needs no fact about `gh`'s output and survives a change
-    /// to it, which is decision 10's ruling. The board refetches, and
-    /// the new issue arrives like any other; the card returned here carries the
-    /// draft's own fields and no id, and its only caller discards it.
+    fn read(&self, project: &str, id: &str) -> Result<Task, TaskError> {
+        Ok(Task { project: project.to_string(), ..self.resolve(id)? })
+    }
+
+    /// The new issue's number is only known from the address `create` prints, since
+    /// none of the write commands takes `--json`. A session that files one is told it.
+    /// Nothing else rests on it: the board refetches, and where `gh` prints something
+    /// else the id is empty, which whoever asks for one has to expect.
     fn create(&self, draft: TaskDraft) -> Result<Task, TaskError> {
-        (self.run)(&issue_create_argv(&self.repo()?, &draft.title), Some(&draft.body))
+        let said = (self.run)(&issue_create_argv(&self.repo()?, &draft.title), Some(&draft.body))
             .map_err(TaskError::Remote)?;
+        let made = said.lines().map(str::trim).find_map(|l| {
+            let (_, n) = l.strip_prefix("https://")?.rsplit_once("/issues/")?;
+            Some((n.parse::<u64>().ok()?.to_string(), l.to_string()))
+        });
+        let (id, path) = made.unwrap_or_default();
         Ok(Task {
-            id: String::new(),
+            id,
             title: draft.title,
             kind: KindId(String::new()),
             status: StepId("open".to_string()),
@@ -386,7 +392,7 @@ impl TaskProvider for GhIssueProvider<'_> {
             origin: TaskOrigin::Human,
             session: None,
             body: draft.body,
-            path: String::new(),
+            path,
             damaged: None,
             conflict: false,
             labels: Vec::new(),
@@ -1037,9 +1043,26 @@ mod tests {
                 session: None,
             })
             .unwrap();
-        assert_eq!(made.id, "", "the number comes from the refetch, not from gh's output");
+        assert_eq!(made.id, "", "nothing in that says what it is called");
         assert_eq!(made.title, "A title");
         assert_eq!(made.status.as_str(), "open");
+    }
+
+    /// What `gh issue create` prints on success, after whatever else it has to say.
+    #[test]
+    fn a_new_issue_is_called_what_its_address_says() {
+        let (p, _) = provider(vec![Ok("Creating issue in acme/shop\n\nhttps://github.com/acme/shop/issues/57\n".into())]);
+        let made = p
+            .create(crate::tasks::model::TaskDraft {
+                title: "A title".into(),
+                kind: KindId(String::new()),
+                body: String::new(),
+                project: "deck".into(),
+                origin: TaskOrigin::Session,
+                session: None,
+            })
+            .unwrap();
+        assert_eq!((made.id.as_str(), made.path.as_str()), ("57", "https://github.com/acme/shop/issues/57"));
     }
 
     #[test]
