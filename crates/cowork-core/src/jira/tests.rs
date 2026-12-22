@@ -140,6 +140,9 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         return (401, "X-Seraph-LoginReason: AUTHENTICATED_FAILED\r\n", json!({ "message": "Client must be authenticated to access this resource.", "status-code": 401 }));
     }
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    if let Some(rest) = path.strip_prefix("/rest/agile/1.0/") {
+        return agile(like, method, rest, query, body);
+    }
     let rest = path.strip_prefix("/rest/api/3").unwrap();
     let parts: Vec<&str> = rest.split('/').skip(1).collect();
     match (method, &parts[..]) {
@@ -156,6 +159,10 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         }
         ("POST", ["search", "jql"]) => {
             let jql = body["jql"].as_str().unwrap();
+            if jql.starts_with("key = ") {
+                let found: Vec<&Value> = like.issues.iter().filter(|i| jql == format!("key = \"{}\"", i["key"].as_str().unwrap())).collect();
+                return if found.is_empty() { (400, "", json!({ "errorMessages": ["An issue with that key does not exist for field 'key'."] })) } else { ok(json!({ "issues": found })) };
+            }
             if jql.contains("nonsense") {
                 return (400, "", json!({ "errorMessages": ["Field 'nonsense' does not exist."], "errors": {} }));
             }
@@ -182,8 +189,13 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         ] })),
         ("POST", ["issue"]) if like.lacks.contains(&"CREATE_ISSUES") => (403, "", json!({ "errorMessages": ["You do not have permission to create issues in this project."] })),
         ("POST", ["issue"]) => (201, "", json!({ "id": "9", "key": "SHOP-9" })),
-        ("GET", ["issue", key, "transitions"]) if key.starts_with("SHOP") => ok(json!({ "transitions": [
-            { "id": "11", "name": "Start", "to": { "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
+        ("GET", ["issue", _, "comment"]) => ok(json!({ "total": 7, "comments": [
+            { "id": "2", "author": { "displayName": "Bo" }, "created": "2026-12-03T10:00:00.000+0100", "body": adf::from_markdown("Newer") },
+            { "id": "1", "author": { "displayName": "Ann" }, "created": "2026-12-02T10:00:00.000+0100", "body": adf::from_markdown("Older") },
+        ] })),
+        ("POST", ["issue", _, "comment"]) => (201, "", json!({ "id": "3", "author": { "displayName": "Ann" }, "created": "2026-12-04T10:00:00.000+0100", "body": body["body"] })),
+        ("GET", ["issue", _, "transitions"]) => ok(json!({ "transitions": [
+            { "id": "11", "name": "Start", "to": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
         ] })),
         ("POST", ["issue", _, "transitions"]) => (204, "", Value::Null),
         ("GET", ["issue", key]) => {
@@ -191,6 +203,36 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
             let key = if *key == "SHOP-7" { "BANK-1" } else { key };
             like.issues.iter().find(|i| i["key"] == key).map_or_else(|| none("Issue does not exist or you do not have permission to see it."), |i| ok(i.clone()))
         }
+        _ => panic!("nobody asks {method} {path}"),
+    }
+}
+
+/// The part of Jira that knows of boards. Board 1 has sprints and 2 has none.
+fn agile(like: &Site, method: &str, path: &str, query: &str, body: &Value) -> (u16, &'static str, Value) {
+    let ok = |v: Value| (200, "", v);
+    let parts: Vec<&str> = path.split('/').collect();
+    let within = |key: &str| like.issues.iter().filter(|i| i["key"].as_str().unwrap().starts_with(key)).cloned().collect::<Vec<_>>();
+    // Two to a page, whatever was asked for.
+    let page = |all: Vec<Value>| {
+        let from: usize = query.split('&').find_map(|q| q.strip_prefix("startAt=")).unwrap().parse().unwrap();
+        json!({ "startAt": from, "total": all.len(), "issues": all.into_iter().skip(from).take(2).collect::<Vec<_>>() })
+    };
+    match (method, &parts[..]) {
+        ("GET", ["board"]) => ok(json!({ "isLast": true, "values": [{ "id": 1, "name": "Shop board", "type": "scrum" }, { "id": 2, "name": "Ops", "type": "kanban" }] })),
+        ("GET", ["board", _, "configuration"]) => ok(json!({ "ranking": { "rankCustomFieldId": 10019 }, "columnConfig": { "columns": [
+            { "name": "To do", "statuses": [{ "id": "1" }] }, { "name": "Doing", "statuses": [{ "id": "3" }, { "id": "4" }], "max": 3 },
+        ] } })),
+        ("GET", ["board", "1", "sprint"]) => ok(json!({ "isLast": true, "values": [
+            { "id": 7, "name": "Sprint 7", "state": "active", "goal": "Pay by card", "endDate": "2026-12-30T10:00:00.000Z" }, { "id": 8, "name": "Sprint 8", "state": "future" },
+        ] })),
+        ("GET", ["board", "2", "sprint"]) => (400, "", json!({ "errorMessages": ["The board does not support sprints"] })),
+        ("GET", ["board", _, "quickfilter"]) => ok(json!({ "isLast": true, "values": [{ "id": 5, "name": "Only bugs", "jql": "type = Bug" }] })),
+        ("GET", ["board", _, "quickfilter", "5"]) => ok(json!({ "id": 5, "name": "Only bugs", "jql": "type = Bug" })),
+        ("GET", ["board", _, "issue"]) => ok(page(like.issues.clone())),
+        ("GET", ["board", _, "sprint", "7", "issue"]) => ok(page(within("SHOP"))),
+        ("GET", ["board", _, "backlog"]) => ok(page(within("BANK"))),
+        ("PUT", ["issue", "rank"]) if body["rankAfterIssue"] == "BANK-1" => (207, "", json!({ "entries": [{ "issueId": 1, "status": 403, "errors": ["You may not rank it."] }] })),
+        ("PUT", ["issue", "rank"]) => (204, "", Value::Null),
         _ => panic!("nobody asks {method} {path}"),
     }
 }
@@ -396,4 +438,80 @@ fn a_workspace_is_bound_to_a_project_that_was_checked() {
     assert!(!said.contains(&account.id) && !said.contains(&jira.site) && !said.contains("jira"), "{said}");
     let back = crate::sync::projection::merge_workspace(&wire, Some(&saved));
     assert_eq!(serde_json::to_value(&back).unwrap()["tracker"], kept["tracker"]);
+}
+
+fn connected() -> (FakeJira, tempfile::TempDir, Accounts, String) {
+    let jira = FakeJira::start();
+    let (dir, all) = accounts();
+    let id = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap().id;
+    (jira, dir, all, id)
+}
+
+#[test]
+fn a_board_opens_with_its_own_columns_and_one_without_sprints_has_none() {
+    let (_jira, _dir, all, id) = connected();
+    let boards = all.boards(&id, "shop").unwrap();
+    assert_eq!(boards.iter().map(|b| (b.id, b.name.as_str(), b.sprints)).collect::<Vec<_>>(), [(1, "Shop board", true), (2, "Ops", false)]);
+    let laid = all.open_board(&id, 1).unwrap();
+    assert_eq!(laid.columns.iter().map(|c| (c.name.as_str(), c.states.join(","), c.max)).collect::<Vec<_>>(), [("To do", "1".into(), None), ("Doing", "3,4".into(), Some(3))]);
+    assert_eq!(laid.sprints.iter().map(|s| (s.id, s.active)).collect::<Vec<_>>(), [(7, true), (8, false)]);
+    assert_eq!((laid.filters[0].name.as_str(), laid.ranked), ("Only bugs", true));
+    assert_eq!(all.open_board(&id, 2).unwrap().sprints, []);
+}
+
+#[test]
+fn the_cards_of_a_board_are_read_to_the_last_page_and_are_of_every_project_on_it() {
+    let (jira, _dir, all, id) = connected();
+    let keys = |c: board::Cards| c.cards.into_iter().map(|c| c.key).collect::<Vec<_>>();
+    assert_eq!(keys(all.board_cards(&id, 2, &board::Which::default()).unwrap()), ["SHOP-1", "SHOP-2", "BANK-1"]);
+    let asked = jira.asked("/board/2/issue");
+    assert_eq!(asked.len(), 2);
+    assert!(asked[0].1.contains("updated"), "what was done long ago is left out: {}", asked[0].1);
+    let sprint = board::Which { sprint: Some(7), filters: vec![5], ..Default::default() };
+    assert_eq!(keys(all.board_cards(&id, 1, &sprint).unwrap()), ["SHOP-1", "SHOP-2"]);
+    let asked = &jira.asked("/sprint/7/issue")[0].1;
+    assert!(asked.contains("Bug") && !asked.contains("updated%20"), "{asked}");
+    assert_eq!(keys(all.board_cards(&id, 1, &board::Which { backlog: true, ..Default::default() }).unwrap()), ["BANK-1"]);
+}
+
+#[test]
+fn a_search_takes_a_key_or_words_and_nothing_a_person_types_is_an_error() {
+    let (jira, _dir, all, id) = connected();
+    assert_eq!(all.find(&id, "bank-1", Some("SHOP")).unwrap().cards[0].key, "BANK-1");
+    // None has this key, so it is looked for as words.
+    assert!(!all.find(&id, "SHOP-77", None).unwrap().cards.is_empty());
+    all.find(&id, "\"pill\" AND (blin", Some("SHOP")).unwrap();
+    let asked = jira.asked("/search/jql").pop().unwrap().2;
+    assert_eq!(asked["jql"], "project = \"SHOP\" AND text ~ \"pill AND blin*\" ORDER BY updated DESC");
+    let before = jira.asked("").len();
+    assert!(all.find(&id, " (( ", None).unwrap().cards.is_empty());
+    assert_eq!(jira.asked("").len(), before, "nothing to look for is not looked for");
+}
+
+#[test]
+fn an_opened_issue_has_its_text_its_discussion_and_where_it_can_go() {
+    let (_jira, _dir, all, id) = connected();
+    // Of a project no workspace is bound to: this is the person's page.
+    assert_eq!(all.open_issue(&id, "BANK-1").unwrap().card.project, "BANK");
+    let issue = all.open_issue(&id, "shop-1").unwrap();
+    assert_eq!((issue.card.title.as_str(), issue.body.as_str()), ("The pill blinks", "It says **why**."));
+    assert_eq!(issue.comments.iter().map(|c| c.body.as_str()).collect::<Vec<_>>(), ["Older", "Newer"]);
+    assert_eq!((issue.earlier, issue.moves[0].id.as_str(), issue.moves[0].to.id.as_str()), (5, "11", "3"));
+    for bad in ["../myself", "SHOP", "SHOP-1/x", "-1"] {
+        assert!(all.open_issue(&id, bad).unwrap_err().contains("is not the key of an issue"), "{bad}");
+    }
+}
+
+#[test]
+fn a_card_is_moved_ordered_and_commented_on_and_an_order_jira_did_not_take_is_said() {
+    let (jira, _dir, all, id) = connected();
+    all.move_issue(&id, "SHOP-1", "11").unwrap();
+    assert_eq!(jira.asked("/transitions")[0].2, json!({ "transition": { "id": "11" } }));
+    all.rank_issue(&id, "SHOP-1", Some("SHOP-2"), None).unwrap();
+    assert_eq!(jira.asked("/rank")[0].2, json!({ "issues": ["SHOP-1"], "rankBeforeIssue": "SHOP-2" }));
+    // It answers with success, and says inside that it did not.
+    assert_eq!(all.rank_issue(&id, "SHOP-1", None, Some("BANK-1")).unwrap_err(), "Jira says: You may not rank it.");
+    let said = all.comment(&id, "SHOP-1", "Done in **main**.").unwrap();
+    assert_eq!((said.by.as_str(), said.body.as_str()), ("Ann", "Done in **main**."));
+    assert!(all.comment(&id, "SHOP-1", "  ").is_err());
 }

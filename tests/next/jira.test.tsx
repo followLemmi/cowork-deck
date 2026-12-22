@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../src/next/App";
+import { Deck } from "../../src/next/deck";
+import { fakeHost } from "../../src/next/fake-host";
+import { besideOf, passes, put, timeOf, type JiraCard } from "../../src/next/jira-board";
+
+const card = (key: string, state = "1", more: Partial<JiraCard> = {}): JiraCard =>
+  ({ key, title: key, url: "", project: "S", state: { id: state, name: state, done: false }, kind: "Task", labels: [], updated: "", ...more });
+
+describe("where a card is put", () => {
+  const list = ["a", "b", "c"].map((k) => card(k));
+  it("is told to Jira by what it stands beside, and not at all where nothing changed", () => {
+    expect(besideOf(list, "a", "c")).toEqual({ before: "c" });
+    expect(besideOf(list, "a", null)).toEqual({ after: "c" });
+    expect(besideOf(list, "a", "b")).toBeNull();
+    expect(besideOf(list, "c", null)).toBeNull();
+    expect(besideOf(list, "new", null)).toEqual({ after: "c" });
+    expect(besideOf([], "new", null)).toBeNull();
+  });
+  it("is shown at once, with its new state", () => {
+    const to = { id: "3", name: "Doing", done: false };
+    expect(put(list, "a", to, { after: "b" }).map((c) => c.key + c.state.id)).toEqual(["b1", "a3", "c1"]);
+    expect(put(list, "c", null, { before: "a" }).map((c) => c.key)).toEqual(["c", "a", "b"]);
+    expect(put(list, "a", to, null).map((c) => c.key + c.state.id)).toEqual(["a3", "b1", "c1"]);
+  });
+  it("is sifted by person, type and label together", () => {
+    const all = [card("a", "1", { assignee: { id: "u", name: "U" }, labels: ["web"] }), card("b"), card("c", "1", { kind: "Bug", labels: ["web"] })];
+    const keys = (who: string, kind: string, label: string) => all.filter(passes({ who, kind, label })).map((c) => c.key).join("");
+    expect([keys("", "", ""), keys("u", "", ""), keys("nobody", "", ""), keys("nobody", "Bug", "web")]).toEqual(["abc", "a", "bc", "c"]);
+  });
+  it("knows Jira's time zones", () => {
+    expect(timeOf("2026-12-01T10:00:00.000+0100")).toBe(Date.UTC(2026, 11, 1, 9));
+  });
+});
+
+let root: Root;
+let page: HTMLElement;
+let deck: Deck;
+let calls: [string, Record<string, unknown>][];
+
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  localStorage.clear();
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+  calls = [];
+  const host = fakeHost(new URLSearchParams("jira"));
+  const call = host.call.bind(host);
+  host.call = ((method: string, params: Record<string, unknown>) => { calls.push([method, params]); return call(method, params); }) as typeof host.call;
+  deck = new Deck(host);
+  void deck.connect();
+  await wait(400);
+  act(() => root.render(<App deck={deck} />));
+  await wait(50);
+  act(() => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Jira")!.click());
+  await pick("Project", "SHOP");
+});
+afterEach(() => {
+  act(() => root.unmount());
+  page.remove();
+  vi.useRealTimers();
+});
+
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const pick = async (label: string, value: string) => {
+  await wait(50);
+  act(() => {
+    const into = page.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+    into.value = value;
+    into.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await wait(50);
+};
+const type = async (into: HTMLInputElement | HTMLTextAreaElement, text: string) => {
+  act(() => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(into), "value")!.set!.call(into, text);
+    into.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await wait(400);
+};
+const at = (key: string) => page.querySelector<HTMLElement>(`[data-key="SHOP-${key}"]`)!;
+const column = (name: string) => [...page.querySelectorAll(`.jira-column[aria-label="${name}"] [data-key]`)].map((c) => (c as HTMLElement).dataset.key!.slice(5));
+const key = async (on: HTMLElement, key: string, altKey = false) => {
+  act(() => { on.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true })); });
+  await wait(50);
+};
+const button = (text: string) => [...page.querySelectorAll("button")].find((b) => b.textContent === text || b.ariaLabel === text)!;
+const click = async (on: HTMLElement) => { act(() => on.click()); await wait(50); };
+const did = (method: string) => calls.filter(([m]) => m === method).map(([, p]) => p);
+const said = () => [...page.querySelectorAll(".jira-said")].map((p) => p.textContent).join(" ");
+
+/** Take a card by the mouse and hold it over a column, before another card or at its end. */
+function hold(key: string, over: string, before: string | null) {
+  const cards = [...page.querySelectorAll<HTMLElement>(`.jira-column[aria-label="${over}"] [data-key]`)];
+  cards.forEach((c, n) => { c.getBoundingClientRect = () => ({ top: n * 100, height: 80, left: 0, width: 200 }) as DOMRect; });
+  const y = before ? cards.findIndex((c) => c.dataset.key === `SHOP-${before}`) * 100 : 5000;
+  document.elementFromPoint = () => page.querySelector(`.jira-column[aria-label="${over}"]`);
+  const send = (on: EventTarget, type: string, x: number, y: number) => act(() => { on.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y })); });
+  send(at(key), "pointerdown", 0, 0);
+  send(window, "pointermove", 40, y);
+  return { drop: async () => { send(window, "pointerup", 40, y); await wait(50); } };
+}
+
+it("shows the board of the running sprint by its own columns", () => {
+  expect(column("To do")).toEqual(["12", "15", "17"]);
+  expect(column("In progress")).toEqual(["11", "9"]);
+  expect(page.querySelector<HTMLSelectElement>('[aria-label="Sprint"]')!.selectedOptions[0].textContent).toBe("Sprint 7");
+});
+
+it("moves a card where it is dropped, and orders it there", async () => {
+  await hold("14", "In progress", "9").drop();
+  // Two states are in that column, and Jira would let it into both.
+  expect(said()).toContain("In progress has several states");
+  await click(button("Blocked"));
+  expect(column("In progress")).toEqual(["11", "14", "9"]);
+  expect(did("move_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", transition: "t4" }]);
+  expect(did("rank_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", before: "SHOP-9" }]);
+  expect(page.querySelector(".jira-issue"), "a drop is no click").toBeNull();
+});
+
+it("shows where a held card cannot go, says why it was not taken, and lets it go with Escape", async () => {
+  const held = hold("12", "Done", null);
+  await wait(50);
+  expect([...page.querySelectorAll(".shut")].map((c) => c.getAttribute("aria-label"))).toEqual(["Done"]);
+  await held.drop();
+  expect(said()).toContain("SHOP-12 cannot go from To Do to Done. Jira lets it go to");
+  expect(did("move_jira_issue")).toEqual([]);
+
+  const again = hold("12", "In review", null);
+  await key(document.body, "Escape");
+  await again.drop();
+  expect(page.querySelector(".ghost")).toBeNull();
+  expect(did("move_jira_issue")).toEqual([]);
+});
+
+it("puts a card back when Jira refuses it", async () => {
+  await hold("17", "In review", null).drop();
+  expect(said()).toContain("SHOP-17 was not moved. Jira says: resolution");
+  expect(column("To do")).toEqual(["12", "15", "17"]);
+});
+
+it("can be worked from the keyboard", async () => {
+  at("12").focus();
+  await key(at("12"), "ArrowDown");
+  expect((document.activeElement as HTMLElement).dataset.key).toBe("SHOP-15");
+  await key(at("15"), "ArrowUp", true);
+  expect(column("To do")).toEqual(["15", "12", "17"]);
+  await key(at("14"), "ArrowRight", true);
+  expect(column("Done")).toEqual(["14", "8"]);
+});
+
+it("narrows the board, and goes to the backlog", async () => {
+  await click(button("Only bugs"));
+  expect(column("To do")).toEqual(["15"]);
+  await click(button("Show all"));
+  await pick("Assigned to", "u1");
+  expect([column("To do"), column("In progress")]).toEqual([["17"], ["9"]]);
+  await click(button("Show all"));
+  await pick("Sprint", "backlog");
+  expect(column("To do")).toEqual(["21", "22"]);
+});
+
+it("finds an issue in the project or in all of them, opens it, moves it and answers in it", async () => {
+  await type(page.querySelector<HTMLInputElement>('[aria-label="Search Jira"]')!, "twice");
+  await click(button("Everywhere"));
+  await wait(400);
+  expect(did("find_jira_issues").map((p) => p.project)).toEqual(["SHOP", undefined]);
+  await click(page.querySelector<HTMLElement>(".jira-found .jira-row")!);
+  const pane = page.querySelector<HTMLElement>(".jira-issue")!;
+  expect(pane.textContent).toContain("The pay button can be pressed twice");
+  expect(pane.textContent).toContain("twice.mp4 2.4 MB");
+  await pick("State", "t5");
+  expect(pane.querySelector<HTMLSelectElement>("select")!.selectedOptions[0].textContent).toBe("In Review");
+  await type(pane.querySelector("textarea")!, "Fixed.");
+  await click(button("Comment"));
+  expect(did("comment_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-15", body: "Fixed." }]);
+  expect(pane.querySelectorAll("article")).toHaveLength(2);
+  expect(pane.querySelector("textarea")!.value).toBe("");
+  await key(pane, "Escape");
+  expect(page.querySelector(".jira-issue")).toBeNull();
+});
+
+it("reads the board again while it is looked at, but not under a held card", async () => {
+  const reads = () => did("list_jira_cards").length;
+  const was = reads();
+  await wait(60_000);
+  expect(reads()).toBe(was + 1);
+  hold("12", "In review", null);
+  await wait(60_000);
+  expect(reads()).toBe(was + 1);
+});

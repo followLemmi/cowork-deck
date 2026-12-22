@@ -7,6 +7,7 @@
 //! for it, held to its workspace's project and filter.
 
 mod adf;
+pub mod board;
 mod http;
 pub mod keep;
 mod provider;

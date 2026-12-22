@@ -292,6 +292,23 @@ connected. Text goes to Jira and comes from it as Markdown.
 What is done with a session's own shell is as with any other secret of the person's: a process of the same user
 can ask the keychain too. The deck gives it no way there and no hint.
 
+##### The Jira page
+
+The person's page shows every project and board the account can open. The workspace's scope does not narrow it
+(ADR-0025), and no agent has a tool for any of this.
+
+- `list_jira_boards{account, project}`, and `open_jira_board{account, board}`: the board's own columns with the
+  states in each, its running and coming sprints, and its filters.
+- `list_jira_cards{account, board, sprint? | backlog?, filters}`: up to 500 cards in the board's order. On a board
+  without sprints, what was done more than two weeks ago is left out.
+- `find_jira_issues{account, query, project?}`: by key, or by words. Signs of JQL in the words mean nothing.
+- `open_jira_issue{account, key}`: the text, the attachments, the last hundred comments and where it can go.
+- `list_jira_moves`, `move_jira_issue{transition}`, `rank_jira_issue{before | after}` and `comment_jira_issue{body}`
+  change an issue at once: the person did it by hand, so nobody is asked.
+
+A card can go only where Jira's workflow lets it, which is read when it is picked up. Boards are a part of Jira
+with scopes of its own, so a token with scopes that does not cover them opens issues and no boards.
+
 #### What an agent can do
 
 An agent whose project has a tracker is given four tools for it, on the `cowork` server that also has those for
