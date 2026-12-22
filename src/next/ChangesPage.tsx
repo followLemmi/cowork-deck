@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { adrift, commentOn, hunksOf, lineName, messageFor, unsent, type Changed, type Changes, type Comment, type Line, type Patch } from "./changes";
 import type { Deck } from "./deck";
+import { EditFile, OpenFile, unsaved } from "./EditFile";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
 
@@ -14,7 +15,7 @@ const OPEN = 12;
 
 /** Looked at again when the agent comes to rest, and now and then while it works. What
  *  was there stays until the next answer is. */
-function useChanges(deck: Deck, task: string, working: boolean) {
+function useChanges(deck: Deck, task: string, working: boolean, edited: boolean) {
   const [changes, set] = useState<Changes | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -34,7 +35,8 @@ function useChanges(deck: Deck, task: string, working: boolean) {
     };
     void look();
     return () => { left = true; clearTimeout(timer); };
-  }, [deck, task, working]);
+    // What a person edits changes it too.
+  }, [deck, task, working, edited]);
   return { changes, problem };
 }
 
@@ -121,7 +123,7 @@ function Lines({ file, patch, comments, keep }: { file: Changed; patch: Patch; c
 
 const HOW: Record<Changed["how"], string> = { added: "new", changed: "", deleted: "deleted", renamed: "renamed" };
 
-function File({ deck, task, base, file, begin, comments, keep }: {
+function File({ deck, task, base, file, begin, comments, keep, edit }: {
   deck: Deck;
   task: string;
   base: string;
@@ -130,6 +132,8 @@ function File({ deck, task, base, file, begin, comments, keep }: {
   begin: boolean;
   comments: Comment[];
   keep: Keep;
+  /** Not where there is nothing to edit. */
+  edit?: () => void;
 }) {
   const [open, setOpen] = useState(begin);
   const [patch, setPatch] = useState<Patch | null>(null);
@@ -148,13 +152,16 @@ function File({ deck, task, base, file, begin, comments, keep }: {
   const slash = path.lastIndexOf("/") + 1;
   return (
     <li className="sheet file">
-      <button type="button" className="line" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="chevron" />
-        <span className="name cut" title={was ? `${was} → ${path}` : path}><span className="dim">{path.slice(0, slash)}</span>{path.slice(slash)}</span>
-        {mine > 0 && <span className="mine">{mine} to send</span>}
-        {HOW[file.how] && <span className="dim">{HOW[file.how]}</span>}
-        {binary ? <span className="dim">not text</span> : <span className="size"><span className="plus">+{added}</span> <span className="minus">−{removed}</span></span>}
-      </button>
+      <div className="head">
+        <button type="button" className="line" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name="chevron" />
+          <span className="name cut" title={was ? `${was} → ${path}` : path}><span className="dim">{path.slice(0, slash)}</span>{path.slice(slash)}</span>
+          {mine > 0 && <span className="mine">{mine} to send</span>}
+          {HOW[file.how] && <span className="dim">{HOW[file.how]}</span>}
+          {binary ? <span className="dim">not text</span> : <span className="size"><span className="plus">+{added}</span> <span className="minus">−{removed}</span></span>}
+        </button>
+        {edit && <Button look="edged" aria-label={`Edit ${path}`} onClick={edit}>Edit</Button>}
+      </div>
       {open && (problem ? <p className="bad none" role="alert">{problem}</p>
         : binary ? <p className="dim none">It is not text, so there are no lines to show.</p>
         : patch && <Lines file={file} patch={patch} comments={comments} keep={keep} />)}
@@ -162,17 +169,20 @@ function File({ deck, task, base, file, begin, comments, keep }: {
   );
 }
 
-export function ChangesPage({ deck, task, session, working, uncommitted, send }: {
+export function ChangesPage({ deck, task, session, working, uncommitted, here, send }: {
   deck: Deck;
   task: string;
   session: string;
   working: boolean;
   /** How many files hold what is not committed. */
   uncommitted: number;
+  /** Its copy is there, so that files can be edited. */
+  here: boolean;
   /** Tell the agent, and go back to the conversation. */
   send: (text: string) => Promise<unknown>;
 }) {
-  const { changes, problem } = useChanges(deck, task, working);
+  const [editing, edit] = useState<string | null>(null);
+  const { changes, problem } = useChanges(deck, task, working, editing !== null);
   const [comments, set] = useState<Comment[]>(() => unsent.get(session) ?? []);
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -197,9 +207,17 @@ export function ChangesPage({ deck, task, session, working, uncommitted, send }:
   const total = files.length + (changes?.more ?? 0);
   // A file that is back as it was has nowhere to show what was said about it.
   const gone = changes ? comments.filter((c) => !files.some((f) => f.path === c.path)) : [];
+  if (editing !== null) return <EditFile key={editing} deck={deck} task={task} path={editing} close={() => edit(null)} />;
+  const left = here ? unsaved(task) : [];
   return (
     <div className="page scroll changes">
       <div className="all">
+        {left.length > 0 && (
+          <p className="left">
+            <span className="dim">Edited and not saved:</span>
+            {left.map((path) => <Button key={path} look="edged" onClick={() => edit(path)}>{path}</Button>)}
+          </p>
+        )}
         {problem && <p className="failure" role="alert">{problem}</p>}
         {changes && total === 0 && <p className="aside"><span>{working ? "Nothing is changed yet" : "Nothing is changed"}</span></p>}
         {changes && total > 0 && (
@@ -211,9 +229,11 @@ export function ChangesPage({ deck, task, session, working, uncommitted, send }:
         <ul className="files" aria-label="Changed files">
           {files.map((f, i) => (
             <File key={f.path} deck={deck} task={task} base={changes!.base} file={f} begin={i < OPEN && f.added + f.removed <= SHORT && f.how !== "deleted"}
-              comments={comments} keep={keep(f.path)} />
+              comments={comments} keep={keep(f.path)}
+              edit={here && f.how !== "deleted" && !f.binary ? () => edit(f.path) : undefined} />
           ))}
         </ul>
+        {here && <OpenFile deck={deck} task={task} open={edit} />}
         {gone.length > 0 && (
           <section className="sheet file" aria-label="On files that are not changed any more">
             {gone.map((c, i) => (

@@ -26,6 +26,16 @@ export interface Patch {
   cut: boolean;
 }
 
+/** `files::Written`: what became of a person's text. */
+export interface Written {
+  /** Not if the file was changed meanwhile in the same lines. */
+  saved: boolean;
+  /** Changes made meanwhile in other lines are in it too. */
+  merged: boolean;
+  /** What is in the file now. */
+  text: string;
+}
+
 export interface Line {
   kind: "same" | "added" | "removed";
   /** Its number before and after, where it is in either. */

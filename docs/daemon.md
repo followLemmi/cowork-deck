@@ -354,6 +354,13 @@ is not in it. Once the copy is gone, it is what the branch holds. `read_patch{ta
 file's lines as git writes them, up to 256 KB. The agent's own index is not touched: git compares with a
 temporary one.
 
+A person can also edit the copy's files by hand: `list_files{task}`, `read_file{task, path}` and
+`write_file{task, path, text, from}`, where `from` is the text the person began with. If the file is
+something else by then, git puts both changes together. Where they are about the same lines, nothing is
+written, and the answer is `saved: false` with what the file holds now. A path is held to the copy, links
+followed, and git's own files are left out. A file over 1 MB, one that is not UTF-8 text and one with
+mixed line breaks are refused, since they could not be written back as they were.
+
 The window keeps what a person writes about the lines until they send it. It goes to the agent as one
 ordinary message, which names the file and the line and quotes it, since the line may have moved by then.
 

@@ -163,6 +163,18 @@ impl Conversations {
         self.shared.tasks.patch(id, path, was).map_err(failed)
     }
 
+    pub fn files_of(&self, id: &str) -> Result<Vec<String>, WireError> {
+        self.shared.tasks.files(id).map_err(failed)
+    }
+
+    pub fn read_file(&self, id: &str, path: &str) -> Result<String, WireError> {
+        self.shared.tasks.read_file(id, path).map_err(failed)
+    }
+
+    pub fn write_file(&self, id: &str, path: &str, text: &str, from: &str) -> Result<crate::work::files::Written, WireError> {
+        self.shared.tasks.write_file(id, path, text, from).map_err(failed)
+    }
+
     /// Set a task down as done and delete its copy, or leave the copy if it holds what
     /// is not committed. The next message takes the task up again.
     pub fn finish_task(&self, id: &str) -> Result<Standing, WireError> {
