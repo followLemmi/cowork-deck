@@ -68,6 +68,9 @@ pub struct Sender {
     pub session: String,
     /// As it was then: the session may be gone by now.
     pub title: String,
+    /// Where it is, when that is another machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<super::far::Machine>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,6 +218,9 @@ pub struct Listed {
     /// The session that started it, which may be gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// The machine that one is on, if it is another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_on: Option<super::far::Machine>,
     /// Tokens it has used so far.
     pub spent: u64,
     /// The messages of other sessions that wait for it, by their ids.

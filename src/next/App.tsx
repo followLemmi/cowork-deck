@@ -7,10 +7,10 @@ import type { Deck, DeckState } from "./deck";
 import { Elsewhere, usePages } from "./elsewhere";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
-import { MachineLine, MachinesPage, type Looking } from "./Machines";
+import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
-import { sessionsOf, type Session } from "./model";
+import { farOf, sessionsOf, type Session } from "./model";
 import { New } from "./New";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
@@ -80,7 +80,16 @@ export function App({ deck, looking, wanted, seen }: {
   const back = looking?.current ? () => looking.choose(null) : undefined;
   const elsewhere = looking?.current ? looking.machines.read().hosts.find((h) => h.id === looking.current)?.name ?? "the other machine" : null;
   const pages = usePages(deck.host, elsewhere);
-  const others = useMemo(() => ({ sessions, open: (id: string) => go({ at: "session", id }) }), [sessions]);
+  const others = useMemo(() => ({
+    sessions,
+    far: known ? farOf(known) : [],
+    waiting: known?.far?.waiting ?? [],
+    open: (id: string, on?: { id: string }) => {
+      if (!on) return () => go({ at: "session", id });
+      const to = looking && wayTo(looking.machines.read(), on.id);
+      return to === undefined ? null : () => looking!.visit(to, id);
+    },
+  }), [sessions, known, looking]);
 
   if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
   if (!known) {

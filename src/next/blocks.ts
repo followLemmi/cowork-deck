@@ -14,6 +14,8 @@ export interface StartedOne {
   id: string;
   title: string;
   project: string | null;
+  /** The other machine it is on, by name. */
+  machine?: string;
 }
 
 /** A message to another session. */
@@ -22,6 +24,8 @@ export interface SentOne {
   to: string;
   title: string;
   text: string;
+  /** The other machine that one is on, by name. */
+  machine?: string | null;
 }
 
 /** The agent's own notes and lookups, which say nothing to a person. */
@@ -49,8 +53,8 @@ function startedBy(item: Of<"tool">): StartedOne[] | null {
 
 /** The message a call sent, if it did. */
 function sentBy(item: Of<"tool">): SentOne | null {
-  const { id, to, title } = cameOf<SentOne>(item, SEND) ?? {};
-  return id && to ? { id, to, title: title ?? "", text: String(item.input?.text ?? "") } : null;
+  const { id, to, title, machine } = cameOf<SentOne>(item, SEND) ?? {};
+  return id && to ? { id, to, title: title ?? "", machine, text: String(item.input?.text ?? "") } : null;
 }
 
 export function blocksOf(items: Item[], parent?: number): Block[] {

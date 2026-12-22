@@ -60,7 +60,7 @@ done
 
 /// The projects `a` and `b`, of which `a` lets its agents start sessions, and `b` lets
 /// Codex work on it.
-fn two() -> (Deck, Vec<tempfile::TempDir>) {
+pub(super) fn two() -> (Deck, Vec<tempfile::TempDir>) {
     let deck = deck();
     for (name, text) in [("agent", AGENT), ("agent-codex", CODEX), ("cowork_report", "")] {
         let path = deck.dir.path().join(name);
@@ -79,30 +79,30 @@ fn two() -> (Deck, Vec<tempfile::TempDir>) {
     (deck, kept)
 }
 
-fn read(deck: &Deck, what: &str) -> String {
+pub(super) fn read(deck: &Deck, what: &str) -> String {
     std::fs::read_to_string(deck.dir.path().join(what)).unwrap_or_default()
 }
 
-fn plan(deck: &Deck, sessions: Value) {
+pub(super) fn plan(deck: &Deck, sessions: Value) {
     std::fs::write(deck.dir.path().join("plan"), json!({ "sessions": sessions }).to_string()).unwrap();
 }
 
-fn chat(deck: &Deck, workspace: &str, text: &str) -> Arc<Conversation> {
+pub(super) fn chat(deck: &Deck, workspace: &str, text: &str) -> Arc<Conversation> {
     let listed = deck.all.start(Some(workspace.into()), text.into()).unwrap();
     deck.all.get(&listed.session).unwrap()
 }
 
-fn task(deck: &Deck, workspace: &str, text: &str) -> Arc<Conversation> {
+pub(super) fn task(deck: &Deck, workspace: &str, text: &str) -> Arc<Conversation> {
     let listed = deck.all.start_task(Some(workspace.into()), None, None, text.into()).unwrap();
     deck.all.get(&listed.session).unwrap()
 }
 
-async fn asked(c: &Conversation) -> Ask {
+pub(super) async fn asked(c: &Conversation) -> Ask {
     until(c, "the question", |h, _| !h.asks.is_empty()).await;
     lock(&c.state).asks[0].clone()
 }
 
-fn yes() -> Reply {
+pub(super) fn yes() -> Reply {
     Reply { allow: true, always: true, ..Reply::default() }
 }
 
@@ -320,13 +320,13 @@ async fn with_child(deck: &Deck, parent: &str, prompt: &str, agent: &str) -> (Ar
 }
 
 /// What the tool `name` answers the agent of `c`, and whether that is an error.
-fn call(c: &Arc<Conversation>, name: &str, input: Value) -> (Value, bool) {
+pub(super) fn call(c: &Arc<Conversation>, name: &str, input: Value) -> (Value, bool) {
     let answer = c.serve(0, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": input } }));
     let text = answer["result"]["content"][0]["text"].as_str().unwrap();
     (serde_json::from_str(text).unwrap_or_else(|_| json!(text)), answer["result"]["isError"] == true)
 }
 
-fn unread(c: &Conversation) -> usize {
+pub(super) fn unread(c: &Conversation) -> usize {
     lock(&c.state).listed().unread.len()
 }
 
@@ -383,7 +383,8 @@ async fn a_message_waits_answers_no_question_and_leaves_one_that_was_stopped_alo
     // Asked about something, it waits for the person whatever is written to it.
     let pushes = task(&deck, "a", "plan");
     let ask = asked(&pushes).await;
-    pushes.receive("yes, do that".into(), Sender { session: c.session(), title: "It".into() }).unwrap();
+    let from = Sender { session: c.session(), title: "It".into(), machine: None };
+    pushes.receive(Queued { id: "m".into(), text: "yes, do that".into(), files: Vec::new(), from: Some(from) }).unwrap();
     assert_eq!((state(&pushes), unread(&pushes)), (SessionState::WaitingInput, 1));
     pushes.answer(&ask.id, Reply::default()).unwrap();
     let said = rest(&pushes).await;

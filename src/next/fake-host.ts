@@ -5,7 +5,7 @@
  *  that breaks after a moment, `?old` a daemon of an earlier release. Another
  *  machine is `machine`: a server with one project, reached through a relay at
  *  first and then directly. */
-import { fakeChats } from "./fake-chats";
+import { fakeChats, HERE, SERVER } from "./fake-chats";
 import { fakeShells } from "./fake-shell";
 import type { Heard, Host, NotAttached } from "./host";
 import type { Info, Placed, Reported, Tracker, Workspace } from "./model";
@@ -39,7 +39,7 @@ const started: [title: string, workspace: string | null, state: Reported, minute
 ];
 
 
-const SERVER: Machine = { id: "5e7a0c".padEnd(64, "0"), name: "build-server", pairedMs: Date.now() - 3 * 86_400_000 };
+const BUILD: Machine = { ...SERVER, pairedMs: Date.now() - 3 * 86_400_000 };
 
 export function fakeHost(ask: URLSearchParams, machine: string | null = null): Host {
   if (machine) return otherMachine(machine === SERVER.id, ask.get("route") === "ssh");
@@ -56,11 +56,11 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   }));
   const placed: Placed[] = started.map(([name], i) => ({ sessionId: `s${i}`, name }));
   // Pairing, as far as the window sees it.
-  let hosts: Machine[] = ask.has("empty") ? [] : [SERVER];
+  let hosts: Machine[] = ask.has("empty") ? [] : [BUILD];
   let devices: Machine[] = ask.has("empty") ? [] : [{ id: "a1b2c3".padEnd(64, "0"), name: "travel-laptop", pairedMs: now - 20 * 86_400_000 }];
   let notices = "all";
   const machines: Record<string, (p: Record<string, unknown>) => unknown> = {
-    this_device: () => ({ id: "d00d".padEnd(64, "f"), name: "workstation" }),
+    this_device: () => HERE,
     list_hosts: () => hosts,
     read_notices: () => ({ level: notices }),
     save_notices: ({ level }) => ({ level: (notices = String(level)) }),
@@ -208,11 +208,11 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void): R
   };
 }
 
-/** The server: one project and nothing running, through a relay and then direct,
+/** The server: one project and a session that one here started, through a relay and then direct,
  *  or over SSH with `?route=ssh`.
  *  Any other machine has unpaired this one. */
 function otherMachine(lets: boolean, bySsh: boolean): Host {
-  const chats = fakeChats(() => {}, true);
+  const chats = fakeChats(() => {}, true, lets);
   const answers: Record<string, unknown> = {
     list_workspaces: [{ id: "deploy", name: "deploy", color: "#7fb7be", path: "/srv/deploy" }],
     list_sessions: { you: "client-2", sessions: [] },

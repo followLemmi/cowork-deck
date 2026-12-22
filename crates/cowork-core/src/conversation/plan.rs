@@ -293,6 +293,7 @@ impl Conversations {
             work: Some(Work { task: task.id.clone(), copy: task.copy.path.clone(), agent: None }),
             words: text.into(),
             origin: None,
+            session: None,
             runs: None,
         });
         if begun.is_err() {
