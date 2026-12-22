@@ -12,7 +12,7 @@ import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
 import { farOf, sessionsOf, type JiraAccount, type Session } from "./model";
-import { New } from "./New";
+import { New, type Picked } from "./New";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
@@ -52,9 +52,9 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "agents" }
-  | { at: "jira" }
+  | { at: "jira"; issue?: string }
   | { at: "session"; id: string }
-  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session }
+  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked }
   | { at: "recipe"; workspace: string }
   /** `workspace`: one that has no folder on this machine yet. */
   | { at: "add"; workspace?: string }
@@ -146,10 +146,10 @@ export function App({ deck, looking, wanted, seen }: {
         </>} />
       <main className="stage">
         {here.at === "new" ? (
-          <New key={here.joining?.id ?? here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
+          <New key={here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} canTask={canTask}
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
-            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues}
+            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue) => go({ at: "jira", issue })}
             settle={(workspace) => go({ at: "recipe", workspace })} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : here.at === "add" ? (
@@ -158,7 +158,14 @@ export function App({ deck, looking, wanted, seen }: {
               added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
-          : here.at === "jira" ? <JiraPage deck={deck} accounts={jira} now={now} />
+          : here.at === "jira" ? (
+            <JiraPage deck={deck} accounts={jira} now={now} first={here.issue} work={canTask ? (account, card) => {
+              const begun = sessions.find((s) => s.task?.issue?.url === card.url && !s.agent);
+              return begun
+                ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
+                : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
+            } : undefined} />
+          )
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>

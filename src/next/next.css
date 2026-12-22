@@ -788,6 +788,18 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .jira-issue article strong { font-weight: 550; color: var(--fg); }
 .jira-issue form { display: grid; justify-items: end; gap: 8px; margin-top: 10px; }
 .jira-issue textarea { width: 100%; padding: 9px 11px; border: 0; border-radius: 9px; font: inherit; color: inherit; resize: vertical; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
+.jira-page > header > .button { flex: none; }
+.jira-state > .button { margin-left: auto; }
+.jira-assignee { display: flex; flex-wrap: wrap; gap: 6px; }
+.jira-assignee .jira-pick { margin: -5px 0 -5px -11px; }
+.jira-assignee .jira-pick select { background: none; }
+.jira-assignee .jira-pick select:hover { background: var(--hover); }
+.jira-assignee .field { width: 160px; }
+.jira-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.jira-thumbs:not(:empty) { margin-bottom: 8px; }
+.jira-issue .jira-new { justify-items: start; }
+.jira-issue .jira-new .button { justify-self: end; }
+.blank.new > .about { margin-top: 14px; }
 @media (max-width: 1080px) {
   .jira-main:has(> .jira-issue) { grid-template-columns: minmax(0, 1fr); }
   .jira-main > .jira-issue { position: absolute; inset: 0; background: var(--solid); border-left: 0; }

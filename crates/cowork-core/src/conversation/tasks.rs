@@ -28,6 +28,15 @@ impl Conversations {
     /// stays as it is. With `issue`, the work of that issue in the workspace's
     /// tracker, which the task is named after and the agent is told. Runs git.
     pub fn start_task(&self, workspace_id: Option<String>, chat: Option<String>, issue: Option<String>, words: Words) -> Result<Listed, WireError> {
+        self.start_task_from(workspace_id, chat, issue, None, words)
+    }
+
+    /// The same, where `jira` may name the account an issue is read by. A person picked
+    /// it on the Jira page, so it need not be of the workspace's tracker, and which
+    /// workspace its project's code is in is remembered.
+    pub fn start_task_from(
+        &self, workspace_id: Option<String>, chat: Option<String>, issue: Option<String>, jira: Option<String>, words: Words,
+    ) -> Result<Listed, WireError> {
         let words = self.shared.something(words, None)?;
         let chat = chat.map(|c| self.get(&c)).transpose()?;
         let (title, workspace_id) = match &chat {
@@ -45,7 +54,11 @@ impl Conversations {
         self.shared.open_for_work()?;
         self.shared.may_run(Some(&workspace_id))?;
         // Read before anything is made: an issue that cannot be read leaves nothing behind.
-        let card = issue.map(|id| self.shared.core.tasks_read(&workspace_id, &id)).transpose().map_err(failed)?;
+        let core = &self.shared.core;
+        let card = issue.map(|id| match &jira {
+            Some(account) => core.jira.as_work(account, &id),
+            None => core.tasks_read(&workspace_id, &id),
+        }).transpose().map_err(failed)?;
         let title = card.as_ref().map_or(title, |c| c.title.clone());
         let mut told = Vec::new();
         if let Some(card) = &card {
@@ -63,6 +76,7 @@ impl Conversations {
             Some(card) => Some(format!("The work of issue {}.", issue_name(&card.id, &card.path))),
             None => chat.as_ref().map(|_| format!("Goes on from the chat “{title}”.")),
         };
+        let code = workspace_id.clone();
         let begun = self.begin(Beginning {
             note,
             told: told.join("\n\n"),
@@ -76,6 +90,10 @@ impl Conversations {
             runs: None,
             review: false,
         });
+        if let (Ok(_), Some(account), Some(card)) = (&begun, &jira, &card) {
+            // Only a convenience: without it the person is asked again.
+            let _ = core.jira.remember_code(account, &card.id, &code);
+        }
         if begun.is_err() {
             // Nothing was made yet but the note that it is to be.
             let _ = self.shared.tasks.remove(&task.id, false, || Ok(()));

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Composer } from "./Composer";
 import { addToDraft } from "./drafts";
 import type { Start } from "./deck";
+import type { JiraCard } from "./jira-board";
 import { trackersOf, type Issue, type Session, type Workspace } from "./model";
 import { Button, Choice, Icon } from "./parts";
 
@@ -17,7 +18,10 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
-export function New({ workspaces, workspace, chat, joining, canTask, start, join, issues, settle }: {
+/** An issue picked on the Jira page. */
+export interface Picked { account: string; site: string; card: JiraCard }
+
+export function New({ workspaces, workspace, chat, joining, jira, canTask, start, join, issues, settle, codeOf, back }: {
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
   workspace: string | null;
@@ -25,6 +29,8 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
   chat?: Session;
   /** The task another agent is to join. */
   joining?: Session;
+  /** The issue of Jira a task is to be the work of. */
+  jira?: Picked;
   canTask: boolean;
   start: (what: Start, text: string, files: string[]) => Promise<unknown>;
   join?: (task: string, text: string, files: string[]) => Promise<unknown>;
@@ -32,6 +38,10 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
   issues?: (workspaceId: string) => Promise<Issue[]>;
   /** Go to the page of a workspace that has something to be settled. */
   settle?: (workspaceId: string) => void;
+  /** The workspace that work from a Jira project was last begun in. */
+  codeOf?: (account: string, project: string) => Promise<string | null>;
+  /** Back to an issue on the Jira page. */
+  back?: (key: string) => void;
 }) {
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
@@ -47,6 +57,7 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
   const draft = chat ? `task:${chat.id}` : from ? `issue:${id}:${from.id}` : "new";
   useState(() => { if (chat) addToDraft(draft, "Do what we agreed.", true); });
 
+  if (jira) return <FromJira jira={jira} workspaces={here} start={start} codeOf={codeOf} back={back} />;
   if (joining?.task && join) {
     const id = joining.task.id;
     return (
@@ -112,6 +123,50 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
           <Button look="edged" onClick={() => settle(id)}>Choose one</Button>
         </p>
       )}
+    </div>
+  );
+}
+
+/** Which code an issue is about is known where one project here is bound to its project
+ *  in Jira. Else it is asked once, and remembered when the work begins. */
+function FromJira({ jira: { account, site, card }, workspaces, start, codeOf, back }: {
+  jira: Picked;
+  workspaces: Workspace[];
+  start: (what: Start, text: string, files: string[]) => Promise<unknown>;
+  codeOf?: (account: string, project: string) => Promise<string | null>;
+  back?: (key: string) => void;
+}) {
+  const bound = workspaces.filter((w) => trackersOf(w).some((t) => t.type === "jira" && t.site === site && t.project === card.project));
+  const [chosen, choose] = useState<string | null>(null);
+  const [last, remember] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false;
+    codeOf?.(account, card.project).then((id) => { if (!gone) remember(id); }, () => {});
+    return () => { gone = true; };
+  }, [codeOf, account, card.project]);
+  const known = bound.length === 1 ? bound[0].id : last;
+  const id = [chosen, known].find((w) => workspaces.some((h) => h.id === w)) ?? "";
+  const draft = `jira:${card.url}`;
+  useState(() => addToDraft(draft, "Do what the issue asks.", true));
+  return (
+    <div className="blank new">
+      <h2>{card.title}</h2>
+      <p>{card.key}. {SAY.task[1]}</p>
+      <div className="about">
+        <label>
+          {id ? "in" : `Which project has the code of ${card.project}?`}
+          <span className="pick">
+            <select aria-label="Project" value={id} onChange={(e) => choose(e.target.value)}>
+              {!id && <option value="">Choose one</option>}
+              {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+            <Icon name="chevron" />
+          </span>
+        </label>
+        {back && <Button onClick={() => back(card.key)}>Back to Jira</Button>}
+      </div>
+      {id ? <Composer id={draft} placeholder="Describe the task" send={(text, files) => start({ kind: "task", workspaceId: id, issue: card.key, jira: account }, text, files)} />
+        : <p className="dim">It is asked once. The next issue of {card.project} starts in the same project.</p>}
     </div>
   );
 }
