@@ -265,7 +265,12 @@ impl Conversations {
             }
         }
         // Read again, since it may have been changed since; the brief stands in for it.
-        let card = task.issue.as_ref().and_then(|i| self.shared.core.tasks_resolve(task.workspace_id.clone(), i.id.clone()).ok());
+        // Also where the project has another tracker now, whose issue of that number
+        // is not this one.
+        let card = task.issue.as_ref().and_then(|i| {
+            let card = self.shared.core.tasks_resolve(task.workspace_id.clone(), i.id.clone()).ok()?;
+            (issue_of(&card).url == i.url).then_some(card)
+        });
         if let Some(card) = &card {
             told.push(issue_told(card));
         }

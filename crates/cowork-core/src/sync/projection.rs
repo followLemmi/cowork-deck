@@ -21,7 +21,7 @@
 //! place to be asked for it than a code review.
 
 use crate::model::{
-    Schedule, Skill, TrackerConfig, TrackerProvider, TrackerRoot, Workspace, WorkspaceGithub,
+    RepoName, Schedule, Skill, Tracked, TrackerConfig, TrackerProvider, TrackerRoot, Workspace, WorkspaceGithub,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -87,6 +87,11 @@ pub struct WireWorkspace {
     /// folder. Both are relative to a path that is resolved locally.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracker: Vec<WireTracker>,
+    /// The other repository whose GitHub issues are the tracker. Beside `tracker`
+    /// and not in it: a build that does not know a kind there cannot read the whole
+    /// workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracker_repo: Option<String>,
     /// The remote this workspace's folder points at.
     ///
     /// It travels because it is the only thing that can carry identity between
@@ -143,12 +148,18 @@ pub fn project_workspace(ws: &Workspace) -> WireWorkspace {
         }
     });
 
-    let (mut wire_tracker, mut needs_path) = (Vec::new(), false);
+    let (mut wire_tracker, mut tracker_repo, mut needs_path) = (Vec::new(), None, false);
     if let Some(t) = tracker {
-        let TrackerConfig { providers, previous_location: _local_history, version: _local_format } = t;
-        for p in providers {
+        let TrackerConfig { tracker, previous_location: _local_history, version: _local_format } = t;
+        let all = match tracker {
+            Tracked::None => &[][..],
+            Tracked::One(t) => std::slice::from_ref(t),
+            Tracked::Several(all) => all,
+        };
+        for p in all {
             match p {
-                TrackerProvider::GitHub => wire_tracker.push(WireTracker::Github),
+                TrackerProvider::GitHub { repo: None } => wire_tracker.push(WireTracker::Github),
+                TrackerProvider::GitHub { repo: Some(r) } => tracker_repo = Some(r.as_str().to_string()),
                 TrackerProvider::Fs { root: TrackerRoot::Project } => {
                     wire_tracker.push(WireTracker::ProjectFolder)
                 }
@@ -168,8 +179,16 @@ pub fn project_workspace(ws: &Workspace) -> WireWorkspace {
         github,
         repo: repo.map(str::to_string),
         tracker: wire_tracker,
+        tracker_repo,
         tracker_needs_path: needs_path,
     }
+}
+
+/// Whether every build says this tracker on the wire, so that a record without it
+/// means there is none.
+fn travels(t: &Tracked) -> bool {
+    use TrackerProvider::{Fs, GitHub};
+    matches!(t, Tracked::None | Tracked::One(GitHub { repo: None } | Fs { root: TrackerRoot::Project }))
 }
 
 /// A wire record back into a local one.
@@ -179,28 +198,36 @@ pub fn project_workspace(ws: &Workspace) -> WireWorkspace {
 /// this machine's disk, and letting it blank a working path would break a
 /// workspace on every pull.
 pub fn merge_workspace(wire: &WireWorkspace, local: Option<&Workspace>) -> Workspace {
-    let providers: Vec<TrackerProvider> = wire
+    let repo = wire.tracker_repo.clone().and_then(|r| RepoName::try_from(r).ok());
+    let arrived: Vec<TrackerProvider> = wire
         .tracker
         .iter()
         .map(|t| match t {
-            WireTracker::Github => TrackerProvider::GitHub,
+            WireTracker::Github => TrackerProvider::GitHub { repo: None },
             WireTracker::ProjectFolder => TrackerProvider::Fs { root: TrackerRoot::Project },
         })
+        .chain(repo.map(|r| TrackerProvider::GitHub { repo: Some(r) }))
         .collect();
+    let arrived = Tracked::from(arrived);
 
-    let tracker = match (local.and_then(|l| l.tracker.as_ref()), providers.is_empty()) {
+    let tracker = match (local.and_then(|l| l.tracker.as_ref()), &arrived) {
+        // What this machine has and the record does not speak of is kept: a folder
+        // of its own, a tracker this build or the other one cannot read, and which
+        // of several was chosen here.
+        (Some(l), Tracked::None) if !travels(&l.tracker) => Some(l.clone()),
+        (Some(l), Tracked::Several(_)) if matches!(l.tracker, Tracked::One(_)) => Some(l.clone()),
         // Nothing arrived and nothing is here: no tracker, rather than an empty
         // one, which reads as "configured, with no sources".
-        (None, true) => None,
-        (None, false) => Some(TrackerConfig {
-            providers,
+        (None, Tracked::None) => None,
+        (None, _) => Some(TrackerConfig {
+            tracker: arrived,
             previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }),
         // Keep this machine's `previous_location` and format version: both
         // describe cards on this disk, and the arriving record never saw them.
         (Some(l), _) => Some(TrackerConfig {
-            providers,
+            tracker: arrived,
             previous_location: l.previous_location.clone(),
             version: l.version,
         }),
@@ -373,10 +400,10 @@ mod tests {
                 ssh_key: Some("/Users/someone/.ssh/id_ed25519".into()),
             }),
             tracker: Some(TrackerConfig {
-                providers: vec![
-                    TrackerProvider::GitHub,
+                tracker: Tracked::Several(vec![
+                    TrackerProvider::GitHub { repo: None },
                     TrackerProvider::Fs { root: TrackerRoot::Project },
-                ],
+                ]),
                 previous_location: Some(PreviousLocation {
                     root: "/Users/someone/old".into(),
                     project: "cowork-deck".into(),
@@ -435,7 +462,7 @@ mod tests {
         assert_eq!(a.git_email, b.git_email);
         assert_eq!(a.ssh_key, b.ssh_key, "the local key path is kept, not carried");
         let t = back.tracker.unwrap();
-        assert_eq!(t.providers.len(), 2);
+        assert!(matches!(t.tracker, Tracked::Several(ref all) if all.len() == 2));
         assert!(t.previous_location.is_some(), "local card history survives a pull");
     }
 
@@ -494,8 +521,8 @@ mod tests {
     #[test]
     fn a_folder_board_becomes_a_question_rather_than_vanishing() {
         let mut w = ws();
-        w.tracker.as_mut().unwrap().providers =
-            vec![TrackerProvider::Fs { root: TrackerRoot::Path { path: "/Users/someone/vault".into() } }];
+        w.tracker.as_mut().unwrap().tracker =
+            Tracked::One(TrackerProvider::Fs { root: TrackerRoot::Path { path: "/Users/someone/vault".into() } });
         let wire = project_workspace(&w);
         assert!(wire.tracker.is_empty(), "the path cannot travel");
         assert!(wire.tracker_needs_path, "but the fact that there was one must");
@@ -508,12 +535,43 @@ mod tests {
     #[test]
     fn an_unreadable_provider_is_not_republished() {
         let mut w = ws();
-        w.tracker.as_mut().unwrap().providers = vec![TrackerProvider::Unknown(
+        w.tracker.as_mut().unwrap().tracker = Tracked::One(TrackerProvider::Unknown(
             serde_json::json!({"type": "jira", "token": "s3cret", "root": "/Users/someone/x"}),
-        )];
+        ));
         let json = serde_json::to_string(&project_workspace(&w)).unwrap();
         assert!(!json.contains("s3cret"), "a secret in a provider we cannot read: {json}");
         assert!(!json.contains("jira"), "{json}");
+    }
+
+    #[test]
+    fn a_pull_keeps_the_tracker_the_record_cannot_speak_of() {
+        let with = |t: Tracked| {
+            let mut w = ws();
+            w.tracker.as_mut().unwrap().tracker = t;
+            w
+        };
+        let read = |w: &Workspace| serde_json::to_value(&w.tracker.as_ref().unwrap().tracker).unwrap();
+        let named = TrackerProvider::GitHub { repo: Some(RepoName::try_from("acme/plans".to_string()).unwrap()) };
+        let off = { let mut w = ws(); w.tracker = None; project_workspace(&w) };
+
+        for kept in [
+            TrackerProvider::Fs { root: TrackerRoot::Path { path: "/Users/someone/vault".into() } },
+            TrackerProvider::Unknown(serde_json::json!({"type": "jira"})),
+            named.clone(),
+        ] {
+            let here = with(Tracked::One(kept));
+            assert_eq!(read(&merge_workspace(&project_workspace(&here), Some(&here))), read(&here));
+            assert_eq!(read(&merge_workspace(&off, Some(&here))), read(&here), "an older build says nothing of it");
+        }
+
+        // Another repository arrives where there is none, and one chosen here is not
+        // undone by a machine that has not chosen.
+        let there = with(Tracked::One(named));
+        assert_eq!(read(&merge_workspace(&project_workspace(&there), None)), read(&there));
+        assert_eq!(read(&merge_workspace(&project_workspace(&ws()), Some(&there))), read(&there));
+
+        let github = with(Tracked::One(TrackerProvider::GitHub { repo: None }));
+        assert_eq!(read(&merge_workspace(&off, Some(&github))), serde_json::json!([]), "turned off there is off here");
     }
 
     #[test]

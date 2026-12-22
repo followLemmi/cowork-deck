@@ -8,8 +8,8 @@
 
 use super::Core;
 use crate::events::TasksChanged;
-use crate::model::{
-    PreviousLocation, TrackerProvider, TrackerRoot, Workspace, TRACKER_CONFIG_VERSION,
+use crate::model::{RepoName, Tracked, TrackerConfig,
+        PreviousLocation, TrackerProvider, TrackerRoot, Workspace, TRACKER_CONFIG_VERSION,
 };
 use crate::tasks::frontmatter::slugify;
 use crate::tasks::fs::{FsTaskProvider, RootCreation};
@@ -163,19 +163,19 @@ pub fn tracker_root_preview(workspace_name: String, picked_path: String) -> Trac
 /// environment.
 pub enum TrackerKind {
     Fs { root: PathBuf, creation: RootCreation },
-    /// The repository is deliberately not carried here: it is resolved from the
-    /// workspace's own folder by `gh`, once per app run (decision 11).
-    GitHub,
+    /// `repo` only where it is another than the workspace's own folder is of, which
+    /// `gh` resolves once per app run (decision 11). See [`issue_repo_for`].
+    GitHub { repo: Option<RepoName> },
 }
 
 pub fn tracker_kind(ws: &Workspace) -> Option<TrackerKind> {
     let cfg = ws.tracker.as_ref()?;
-    match cfg.providers.first()? {
+    match cfg.one()? {
         TrackerProvider::Fs { .. } => {
             let (root, creation) = resolve_root(ws)?;
             Some(TrackerKind::Fs { root, creation })
         }
-        TrackerProvider::GitHub => Some(TrackerKind::GitHub),
+        TrackerProvider::GitHub { repo } => Some(TrackerKind::GitHub { repo: repo.clone() }),
         // A source a newer build wrote (Task 2). There is nothing here to list
         // from, and resolving it as anything else would act on a folder nobody
         // named. The board says so in words — see Task 8's capabilities branch.
@@ -187,8 +187,7 @@ pub fn tracker_kind(ws: &Workspace) -> Option<TrackerKind> {
 /// `None` means "no tracker configured" — a legal, non-error state.
 pub fn resolve_root(ws: &Workspace) -> Option<(PathBuf, RootCreation)> {
     let cfg = ws.tracker.as_ref()?;
-    let first = cfg.providers.first()?;
-    match first {
+    match cfg.one()? {
         TrackerProvider::Fs { root: TrackerRoot::Project } => Some((
             PathBuf::from(&ws.path).join(".cowork").join("tasks"),
             RootCreation::Always,
@@ -209,7 +208,7 @@ pub fn resolve_root(ws: &Workspace) -> Option<(PathBuf, RootCreation)> {
         // watcher, no migration offer, no step rewrite, no board editor. The one
         // caller for which it is *not* enough is `start_session`, which asks
         // `tracker_kind` instead (Tasks 7 and 12).
-        TrackerProvider::GitHub => None,
+        TrackerProvider::GitHub { .. } => None,
         // A source this build cannot read has no root here — same answer as no
         // tracker at all, and the board says which of the two it is (#117).
         TrackerProvider::Unknown(_) => None,
@@ -242,7 +241,7 @@ fn effective_root(ws: &Workspace) -> Option<String> {
 /// is ours by construction.
 fn is_project_root(ws: &Workspace) -> bool {
     matches!(
-        ws.tracker.as_ref().and_then(|c| c.providers.first()),
+        ws.tracker.as_ref().and_then(|c| c.one()),
         Some(TrackerProvider::Fs { root: TrackerRoot::Project })
     )
 }
@@ -304,7 +303,7 @@ pub fn seed_previous_location(mut ws: Workspace) -> Workspace {
     if cfg.version >= TRACKER_CONFIG_VERSION || cfg.previous_location.is_some() {
         return ws;
     }
-    let picked = match cfg.providers.first() {
+    let picked = match cfg.one() {
         Some(TrackerProvider::Fs { root: TrackerRoot::Path { path } }) => PathBuf::from(path),
         // A project root never moved: `<ws.path>/.cowork/tasks` is what every
         // version resolved to.
@@ -349,6 +348,33 @@ fn workspace(state: &Core, id: &str) -> Result<Workspace, String> {
         .ok_or_else(|| format!("workspace not found: {id}"))
 }
 
+/// `owner/name` of the repository whose issues are a workspace's tracker: the one
+/// it names, or the one its folder is of. Only issues are read there. Branches and
+/// pull requests are the folder's repository's, whatever the tracker is.
+pub(crate) fn issue_repo_for(state: &Core, workspace_id: &str, named: Option<&RepoName>) -> Result<String, String> {
+    match named {
+        Some(repo) => Ok(repo.as_str().to_string()),
+        None => super::github::repo_facts_for(state, workspace_id).map(|f| f.repo),
+    }
+}
+
+/// Why a tracker that is on record cannot be used. `None` where it can, or where
+/// there is none.
+fn unusable(ws: &Workspace) -> Option<&'static str> {
+    match &ws.tracker.as_ref()?.tracker {
+        Tracked::Several(_) => Some(
+            "this workspace has several trackers on record and works with one. Choose which to \
+             keep in its settings. Nothing has been changed.",
+        ),
+        // Both possibilities, because nothing here can tell them apart.
+        Tracked::One(TrackerProvider::Unknown(_)) => Some(
+            "this workspace's task source was saved by a newer version of the app, or \
+             is damaged, and cannot be read here. Nothing has been changed.",
+        ),
+        Tracked::None | Tracked::One(_) => None,
+    }
+}
+
 /// What the six file-backed commands say to a workspace whose board is GitHub
 /// issues. One message, in one place: six variations on it would drift.
 const FILE_ONLY: &str =
@@ -364,8 +390,8 @@ fn fs_provider_for(ws: &Workspace) -> Result<FsTaskProvider, String> {
             // one decision, one configuration (decision 1).
             Ok(FsTaskProvider::with_board(root, creation, board_for(ws).config))
         }
-        Some(TrackerKind::GitHub) => Err(FILE_ONLY.to_string()),
-        None => Err("not-configured".to_string()),
+        Some(TrackerKind::GitHub { .. }) => Err(FILE_ONLY.to_string()),
+        None => Err(unusable(ws).unwrap_or("not-configured").to_string()),
     }
 }
 
@@ -381,7 +407,7 @@ fn provider_for<'a>(
 ) -> Result<Box<dyn TaskProvider + 'a>, String> {
     match tracker_kind(ws) {
         Some(TrackerKind::Fs { .. }) => Ok(Box::new(fs_provider_for(ws)?)),
-        Some(TrackerKind::GitHub) => {
+        Some(TrackerKind::GitHub { repo }) => {
             // **No I/O here.** Both closures borrow the state and run only when
             // the provider is actually used, so building a provider for a
             // workspace whose `gh` is missing succeeds — and the failure lands on
@@ -392,14 +418,14 @@ fn provider_for<'a>(
             let id = ws.id.clone();
             let repo_id = id.clone();
             Ok(Box::new(crate::tasks::gh_issues::GhIssueProvider::new(
-                Box::new(move || super::github::repo_facts_for(state, &repo_id).map(|f| f.repo)),
+                Box::new(move || issue_repo_for(state, &repo_id, repo.as_ref())),
                 Box::new(move |argv, stdin| match stdin {
                     Some(body) => super::github::run_gh_with_stdin(state, &id, argv, body),
                     None => super::github::run_gh_for_workspace(state, &id, argv),
                 }),
             )))
         }
-        None => Err("not-configured".to_string()),
+        None => Err(unusable(ws).unwrap_or("not-configured").to_string()),
     }
 }
 
@@ -448,7 +474,7 @@ pub fn github_board() -> BoardConfig {
 /// stated here rather than discovered later.
 pub fn board_for(ws: &Workspace) -> crate::tasks::board::Loaded {
     match tracker_kind(ws) {
-        Some(TrackerKind::GitHub) => {
+        Some(TrackerKind::GitHub { .. }) => {
             crate::tasks::board::Loaded { config: github_board(), error: None }
         }
         Some(TrackerKind::Fs { root, .. }) => crate::tasks::board::load_or_create(&root),
@@ -506,10 +532,8 @@ fn capabilities_for(
     // it. Reported through the channel that already exists for "the board is not
     // what you think it is", so no new state has to be invented for a case only a
     // downgrade can produce.
-    if matches!(
-        ws.tracker.as_ref().and_then(|c| c.providers.first()),
-        Some(TrackerProvider::Unknown(_))
-    ) {
+    // The same for several trackers with none chosen.
+    if let Some(why) = unusable(ws) {
         return Some(BoardCapabilities {
             caps: ProviderCapabilities {
                 can_create: false,
@@ -517,11 +541,7 @@ fn capabilities_for(
                 statuses: Vec::new(),
             },
             board: BoardConfig::default_config(),
-            board_error: Some(
-                "this workspace's task source was saved by a newer version of the app, or \
-                 is damaged, and cannot be read here. Nothing has been changed."
-                    .to_string(),
-            ),
+            board_error: Some(why.to_string()),
             board_editable: false,
         });
     }
@@ -579,7 +599,7 @@ impl Core {
         // The sidebar badge's only source for this workspace. Recorded here rather
         // than fetched there, because `tasks_open_counts` runs across every
         // workspace after every mutation and must never spend a GraphQL point.
-        if matches!(tracker_kind(&ws), Some(TrackerKind::GitHub)) {
+        if matches!(tracker_kind(&ws), Some(TrackerKind::GitHub { .. })) {
             self.issue_open_counts()
                 .insert(ws.id.clone(), open_count(&cards, &board_for(&ws).config));
         }
@@ -649,7 +669,7 @@ impl Core {
                 // board. The better answer — one batched GraphQL query returning
                 // `totalCount` for every GitHub workspace in a single point — is an
                 // addition, not a rewrite, if that staleness turns out to matter.
-                Some(TrackerKind::GitHub) => {
+                Some(TrackerKind::GitHub { .. }) => {
                     if let Some(n) =
                         self.issue_open_counts().get(&ws.id).copied()
                     {
@@ -683,6 +703,39 @@ impl Core {
     /// because afterwards the deck no longer knows the old root.
     pub fn tracker_open_count(&self, workspace_id: String) -> Result<Option<usize>, String> {
         Ok(open_count_at_root(&workspace(self, &workspace_id)?))
+    }
+
+    /// Set a workspace's one tracker, or none. Moves nothing: cards and issues stay
+    /// where they are, and what a task is linked to stays linked.
+    pub fn save_tracker(&self, workspace_id: &str, tracker: Option<TrackerProvider>) -> Result<Workspace, String> {
+        let mut ws = workspace(self, workspace_id)?;
+        let had: Vec<TrackerProvider> = ws.tracker.take().map(|c| c.tracker.into()).unwrap_or_default();
+        match &tracker {
+            Some(TrackerProvider::Unknown(v)) => {
+                // Kept where it is one of those on record, and never put there.
+                if !had.iter().any(|t| matches!(t, TrackerProvider::Unknown(k) if k == v)) {
+                    let repo = v.get("repo").and_then(|r| r.as_str()).unwrap_or_default();
+                    return Err(match RepoName::try_from(repo.to_string()) {
+                        Err(why) if v["type"] == "github-repo" => why,
+                        _ => "this version of Cowork does not know that tracker".into(),
+                    });
+                }
+            }
+            Some(TrackerProvider::Fs { root: TrackerRoot::Path { path } }) => {
+                let path = std::path::Path::new(path);
+                if !path.is_absolute() || !path.is_dir() {
+                    return Err(format!("there is no folder {}", path.display()));
+                }
+            }
+            _ => {}
+        }
+        ws.tracker = tracker.map(|t| TrackerConfig {
+            tracker: Tracked::One(t),
+            previous_location: None,
+            version: TRACKER_CONFIG_VERSION,
+        });
+        self.save_workspace(ws)?;
+        workspace(self, workspace_id)
     }
 
     /// Point the watcher set at every configured tracker root. Called by the
@@ -779,7 +832,7 @@ pub fn offer_for(ws: &Workspace) -> Result<Option<(MigrationOffer, MigrationPlan
 /// `console.debug` (`main.ts:248`). Nobody could read the refusal there, and the
 /// only thing keeping it invisible was that one `catch`.
 fn migration_refusal(ws: &Workspace) -> Option<String> {
-    matches!(tracker_kind(ws), Some(TrackerKind::GitHub)).then(|| FILE_ONLY.to_string())
+    matches!(tracker_kind(ws), Some(TrackerKind::GitHub { .. })).then(|| FILE_ONLY.to_string())
 }
 
 /// Whether the `previousLocation` pointer has done its job and may be forgotten.
@@ -1103,7 +1156,6 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{TrackerConfig, TrackerProvider, TrackerRoot, Workspace};
     use crate::tasks::fs::{FsTaskProvider, RootCreation};
 
     fn ws(tracker: Option<TrackerConfig>) -> Workspace {
@@ -1120,7 +1172,7 @@ mod tests {
 
     fn tracker(root: TrackerRoot) -> TrackerConfig {
         TrackerConfig {
-            providers: vec![TrackerProvider::Fs { root }],
+            tracker: Tracked::One(TrackerProvider::Fs { root }),
             previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }
@@ -1128,7 +1180,7 @@ mod tests {
 
     fn github_tracker() -> TrackerConfig {
         TrackerConfig {
-            providers: vec![TrackerProvider::GitHub],
+            tracker: Tracked::One(TrackerProvider::GitHub { repo: None }),
             previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }
@@ -1143,7 +1195,7 @@ mod tests {
         ));
         assert!(matches!(
             tracker_kind(&ws(Some(github_tracker()))),
-            Some(TrackerKind::GitHub)
+            Some(TrackerKind::GitHub { repo: None })
         ));
     }
 
@@ -1154,7 +1206,7 @@ mod tests {
     #[test]
     fn a_source_this_build_cannot_read_yields_no_provider() {
         let w = ws(Some(TrackerConfig {
-            providers: vec![TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))],
+            tracker: Tracked::One(TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))),
             previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }));
@@ -1267,6 +1319,58 @@ mod tests {
     /// lives on `BoardCapabilities` rather than `ProviderCapabilities` because it
     /// is the *board* that is not editable — and the serde flatten means the
     /// frontend sees one object either way.
+    /// Several on record are not a tracker until one is chosen, and choosing drops
+    /// the others and nothing else.
+    #[test]
+    fn several_trackers_wait_for_one_to_be_chosen() {
+        let (core, _, dir) = crate::core::tests::bare();
+        let jira = serde_json::json!({"type": "jira", "site": "acme"});
+        let mut w = ws(Some(TrackerConfig {
+            tracker: Tracked::Several(vec![
+                TrackerProvider::GitHub { repo: None },
+                TrackerProvider::Fs { root: TrackerRoot::Project },
+                TrackerProvider::Unknown(jira.clone()),
+            ]),
+            previous_location: None,
+            version: crate::model::TRACKER_CONFIG_VERSION,
+        }));
+        w.path = dir.path().to_string_lossy().into();
+        core.save_workspace(w.clone()).unwrap();
+
+        assert!(tracker_kind(&w).is_none() && resolve_root(&w).is_none());
+        let why = core.tasks_list("w1".into(), None).unwrap_err();
+        assert!(why.contains("several trackers"), "{why}");
+        let caps = core.tasks_capabilities("w1".into()).unwrap().expect("it is not unconfigured");
+        assert!(caps.board_error.unwrap().contains("several trackers") && !caps.caps.can_create);
+
+        let read = |w: &Workspace| serde_json::to_value(&w.tracker.as_ref().unwrap().tracker).unwrap();
+        let kept = core.save_tracker("w1", Some(TrackerProvider::Unknown(jira.clone()))).unwrap();
+        assert_eq!(read(&kept), serde_json::json!([jira]));
+        let other = TrackerProvider::Unknown(serde_json::json!({"type": "linear"}));
+        assert!(core.save_tracker("w1", Some(other)).is_err(), "only one on record is kept unread");
+        let cards = core.save_tracker("w1", Some(TrackerProvider::Fs { root: TrackerRoot::Project })).unwrap();
+        assert!(matches!(tracker_kind(&cards), Some(TrackerKind::Fs { .. })));
+        assert_eq!(cards.path, w.path);
+        assert!(core.save_tracker("w1", None).unwrap().tracker.is_none());
+    }
+
+    #[test]
+    fn a_tracker_may_be_the_issues_of_another_repository() {
+        let (core, _, _dir) = crate::core::tests::bare();
+        core.save_workspace(ws(None)).unwrap();
+        let read = |json| serde_json::from_value::<TrackerProvider>(json).unwrap();
+        let w = core.save_tracker("w1", Some(read(serde_json::json!({"type": "github-repo", "repo": "acme/plans"})))).unwrap();
+        let Some(TrackerKind::GitHub { repo }) = tracker_kind(&w) else { panic!("{:?}", w.tracker) };
+        // Without `gh`, since nothing has to be looked up.
+        assert_eq!(issue_repo_for(&core, "w1", repo.as_ref()).unwrap(), "acme/plans");
+
+        let why = core.save_tracker("w1", Some(read(serde_json::json!({"type": "github-repo", "repo": "plans"})))).unwrap_err();
+        assert!(why.contains("owner/name"), "{why}");
+        let gone = TrackerProvider::Fs { root: TrackerRoot::Path { path: "/no/such/folder".into() } };
+        assert!(core.save_tracker("w1", Some(gone)).unwrap_err().contains("no folder"));
+        assert!(matches!(tracker_kind(&workspace(&core, "w1").unwrap()), Some(TrackerKind::GitHub { repo: Some(_) })));
+    }
+
     #[test]
     fn only_a_file_backed_board_is_editable() {
         assert!(board_editable(&ws(Some(tracker(TrackerRoot::Project)))));
@@ -1280,7 +1384,7 @@ mod tests {
     #[test]
     fn a_source_this_build_cannot_read_says_so_rather_than_reading_as_unconfigured() {
         let w = ws(Some(TrackerConfig {
-            providers: vec![TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))],
+            tracker: Tracked::One(TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))),
             previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }));
@@ -1399,7 +1503,7 @@ mod tests {
     fn no_tracker_is_a_legal_state_not_an_error() {
         assert!(resolve_root(&ws(None)).is_none());
         assert!(resolve_root(&ws(Some(TrackerConfig {
-            providers: vec![],
+            tracker: Tracked::None,
             previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         })))
@@ -1526,7 +1630,7 @@ mod tests {
 
     fn v1_external(path: &str) -> TrackerConfig {
         TrackerConfig {
-            providers: vec![TrackerProvider::Fs { root: TrackerRoot::Path { path: path.into() } }],
+            tracker: Tracked::One(TrackerProvider::Fs { root: TrackerRoot::Path { path: path.into() } }),
             previous_location: None,
             version: 1,
         }
@@ -1554,7 +1658,7 @@ mod tests {
 
     fn v2_external(path: &str) -> TrackerConfig {
         TrackerConfig {
-            providers: vec![TrackerProvider::Fs { root: TrackerRoot::Path { path: path.into() } }],
+            tracker: Tracked::One(TrackerProvider::Fs { root: TrackerRoot::Path { path: path.into() } }),
             previous_location: None,
             version: 2,
         }
@@ -1687,9 +1791,9 @@ mod tests {
             color: "#61afef".into(),
             github: None,
             tracker: Some(TrackerConfig {
-                providers: vec![TrackerProvider::Fs {
+                tracker: Tracked::One(TrackerProvider::Fs {
                     root: TrackerRoot::Path { path: dir.to_string_lossy().to_string() },
-                }],
+                }),
                 previous_location: Some(PreviousLocation {
                     root: old.to_string_lossy().to_string(),
                     project: "cowork-deck".into(),
@@ -2246,7 +2350,7 @@ mod tests {
 
         // A source written by a newer build (#117): same answer, same reason.
         let unknown = ws(Some(TrackerConfig {
-            providers: vec![TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))],
+            tracker: Tracked::One(TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))),
             previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }));
@@ -2261,7 +2365,7 @@ mod tests {
         // build's configuration. #117's failure mode by a new route.
         let live = tempfile::tempdir().unwrap();
         let unknown_with_pointer = ws(Some(TrackerConfig {
-            providers: vec![TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))],
+            tracker: Tracked::One(TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))),
             previous_location: Some(PreviousLocation {
                 root: live.path().to_string_lossy().to_string(),
                 project: "cowork-deck".into(),

@@ -240,14 +240,27 @@ open, and are no protection from a script that does them out of sight.
 Finishing a task deletes its copy and leaves its branch. A copy with changes that are not committed stays.
 The next message makes the copy again.
 
+### The tracker
+
+A workspace has one tracker or none (ADR-0025): cards in a folder, or the issues of a GitHub repository, which
+is the workspace's own or another one named as `owner/name`. `save_tracker{workspaceId, tracker}` sets it, and
+`null` takes it off. It moves nothing: cards and issues stay where they are, and a task keeps the issue it was
+made with. Branches and pull requests are always those of the workspace's own repository.
+
+It is stored as the list `providers`, because an older version reads a list and would make no tracker of
+anything else. Another repository is stored as `{"type": "github-repo", "repo": "owner/name"}`, which an older
+version keeps without using it; a field beside `github` it would have ignored, and used the wrong repository.
+A list with several entries is kept as it is and none of them is used until the person chooses one. A tracker
+that this version does not know is kept in the same way.
+
 ### From an issue
 
 `list_issues{workspaceId}` lists the open issues of the workspace's tracker: a folder of cards, or GitHub
 through `gh`. `start_task` with `issue` set to one of their ids begins a task that is the work of that issue.
 The issue is read before anything is made, and a task whose issue cannot be read is not begun. The task is
 named after the issue, keeps its id, title and address, and its agent is told what the issue says. Where the
-issue is on GitHub the agent is also asked to write `Closes #<number>` in the pull request, so that merging
-it closes the issue.
+issue is on GitHub the agent is also asked to write `Closes <owner>/<name>#<number>` in the pull request, so
+that merging it closes the issue, whichever repository it is in.
 
 ### From a plan
 

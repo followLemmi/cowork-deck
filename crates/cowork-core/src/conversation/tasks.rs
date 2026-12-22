@@ -308,13 +308,13 @@ pub(super) fn issue_of(card: &crate::tasks::model::Task) -> Issue {
 }
 
 /// What an agent is told of the issue its task is the work of. A GitHub issue is
-/// closed by the pull request that names it, so the agent is asked to.
+/// closed by the pull request that names it, so the agent is asked to. It names the
+/// repository too, which need not be the one the pull request is in.
 pub(super) fn issue_told(card: &crate::tasks::model::Task) -> String {
-    let closes = if card.path.starts_with("https://github.com/") {
-        format!("\n\nWhen you open a pull request for it, write `Closes #{}` in its description.", card.id)
-    } else {
-        String::new()
-    };
+    let of = card.path.strip_prefix("https://github.com/").and_then(|p| p.split_once("/issues/"));
+    let closes = of.map_or(String::new(), |(repo, _)| {
+        format!("\n\nWhen you open a pull request for it, write `Closes {repo}#{}` in its description.", card.id)
+    });
     format!("{FROM_ISSUE}\n\n<issue id=\"{}\">\n{}\n\n{}\n</issue>{closes}", card.id, card.title, card.body.trim())
 }
 
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn a_github_issue_is_closed_by_the_pull_request_and_called_by_its_number() {
         let gh = card("12", "https://github.com/o/r/issues/12");
-        assert!(issue_told(&gh).ends_with("<issue id=\"12\">\nCoupon\n\nIt drops.\n</issue>\n\nWhen you open a pull request for it, write `Closes #12` in its description."));
+        assert!(issue_told(&gh).ends_with("<issue id=\"12\">\nCoupon\n\nIt drops.\n</issue>\n\nWhen you open a pull request for it, write `Closes o/r#12` in its description."));
         assert_eq!(issue_name(&gh.id, &gh.path), "#12");
         let jira = card("SHOP-7", "https://acme.atlassian.net/browse/SHOP-7");
         assert!(!issue_told(&jira).contains("Closes"));
