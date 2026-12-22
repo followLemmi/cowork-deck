@@ -58,7 +58,7 @@ pub const OWN: &[&str] = &[
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
-    "read_machine", "save_limits", "read_rules", "save_rules",
+    "read_machine", "save_limits", "read_rules", "save_rules", "save_tracker",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -249,7 +249,7 @@ pub const HERE: &[&str] = &[
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
-    "read_machine", "save_limits", "read_rules", "save_rules",
+    "read_machine", "save_limits", "read_rules", "save_rules", "save_tracker",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -721,6 +721,13 @@ impl Attached {
                 struct P { workspace_id: String, rules: crate::work::rules::Rules }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.save_rules(&p.workspace_id, p.rules))
+            }
+            "save_tracker" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, tracker: Option<crate::model::TrackerProvider> }
+                let p: P = read(params)?;
+                work(move || daemon.core.save_tracker(&p.workspace_id, p.tracker).inspect(|_| daemon.ear.workspaces_changed()))
             }
             "read_profiles" => {
                 read::<Nothing>(params)?;

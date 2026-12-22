@@ -725,6 +725,33 @@ describe("workspaceForm — the github source", () => {
     expect((await p)?.tracker).toEqual(future);
   });
 
+  it("keeps another repository's issues when only the name is edited", async () => {
+    const named: TrackerConfig = { providers: [{ type: "github-repo", repo: "acme/plans" }] };
+    const p = workspaceForm(editing(named));
+    expect(radio("github").checked).toBe(true);
+    expect(radio("github").parentElement!.textContent).toContain("acme/plans");
+    ov().querySelector<HTMLButtonElement>(".modal-ok")!.click();
+    expect((await p)?.tracker).toEqual(named);
+  });
+
+  /// Which of several is meant is never guessed: none is selected, all are carried
+  /// through, and choosing one is what drops the rest.
+  it("asks which of several trackers to keep", async () => {
+    const both: TrackerConfig = { providers: [...GH.providers, ...FS_PATH.providers] };
+    const kept = workspaceForm(editing(both));
+    expect([...ov().querySelectorAll<HTMLInputElement>(".tk-f-root")].some((r) => r.checked)).toBe(false);
+    const note = ov().querySelector(".tk-f-unknown")!;
+    expect(note.classList.contains("tk-hidden")).toBe(false);
+    expect(note.textContent).toContain("Several trackers");
+    ov().querySelector<HTMLButtonElement>(".modal-ok")!.click();
+    expect((await kept)?.tracker).toEqual(both);
+
+    const chosen = workspaceForm(editing(both));
+    radio("github").click();
+    ov().querySelector<HTMLButtonElement>(".modal-ok")!.click();
+    expect((await chosen)?.tracker).toEqual(GH);
+  });
+
   /// The path row and its preview belong to the folder choice alone: a GitHub
   /// tracker has no folder, and a picker for one would be a control that does
   /// nothing.

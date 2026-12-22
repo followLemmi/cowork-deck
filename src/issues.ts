@@ -208,12 +208,17 @@ export function repoFromIssueUrl(url: string): string {
   return `${parts[at - 2]}/${parts[at - 1]}`;
 }
 
-/** A workspace's one task source. `TrackerConfig.providers` is a list so a second
- *  kind arrives as an added variant, and every reader — here and in Rust — takes
- *  the first. Anything unrecognised reads as file-backed: the conservative
+/** A workspace's one tracker, or `null` where it has none, or has several on record
+ *  and nobody has said which. */
+export function trackerOf(tracker: TrackerConfig | null | undefined): TrackerProviderConfig | null {
+  return tracker?.providers.length === 1 ? tracker.providers[0] : null;
+}
+
+/** A workspace's one task source. Anything unrecognised reads as file-backed: the conservative
  *  answer, since that path polls slowly and asks for no token. */
 export function sourceOf(tracker: TrackerConfig | null | undefined): TaskSource {
-  return tracker?.providers[0]?.type === "github" ? "github" : "fs";
+  const type = trackerOf(tracker)?.type;
+  return type === "github" || type === "github-repo" ? "github" : "fs";
 }
 
 /** The root of a file-backed provider, or `null` for anything else.

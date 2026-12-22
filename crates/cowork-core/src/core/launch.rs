@@ -3,7 +3,6 @@
 use super::auth::SessionAuth;
 use super::sessions::{report_exit, run_status_of};
 use super::Core;
-use super::github::repo_facts_for;
 use crate::hooks::build_settings_json;
 use crate::store::Store;
 use crate::which;
@@ -434,10 +433,10 @@ impl Core {
                 // cached: a session launch must not spend a point rediscovering what
                 // the board already asked. A failure here is not fatal — the session
                 // starts without the tracker line rather than not at all.
-                Some(crate::core::tracker::TrackerKind::GitHub) => (
+                Some(crate::core::tracker::TrackerKind::GitHub { repo }) => (
                     None,
                     ws.name.clone(),
-                    repo_facts_for(self, &ws.id).ok().map(|f| f.repo),
+                    crate::core::tracker::issue_repo_for(self, &ws.id, repo.as_ref()).ok(),
                 ),
                 None => (None, ws.name.clone(), None),
             },

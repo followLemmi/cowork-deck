@@ -211,7 +211,10 @@ describe("repoFromIssueUrl", () => {
 describe("sourceOf", () => {
   it("reads the workspace's one configured source", () => {
     expect(sourceOf({ providers: [{ type: "github" }] })).toBe("github");
+    expect(sourceOf({ providers: [{ type: "github-repo", repo: "acme/plans" }] })).toBe("github");
     expect(sourceOf({ providers: [{ type: "fs", root: { kind: "project" } }] })).toBe("fs");
+    // Several on record: the first is not taken for the one that is meant.
+    expect(sourceOf({ providers: [{ type: "github" }, { type: "fs", root: { kind: "project" } }] })).toBe("fs");
     expect(sourceOf(null)).toBe("fs");
     // A record from a future build, or an empty list: treated as file-backed,
     // which is the conservative answer — it polls slowly and asks for no token.

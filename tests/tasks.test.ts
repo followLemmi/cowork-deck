@@ -83,7 +83,7 @@ describe("issuePrompt", () => {
     expect(p).toContain("Title: Sidebar badge sticks after a rename");
     expect(p).toContain("https://github.com/followLemmi/cowork-deck/issues/42");
     expect(p).toContain("It sticks.");
-    expect(p).toContain("gh issue close 42");
+    expect(p).toContain("gh issue close 42 --repo followLemmi/cowork-deck");
     // The warning is the point of the sentence, not decoration.
     expect(p).toContain("visible to");
   });

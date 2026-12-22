@@ -1288,10 +1288,14 @@ export type TrackerRoot = { kind: "project" } | { kind: "path"; path: string };
  *  mistyped `type` is still a compile error where it matters. */
 export type KnownTrackerProviderConfig =
   | { type: "fs"; root: TrackerRoot }
-  | { type: "github" };
-/** A workspace's task source, as *read*. One element, never merged:
- *  `TrackerConfig.providers` is a list so a second kind arrives as an added
- *  variant, and every reader takes the first.
+  | { type: "github" }
+  /** The issues of a repository other than the workspace's own. A tag and not a
+   *  field on `github`, which an older build would ignore. */
+  | { type: "github-repo"; repo: string };
+/** A workspace's task source, as *read*. A workspace has one or none (ADR-0025).
+ *  It is kept as a list because older builds read a list; several in it are not
+ *  used until the person says which to keep, and `trackerOf` is where that is
+ *  decided once.
  *
  *  **The open tail is not laziness — it is #117's whole point in the type.** A
  *  store file written by a newer build can carry a `type` this build has never

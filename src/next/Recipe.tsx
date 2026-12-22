@@ -1,13 +1,14 @@
 /** A project's page. Its recipe: what a task's copy needs that git does not carry, and
  *  the commands that say whether the work is right; nothing in it runs until it is
  *  saved. And its rules: what a task's agents do without asking, and which runtimes
- *  may see the code (ADR-0027). And the agent profile its agents start with. */
+ *  may see the code (ADR-0027). And its tracker, and the agent profile its agents start with. */
 import { useEffect, useState } from "react";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import type { ReadRules, Recipe, Rules, Workspace } from "./model";
 import { Button, Choice } from "./parts";
 import { AgentPart } from "./Profiles";
+import { TrackerPart } from "./Tracker";
 
 const PARTS: readonly (readonly [keyof Recipe, string, string, string])[] = [
   ["files", "Files", "Copied from the project into each new copy, because git does not carry them.", ".env"],
@@ -80,6 +81,7 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
         </form>
       )}
       {!draft && said && <p className="bad" role="alert">{said.text}</p>}
+      <TrackerPart deck={deck} workspace={workspace} />
       <RulesPart deck={deck} id={id} />
       <AgentPart deck={deck} workspace={workspace} />
       <RemovePart deck={deck} workspace={workspace} />

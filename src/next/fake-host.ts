@@ -8,7 +8,7 @@
 import { fakeChats } from "./fake-chats";
 import { fakeShells } from "./fake-shell";
 import type { Heard, Host, NotAttached } from "./host";
-import type { Info, Placed, Reported, Workspace } from "./model";
+import type { Info, Placed, Reported, Tracker, Workspace } from "./model";
 import type { Machine } from "./Machines";
 
 const MIN = 60_000;
@@ -18,6 +18,13 @@ const workspaces: Workspace[] = [
   ["design-system", "#f47c70"], ["infrastructure", "#7fb7be"], ["mobile-client", "#d7a98c"],
   ["handbook", "#9aa4b2"], ["data-pipeline", "#e58fb1"], ["playground", "#b5c26a"],
 ].map(([name, color]) => ({ id: name, name, color, path: `/home/dev/work/${name}` }));
+
+// "harbor" is as an older version could leave it, and "infrastructure" as a newer one.
+const TRACKERS: Record<string, Workspace["tracker"]> = {
+  atlas: { providers: [{ type: "github" }] },
+  harbor: { providers: [{ type: "github" }, { type: "fs", root: { kind: "path", path: "/home/dev/Documents" } }] },
+  infrastructure: { providers: [{ type: "jira" }] },
+};
 
 const started: [title: string, workspace: string | null, state: Reported, minutes: number][] = [
   ["Stop retrying settled refunds", "relay", "working", 18],
@@ -93,7 +100,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     },
   };
   // "handbook" came from another machine.
-  const projects: Workspace[] = ask.has("empty") ? [] : workspaces.map((w) => ({ ...w, path: w.id === "handbook" ? "" : w.path }));
+  const projects: Workspace[] = ask.has("empty") ? [] : workspaces.map((w) => ({ ...w, path: w.id === "handbook" ? "" : w.path, tracker: TRACKERS[w.id] }));
   const answers: Record<string, unknown> = {
     list_workspaces: projects,
     list_sessions: { you: "client-1", sessions },
@@ -182,6 +189,15 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void): R
       folders.add(at);
       repositories.add(at);
       return add(at, workspaceId);
+    },
+    save_tracker: ({ workspaceId, tracker }) => {
+      const t = tracker as Tracker | null;
+      if (t?.type === "github-repo" && !/^[\w-]+\/[\w.-]+$/.test(t.repo ?? "")) throw failed(`“${t.repo}” is not a repository. Write it as owner/name.`);
+      if (t?.root?.kind === "path" && !folders.has(t.root.path)) throw failed(`there is no folder ${t.root.path}`);
+      const of = workspaces.find((w) => w.id === workspaceId)!;
+      of.tracker = t && { providers: [t] };
+      tell("workspaces://changed");
+      return of;
     },
     remove_project: ({ workspaceId }) => {
       if (workspaceId === "relay") throw failed("3 of its tasks are not done. Finish or delete them first.");
