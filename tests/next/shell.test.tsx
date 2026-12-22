@@ -195,5 +195,5 @@ it("closes after `exit`, and says why it did not start", async () => {
 
   there.answers.start_shell_session = () => { throw { code: "failed", message: "terminal-limit:8" }; };
   await click("Shell");
-  expect(page.querySelector("[role=alert]")!.textContent).toBe("8 shells are open on this machine already. End one of them first.");
+  expect(page.querySelector("[role=alert]")!.textContent).toBe("8 shells are open already. End one of them first.");
 });

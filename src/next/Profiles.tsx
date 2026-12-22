@@ -3,6 +3,7 @@
  *  from (ADR-0020). A profile never holds a key, and the core refuses one that does. */
 import { useEffect, useState } from "react";
 import type { Deck } from "./deck";
+import { useMachine } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Profile, ReadProfiles, Workspace } from "./model";
 import { Button, Choice } from "./parts";
@@ -63,6 +64,7 @@ function profileOf(d: Draft): Profile {
 }
 
 export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
+  const machine = useMachine();
   const [read, setRead] = useState<ReadProfiles | null>(null);
   const [draft, edit] = useState<Draft | null>(null);
   const [said, say] = useState<{ text: string; bad: boolean } | null>(null);
@@ -140,7 +142,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
     <section className="agent-part" aria-labelledby="agent-part">
       <h3 id="agent-part" className="part-of">Agent</h3>
       <p className="lead">
-        Which profile this project's agents start with. Profiles are kept on this machine for all its projects, and hold
+        Which profile this project's agents start with. Profiles are kept on {machine} for all its projects, and hold
         no keys, only where a key is read from.
       </p>
       <ul className="sheet profiles" role="radiogroup" aria-label="This project's profile">
