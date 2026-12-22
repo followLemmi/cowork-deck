@@ -598,6 +598,7 @@ impl Conversation {
             return Err(format!("{MESSAGES} This was not sent. Send it once more, and the person is asked."));
         }
         let message = ulid::Ulid::generate().to_string();
+        let own = (from.session.clone(), from.title.clone());
         let letter = |machine: &Machine| far::Letter { id: message.clone(), machine: machine.id.clone(), to: id.into(), from: from.clone(), text: text.into() };
         let (title, arrives, machine) = if let Some(to) = here {
             let queued = Queued { id: message.clone(), text: text.into(), files: Vec::new(), from: Some(from) };
@@ -614,6 +615,7 @@ impl Conversation {
         } else {
             return Err("It is gone.".into());
         };
+        self.shared.trees.tell(super::agents::said(&root, &message, (&own.0, &own.1), (id, &title), text));
         Ok(json!({ "id": message, "to": id, "title": title, "arrives": arrives, "machine": machine }))
     }
 
@@ -811,7 +813,7 @@ impl Conversations {
             task,
             started_ms: chrono::Utc::now().timestamp_millis(),
             origin: origin.clone(),
-            now: far::Now { state: SessionState::Working, live: true, spent: 0, last: None, branch: None, unread: Vec::new() },
+            now: far::Now { state: SessionState::Working, live: true, working: 1, spent: 0, last: None, branch: None, unread: Vec::new() },
             stop: false,
         });
         Ok(said)

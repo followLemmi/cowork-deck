@@ -9,6 +9,8 @@ import { Button, Icon, Mark } from "./parts";
 interface Props {
   workspaces: Workspace[];
   sessions: Session[];
+  /** Those on other machines that sessions here started. */
+  far?: Session[];
   canChat: boolean;
   /** Tasks, and so recipes, are there. */
   canTask: boolean;
@@ -29,10 +31,13 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go, machine }: Props) {
+export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask, place, go, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   const sessions = all.filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
+  // One on another machine counts with those it started there.
+  const working = sessions.filter((s) => s.kind === "chat" && s.status === "working").length
+    + far.reduce((n, s) => n + (s.away ? 0 : s.atWork ?? Number(s.status === "working")), 0);
   const elsewhere = sessions.filter((s) => !s.workspace);
   // Another agent on a task is shown under the task's first.
   const helpers = (s: Session) => (s.task && !s.agent ? sessions.filter((h) => h.agent && h.task?.id === s.task!.id) : []);
@@ -67,6 +72,13 @@ export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go
           <span className="cut">Overview</span>
           {waiting > 0 && <span className="count" aria-label={`${waiting} need you`}>{waiting}</span>}
         </button>
+        {canChat && (
+          <button type="button" className="row" aria-current={place.at === "agents" || undefined} onClick={() => go({ at: "agents" })}>
+            <Icon name="tree" />
+            <span className="cut">Agents</span>
+            {working > 0 && <span className="count at-work">{working} working</span>}
+          </button>
+        )}
         {canChat && (
           <button type="button" className="row" aria-current={place.at === "new" || undefined} onClick={() => go({ at: "new", workspace: null })}>
             <Icon name="plus" />

@@ -1,7 +1,9 @@
 /** The invented daemon's conversations. An agent in one answers whatever it is told,
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
-import type { Ask, Head, Item, Sender } from "./chat";
+import type { Agent, Letter, Working } from "./agents";
+import { subject } from "./blocks";
+import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { Changed } from "./changes";
 import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
@@ -201,7 +203,72 @@ export const SERVER = { id: "5e7a0c".padEnd(64, "0"), name: "build-server" };
 const LEAD = { session: "lead", title: "Rename a customer everywhere" };
 const FAR = { id: "far", title: "Find “customer” in deploy" };
 
-export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false) {
+/** One here, as `read_agents` has it. */
+function shownAs(head: Head, items: Item[]): Agent {
+  const last = [...items].reverse().find((i): i is Of<"tool"> => i.kind === "tool");
+  const ask = head.asks[0];
+  const about = (input: Record<string, unknown>) => subject(input, head.cwd) || null;
+  return {
+    session: head.session, title: head.title, parent: head.parent ?? null, machine: null, away: false, project: head.workspaceId, task: !!head.task, state: head.state,
+    runtime: head.runtime, model: head.runtime === "Codex" ? "gpt-5.2-codex" : "claude-sonnet-5-6",
+    step: ask ? { activity: null, tool: ask.tool, about: about(ask.input) }
+      : !head.busy ? null
+      : { activity: head.activity, tool: last && head.activity !== "sessions" ? last.tool : null, about: last ? about(last.input) : null },
+    workedMs: (Date.now() - head.startedMs) * 0.7, spent: head.spent ?? 0,
+    subagents: items.flatMap((i) => (i.kind === "subagent"
+      ? [{ id: i.id, within: i.parent ?? null, title: i.title, agentType: i.agentType, progress: i.progress, now: i.now, tokens: i.tokens }] : [])) as Agent["subagents"],
+  };
+}
+
+const distantly = (d: FarOne): Agent => ({
+  session: d.session, title: d.title, parent: d.parent, machine: d.machine, away: d.away, project: d.project, task: d.task, state: d.state, runtime: "Claude Code",
+  model: "claude-sonnet-5-6", step: d.state === "working" ? { activity: null, tool: "Grep", about: "customer_" } : null, workedMs: 11 * MIN, spent: d.spent, subagents: [],
+});
+
+/** With `?busy`: a run of twenty agents on two machines. */
+const BUSY = "busy";
+function busyRun(add: (title: string, workspace: string, minutes: number, items: New[], more: Partial<Head>) => unknown): void {
+  const at = (tool: string, input: Record<string, unknown>): New => ({ kind: "tool", tool, input, progress: "running", output: null });
+  const busy = { state: "working", busy: true, activity: "thinking" } as const;
+  add("Take payments in euros everywhere", "billing-api", 52, [], { ...busy, activity: "sessions", session: BUSY, spent: 310_000 });
+  const one = (id: string, parent: string, title: string, workspace: string, items: New[], more: Partial<Head> = busy) =>
+    add(title, workspace, 40, items, { session: id, parent, spent: 60_000 + 37_000 * title.length, ...more });
+  one("b1", BUSY, "Store the currency with each amount", "billing-api", [at("Edit", { file_path: "src/ledger/amount.ts" })], { ...busy, runtime: "Codex" });
+  one("b2", "b1", "Every place that adds two amounts", "billing-api", [at("Grep", { pattern: "amount +" })]);
+  one("b3", "b1", "Migrate the amounts that are stored", "billing-api", [], { state: "waitingInput", busy: true, asks: [{ ...permission, id: "b3", tool: "Bash", input: { command: "npm run migrate -- --env staging" } }] });
+  one("b4", BUSY, "Show euros at the checkout", "harbor", [
+    { kind: "subagent", title: "Find where prices are drawn", agentType: "Explore", progress: "running", now: "Reading src/checkout/Total.tsx", tokens: 31_000 },
+    { kind: "subagent", title: "Read how the shop rounds", agentType: "Explore", progress: "done", now: null, tokens: 18_000 },
+    at("Bash", { command: "npx vitest run tests/checkout" }),
+  ]);
+  one("b5", "b4", "Prices on the receipt", "harbor", [at("Read", { file_path: "src/receipt/print.ts" })]);
+  one("b6", "b4", "Prices in the emails", "harbor", [], { state: "done" });
+  one("b7", BUSY, "Send euros to the bank", "relay", [at("Read", { file_path: "src/bank/client.ts" })]);
+  one("b8", "b7", "What the bank refuses", "relay", [at("WebFetch", { url: "https://bank.example/docs/errors" })], { ...busy, runtime: "Codex" });
+  one("b9", BUSY, "Exchange rates for the reports", "data-pipeline", [], { state: "error" });
+  one("b10", BUSY, "Say it in the handbook", "handbook", [], { state: "done" });
+}
+
+const there = (): Agent[] => ([
+  ["t1", BUSY, "Take euros on the build server", "working", "Bash", "docker compose up payments"],
+  ["t2", "t1", "Certificates for the euro endpoint", "waitingInput", "Bash", "certbot renew --dry-run"],
+  ["t3", "t1", "Load test with both currencies", "working", "Bash", "k6 run tests/load/euros.js"],
+  ["t4", "t3", "Make the orders for it", "working", "Write", "tests/load/orders.json"],
+  ["t5", "t3", "Watch the queue while it runs", "working", "Read", "logs/queue.log"],
+  ["t6", "t1", "Alerts when a rate is old", "done", null, null],
+  ["t7", "t1", "Dashboards by currency", "working", "Edit", "grafana/payments.json"],
+] as const).map(([session, parent, title, state, tool, about], i): Agent => ({
+  session, parent, title, state, machine: SERVER, away: false, project: "deploy", task: i % 2 === 0, runtime: i % 3 === 1 ? "Codex" : "Claude Code",
+  model: i % 3 === 1 ? "gpt-5.2-codex" : "claude-sonnet-5-6", step: tool && { activity: null, tool, about }, workedMs: (3 + i * 4) * MIN, spent: 90_000 + i * 41_000, subagents: [],
+}));
+
+const said = (): Letter[] => ([
+  ["b7", "Send euros to the bank", "b1", "Store the currency with each amount", "Which field has the currency? The bank wants ISO 4217, in capitals."],
+  ["b1", "Store the currency with each amount", "b7", "Send euros to the bank", "`amount.currency`, always ISO 4217 in capitals. It is never empty after the migration."],
+  ["t1", "Take euros on the build server", BUSY, "Take payments in euros everywhere", "The endpoint is up. The load test starts once the certificate is renewed, which needs a person."],
+] as const).map(([from, fromTitle, to, toTitle, text], i) => ({ id: `s${i}`, root: BUSY, from, fromTitle, to, toTitle, text, atMs: Date.now() - (20 - i * 7) * MIN }));
+
+export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
@@ -351,6 +418,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       reason: "They have sent each other 20 messages since you last wrote to one of them. Letting them go on allows as many again.",
       input: { to: importer.head.session, text: "Then write UTC with a Z, and keep reading the old form. Does the export need a change for that?" },
     }] };
+    if (busy) busyRun(add);
     add("What broke last night?", null, 300, [
       { kind: "person", text: "What broke last night?" }, { kind: "failure", text: "You've hit your session limit. It resets at 3 am." },
     ], { state: "error", held: true, queue: [{ id: "w1", text: "And who was told?" }] });
@@ -417,6 +485,20 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const named = (ids: unknown) => ((ids ?? []) as string[]).map((id) => attached.get(id)!.file);
   const methods: Record<string, (p: Record<string, unknown>) => unknown> = {
     list_conversations: () => [...all.values()].map(({ head }): Listed => head),
+    read_agents: (): Working => ({
+      agents: [...all.values()].map(({ head, items }) => shownAs(head, items)).concat(busy ? there() : [], distant.map(distantly))
+        .filter((a, _, every) => a.state === "working" || a.state === "waitingInput" || a.parent || every.some((b) => b.parent === a.session)),
+      messages: busy ? said() : empty ? [] : [
+        { id: "m1", root: LEAD.session, from: LEAD.session, fromTitle: LEAD.title, to: [...all.values()].find((f) => f.head.title === "Find “customer” in billing")!.head.session, toTitle: "Find “customer” in billing", text: "Leave the archived invoices out: nothing reads them any more.", atMs: Date.now() - 6 * MIN },
+        { id: "m2", root: LEAD.session, from: LEAD.session, fromTitle: LEAD.title, to: FAR.id, toTitle: FAR.title, text: "Leave the old scripts out too.", atMs: Date.now() - 5 * MIN },
+      ],
+    }),
+    say_far: () => null,
+    stop_far: ({ session }) => {
+      for (const d of distant) if (d.session === session) d.state = "idle";
+      tell("sessions://changed", null);
+      return null;
+    },
     list_far: () => ({ sessions: distant, waiting: [] }),
     async read_conversation({ session, since }) {
       const f = get(session);

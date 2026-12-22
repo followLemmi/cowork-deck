@@ -172,7 +172,7 @@ impl<T: Into<String>> From<T> for Words {
 }
 
 /// What the agent is at between two items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Activity {
     /// The task's copy of the project is being made.

@@ -46,6 +46,12 @@ pub struct Meta {
     /// at hand from before is not counted.
     #[serde(default)]
     pub spent: u64,
+    /// How long it has worked, in all its turns that are over.
+    #[serde(default)]
+    pub worked_ms: u64,
+    /// As the runtime last named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 fn before_there_were_two() -> String {

@@ -301,6 +301,10 @@ impl Link for Reader {
         m["type"] == "stream_event"
     }
 
+    fn model(&self, m: &Value) -> Option<String> {
+        text(&m["model"]).filter(|_| m["type"] == "system" && m["subtype"] == "init")
+    }
+
     fn spent(&mut self) -> Option<Spent> {
         self.spent.take()
     }

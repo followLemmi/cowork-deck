@@ -93,6 +93,8 @@ export interface FarOne {
   unread: string[];
   /** That machine cannot be reached now, and this is how it was. */
   away: boolean;
+  /** How many of it and those it started are at work. */
+  working?: number;
 }
 
 export interface Far {
@@ -269,6 +271,8 @@ export interface Session {
   on?: { id: string; name: string };
   /** That machine cannot be reached now. */
   away?: boolean;
+  /** How many of it and those it started there are at work. */
+  atWork?: number;
   /** Tokens it has used, or 0 where nobody counts. */
   spent: number;
   /** The messages of other sessions that wait for it, by their ids. */
@@ -538,6 +542,7 @@ export const farOf = (known: Known): Session[] => (known.far?.sessions ?? []).ma
   parent: f.parent,
   on: f.machine,
   away: f.away,
+  atWork: f.working,
   spent: f.spent,
   unread: f.unread,
 }));
