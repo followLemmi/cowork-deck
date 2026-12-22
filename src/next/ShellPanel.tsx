@@ -1,6 +1,8 @@
 /** The shell beside a session: the button that shows and hides it, and where it is. */
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { filesIn, LIMIT, upload } from "./attach";
 import type { Deck } from "./deck";
+import { Elsewhere, outOfReach, pathsIn } from "./elsewhere";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
 import type { Drawn } from "./Screen";
@@ -45,6 +47,10 @@ export function ShellPanel({ deck, beside }: { deck: Deck; beside: Beside }) {
   const state = useShell(deck, beside.id);
   return state?.shown ? <Panel key={beside.id} deck={deck} id={beside.id} /> : null;
 }
+
+/** Paths as one shell word each, with a space after them. */
+const quoted = (paths: string[]) =>
+  paths.map((p) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`)).join(" ") + " ";
 
 function Panel({ deck, id }: { deck: Deck; id: string }) {
   const shell = deck.shells.of(id)!;
@@ -111,9 +117,75 @@ function Panel({ deck, id }: { deck: Deck; id: string }) {
     size(height + by);
   };
 
+  // A command reads a file by its path, and a path of this computer is one only here.
+  // So a file from elsewhere is carried over first, and what is typed is where it is.
+  const elsewhere = useContext(Elsewhere);
+  const [over, setOver] = useState(false);
+  const [coming, setComing] = useState<string | null>(null);
+  const put = async (data: DataTransfer) => {
+    const paths = elsewhere ? [] : pathsIn(data);
+    const { files, folders } = filesIn(data);
+    setRefused(null);
+    if (paths.length > 0) return shell.type(quoted(paths));
+    const large = files.filter((f) => f.size > LIMIT);
+    const why = [
+      ...folders.map((name) => `${name} is a folder. Only files can be carried over.`),
+      ...large.map((f) => `${f.name} is larger than ${LIMIT / 2 ** 20} MB.`),
+    ];
+    const there: string[] = [];
+    for (const file of files.filter((f) => f.size <= LIMIT)) {
+      try {
+        const kept = await upload(shell.host, file, (part) => {
+          setComing(`Copying ${file.name}, ${Math.round(part * 100)}%`);
+          return true;
+        });
+        there.push(kept.path);
+      } catch (e) {
+        why.push(`${file.name} could not be copied: ${messageOf(e)}`);
+      }
+    }
+    setComing(null);
+    if (there.length > 0) {
+      shell.type(quoted(there));
+      shell.screen?.focus();
+    }
+    if (why.length > 0) setRefused(why.join(" "));
+  };
+  const holds = (e: DragEvent) => at === "open" && e.dataTransfer.types.includes("Files");
+  const dragged = (e: DragEvent) => {
+    if (!holds(e)) return;
+    // Not for the message beside it, which takes what is dropped anywhere else.
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "copy";
+    setOver(true);
+  };
+  const dropped = (e: DragEvent) => {
+    if (!holds(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOver(false);
+    void put(e.dataTransfer);
+  };
+  const pasted = (e: ClipboardEvent) => {
+    if (at !== "open") return;
+    const { files, folders } = filesIn(e.clipboardData);
+    const words = e.clipboardData.getData("text/plain");
+    const paths = elsewhere && files.length === 0 ? pathsIn(e.clipboardData) : [];
+    // Text that came with a picture of itself is text, and a file on this machine
+    // already has its path as its text.
+    const itself = words && (!elsewhere || !files.every((f) => words.includes(f.name)));
+    if (paths.length === 0 && (files.length + folders.length === 0 || itself)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (paths.length > 0) setRefused(outOfReach(paths, elsewhere!, "Drop the file here to copy it there."));
+    else void put(e.clipboardData);
+  };
+
   const why = refused ?? problem;
   return (
-    <section className="shellbox" ref={around} aria-label="Shell" style={{ height }}>
+    <section className="shellbox" ref={around} aria-label="Shell" style={{ height }}
+      onDragOver={dragged} onDragLeave={() => setOver(false)} onDrop={dropped} onPasteCapture={pasted}>
       <div className="grip" role="separator" aria-orientation="horizontal" aria-label="Height of the shell" aria-valuenow={height} aria-valuemin={LEAST}
         tabIndex={0} onPointerDown={drag} onKeyDown={step} />
       <header>
@@ -129,8 +201,10 @@ function Panel({ deck, id }: { deck: Deck; id: string }) {
         </>}
       </header>
       {why && <p className="bad" role="alert">{why}</p>}
+      {coming && <p className="dim" role="status">{coming}</p>}
       {at === "ended" && <p className="dim" role="status">It ended by itself.</p>}
       <div className="screen" ref={place} hidden={at === "failed"} />
+      {over && <p className="drop" role="status">Drop to type its path{elsewhere && `, once it is copied to ${elsewhere}`}</p>}
     </section>
   );
 }

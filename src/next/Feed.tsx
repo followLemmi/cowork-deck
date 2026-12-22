@@ -3,6 +3,7 @@ import { memo, type ReactNode } from "react";
 import { Attachments } from "./Attachments";
 import { blocksOf, subject, summary, thousands, toolName, whole, type Block } from "./blocks";
 import type { Head, Item, Of, Question } from "./chat";
+import { useMachine } from "./elsewhere";
 import { PlannedText } from "./Plan";
 import type { Status } from "./model";
 import { Icon, Mark } from "./parts";
@@ -130,13 +131,15 @@ export function Blocks({ items, cwd, parent }: { items: Item[]; cwd: string; par
   });
 }
 
-const DOING = { copying: "Making a copy of the project", waiting: "Waiting for room on this machine", starting: "Starting the agent", thinking: "Thinking", preparing: "Preparing the next step", writing: null };
+const DOING = { copying: "Making a copy of the project", waiting: "Waiting for room on", starting: "Starting the agent", thinking: "Thinking", preparing: "Preparing the next step", writing: null };
 
 /** What goes on that nothing above shows. */
 export function Doing({ head }: { head: Head }) {
+  const machine = useMachine();
+  const doing = DOING[head.activity ?? "thinking"];
   const text = head.stopping ? "Stopping"
     : head.asks.length > 0 ? null
-    : head.busy ? DOING[head.activity ?? "thinking"]
+    : head.busy ? (head.activity === "waiting" ? `${doing} ${machine}` : doing)
     : head.state === "working" ? "Waiting for subagents" : null;
   return text && <p className="doing"><Mark status="working" label={false} />{text}</p>;
 }

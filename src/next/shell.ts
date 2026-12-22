@@ -25,6 +25,7 @@ export interface Screen {
   /** `read` is called when it is drawn. */
   write(bytes: Uint8Array, read: () => void): void;
   readonly size: { cols: number; rows: number };
+  focus(): void;
   dispose(): void;
 }
 
@@ -51,7 +52,7 @@ export class Shell {
   private sending = false;
   private size = { cols: 0, rows: 0 };
 
-  constructor(private readonly host: Host, readonly beside: Beside, private readonly changed: () => void, private readonly forget: () => void) {
+  constructor(readonly host: Host, readonly beside: Beside, private readonly changed: () => void, private readonly forget: () => void) {
     this.session = shellOf(beside.id);
   }
 
@@ -87,7 +88,7 @@ export class Shell {
       this.opened();
     } catch (why) {
       const limit = /^terminal-limit:(\d+)$/.exec(messageOf(why));
-      this.set({ at: "failed", problem: limit ? `${limit[1]} shells are open on this machine already. End one of them first.` : messageOf(why) });
+      this.set({ at: "failed", problem: limit ? `${limit[1]} shells are open already. End one of them first.` : messageOf(why) });
     }
   }
 

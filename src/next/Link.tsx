@@ -41,11 +41,14 @@ export function Connecting({ back }: { back?: () => void }) {
   );
 }
 
-export function Failed({ why, retry, back }: { why: NotAttached; retry: () => void; back?: () => void }) {
+/** `machine` is another one's name, when that is what could not be connected to. */
+export function Failed({ why, retry, back, machine }: { why: NotAttached; retry: () => void; back?: () => void; machine?: string | null }) {
   const { title, what } = ADVICE[why.kind];
+  // Which of them to go to, where it is not the one in front of the person.
+  const named = machine ? title.replace(/^The (machine|background service)/, (_, it) => (it === "machine" ? machine : `The background service on ${machine}`)) : title;
   return (
     <main className="blank" role="alert">
-      <h1>{title}</h1>
+      <h1>{named}</h1>
       <p>{what}</p>
       {why.kind !== "inUse" && <p className="mono said">{why.message}</p>}
       <div className="row-of">

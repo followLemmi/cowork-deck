@@ -218,7 +218,11 @@ message. A turn that stopping the daemon cut off is marked as such, and the conv
 Files can go with a message: chosen with `+`, pasted, or dropped on the window, up to 50 MB each. They are
 carried to the machine the agent runs on, so this works for another machine too, and are kept in
 `conversations/files/` there until the conversation is removed. The agent is told where they are and reads
-them itself. One that was attached and never sent is deleted after a week.
+them itself. One that was attached and never sent is deleted after a week. A path pasted instead of a file is
+refused while another machine is looked at, because the agent there could not read it.
+
+A link to `localhost` that an agent on another machine wrote opens here through a forward of that port, as
+the line of ports does.
 
 A chat changes nothing: every tool the agent calls is judged before it runs, by the rules in
 `crates/cowork-core/src/conversation/chat.rs`, and what is not known to only read is refused.
@@ -232,6 +236,10 @@ the folder it works in, for a task its copy. The agent neither sees it nor is to
 Hiding it, going to another session and closing the window leave it running. Ending it, or `exit`, leaves
 the session as it is. It ends by itself when the session is removed or its folder is deleted, as a task's
 copy is when the task is done. Eight can be open on a machine at once.
+
+A file or a picture that is dropped on it or pasted into it is copied to that machine first, as an attached
+one is, and its path there is typed. The copy is deleted after a week. A file of the machine the window is
+on needs no copy when its path is known, and then that is what is typed.
 
 ## Tasks
 

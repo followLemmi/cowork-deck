@@ -3,6 +3,7 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { filesIn, FilesOf, sizeOf } from "./attach";
 import { arrived, attach, draftOf, sent, takeOut, watchDrafts, write, type DraftFile } from "./drafts";
+import { Elsewhere, outOfReach, pathsIn } from "./elsewhere";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
 
@@ -83,6 +84,7 @@ export function Composer({ id, placeholder, send, stop, children }: {
   children?: ReactNode;
 }) {
   const host = useContext(FilesOf);
+  const elsewhere = useContext(Elsewhere);
   const draft = useSyncExternalStore(watchDrafts, () => draftOf(id));
   const { text, files } = draft;
   const [sending, setSending] = useState(false);
@@ -100,6 +102,12 @@ export function Composer({ id, placeholder, send, stop, children }: {
   const paste = (e: ClipboardEvent) => {
     const from = filesIn(e.clipboardData);
     const words = e.clipboardData.getData("text/plain");
+    const paths = elsewhere && from.files.length === 0 ? pathsIn(e.clipboardData) : [];
+    if (paths.length > 0) {
+      e.preventDefault();
+      setProblem(outOfReach(paths, elsewhere!, "Attach the file with +, or drop it here."));
+      return;
+    }
     // Text copied out of a document can come with a picture of itself, and a file
     // with its path as text.
     if (from.files.length === 0 || (words && !from.files.every((f) => words.includes(f.name)))) return;
