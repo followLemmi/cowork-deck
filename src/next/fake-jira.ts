@@ -40,7 +40,20 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
   };
   // What is new goes nowhere but to work, as a strict project would have it.
   const moves = (card: JiraCard): JiraMove[] => STATES.filter((s) => s !== card.state && (card.state.id !== "1" || !s.done)).map((to) => ({ id: `t${to.id}`, to }));
+  const codes = new Map<unknown, unknown>();
   return {
+    read_jira_picture: () => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#d9e4f5"/><rect x="40" y="60" width="80" height="22" rx="6" fill="#3a6fd8"/></svg>`),
+    list_jira_people: ({ query }) => [DEV, ANN].filter((p) => p.name.toLowerCase().includes(String(query).toLowerCase())),
+    assign_jira_issue: ({ key, person }) => { one(key).assignee = [DEV, ANN].find((p) => p.id === person); return null; },
+    list_jira_kinds: ({ project }) => (project === "OPS" ? [] : ["Bug", "Story", "Task"]),
+    create_jira_issue: ({ project, kind, title, sprint }) => {
+      const card = { ...made([40 + all().length, String(title), 0]), kind: String(kind), project: String(project) };
+      if (sprint === 7) cards.push(card); else backlog.push(card);
+      return { key: card.key, astray: sprint === 8 ? "Jira says: You may not plan this sprint." : undefined };
+    },
+    read_jira_code: ({ project }) => codes.get(project) ?? null,
+    /** What the made-up conversations need of it. */
+    jira_work: ({ key, workspaceId }) => { const card = one(key); codes.set(card.project, workspaceId); return card; },
     list_jira_boards: ({ project }) => (project === "SHOP" ? [{ id: 1, name: "Shop sprints", sprints: true }, { id: 2, name: "Support", sprints: false }] : []),
     open_jira_board: ({ board }) => ({
       columns: [{ name: "To do", states: ["1"] }, { name: "In progress", states: ["3", "4"], max: 3 }, { name: "In review", states: ["5"] }, { name: "Done", states: ["6"] }],
@@ -75,7 +88,7 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
       return {
         card, body: "The total appears only on the last page, after the card's number.\n\n- Show it **beside the form**\n- Update it when a code is entered",
         by: "Ann Lee", created: "2026-12-18T10:00:00.000+0100", subtasks: [], earlier: 0, comments: said, moves: moves(card),
-        attachments: key === "SHOP-15" ? [{ id: "a1", name: "twice.mp4", size: 2_400_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/a1" }] : [],
+        attachments: key === "SHOP-15" ? [{ id: "a1", name: "twice.mp4", size: 2_400_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/a1", picture: false }, { id: "2", name: "button.png", size: 48_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/2", picture: true }] : [],
       };
     },
     comment_jira_issue: ({ body }) => {

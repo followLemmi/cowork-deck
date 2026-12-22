@@ -62,7 +62,8 @@ pub const OWN: &[&str] = &[
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
-    "rank_jira_issue", "comment_jira_issue",
+    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
+    "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -258,7 +259,8 @@ pub const HERE: &[&str] = &[
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
-    "rank_jira_issue", "comment_jira_issue",
+    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
+    "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -514,10 +516,11 @@ impl Attached {
                     #[serde(default)] workspace_id: Option<String>,
                     #[serde(default)] chat: Option<String>,
                     #[serde(default)] issue: Option<String>,
+                    #[serde(default)] jira: Option<String>,
                     #[serde(flatten)] words: Words,
                 }
                 let p: P = read(params)?;
-                work(move || daemon.conversations.start_task(p.workspace_id, p.chat, p.issue, p.words))
+                work(move || daemon.conversations.start_task_from(p.workspace_id, p.chat, p.issue, p.jira, p.words))
             }
             "look_at_task" => {
                 let OneTask { task } = read(params)?;
@@ -886,6 +889,42 @@ impl Attached {
                 struct P { account: String, key: String, body: String }
                 let p: P = read(params)?;
                 work(move || daemon.core.jira.comment(&p.account, &p.key, &p.body))
+            }
+            "read_jira_picture" => {
+                #[derive(Deserialize)]
+                struct P { account: String, id: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.picture(&p.account, &p.id))
+            }
+            "list_jira_people" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, #[serde(default)] query: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.people(&p.account, &p.key, &p.query))
+            }
+            "assign_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, person: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.assign(&p.account, &p.key, p.person.as_deref()))
+            }
+            "list_jira_kinds" => {
+                #[derive(Deserialize)]
+                struct P { account: String, project: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.kinds(&p.account, &p.project))
+            }
+            "create_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, project: String, kind: String, title: String, #[serde(default)] body: String, #[serde(default)] sprint: Option<u64> }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.make_issue(&p.account, &p.project, &p.kind, &p.title, &p.body, p.sprint))
+            }
+            "read_jira_code" => {
+                #[derive(Deserialize)]
+                struct P { account: String, project: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.code_of(&p.account, &p.project))
             }
             "check_jira" => {
                 #[derive(Deserialize)]

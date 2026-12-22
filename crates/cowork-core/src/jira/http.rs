@@ -100,6 +100,19 @@ impl Http {
         self.send(self.agent.put(format!("{}{path}", self.base)), body)
     }
 
+    /// A file, if it is no larger than `most`.
+    pub fn file(&self, path: &str, query: &[(&str, &str)], most: u64) -> Result<Vec<u8>, Refusal> {
+        let mut request = self.agent.get(format!("{}{path}", self.base));
+        for (k, v) in query {
+            request = request.query(*k, *v);
+        }
+        let mut answer = request.header("Authorization", &self.header).call().map_err(|e| Refusal::Unreachable(format!("{e}.")))?;
+        if answer.status().as_u16() != 200 {
+            return Err(read(Ok(answer)).err().unwrap_or_else(|| Refusal::Missing(String::new())));
+        }
+        answer.body_mut().with_config().limit(most).read_to_vec().map_err(|e| Refusal::Unreachable(format!("{e}.")))
+    }
+
     fn send(&self, request: ureq::RequestBuilder<ureq::typestate::WithBody>, body: &Value) -> Result<Value, Refusal> {
         let request = request.header("Authorization", &self.header);
         read(request.header("Accept", "application/json").header("Content-Type", "application/json").send(body.to_string()))
