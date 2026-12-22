@@ -110,7 +110,7 @@ async fn started(dir: &Path, from: &Path) -> Result<Attached, Failed> {
     let did_not = |e: io::Error| Failed::DidNotStart(e.to_string());
     // Asked before anything is written, since the holder may be using `bin`.
     let mut looks = 0;
-    while held(dir).map_err(did_not)? {
+    while held(dir).await.map_err(did_not)? {
         // A daemon between taking the directory and listening, or a whole other app.
         if let Some(found) = answer(dir, None, Duration::from_secs(3)).await {
             return found;
@@ -126,7 +126,18 @@ async fn started(dir: &Path, from: &Path) -> Result<Attached, Failed> {
     let program = tokio::task::spawn_blocking(move || put_in_place(&owned, &from)).await
         .map_err(|e| Failed::DidNotStart(e.to_string()))?
         .map_err(did_not)?;
-    let mut child = spawn(dir, &program).map_err(did_not)?;
+    // A process this one started at the moment of the copy has the new file open for
+    // writing until its own program begins, and such a file cannot be run.
+    let mut tries = 0;
+    let mut child = loop {
+        match spawn(dir, &program) {
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 40 => {
+                tries += 1;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            spawned => break spawned.map_err(did_not)?,
+        }
+    };
     if let Some(answer) = answer(dir, Some(&mut child), START).await {
         // Taken in when it ends, so that it is not left as a zombie.
         std::thread::spawn(move || child.wait());
@@ -160,15 +171,23 @@ async fn answer(dir: &Path, mut child: Option<&mut Child>, patience: Duration) -
     }
 }
 
-/// Whether some process holds `dir`. Asked by taking it and letting go again.
-fn held(dir: &Path) -> io::Result<bool> {
+/// Whether some process holds `dir`. Asked by taking it and letting go again, and
+/// more than once: windows that ask at the same time each find it taken by the other
+/// for an instant, and a real holder does not let go.
+async fn held(dir: &Path) -> io::Result<bool> {
     std::fs::create_dir_all(dir)?;
-    Ok(matches!(instance::claim(dir)?, instance::Claim::Taken))
+    for wait in [7, 13, 29, 41, 0] {
+        if !matches!(instance::claim(dir)?, instance::Claim::Taken) {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+    }
+    Ok(true)
 }
 
 async fn until_gone(dir: &Path) -> Result<(), Failed> {
     let until = Instant::now() + STOP;
-    while held(dir).map_err(|e| Failed::DidNotStart(e.to_string()))? {
+    while held(dir).await.map_err(|e| Failed::DidNotStart(e.to_string()))? {
         if Instant::now() >= until {
             return Err(Failed::DidNotStart("the one before it has not stopped".into()));
         }

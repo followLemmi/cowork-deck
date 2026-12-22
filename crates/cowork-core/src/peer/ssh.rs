@@ -17,16 +17,17 @@
 //! kind is refused before anything is changed on it.
 
 use super::devices::Device;
-use super::Peers;
+use super::{LetIn, Peers};
 use crate::daemon::local::{HELPERS, PROGRAM};
 use serde::Serialize;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 /// Where the daemon goes on the other machine, below its home.
-const PLACE: &str = ".local/lib/cowork-deck";
+pub(super) const PLACE: &str = ".local/lib/cowork-deck";
 /// The systemd unit, below the home.
 const UNIT: &str = ".config/systemd/user/cowork-deckd.service";
 /// The launchd agent, below the home.
@@ -156,21 +157,12 @@ pub async fn set_up(peers: &Peers, host: &str, checked: Option<&str>) -> Result<
         }
     }
     let remote = Remote::new(host);
-    let done = install(&remote).await;
+    let done = install(&remote, &peers.id().to_string()).await;
     remote.close().await;
-    let (ticket, note) = done?;
-    // The host said where it is only when it was asked for the code, a moment ago,
-    // and a lookup can miss that for some seconds.
-    let since = std::time::Instant::now();
-    let machine = loop {
-        match peers.pair_with(&ticket).await {
-            Err(e) if e.starts_with("could not reach the machine") && since.elapsed() < std::time::Duration::from_secs(30) => {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-            done => break done?,
-        }
-    };
-    peers.hosts.set_up_over(&machine.id, host).map_err(|e| format!("paired, but could not keep it ({e})"))?;
+    let (there, note) = done?;
+    let kept = peers.hosts.add(&there.host, &there.name, there.relay)
+        .and_then(|machine| peers.hosts.set_up_over(&machine.id, host).map(|()| machine));
+    let machine = kept.map_err(|e| format!("paired, but could not keep it ({e})"))?;
     Ok(SetUp { machine, note })
 }
 
@@ -195,8 +187,14 @@ const VERBOSE: (&str, &str) = ("LogLevel", "DEBUG1");
 
 /// ssh, with nothing asked of a person and the given options, up to the destination.
 fn ssh(host: &str, options: &[(&str, &str)]) -> Command {
-    let mut command = Command::new("ssh");
-    command.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]);
+    ssh_as(OsStr::new("ssh"), host, &[], options)
+}
+
+/// The same by the name of its program, which a test has another for, and with
+/// `flags` that have no name as options.
+pub(super) fn ssh_as(program: &OsStr, host: &str, flags: &[&str], options: &[(&str, &str)]) -> Command {
+    let mut command = Command::new(program);
+    command.args(flags).args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]);
     for (name, value) in options {
         command.arg("-o").arg(format!("{name}={value}"));
     }
@@ -204,7 +202,7 @@ fn ssh(host: &str, options: &[(&str, &str)]) -> Command {
     command
 }
 
-fn missing(e: std::io::Error) -> String {
+pub(super) fn missing(e: std::io::Error) -> String {
     format!("could not run ssh ({e})")
 }
 
@@ -215,7 +213,7 @@ fn shown(said: &str) -> Option<String> {
 }
 
 /// Why ssh did not get in, for a person.
-fn complaint(host: &str, said: &str) -> String {
+pub(super) fn complaint(host: &str, said: &str) -> String {
     if said.contains("Permission denied") {
         return format!("ssh could not sign in to {host} with a key. Add one (`ssh-copy-id {host}`); if it has a \
             passphrase, it has to be in an ssh-agent the deck can see.");
@@ -283,6 +281,13 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
+/// Printed before a script's own output, since a shell profile may print first.
+const BEGIN: &str = "cowork-deck-begins";
+
+fn without_welcome(printed: &str) -> &str {
+    printed.split_once(&format!("{BEGIN}\n")).map_or(printed, |(_, own)| own)
+}
+
 /// One host, with the connections of a setup sharing one sign-in.
 struct Remote {
     host: String,
@@ -308,7 +313,7 @@ impl Remote {
     /// Run `script` there with `sh`, whatever the login shell, and what it printed.
     async fn run(&self, script: &str, input: Option<&[u8]>) -> Result<String, String> {
         let mut command = self.command();
-        command.arg(format!("sh -c {}", quoted(script))).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.arg(format!("sh -c {}", quoted(&format!("echo {BEGIN}\n{script}")))).stdout(Stdio::piped()).stderr(Stdio::piped());
         if input.is_some() {
             command.stdin(Stdio::piped());
         }
@@ -318,12 +323,14 @@ impl Remote {
         }
         let out = child.wait_with_output().await.map_err(missing)?;
         let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        let printed = String::from_utf8_lossy(&out.stdout);
+        let printed = without_welcome(&printed);
         if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+            Ok(printed.to_string())
         } else if out.status.code() == Some(255) {
             Err(complaint(&self.host, &said))
         } else {
-            let text = [String::from_utf8_lossy(&out.stdout).trim(), said.trim()].join("\n");
+            let text = [printed.trim(), said.trim()].join("\n");
             Err(text.trim().to_string())
         }
     }
@@ -337,7 +344,7 @@ impl Remote {
 }
 
 /// For a POSIX shell, and for fish, which reads `'\''` the same way.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
@@ -390,8 +397,10 @@ fn named_kind(os: &str, arch: &str) -> String {
     format!("{os} on {arch}")
 }
 
-/// Put the daemon in place and start it, and the ticket it gave to pair by.
-async fn install(remote: &Remote) -> Result<(super::Ticket, Option<String>), String> {
+/// Put the daemon in place, start it and have it let `me` in, and what it said of
+/// itself. No code goes between the two: whoever is signed in there may let a machine
+/// in, and this works where a network keeps the peer connection out.
+async fn install(remote: &Remote, me: &str) -> Result<(LetIn, Option<String>), String> {
     let host = &remote.host;
     let there = kind(&remote.run(PROBE, None).await?);
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
@@ -444,11 +453,10 @@ async fn install(remote: &Remote) -> Result<(super::Ticket, Option<String>), Str
         let said = remote.run(log, None).await.unwrap_or_default();
         return Err(format!("cowork-deckd did not start on {host}.\n{}", said.trim()));
     }
-    let printed = remote.run(&format!("{program} invite"), None).await
-        .map_err(|e| format!("{host} gave no code to pair by: {e}"))?;
-    let ticket = printed.lines().find_map(|l| l.trim().strip_prefix("cowork-deckd pair "))
-        .ok_or_else(|| format!("{host} gave no code to pair by"))?;
-    Ok((ticket.trim().parse()?, note))
+    let printed = remote.run(&format!("{program} --let-in {me} {}", quoted(&super::machine_name())), None).await
+        .map_err(|e| format!("{host} did not let this machine in: {e}"))?;
+    let there = serde_json::from_str(printed.trim()).map_err(|_| format!("{host} did not say who it is"))?;
+    Ok((there, note))
 }
 
 const SYSTEMD_START: &str = r#"set -e
@@ -571,6 +579,12 @@ mod tests {
         assert_eq!(kind("Linux\nx86_64\nsystemd\n"), Kind { os: "linux", arch: "x86_64", service: Service::Systemd });
         assert_eq!(kind("Darwin\narm64\nlaunchd\n"), Kind { os: "macos", arch: "aarch64", service: Service::Launchd });
         assert_eq!(kind("FreeBSD\nriscv64\nnone"), Kind { os: "another system", arch: "another processor", service: Service::None });
+    }
+
+    #[test]
+    fn what_a_profile_prints_is_not_taken_for_an_answer() {
+        assert_eq!(without_welcome("Welcome!\ncowork-deck-begins\nLinux\nx86_64\n"), "Linux\nx86_64\n");
+        assert_eq!(without_welcome("Linux\n"), "Linux\n");
     }
 
     #[test]

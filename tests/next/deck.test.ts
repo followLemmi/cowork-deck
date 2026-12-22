@@ -97,8 +97,8 @@ describe("Deck", () => {
     const d = daemon();
     const deck = new Deck(d.host);
     await deck.connect();
-    d.tell({ kind: "route", direct: false });
-    expect(deck.read().direct).toBe(false);
+    d.tell({ kind: "route", way: "relayed" });
+    expect(deck.read().way).toBe("relayed");
     d.attach = () => Promise.reject({ kind: "unreachable", message: "timed out" });
     d.tell({ kind: "closed" });
     await vi.advanceTimersByTimeAsync(PAUSE + 10);
