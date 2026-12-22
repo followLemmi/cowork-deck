@@ -135,7 +135,7 @@ export function App({ deck, looking, wanted, seen }: {
             <PlannedPage key={current.id} deck={deck} session={current} sessions={sessions}
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
-          : current ? <SessionPage key={current.id} session={current} />
+          : current ? <SessionPage key={current.id} deck={deck} session={current} />
           : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} goTask={goTask} />}
         <Notice state={state} retry={() => void deck.refresh()} />
       </main>

@@ -1,15 +1,19 @@
 /** A session that runs in a terminal, which is not shown here (ADR-0020). */
 import { exitWords, STATUS_WORD, type Session } from "./model";
+import type { Deck } from "./deck";
 import { Mark } from "./parts";
+import { ShellPanel, ShellToggle } from "./ShellPanel";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function SessionPage({ session: s }: { session: Session }) {
+export function SessionPage({ deck, session: s }: { deck: Deck; session: Session }) {
+  const beside = { id: s.id, cwd: s.cwd, workspaceId: s.workspace?.id ?? null };
   return (
     <div className="session">
       <header className="bar glass">
         <h2 className="cut" title={s.title}>{s.title}</h2>
         <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>
+        <ShellToggle deck={deck} beside={beside} />
       </header>
       <div className="page scroll">
         <dl className="sheet facts">
@@ -20,6 +24,7 @@ export function SessionPage({ session: s }: { session: Session }) {
         </dl>
         <p className="dim note">It runs in a terminal, which this window does not show.</p>
       </div>
+      <ShellPanel deck={deck} beside={beside} />
     </div>
   );
 }

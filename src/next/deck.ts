@@ -3,6 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
+import { Shells } from "./shell";
 import type { Changes, Patch, Written } from "./changes";
 import type { Checked, Exit, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Usage, Workspace } from "./model";
 
@@ -44,7 +45,11 @@ export class Deck {
   private again = false;
   private chats = new Map<string, Chat>();
 
-  constructor(readonly host: Host) {}
+  readonly shells: Shells;
+
+  constructor(readonly host: Host) {
+    this.shells = new Shells(host);
+  }
 
   readonly read = (): DeckState => this.state;
 
@@ -196,6 +201,8 @@ export class Deck {
           this.lost();
         } else if (heard.kind === "route") {
           this.set({ direct: heard.direct });
+        } else if (heard.kind === "output" || heard.kind === "ended") {
+          this.shells.hear(heard);
         } else {
           this.hear(heard);
         }
@@ -203,6 +210,7 @@ export class Deck {
       if (round !== this.round || gone) return;
       this.set({ link: { at: "open", core } });
       for (const chat of this.chats.values()) chat.restart();
+      this.shells.restart();
       await this.refresh();
     } catch (why) {
       if (round !== this.round) return;

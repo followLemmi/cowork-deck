@@ -6,6 +6,7 @@
  *  machine is `machine`: a server with one project, reached through a relay at
  *  first and then directly. */
 import { fakeChats } from "./fake-chats";
+import { fakeShells } from "./fake-shell";
 import type { Heard, Host, NotAttached } from "./host";
 import type { Info, Placed, Reported, Workspace } from "./model";
 import type { Machine } from "./Machines";
@@ -102,6 +103,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   let tell = (_: Heard) => {};
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"));
   Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null })));
+  Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
   let losing = ask.has("lose");
   return {
     async attach(heard: (heard: Heard) => void) {
