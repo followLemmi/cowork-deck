@@ -72,6 +72,7 @@ impl Conversations {
             work: Some(Work { task: task.id.clone(), copy: task.copy.path, agent: None }),
             words,
             origin: None,
+            session: None,
             runs: None,
         });
         if begun.is_err() {
@@ -106,6 +107,7 @@ impl Conversations {
             work: Some(Work { task: id.to_string(), copy: helper.copy.path, agent: Some(n) }),
             words,
             origin: None,
+            session: None,
             runs: None,
         })
     }

@@ -1,14 +1,23 @@
 /** Sessions that one session starts (ADR-0026): the plan a person approves, those
  *  that were started, and whose request a session works on. */
 import { createContext, useContext, useState } from "react";
-import type { SentOne } from "./blocks";
+import type { SentOne, StartedOne } from "./blocks";
 import type { Ask, Reply, Sender } from "./chat";
 import { messageOf } from "./host";
 import { below, STATUS_WORD, tokens, type Session } from "./model";
 import { Button, Icon, Mark } from "./parts";
 
 /** Every session there is, and the way to one, for whatever names one in a conversation. */
-export const Others = createContext<{ sessions: Session[]; open: (session: string) => void }>({ sessions: [], open: () => {} });
+export const Others = createContext<{
+  sessions: Session[];
+  /** Those on other machines that sessions here started. */
+  far: Session[];
+  /** The messages that wait for another machine, by their ids. */
+  waiting: string[];
+  /** What shows one, on the machine it is `on`. Nothing where that is out of this
+   *  window's reach. */
+  open: (session: string, on?: { id: string }) => (() => void) | null;
+}>({ sessions: [], far: [], waiting: [], open: () => null });
 
 /** What `explain` in the core makes of a plan. */
 interface Planned {
@@ -16,10 +25,15 @@ interface Planned {
   prompt: string;
   task: boolean;
   project: string | null;
+  /** Another machine it is to run on. */
+  machine?: string;
   runtime: string;
   profile: string | null;
   model: string | null;
 }
+
+/** A project, and the machine it is on where that is another. */
+const on = (project: string | null, machine?: string) => [project, machine].filter(Boolean).join(" on ");
 
 const count = (n: number) => (n === 1 ? "a session" : `${n} sessions`);
 
@@ -40,7 +54,7 @@ export function PlanCard({ ask, sending, problem, reply }: { ask: Ask; sending: 
                 <Icon name="chevron" />
                 <span className="what">
                   <span className="name">{s.title}</span>
-                  <span className="dim">{[s.project, s.profile ?? s.runtime, s.model].filter(Boolean).join(" · ")}</span>
+                  <span className="dim">{[on(s.project, s.machine), s.profile ?? s.runtime, s.model].filter(Boolean).join(" · ")}</span>
                 </span>
                 <span className="kind">{s.task ? "Changes code on its own branch" : "Reads only"}</span>
               </summary>
@@ -81,8 +95,8 @@ export function BudgetCard({ ask, sending, problem, reply }: { ask: Ask; sending
 
 /** Whether sessions may go on writing to each other, with what one is about to write. */
 export function MessagesCard({ ask, sending, problem, reply }: { ask: Ask; sending: boolean; problem: React.ReactNode; reply: (r: Reply) => void }) {
-  const { sessions } = useContext(Others);
-  const to = sessions.find((s) => s.id === ask.input.to);
+  const { sessions, far } = useContext(Others);
+  const to = [...sessions, ...far].find((s) => s.id === ask.input.to);
   return (
     <div className="ask sheet">
       <h3><Mark status="needsYou" label={false} />Let the sessions go on writing to each other?</h3>
@@ -101,18 +115,20 @@ export function MessagesCard({ ask, sending, problem, reply }: { ask: Ask; sendi
 }
 
 /** Those one call started, as they are now. */
-export function Started({ started }: { started: { id: string; title: string; project: string | null }[] }) {
-  const { sessions, open } = useContext(Others);
+export function Started({ started }: { started: StartedOne[] }) {
+  const { sessions, far, open } = useContext(Others);
   return (
     <ul className="started sheet" aria-label="Started sessions">
-      {started.map(({ id, title, project }) => {
-        const s = sessions.find((x) => x.id === id);
+      {started.map(({ id, title, project, machine }) => {
+        const s = sessions.find((x) => x.id === id) ?? far.find((x) => x.id === id);
+        const show = s && open(id, s.on);
+        const state = !s ? "Removed" : s.away ? "Out of reach" : STATUS_WORD[s.status];
         return (
           <li key={id}>
-            <button type="button" disabled={!s} onClick={() => open(id)}>
-              {s ? <Mark status={s.status} label={false} /> : <Mark status="ended" label={false} />}
+            <button type="button" disabled={!show} onClick={show || undefined} title={s?.away ? `${s.on!.name} cannot be reached now. This was ${STATUS_WORD[s.status].toLowerCase()} when last heard of.` : undefined}>
+              {s && !s.away ? <Mark status={s.status} label={false} /> : <Mark status="ended" label={false} />}
               <span className="name cut">{s?.title ?? title}</span>
-              <span className="state cut">{[project, s ? STATUS_WORD[s.status] : "Removed", s && s.spent > 0 && `${tokens(s.spent)} tokens`].filter(Boolean).join(" · ")}</span>
+              <span className="state cut">{[on(project, machine), state, s && s.spent > 0 && `${tokens(s.spent)} tokens`].filter(Boolean).join(" · ")}</span>
               <Icon name="chevron" />
             </button>
           </li>
@@ -123,10 +139,16 @@ export function Started({ started }: { started: { id: string; title: string; pro
 }
 
 /** The other one of a message between sessions, and the way there. */
-function Other({ session, title }: Sender) {
-  const { sessions, open } = useContext(Others);
-  const s = sessions.find((x) => x.id === session);
-  return s ? <button type="button" className="cut" onClick={() => open(s.id)}>{s.title}</button> : <span className="cut">{title}</span>;
+function Other({ session, title, machine }: Sender) {
+  const { sessions, far, open } = useContext(Others);
+  const s = sessions.find((x) => x.id === session) ?? far.find((x) => x.id === session);
+  const at = s?.on ?? machine;
+  const show = (s || machine) && open(session, at);
+  const name = s?.title ?? title;
+  return <>
+    {show ? <button type="button" className="cut" onClick={show}>{name}</button> : <span className="cut">{name}</span>}
+    {at && <span className="at">on {at.name}</span>}
+  </>;
 }
 
 /** Above what another session said, in place of the person. */
@@ -134,11 +156,12 @@ export const From = ({ from }: { from: Sender }) => <span className="from"><Icon
 
 /** What the agent wrote to another session, and whether that has read it. */
 export function Sent({ sent }: { sent: SentOne }) {
-  const { sessions } = useContext(Others);
-  const waits = sessions.find((s) => s.id === sent.to)?.unread?.includes(sent.id);
+  const { sessions, far, waiting } = useContext(Others);
+  const to = [...sessions, ...far].find((s) => s.id === sent.to);
+  const waits = waiting.includes(sent.id) ? `Waits for ${sent.machine ?? "the other machine"}` : to?.unread?.includes(sent.id) && "Waits to be read";
   return (
     <div className="me theirs">
-      <span className="from"><Icon name="tree" />To <Other session={sent.to} title={sent.title} />{waits && <span className="waits">Waits to be read</span>}</span>
+      <span className="from"><Icon name="tree" />To <Other session={sent.to} title={sent.title} />{waits && <span className="waits">{waits}</span>}</span>
       {sent.text}
     </div>
   );

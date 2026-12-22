@@ -175,6 +175,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         limits: super::machine::Settings::open(dir.join("limits.json")),
         places: super::machine::Places::default(),
         trees: super::tree::Trees::open(dir.join("trees.json")),
+        far: super::far::Far::open(dir.join("far.json")),
         all: OnceLock::new(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         rules: crate::work::rules::AllRules::open(dir.join("rules")),

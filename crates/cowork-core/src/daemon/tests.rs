@@ -550,3 +550,48 @@ async fn pipes_carry_a_paired_device_to_the_machine_it_means_and_no_other() {
     let nobody = stdio::carry(empty.path(), &me, &laptop, tokio::io::empty(), tokio::io::sink()).await.unwrap_err().to_string();
     assert!(nobody.contains("not running"), "{nobody}");
 }
+
+/// Over the real transport, up to where an agent would be needed: `conversation::far_tests`
+/// has what follows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_asks_another_for_the_sake_of_its_sessions_and_is_no_client_of_it() {
+    use crate::conversation::far::{Missed, Road as _};
+    let (laptop, server) = (deck(In::Socket).await, deck(In::Socket).await);
+    let open = |d: &Deck| {
+        let peers = Peers::open(d.dir.path(), crate::peer::Reach::Here).unwrap();
+        d.daemon.open_to(peers.clone());
+        peers
+    };
+    let (ours, theirs) = (open(&laptop), open(&server));
+    let (here, _) = server.client().await;
+    let ticket = here.call("pair_device", Value::Null).await.unwrap();
+    let ticket = ticket["ticket"].as_str().unwrap().parse().unwrap();
+    let machine = ours.pair_with_at(&ticket, theirs.addr().unwrap()).await.unwrap();
+    let folder = server.dir.path().to_string_lossy().into_owned();
+    here.call("save_workspace", json!({ "ws": { "id": "b", "name": "Bank", "path": folder, "color": "#fff" } })).await.unwrap();
+    drop(here);
+    soon("the last client to go", async { while !server.daemon.ear.hub.nobody() { tokio::time::sleep(Duration::from_millis(20)).await } }).await;
+
+    let road = Arc::new(road::Road::new(ours.clone()));
+    assert_eq!(road.machines()[0].name, machine.name);
+    let ask = |method: &'static str, params: Value| {
+        let (road, id) = (road.clone(), machine.id.clone());
+        async move { soon("an answer", tokio::task::spawn_blocking(move || road.call(&id, method, params))).await.unwrap() }
+    };
+    let projects = ask("far_projects", json!({})).await.unwrap();
+    assert_eq!((&projects[0]["name"], projects.as_array().unwrap().len()), (&json!("Bank"), 1));
+    assert!(server.daemon.ear.hub.nobody(), "so a person is still told of what waits for them there");
+    let gone = ask("far_ask", json!({ "sessions": [["x", { "rules": {}, "asks": true }]] })).await.unwrap();
+    assert_eq!(gone["sessions"], json!([["x", null]]));
+    assert!(matches!(ask("far_stop", json!({ "session": "x" })).await, Err(Missed::Said(_))));
+    road.rest(&machine.id);
+    assert!(ask("far_projects", json!({})).await.is_ok(), "let go of, it is made again");
+
+    // It is for machines to ask, and one that was put off the list hears nothing.
+    let (here, _) = server.client().await;
+    assert_eq!(code(&here, "far_projects", json!({})).await, Code::Failed);
+    here.call("revoke_device", json!({ "id": ours.id().to_string() })).await.unwrap();
+    assert!(matches!(ask("far_projects", json!({})).await, Err(Missed::Unreached(_) | Missed::Lost(_))));
+    ours.hosts.remove(&machine.id).unwrap();
+    assert!(ask("far_projects", json!({})).await.unwrap_err().to_string().contains("any more"));
+}

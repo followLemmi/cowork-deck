@@ -31,6 +31,7 @@ mod codex;
 mod containers;
 mod disk;
 mod door;
+pub mod far;
 mod files;
 pub mod heavy;
 mod instructions;
@@ -49,6 +50,8 @@ pub mod tree;
 mod tests;
 #[cfg(test)]
 mod spawn_tests;
+#[cfg(test)]
+mod far_tests;
 
 use crate::core::Core;
 use crate::events::StatePayload;
@@ -115,6 +118,8 @@ struct Shared {
     places: machine::Places,
     /// The sessions that sessions started.
     trees: tree::Trees,
+    /// And those they started on other machines.
+    far: far::Far,
     /// Whoever holds all of them, for an agent that starts or looks for others.
     all: OnceLock<Weak<Conversations>>,
     recipes: crate::work::recipe::Recipes,
@@ -148,6 +153,8 @@ struct Beginning {
     told: String,
     /// The session that starts it, if one does, and as its words are marked.
     origin: Option<(tree::Origin, Sender)>,
+    /// What it is to be called, when somebody knows it by that already.
+    session: Option<String>,
     /// What it runs in, and with which profile, when that is not its workspace's to say.
     runs: Option<(Arc<dyn Runtime>, Option<String>)>,
 }
@@ -265,6 +272,7 @@ impl Conversations {
             limits: machine::Settings::open(dir.join("limits.json")),
             places: machine::Places::default(),
             trees: tree::Trees::open(dir.join("trees.json")),
+            far: far::Far::open(dir.join("far.json")),
             all: OnceLock::new(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
@@ -334,6 +342,9 @@ impl Conversations {
         let _ = this.shared.all.set(weak.clone());
         // Each writes its line in the ledger, the ones nobody looks at as well.
         this.look_again();
+        for c in this.shared.far.children() {
+            this.shared.trees.note(&c.session, &c.origin, c.now.spent, c.now.live);
+        }
         std::thread::spawn(move || tend(weak));
         this
     }
@@ -421,7 +432,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, words, told: String::new(), origin: None, runs: None })
+        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, words, told: String::new(), origin: None, session: None, runs: None })
     }
 
     /// Where a workspace is on this machine.
@@ -435,13 +446,13 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, runs } = new;
+        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs } = new;
         let (runtime, profile) = match runs {
             Some(runs) => runs,
             None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
         };
         let (origin, from) = origin.unzip();
-        let session = ulid::Ulid::generate().to_string();
+        let session = session.unwrap_or_else(|| ulid::Ulid::generate().to_string());
         self.shared.open_for_work()?;
         let files = self.shared.disk.1.keep(&session, &words.files).map_err(failed)?;
         let meta = Meta {
@@ -511,6 +522,7 @@ impl Conversations {
         };
         self.shared.places.leave(session);
         self.shared.trees.forget(session);
+        self.shared.far.leave_those_of(session).iter().for_each(|s| self.shared.trees.forget(s));
         // It writes nothing more, whatever it still does.
         self.shared.disk.remove(session).map_err(|e| failed(format!("could not remove it ({e})")))?;
         lock(&self.all).remove(session);
@@ -644,6 +656,30 @@ impl Shared {
         workspace_id.map(|w| self.rules.get(w)).unwrap_or_default()
     }
 
+    /// Whether a task with this profile asks about every change.
+    fn asks(&self, workspace_id: Option<&str>, runtime: &str, chosen: Option<&str>) -> bool {
+        match self.profile(workspace_id, runtime, chosen) {
+            Ok(profile) => profile.map(|p| p.permissions).unwrap_or_default() == crate::work::profiles::Permissions::Ask,
+            // It was removed, and nobody can say what it had.
+            Err(_) => true,
+        }
+    }
+
+    /// What one session holds those below it to.
+    fn held_by(&self, above: &tree::Above) -> tree::Held {
+        above.held.clone().unwrap_or_else(|| tree::Held {
+            rules: self.rules(above.workspace_id.as_deref()),
+            asks: self.asks(above.workspace_id.as_deref(), &above.runtime, above.profile.as_deref()),
+        })
+    }
+
+    /// And all of these together. There is one at least above any started session.
+    fn held(&self, above: &[tree::Above]) -> tree::Held {
+        above.iter().map(|a| self.held_by(a))
+            .reduce(|a, b| tree::Held { rules: a.rules.within(&b.rules), asks: a.asks || b.asks })
+            .unwrap_or_else(|| tree::Held { rules: Default::default(), asks: true })
+    }
+
     /// Whether the project's rules let its runtime work on it, before anything begins.
     fn may_run(&self, workspace_id: Option<&str>) -> Result<(), WireError> {
         self.let_in(workspace_id, &*self.runtime_for(workspace_id)?)
@@ -702,6 +738,7 @@ impl State {
             task: self.meta.work.as_ref().map(|w| w.task.clone()),
             agent: self.meta.work.as_ref().and_then(|w| w.agent),
             parent: self.meta.origin.as_ref().map(|o| o.parent.clone()),
+            parent_on: self.meta.origin.as_ref().and_then(|o| o.machine.clone()),
             spent: self.meta.spent,
             unread: self.meta.queue.iter().filter(|q| q.from.is_some()).map(|q| q.id.clone()).collect(),
         }
@@ -776,18 +813,12 @@ impl Conversation {
     /// How far its agent goes unasked. As its profile has it now, so that it holds from
     /// the agent's next step.
     fn mode(&self, st: &State) -> Mode {
-        use crate::work::profiles::Permissions;
         if st.meta.work.is_none() {
             return Mode::Reads;
         }
-        let asks = |workspace: Option<&str>, runtime: &str, chosen: Option<&str>| match self.shared.profile(workspace, runtime, chosen) {
-            Ok(profile) => profile.map(|p| p.permissions).unwrap_or_default() == Permissions::Ask,
-            // It was removed, and nobody can say what it had.
-            Err(_) => true,
-        };
         let above = st.meta.origin.iter().flat_map(|o| &o.above);
-        let strict = asks(st.meta.workspace_id.as_deref(), self.runtime.id(), st.meta.profile.as_deref())
-            || above.into_iter().any(|a| asks(a.workspace_id.as_deref(), &a.runtime, a.profile.as_deref()));
+        let strict = self.shared.asks(st.meta.workspace_id.as_deref(), self.runtime.id(), st.meta.profile.as_deref())
+            || above.into_iter().any(|a| self.shared.held_by(a).asks);
         if strict { Mode::Asks } else { Mode::Edits }
     }
 
@@ -795,7 +826,7 @@ impl Conversation {
     /// sessions above it.
     fn rules(&self, st: &State) -> crate::work::rules::Rules {
         let above = st.meta.origin.iter().flat_map(|o| &o.above);
-        above.fold(self.shared.rules(st.meta.workspace_id.as_deref()), |rules, a| rules.within(&self.shared.rules(a.workspace_id.as_deref())))
+        above.fold(self.shared.rules(st.meta.workspace_id.as_deref()), |rules, a| rules.within(&self.shared.held_by(a).rules))
     }
 
     /// Whether the sessions it is one of have used what they may.

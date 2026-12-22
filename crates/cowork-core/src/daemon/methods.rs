@@ -54,7 +54,7 @@ pub const NOT_SERVED: &[&str] = &[
 #[cfg(test)]
 pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
-    "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
@@ -65,6 +65,7 @@ pub const OWN: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
+    "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
 
 /// The daemon, as one client calls into it.
@@ -245,7 +246,7 @@ pub const HERE: &[&str] = &[
     "start_session", "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
-    "list_conversations", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
@@ -256,6 +257,7 @@ pub const HERE: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
+    "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
 
 /// For a method that takes no parameters.
@@ -412,6 +414,17 @@ impl Attached {
 
             // See `conversation` for how a client follows one.
             "list_conversations" => now(ok(self.daemon.conversations.list())),
+            // Those that sessions here started on other machines.
+            "list_far" => now(ok(self.daemon.conversations.list_far())),
+            // And what the machine of one that started some here asks.
+            "far_projects" | "far_start" | "far_message" | "far_stop" | "far_ask" => {
+                read::<serde_json::Map<String, Value>>(params.clone())?;
+                let id = self.device.clone().ok_or_else(|| WireError::new(Code::Failed, "this is for another machine to ask"))?;
+                let name = daemon.peers()?.list().into_iter().find(|d| d.id == id).map(|d| d.name);
+                let from = crate::conversation::far::Machine { id, name: name.unwrap_or_else(|| "another machine".into()) };
+                let method = method.to_string();
+                work(move || daemon.conversations.answer_far(from, &method, params))
+            }
             "read_conversation" => {
                 #[derive(Deserialize)]
                 struct P { session: String, #[serde(default)] since: u64 }
