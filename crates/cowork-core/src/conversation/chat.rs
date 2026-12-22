@@ -46,7 +46,8 @@ pub fn may(tool: &str, input: &Value) -> Verdict {
         // Those of [`super::spawn`]. What they start is asked about there, as one plan.
         super::spawn::START => Verdict::Ask(super::spawn::PLAN),
         super::spawn::SEND => Verdict::Yes,
-        _ if super::spawn::OTHERS.contains(&tool) => Verdict::Yes,
+        _ if super::spawn::OTHERS.contains(&tool) || super::tracker::READS.contains(&tool) => Verdict::Yes,
+        super::tracker::CREATE | super::tracker::MOVE => Verdict::Ask(super::tracker::CHANGE),
         "Skill" => Verdict::Ask("A skill may run commands of its own."),
         _ if READING.contains(&tool) => Verdict::Fine,
         _ if tool.starts_with("mcp__") => Verdict::Ask("This uses a connected service."),

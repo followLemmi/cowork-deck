@@ -25,6 +25,7 @@
 use super::model::{About, Ask, Body, Queued, Sender};
 use super::far::{self, Machine};
 use super::runtime::Runtime;
+use super::tracker;
 use super::tree::{self, Above, Origin};
 use super::{failed, lock, Beginning, Conversation, Conversations, Shared, State, Work};
 use crate::model::{SessionState, Workspace};
@@ -331,8 +332,8 @@ impl State {
 }
 
 impl Conversation {
-    /// Whether its agent is given the tools at all. One that could start nothing is
-    /// not, and reads nothing of them.
+    /// Whether its agent is given the tools to start others. One that could start
+    /// nothing is not, and reads nothing of them.
     pub(super) fn starts_others(&self) -> bool {
         let st = lock(&self.state);
         let depth = st.meta.origin.as_ref().map_or(0, |o| o.depth);
@@ -345,13 +346,23 @@ impl Conversation {
         st.meta.origin.is_some() || !self.shared.trees.below(&st.meta.session).is_empty()
     }
 
-    pub(super) fn has_tools(&self) -> bool {
-        self.starts_others() || self.has_others()
+    /// What its agent is told of its tools: those for sessions, where it may start or has
+    /// any, and those for the tracker, where its project has one. `None` without either.
+    pub(super) fn told_of_tools(&self) -> Option<String> {
+        let sessions = if self.starts_others() { Some(TOLD) } else { self.has_others().then_some(TALKS) };
+        let told: Vec<String> = sessions.map(String::from).into_iter().chain(self.tracker().map(|t| tracker::told(&t))).collect();
+        (!told.is_empty()).then(|| told.join("\n\n"))
     }
 
-    /// What its agent is told of its tools for sessions.
-    pub(super) fn told_of_sessions(&self) -> &'static str {
-        if self.starts_others() { TOLD } else { TALKS }
+    fn tools(&self) -> Vec<Value> {
+        let (starts, others) = (self.starts_others(), self.has_others());
+        let talking = |t: &Value| ["list_sessions", "send_message"].contains(&t["name"].as_str().unwrap_or_default());
+        let mut all = tools();
+        all.retain(|t| starts || (others && talking(t)));
+        if self.tracker().is_some() {
+            all.extend(tracker::tools().as_array().cloned().unwrap_or_default());
+        }
+        all
     }
 
     /// Why a plan is not even to be put to a person.
@@ -362,6 +373,9 @@ impl Conversation {
     /// Have a question say what a person needs to know, and not only what the agent
     /// wrote. Neither of these is asked once for the rest of a conversation.
     pub(super) fn explain(&self, st: &State, ask: &mut Ask, why: &str) {
+        if why == tracker::CHANGE {
+            return self.explain_change(st, ask);
+        }
         let limits = self.shared.limits.get();
         let tree = self.shared.trees.standing(st.root(), &limits);
         let about = match why {
@@ -422,7 +436,7 @@ impl Conversation {
                 "serverInfo": { "name": SERVER, "version": env!("CARGO_PKG_VERSION") },
             }),
             "ping" => json!({}),
-            "tools/list" => json!({ "tools": tools(self.starts_others()) }),
+            "tools/list" => json!({ "tools": self.tools() }),
             "tools/call" => {
                 let input = &params["arguments"];
                 let did = match params["name"].as_str().unwrap_or_default() {
@@ -432,6 +446,10 @@ impl Conversation {
                     "wait_for_sessions" => self.wait_for_others(number, input),
                     "send_message" => self.write_to(input),
                     "stop_session" => self.stop_other(input),
+                    "list_issues" => self.list_issues(input),
+                    "read_issue" => self.read_issue(input),
+                    "create_issue" => self.create_issue(input),
+                    "move_issue" => self.move_issue(input),
                     name => Err(format!("There is no tool {name}.")),
                 };
                 let bad = did.is_err();
@@ -883,8 +901,8 @@ impl Conversations {
     }
 }
 
-/// Those it is given: all, or with nothing to start only the ones to talk with.
-fn tools(starts: bool) -> Value {
+/// The tools for sessions, of which one that may start none gets those to talk with.
+fn tools() -> Vec<Value> {
     let ids = |about: &str| json!({ "type": "array", "items": { "type": "string" }, "description": about });
     let all = json!([
         {
@@ -936,6 +954,5 @@ fn tools(starts: bool) -> Value {
             } },
         },
     ]);
-    let talking = |t: &Value| ["list_sessions", "send_message"].contains(&t["name"].as_str().unwrap_or_default());
-    all.as_array().into_iter().flatten().filter(|t| starts || talking(t)).cloned().collect()
+    all.as_array().cloned().unwrap_or_default()
 }

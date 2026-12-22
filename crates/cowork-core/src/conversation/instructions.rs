@@ -2,9 +2,9 @@
 //! a task is, and how to hand the person a plan or a task (ADR-0027, ADR-0029). A
 //! runtime decides only how it is given; see [`super::runtime::Runtime::args`].
 
-pub const CHAT: &str = "This is a chat. You may read and discuss the code but not change anything. Its issues, \
+pub const CHAT: &str = "This is a chat. You may read and discuss the code but not change anything. Its \
     pull requests and their checks are yours to read too, in this repository, with `gh` commands that only read: \
-    `gh issue list`, `gh pr view`, `gh pr checks`, `gh run view --log-failed`, and `gh api` on a quoted \
+    `gh pr list`, `gh pr view`, `gh pr checks`, `gh run view --log-failed`, and `gh api` on a quoted \
     'repos/{owner}/{repo}/...' path.\n\nWhen the person asks for a plan, or for the work to be broken into tasks, \
     end your reply with it in a fenced code block whose language is `plan`, holding JSON: {\"title\": the goal, \
     \"tasks\": [{\"title\": ..., \"brief\": what to build and how to tell it is done, \"after\": [the numbers, \
@@ -64,14 +64,14 @@ const HELPER: &str = "You are agent {n} on a task that other agents work on too.
 
 /// Everything an agent keeps in mind: what one at work on a task is told, from
 /// [`task_prompt`], or [`CHAT`] for a chat, and [`FILE_TASK`] for either, and last
-/// what it is to know of the sessions around it.
-pub fn instructions(task: Option<String>, sessions: &str) -> String {
+/// what it is to know of the tools it has from the deck.
+pub fn instructions(task: Option<String>, tools: &str) -> String {
     let mut told = task.unwrap_or_else(|| CHAT.to_string());
     told.push_str("\n\n");
     told.push_str(FILE_TASK);
-    if !sessions.is_empty() {
+    if !tools.is_empty() {
         told.push_str("\n\n");
-        told.push_str(sessions);
+        told.push_str(tools);
     }
     told
 }

@@ -46,6 +46,7 @@ pub mod runtime;
 mod spawn;
 mod task;
 mod tasks;
+mod tracker;
 pub mod tree;
 
 #[cfg(test)]
@@ -54,6 +55,8 @@ mod tests;
 mod spawn_tests;
 #[cfg(test)]
 mod far_tests;
+#[cfg(test)]
+mod tracker_tests;
 
 use crate::core::Core;
 use crate::events::StatePayload;
@@ -202,6 +205,10 @@ struct State {
     waits: u32,
     /// Plans of sessions a person approved, that were not started yet.
     approved: Vec<Vec<spawn::Wanted>>,
+    /// Changes to the tracker a person allowed, that were not made yet.
+    agreed: Vec<tracker::Change>,
+    /// The issues its agent has read, by their ids: what each is called.
+    issues: HashMap<String, String>,
     /// Since when there has been nothing to do.
     idle: Instant,
     /// What is allowed for the conversation that our own hook would ask about, as
@@ -811,6 +818,8 @@ impl Conversation {
                 stopping: None,
                 waits: 0,
                 approved: Vec::new(),
+                agreed: Vec::new(),
+                issues: HashMap::new(),
                 idle: Instant::now(),
                 allowed: HashSet::new(),
                 removed: false,
@@ -864,7 +873,7 @@ impl Conversation {
         // A check just as the person wrote it down is no news to them.
         let check = tool == "Bash" && input["command"].as_str().is_some_and(|line| self.checks(st).iter().any(|c| c.trim() == line.trim()));
         match st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check) {
-            Verdict::Yes | Verdict::Fine if self.spent_all(st) && !spawn::OTHERS.contains(&tool) => Verdict::Ask(spawn::BUDGET),
+            Verdict::Yes | Verdict::Fine if self.spent_all(st) && !spawn::OTHERS.contains(&tool) && !tracker::READS.contains(&tool) => Verdict::Ask(spawn::BUDGET),
             Verdict::Yes if tool == spawn::SEND && self.shared.trees.talked_enough(st.root(), &self.shared.limits.get()) => Verdict::Ask(spawn::MESSAGES),
             verdict => verdict,
         }
@@ -1040,6 +1049,7 @@ impl Conversation {
             match self.may(st, &ask.tool, &ask.whole) {
                 _ if !reply.allow => {}
                 Verdict::Ask(spawn::PLAN) => self.approve(st, &ask.whole),
+                Verdict::Ask(tracker::CHANGE) => self.allow_change(st, &ask.tool, &ask.whole),
                 Verdict::Ask(spawn::BUDGET) => {
                     if let Some(origin) = &st.meta.origin {
                         self.shared.trees.extend(&origin.root, &self.shared.limits.get());
@@ -1229,6 +1239,7 @@ impl Conversation {
         st.waits = 0;
         // What it did not get to start it asks for anew.
         st.approved.clear();
+        st.agreed.clear();
         st.rested = st.meta.work.is_some();
         let stopped = st.stopping.take().is_some() || stopped;
         st.turn = false;
@@ -1347,7 +1358,12 @@ impl Conversation {
                 if line.is_some() && input["run_in_background"] == true {
                     return tell(st, Said::Deny { id: &id, why: heavy::BACKGROUND });
                 }
-                if let (Verdict::Ask(spawn::PLAN), Some(why)) = (&verdict, self.plan_refused(st, &input).filter(|_| tool == spawn::START)) {
+                let refused = match &verdict {
+                    Verdict::Ask(spawn::PLAN) if tool == spawn::START => self.plan_refused(st, &input),
+                    Verdict::Ask(tracker::CHANGE) => self.change_refused(st, &tool, &input),
+                    _ => None,
+                };
+                if let Some(why) = refused {
                     return tell(st, Said::Deny { id: &id, why: &why });
                 }
                 let changed = self.contained(st, &tool, &input, &verdict);

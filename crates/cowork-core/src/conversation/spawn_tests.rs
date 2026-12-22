@@ -34,6 +34,7 @@ while read -r line; do
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       line=${line##*Its request:}; line=${line##*The message:}
       case "$line" in
+        *"touch the board"*) tool=$(cat "$dir/tool"); input=$(cat "$dir/input"); gate t "$tool" "$input" ;;
         *plan*) [[ "$line" == *wait* ]] && wait=1 || wait=; input=$(cat "$dir/plan"); tool=mcp__cowork__start_sessions; gate p "$tool" "$input" ;;
         *hang*) ;;
         *tell*) input=$(cat "$dir/message"); tool=mcp__cowork__send_message; gate s "$tool" "$input" ;;
@@ -50,6 +51,7 @@ while read -r line; do
         [ -n "$wait" ] && call wait_for_sessions '{}' > /dev/null
         say started; over
       elif [ "$tool" = mcp__cowork__send_message ]; then call send_message "$input" > /dev/null; say sent; over
+      elif [[ "$tool" == mcp__cowork__*_issue ]]; then call "${tool#mcp__cowork__}" "$input" > /dev/null; say changed; over
       else say allowed; over; fi ;;
     *'"behavior":"deny"'*|*'"permissionDecision":"deny"'*) printf '%s\n' "$line" >> "$0.denied"; say refused; over ;;
     *'"permissionDecision":"allow"'*|*'"response":{}'*)

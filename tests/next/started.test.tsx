@@ -65,6 +65,35 @@ it("sessions that wrote enough to each other are let go on, with the next messag
   expect(answer).toHaveBeenCalledWith({ allow: true });
 });
 
+it("a new issue is shown as it would read, and filed only when that is wanted", async () => {
+  const answer = vi.fn(async () => {});
+  const ask = { ...plan, about: undefined, tool: "mcp__cowork__create_issue", input: { title: "Tooltips overlap", body: "On **hover**." }, reason: "In the GitHub issues of acme/shop." };
+  act(() => root.render(<AskCard ask={ask} cwd="/" answer={answer} />));
+  for (const part of ["File this issue?", "Tooltips overlap", "On hover.", "In the GitHub issues of acme/shop."]) expect(at.textContent).toContain(part);
+  expect(at.querySelector("strong")!.textContent).toBe("hover");
+  expect(at.textContent).not.toContain("Allow in this chat");
+  await press("File it");
+  expect(answer).toHaveBeenCalledWith({ allow: true });
+});
+
+it("an issue to be moved is called what it is called, and a no is one", async () => {
+  const answer = vi.fn(async () => {});
+  act(() => root.render(<AskCard ask={{ ...plan, about: undefined, tool: "mcp__cowork__move_issue", input: { id: "01J", title: "The pill blinks", state: "Done" } }} cwd="/" answer={answer} />));
+  for (const part of ["Move this issue to Done?", "The pill blinks"]) expect(at.textContent).toContain(part);
+  await press("Don't move");
+  expect(answer).toHaveBeenCalledWith({ allow: false, message: "" });
+});
+
+it("an issue that was filed or moved is a line of its own, and one that was not is a step", () => {
+  const issue = { id: "57", title: "Tooltips overlap", url: "https://github.com/acme/shop/issues/57" };
+  const blocks = blocksOf([
+    tool(1, "create_issue", "done", JSON.stringify({ created: issue })), tool(2, "create_issue", "done", JSON.stringify({ created: { title: "Unnamed" } })),
+    tool(3, "move_issue", "done", JSON.stringify({ moved: issue, state: "closed" })), tool(4, "move_issue", "running"), tool(5, "create_issue", "failed", "no"),
+  ]);
+  expect(blocks.map((b) => b.kind)).toEqual(["tracked", "tracked", "tracked", "steps"]);
+  expect(blocks.slice(0, 3)).toMatchObject([{ tracked: { issue } }, { tracked: { issue: { id: "", title: "Unnamed" } } }, { tracked: { issue, state: "closed" } }]);
+});
+
 it("a message that was sent is shown as one, and one that was not is a step", () => {
   const sent = { ...tool(1, "send_message", "done", JSON.stringify({ id: "m", to: "b", title: "B" })), input: { to: "b", text: "Hello" } } as Item;
   const blocks = blocksOf([sent, tool(2, "send_message", "running"), tool(3, "send_message", "failed", "no")]);
