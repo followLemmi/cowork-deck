@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AddProject } from "./AddProject";
+import { AgentsPage } from "./Agents";
 import { Others } from "./Started";
 import { FilesOf } from "./attach";
 import { useNoStrayDrops } from "./Composer";
@@ -49,6 +50,7 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 /** What is looked at. */
 export type Place =
   | { at: "overview" }
+  | { at: "agents" }
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session }
   | { at: "recipe"; workspace: string }
@@ -125,7 +127,7 @@ export function App({ deck, looking, wanted, seen }: {
     <FilesOf value={deck.host}>
     <Others value={others}>
     <div className="shell">
-      <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go}
+      <Sidebar workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} place={here} go={go}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
@@ -143,6 +145,7 @@ export function App({ deck, looking, wanted, seen }: {
               machine={elsewhere ?? undefined}
               added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
+          : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>

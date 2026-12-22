@@ -22,7 +22,13 @@ impl Road for Line {
         if !self.up.load(Ordering::SeqCst) {
             return Err(Missed::Unreached("it is off".into()));
         }
-        let said = self.to.answer_far(Machine { id: "laptop-key".into(), name: "Laptop".into() }, method, params);
+        // What a person here says to one there goes the way of any window.
+        let one = |params: &Value| self.to.get(params["session"].as_str().unwrap()).unwrap();
+        let said = match method {
+            "send_message" => one(&params).send(params["text"].as_str().unwrap().into(), false).map(|()| Value::Null),
+            "stop_conversation" => self.to.stop_with(params["session"].as_str().unwrap(), params["below"] == true).map(|()| Value::Null),
+            _ => self.to.answer_far(Machine { id: "laptop-key".into(), name: "Laptop".into() }, method, params),
+        };
         match self.up.load(Ordering::SeqCst) {
             true => said.map_err(Missed::Said),
             false => Err(Missed::Lost("it went off".into())),
@@ -212,4 +218,36 @@ async fn what_is_written_while_a_machine_is_away_waits_and_is_shown_to() {
     rest(&far).await;
     assert_eq!(state(&far), SessionState::Idle);
     soon("that to be heard of", || (!two.laptop.all.shared.far.at_work(&far.session())).then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everyone_of_a_tree_is_shown_wherever_they_are() {
+    let two = joined();
+    // The far one starts another in turn, on its own machine.
+    two.server.all.save_rules("b", Rules { sessions: true, ..Rules::default() }).unwrap();
+    plan(&two.server, json!([{ "title": "Below it", "prompt": "hang", "kind": "chat" }]));
+    let (c, far) = two.started("plan", "plan", "chat").await;
+    rest(&c).await;
+    far.answer(&asked(&far).await.id, yes()).unwrap();
+    let under = soon("the one below", || two.server.all.list().into_iter().find(|l| l.parent == Some(far.session()))).await.session;
+    let agent = |id: &str| two.laptop.all.agents()["agents"].as_array().unwrap().iter().find(|a| a["session"] == *id).cloned();
+    let shown = soon("it to be shown here", || agent(&under)).await;
+    assert_eq!((&shown["parent"], &shown["machine"]["name"], &shown["runtime"]), (&json!(far.session()), &json!("Server"), &json!("Claude Code")));
+    assert_eq!(agent(&c.session()).unwrap()["machine"], Value::Null);
+
+    // A person here says something to it, and stops it.
+    soon("it to work", || (agent(&under)?["state"] == "working").then_some(())).await;
+    two.laptop.all.say_far(&under, "And this?").unwrap();
+    let below = two.server.all.get(&under).unwrap();
+    assert_eq!(lock(&below.state).meta.queue.len(), 1);
+    two.laptop.all.to_far(&under, "stop_conversation", json!({ "session": under, "below": false })).unwrap();
+    rest(&below).await;
+    assert!(two.laptop.all.say_far("nobody", "Hi").is_err());
+
+    // What they write is kept on both sides.
+    rest(&far).await;
+    call(&c, "send_message", json!({ "to": far.session(), "text": "How big is it?" }));
+    assert_eq!(two.laptop.all.agents()["messages"][0]["fromTitle"], "plan");
+    let texts = |deck: &Deck| deck.all.agents()["messages"].as_array().unwrap().iter().map(|m| m["text"].clone()).collect::<Vec<_>>();
+    assert_eq!((texts(&two.laptop), texts(&two.server)), (vec![json!("How big is it?")], vec![json!("How big is it?")]));
 }

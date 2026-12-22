@@ -78,8 +78,28 @@ pub struct Standing {
     pub budget: u64,
 }
 
+/// What one session of a tree wrote to another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Said {
+    pub id: String,
+    pub root: String,
+    pub from: String,
+    /// The titles as they were then: either may be gone by now.
+    pub from_title: String,
+    pub to: String,
+    pub to_title: String,
+    pub text: String,
+    pub at_ms: i64,
+}
+
+/// How many are kept of one tree.
+const KEPT: usize = 100;
+
 pub struct Trees {
     path: PathBuf,
+    /// Where what they wrote is, beside the budgets.
+    letters: PathBuf,
     inner: Mutex<Inner>,
 }
 
@@ -90,6 +110,8 @@ struct Inner {
     /// By root: the messages its sessions wrote to each other since a person last said
     /// anything to one of them. Not kept over a restart, which cuts all of them off.
     messages: HashMap<String, u32>,
+    /// What they wrote, the oldest first.
+    said: Vec<Said>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -110,7 +132,9 @@ impl Inner {
 impl Trees {
     pub fn open(path: PathBuf) -> Trees {
         let budgets = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        Trees { path, inner: Mutex::new(Inner { lines: HashMap::new(), budgets, messages: HashMap::new() }) }
+        let letters = path.with_file_name("letters.json");
+        let said = std::fs::read_to_string(&letters).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        Trees { path, letters, inner: Mutex::new(Inner { lines: HashMap::new(), budgets, messages: HashMap::new(), said }) }
     }
 
     /// How a session stands now. Said each time it changes.
@@ -127,6 +151,10 @@ impl Trees {
             return;
         }
         inner.messages.remove(&line.root);
+        if inner.said.iter().any(|s| s.root == line.root) {
+            inner.said.retain(|s| s.root != line.root);
+            self.keep_said(&inner);
+        }
         if inner.budgets.remove(&line.root).is_some() {
             self.save(&inner);
         }
@@ -192,6 +220,33 @@ impl Trees {
         let may = *so_far < limits.tree_messages;
         *so_far += u32::from(may);
         may
+    }
+
+    /// Keep what one wrote to another, once.
+    pub fn tell(&self, said: Said) {
+        let mut inner = lock(&self.inner);
+        if inner.said.iter().any(|s| s.id == said.id) {
+            return;
+        }
+        let of = inner.said.iter().filter(|s| s.root == said.root).count();
+        if of >= KEPT {
+            let first = inner.said.iter().position(|s| s.root == said.root);
+            first.map(|i| inner.said.remove(i));
+        }
+        inner.said.push(said);
+        self.keep_said(&inner);
+    }
+
+    pub fn said(&self) -> Vec<Said> {
+        lock(&self.inner).said.clone()
+    }
+
+    fn keep_said(&self, inner: &Inner) {
+        let saved = serde_json::to_string(&inner.said).map_err(std::io::Error::other)
+            .and_then(|body| crate::store::Store::write_atomic(&self.letters, &body));
+        if let Err(e) = saved {
+            eprintln!("warning: could not write down what sessions wrote to each other ({e})");
+        }
     }
 
     /// A person said something to one of its sessions, so they are not by themselves.
@@ -300,5 +355,22 @@ mod tests {
         assert_eq!(trees.below("r"), ["a", "b", "c"]);
         assert_eq!(trees.below("a"), ["c"]);
         assert!(trees.below("c").is_empty());
+    }
+
+    #[test]
+    fn what_they_wrote_is_kept_once_up_to_a_number_and_goes_with_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let trees = Trees::open(dir.path().join("trees.json"));
+        let origin = Origin { parent: "r".into(), root: "r".into(), depth: 1, above: Vec::new(), machine: None };
+        trees.note("a", &origin, 0, true);
+        let one = |root: &str, id: usize| Said {
+            id: id.to_string(), root: root.into(), from: "r".into(), from_title: "R".into(), to: "a".into(), to_title: "A".into(), text: "t".into(), at_ms: 0,
+        };
+        trees.tell(one("other", 1000));
+        (0..KEPT + 2).chain([5]).for_each(|i| trees.tell(one("r", i)));
+        let kept = Trees::open(dir.path().join("trees.json")).said();
+        assert_eq!((kept.len(), &*kept[0].root, &*kept[1].id), (KEPT + 1, "other", "2"));
+        trees.forget("a");
+        assert_eq!(trees.said().len(), 1);
     }
 }

@@ -405,7 +405,10 @@ calls the other:
 | `far_ask` | how they stand and what they wrote. Held for up to 25 seconds while something is at work and nothing is new |
 
 They answer only another machine, and only about the sessions it started. `list_far` is for a window: the
-sessions started from here on other machines, and the messages that wait for a machine.
+sessions started from here on other machines, and the messages that wait for a machine. `say_far{session, text}`
+and `stop_far{session, below}` are for a window too: what `send_message` and `stop_conversation` are here, for
+one there, be it one started from here or one that one of those started. They say so when the machine cannot
+be reached, and nothing is kept for later.
 
 - **What it may do.** It keeps to the rules of its project there and of everything above it here, whichever is
   stricter. The latter come with every `far_ask`, so a rule made stricter holds there within half a minute
@@ -419,6 +422,18 @@ sessions started from here on other machines, and the messages that wait for a m
 - **At rest.** With nothing at work there, the connection is let go of and the machine is asked once a minute,
   after an hour every 10. So a relay carries nothing for sessions that are done.
 - **A branch** made there is there. It gets here as any other does, by being pushed.
+
+#### Everyone who is working
+
+`read_agents` is what a window draws the tree from: `agents` are the sessions at work and those of any tree, on
+this machine and on others, each with its `parent`, state, runtime, model, tokens, how long it worked, its
+subagents and the `step` it is at (the tool and what that is about, or what it asks a person); `messages` are
+the last 100 that the sessions of each tree wrote to each other, kept in `letters.json` until the tree is gone.
+
+A step changes every few seconds, so no event tells of it. A window asks every two seconds while it shows
+them. Another machine says how all of its part stands with each answer to `far_ask`, which it gives at once
+when one of them comes to work, to rest or to a question; while somebody looks it is asked every five seconds
+for the steps as well.
 
 ### Several agents
 

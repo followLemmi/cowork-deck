@@ -2,7 +2,7 @@
  *
  *  `npm run dev`, then `/next.html`. `?fail=inUse` (or another kind of failure)
  *  shows that screen, `?empty` a deck with nothing in it, `?lose` a connection
- *  that breaks after a moment, `?old` a daemon of an earlier release. Another
+ *  that breaks after a moment, `?busy` a run of twenty agents, `?old` a daemon of an earlier release. Another
  *  machine is `machine`: a server with one project, reached through a relay at
  *  first and then directly. */
 import { fakeChats, HERE, SERVER } from "./fake-chats";
@@ -108,7 +108,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     session_snapshots: {},
   };
   let tell = (_: Heard) => {};
-  const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"));
+  const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"));
   Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null })));
   Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
   let losing = ask.has("lose");

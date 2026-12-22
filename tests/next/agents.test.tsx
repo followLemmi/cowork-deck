@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { flat, runsOf, span, stepOf, treesOf, type Agent, type Subagent } from "../../src/next/agents";
+import { fakeHost } from "../../src/next/fake-host";
+import { App } from "../../src/next/App";
+import { Deck } from "../../src/next/deck";
+import type { Session, Task } from "../../src/next/model";
+
+let at: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  at = document.body.appendChild(document.createElement("div"));
+  root = createRoot(at);
+});
+afterEach(() => { act(() => root.unmount()); at.remove(); });
+
+const agent = (session: string, parent: string | null = null, more: Partial<Agent> = {}): Agent => ({
+  session, parent, title: session, machine: null, away: false, project: null, task: false, state: "working", runtime: "Codex", model: null, step: null, workedMs: 0, spent: 0, subagents: [], ...more,
+});
+const sub = (id: number, within: number | null, progress: Subagent["progress"] = "running"): Subagent =>
+  ({ id, within, title: `sub ${id}`, agentType: "Explore", progress, now: null, tokens: 0 });
+const shape = (roots: ReturnType<typeof treesOf>) => flat(roots).map(({ node, depth }) => `${"  ".repeat(depth)}${node.id}`);
+
+it("whoever started one is above it, and a helper on a task is under its first agent", () => {
+  const task = { id: "t" } as Task;
+  const sessions = [["first", null], ["helper", 2]].map(([id, n]) => ({ id, agent: n, task, status: "inReview" }) as unknown as Session);
+  const roots = treesOf([
+    agent("lead", null, { subagents: [sub(3, null), sub(5, 3)] }), agent("child", "lead"), agent("orphan", "gone"), agent("first", null, { state: "done" }), agent("helper"),
+  ], sessions);
+  expect(shape(roots)).toEqual(["lead", "  lead/3", "    lead/5", "  child", "orphan", "first", "  helper"]);
+  expect(roots[2].status).toBe("inReview");
+});
+
+it("a run that needs somebody comes first, and one that is over is among the earlier", () => {
+  const roots = treesOf([
+    agent("a"), agent("b"), agent("b1", "b", { state: "waitingInput" }), agent("c", null, { state: "done" }), agent("c1", "c", { state: "done" }), agent("d", "gone", { state: "done" }),
+  ], []);
+  const { now, earlier } = runsOf(roots);
+  expect([now.map((n) => n.id), earlier.map((n) => n.id)]).toEqual([["b", "a"], ["c"]]);
+});
+
+it("a step is said in a line", () => {
+  const of = (more: Partial<Agent>) => stepOf(treesOf([agent("a", null, more)], [])[0]);
+  expect(of({ step: { activity: "thinking", tool: "Bash", about: "npm test" } })).toBe("Bash · npm test");
+  expect(of({ step: { activity: "thinking", tool: null, about: null } })).toBe("Thinking");
+  expect(of({ step: { activity: "sessions", tool: "mcp__cowork__wait_for_sessions", about: null } })).toBe("Waiting for the sessions it started");
+  expect(of({ state: "waitingInput", step: { activity: null, tool: "mcp__cowork__start_sessions", about: null } })).toBe("Asks you: Start sessions");
+  expect(of({ away: true, machine: { id: "m", name: "Server" } })).toBe("Server cannot be reached now");
+  expect(of({ state: "done" })).toBeNull();
+  expect([45_000, 720_000, 3_900_000, 7_200_000].map(span)).toEqual(["45 s", "12 min", "1 h 5 min", "2 h"]);
+});
+
+const wait = (ms = 30) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
+const press = async (find: string) => {
+  const it = [...at.querySelectorAll<HTMLElement>("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === find);
+  if (!it) throw new Error(`no button ${find}`);
+  act(() => it.click());
+  await wait();
+};
+const key = (key: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+const rows = () => [...at.querySelectorAll<HTMLElement>("[role=treeitem]")];
+const chosen = () => at.querySelector("[role=treeitem][aria-selected=true] .name")!.textContent;
+
+async function show(ask = "busy") {
+  const host = fakeHost(new URLSearchParams(ask));
+  const call = vi.spyOn(host, "call");
+  const deck = new Deck(host);
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => { await deck.connect(); });
+  await wait();
+  return call;
+}
+const page = async () => {
+  act(() => [...at.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent!.startsWith("Agents"))!.click());
+  await wait();
+};
+
+it("a run of twenty on two machines is one tree, with whoever needs a person chosen", async () => {
+  await show();
+  expect(at.querySelector(".at-work")!.textContent).toMatch(/\d+ working/);
+  await page();
+  const names = rows().map((r) => r.querySelector(".name")!.textContent);
+  const first = names.indexOf("Take payments in euros everywhere");
+  expect(names.slice(first, first + 20)).toContain("Watch the queue while it runs");
+  expect(at.querySelector("aside.scroll")!.textContent).toContain("Open and answer");
+  // One press after another goes through all that wait.
+  const seen = new Set<string>();
+  const next = [...at.querySelectorAll("button")].find((b) => / need you$/.test(b.textContent!))!;
+  for (let i = 0; i < parseInt(next.textContent!); i++) { await press(next.textContent!); seen.add(chosen()!); }
+  expect(seen.size).toBe(parseInt(next.textContent!));
+  expect(seen).toContain("Certificates for the euro endpoint");
+});
+
+it("the tree is walked, folded and opened by keyboard, and is one stop for Tab", async () => {
+  await show();
+  await page();
+  expect(rows().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  const lead = rows().find((r) => r.textContent!.includes("Take payments in euros"))!;
+  act(() => lead.click());
+  const all = rows().length;
+  key("ArrowDown");
+  expect(chosen()).toBe("Store the currency with each amount");
+  key("ArrowLeft");
+  expect(rows()).toHaveLength(all - 2);
+  expect(document.activeElement!.textContent).toContain("2 below, 1 needs you");
+  key("ArrowRight");
+  key("ArrowRight");
+  expect(chosen()).toBe("Every place that adds two amounts");
+  key("ArrowLeft");
+  key("ArrowLeft");
+  key("ArrowLeft");
+  expect(chosen()).toBe("Take payments in euros everywhere");
+  key("End");
+  expect(document.activeElement).toBe(rows()[rows().length - 1]);
+  act(() => lead.click());
+  key("Enter");
+  await wait();
+  expect(at.querySelector(".bar h2")!.textContent).toBe("Take payments in euros everywhere");
+});
+
+it("one is told something and stopped where it is, and a run is stopped as a whole", async () => {
+  const call = await show();
+  await page();
+  const choose = (name: string) => act(() => rows().find((r) => r.textContent!.includes(name))!.click());
+  const tell = async (text: string) => {
+    const box = at.querySelector<HTMLTextAreaElement>(".tell-one textarea")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Send");
+  };
+  choose("Load test with both");
+  await tell("Half the load");
+  expect(call).toHaveBeenCalledWith("say_far", { session: "t3", text: "Half the load" });
+  expect(at.querySelector(".tell-one [role=status]")!.textContent).toContain("Sent.");
+  choose("What the bank refuses");
+  await tell("Skip v1");
+  expect(call).toHaveBeenCalledWith("send_message", { session: "b8", text: "Skip v1", files: [], now: false });
+  await press("Stop");
+  expect(call).toHaveBeenCalledWith("stop_conversation", { session: "b8", below: false });
+  choose("Take payments in euros");
+  await press("Stop all");
+  expect(at.querySelector(".stop-which")!.textContent).toContain("still at work");
+  await press("Stop all of them");
+  expect(call).toHaveBeenCalledWith("stop_conversation", { session: "busy", below: true });
+});
+
+it("what they wrote is shown for the run, and for one what is its own", async () => {
+  await show();
+  await page();
+  const letters = () => [...at.querySelectorAll(".letters li")].length;
+  act(() => rows().find((r) => r.textContent!.includes("Take payments in euros"))!.click());
+  expect(letters()).toBe(3);
+  act(() => rows().find((r) => r.textContent!.includes("Take euros on the build"))!.click());
+  expect(letters()).toBe(1);
+});
+
+it("the same tree is beside a session of a run, when asked for, and leads to the others", async () => {
+  await show();
+  act(() => [...at.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent!.includes("Send euros to the bank"))!.click());
+  await wait();
+  expect(at.querySelector(".beside")).toBeNull();
+  await press("Agents of this run");
+  expect(chosen()).toBe("Send euros to the bank");
+  expect(rows()).toHaveLength(20);
+  act(() => rows().find((r) => r.textContent!.includes("What the bank refuses"))!.click());
+  await wait();
+  expect(at.querySelector(".bar h2")!.textContent).toBe("What the bank refuses");
+  // It stays, for the next session as well.
+  expect(at.querySelector(".beside")).not.toBeNull();
+});
+
+it("an earlier background service is said to be one", async () => {
+  const host = fakeHost(new URLSearchParams("busy"));
+  const { call } = host;
+  host.call = ((method: string, params?: Record<string, unknown>) =>
+    method === "read_agents" ? Promise.reject({ code: "unknown-method", message: "no" }) : call.call(host, method, params)) as typeof host.call;
+  const deck = new Deck(host);
+  act(() => root.render(<App deck={deck} />));
+  await act(async () => { await deck.connect(); });
+  await wait();
+  await page();
+  expect(at.textContent).toContain("of an earlier version");
+});
