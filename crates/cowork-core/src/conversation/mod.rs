@@ -25,6 +25,7 @@
 //! it is held, and [`Conversation::with`] sees to it that whatever was changed is
 //! saved and said.
 
+pub mod agents;
 mod chat;
 mod claude;
 mod codex;
@@ -176,6 +177,8 @@ struct State {
     link: Option<Box<dyn Link>>,
     /// The main agent is working on something. Subagents may be without it.
     turn: bool,
+    /// And since when.
+    since: Option<Instant>,
     /// The message that is to be answered, by the name it was sent under.
     owed: Option<String>,
     /// When the last subagent was done and the agent not at anything. It is about to
@@ -471,6 +474,8 @@ impl Conversations {
             origin,
             profile,
             spent: 0,
+            worked_ms: 0,
+            model: None,
         };
         let c = Conversation::new(&self.shared, meta, runtime);
         {
@@ -787,6 +792,7 @@ impl Conversation {
                 log: None,
                 link: None,
                 turn: false,
+                since: None,
                 owed: None,
                 going_on: None,
                 asks: Vec::new(),
@@ -1066,6 +1072,7 @@ impl Conversation {
             }
         }
         st.turn = true;
+        st.since.get_or_insert_with(Instant::now);
         st.going_on = None;
         st.stopping = None;
         let name = self.runtime.name_message();
@@ -1207,6 +1214,9 @@ impl Conversation {
         st.rested = st.meta.work.is_some();
         let stopped = st.stopping.take().is_some() || stopped;
         st.turn = false;
+        if let Some(since) = st.since.take() {
+            st.meta.worked_ms += since.elapsed().as_millis() as u64;
+        }
         st.owed = None;
         st.going_on = None;
         st.activity = None;
@@ -1267,6 +1277,9 @@ impl Conversation {
         let before = log.subagent_running();
         let heard = link.read(m, log);
         let passing = link.passing(m);
+        if let Some(model) = link.model(m) {
+            st.meta.model = Some(model);
+        }
         match link.spent() {
             Some(Spent::More(tokens)) => st.meta.spent += tokens,
             // One that has begun anew counts from nothing, and what it used before is used.

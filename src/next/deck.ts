@@ -4,6 +4,7 @@ import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached, Way } from "./host";
 import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
+import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
 import type { Checked, Exit, Far, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
@@ -183,6 +184,14 @@ export class Deck {
     const [{ runtimes }, all] = await Promise.all([this.readProfiles(), this.host.call<Usage[]>("usage_snapshot", { force: false })]);
     return (this.usage = runtimes.map((runtime) => ({ runtime, usage: all.find((u) => u.provider === runtime.id) ?? null })));
   };
+  /** The last answer of `readWorking`, to show while the next is on its way. */
+  working: Working | null = null;
+  readonly readWorking = async (): Promise<Working> => (this.working = await this.host.call<Working>("read_agents"));
+  /** Say something to one, on whichever machine it is. */
+  readonly tellAgent = ({ session, machine }: Agent, text: string) =>
+    machine ? this.host.call("say_far", { session, text }) : this.host.call("send_message", { session, text, files: [], now: false });
+  /** Stop one, and all it started if they are meant too. */
+  readonly stopAgent = ({ session, machine }: Agent, below: boolean) => this.host.call(machine ? "stop_far" : "stop_conversation", { session, below });
   readonly saveProfile = (profile: Profile) => this.host.call<Profile>("save_profile", { profile });
   readonly removeProfile = (id: string) => this.host.call<ReadProfiles>("remove_profile", { id });
   /** `null` for the runtime's own settings. */

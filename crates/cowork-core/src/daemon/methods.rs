@@ -54,7 +54,7 @@ pub const NOT_SERVED: &[&str] = &[
 #[cfg(test)]
 pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
-    "list_conversations", "list_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
@@ -246,7 +246,7 @@ pub const HERE: &[&str] = &[
     "start_session", "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
-    "list_conversations", "list_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
@@ -416,6 +416,21 @@ impl Attached {
             "list_conversations" => now(ok(self.daemon.conversations.list())),
             // Those that sessions here started on other machines.
             "list_far" => now(ok(self.daemon.conversations.list_far())),
+            // Everyone at work and everyone of a tree. See `conversation::agents`.
+            "read_agents" => work(move || ok(daemon.conversations.agents())),
+            // To one on another machine, by whoever is here.
+            "say_far" => {
+                #[derive(Deserialize)]
+                struct P { session: String, text: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.say_far(&p.session, &p.text))
+            }
+            "stop_far" => {
+                #[derive(Deserialize)]
+                struct P { session: String, #[serde(default)] below: bool }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.to_far(&p.session, "stop_conversation", json!({ "session": p.session, "below": p.below })))
+            }
             // And what the machine of one that started some here asks.
             "far_projects" | "far_start" | "far_message" | "far_stop" | "far_ask" => {
                 read::<serde_json::Map<String, Value>>(params.clone())?;
