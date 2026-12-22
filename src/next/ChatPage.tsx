@@ -33,9 +33,12 @@ function Waiting({ chat, head, edit }: { chat: Chat; head: Head; edit: (text: st
       {problem && <li className="bad" role="alert">{problem}</li>}
       {head.queue.map((q) => (
         <li key={q.id}>
+          {q.from && <span className="whose cut" title={`From ${q.from.title}`}><Icon name="tree" />{q.from.title}</span>}
           <span className="cut" title={q.text}>{q.text || q.files?.map((f) => f.name).join(", ")}</span>
           {q.text && !!q.files?.length && <span className="dim" title={q.files.map((f) => f.name).join("\n")}>{q.files.length} file{q.files.length === 1 ? "" : "s"}</span>}
-          <Button onClick={() => void attempt(chat.unqueue(q.id)).then((done) => { if (done) edit(q.text, q.files); })}>Edit</Button>
+          {q.from
+            ? <Button onClick={() => void attempt(chat.unqueue(q.id))}>Remove</Button>
+            : <Button onClick={() => void attempt(chat.unqueue(q.id)).then((done) => { if (done) edit(q.text, q.files); })}>Edit</Button>}
           <Button title={head.busy ? "Interrupts the agent" : undefined} onClick={() => void attempt(chat.sendQueued(q.id))}>Send now</Button>
         </li>
       ))}

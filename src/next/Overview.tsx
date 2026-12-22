@@ -76,6 +76,7 @@ const LIMITS: { key: keyof Limits; label: string; unit: string; min: number; max
   { key: "treeAgents", label: "Sessions one session has at work at once", unit: "", min: 1, max: 16 },
   { key: "treeDepth", label: "How deep sessions start others", unit: "", min: 1, max: 5 },
   { key: "treeTokens", label: "Tokens they use before you are asked", unit: "M", min: 1, max: 1000 },
+  { key: "treeMessages", label: "Messages they exchange before you are asked", unit: "", min: 1, max: 1000 },
 ];
 
 /** How many agents are at work on the machine and what they may take of it, which

@@ -114,6 +114,8 @@ pub enum About {
     Plan,
     /// Whether those that were started may use more tokens.
     Budget,
+    /// Whether sessions may go on writing to each other.
+    Messages,
 }
 
 /// What a person makes of an [`Ask`].
@@ -135,6 +137,9 @@ pub struct Queued {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,
+    /// The session that said it, when it was no person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Sender>,
 }
 
 /// A file that came with a message, on the machine the agent is on.
@@ -212,6 +217,9 @@ pub struct Listed {
     pub parent: Option<String>,
     /// Tokens it has used so far.
     pub spent: u64,
+    /// The messages of other sessions that wait for it, by their ids.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
 }
 
 /// Cut a text to what is kept, between two characters.

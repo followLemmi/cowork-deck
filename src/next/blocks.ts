@@ -6,6 +6,7 @@ export type Block =
   | { kind: "item"; id: number; item: Of<"person" | "text" | "note" | "failure" | "merge" | "other"> }
   | { kind: "steps"; id: number; steps: Of<"tool">[] }
   | { kind: "started"; id: number; started: StartedOne[] }
+  | { kind: "sent"; id: number; sent: SentOne }
   | { kind: "answered"; id: number; item: Of<"tool"> }
   | { kind: "subagent"; id: number; item: Of<"subagent">; inside: Item[] };
 
@@ -15,21 +16,41 @@ export interface StartedOne {
   project: string | null;
 }
 
+/** A message to another session. */
+export interface SentOne {
+  id: string;
+  to: string;
+  title: string;
+  text: string;
+}
+
 /** The agent's own notes and lookups, which say nothing to a person. */
 const UNSEEN = /^(ToolSearch|TodoWrite|Task(Create|Get|List|Update|Output)|mcp__cowork__list_(projects|sessions))$/;
 
 const START = "mcp__cowork__start_sessions";
 const WAIT = "mcp__cowork__wait_for_sessions";
+const SEND = "mcp__cowork__send_message";
 
-/** The sessions a call started, if it did. */
-function startedBy({ tool, output, progress }: Of<"tool">): StartedOne[] | null {
-  if (tool !== START || progress !== "done") return null;
+/** What a call of `name` came back with, if that was what it does. */
+function cameOf<T>({ tool, output, progress }: Of<"tool">, name: string): Partial<T> | null {
+  if (tool !== name || progress !== "done") return null;
   try {
-    const { started } = JSON.parse(output ?? "") as { started?: StartedOne[] };
-    return Array.isArray(started) && started.length > 0 ? started : null;
+    return JSON.parse(output ?? "") as Partial<T> | null;
   } catch {
     return null;
   }
+}
+
+/** The sessions a call started, if it did. */
+function startedBy(item: Of<"tool">): StartedOne[] | null {
+  const started = cameOf<{ started: StartedOne[] }>(item, START)?.started;
+  return Array.isArray(started) && started.length > 0 ? started : null;
+}
+
+/** The message a call sent, if it did. */
+function sentBy(item: Of<"tool">): SentOne | null {
+  const { id, to, title } = cameOf<SentOne>(item, SEND) ?? {};
+  return id && to ? { id, to, title: title ?? "", text: String(item.input?.text ?? "") } : null;
 }
 
 export function blocksOf(items: Item[], parent?: number): Block[] {
@@ -47,10 +68,12 @@ export function blocksOf(items: Item[], parent?: number): Block[] {
     } else if (item.tool === "AskUserQuestion") {
       // While it is open, it is asked below the conversation.
       if (item.progress !== "running") blocks.push({ kind: "answered", id, item });
-    } else if ((item.tool === START || item.tool === WAIT) && item.progress === "running") {
-      // One is asked about below the conversation, the other is said there as what goes on.
+    } else if ([START, WAIT, SEND].includes(item.tool) && item.progress === "running") {
+      // Asked about below the conversation, or said there as what goes on.
     } else if (startedBy(item)) {
       blocks.push({ kind: "started", id, started: startedBy(item)! });
+    } else if (sentBy(item)) {
+      blocks.push({ kind: "sent", id, sent: sentBy(item)! });
     } else if (!UNSEEN.test(item.tool)) {
       const last = blocks[blocks.length - 1];
       if (last?.kind === "steps") last.steps.push(item);
@@ -63,7 +86,8 @@ export function blocksOf(items: Item[], parent?: number): Block[] {
 /** The deck's own tools, for a person. */
 const OURS: Record<string, string> = {
   [START]: "Start sessions",
-  mcp__cowork__wait_for_sessions: "Wait for sessions",
+  [WAIT]: "Wait for sessions",
+  [SEND]: "Write to a session",
   mcp__cowork__stop_session: "Stop a session",
 };
 
@@ -102,7 +126,8 @@ const DID: Record<string, (n: number) => string> = {
   Edit: (n) => (n === 1 ? "made a change" : `made ${n} changes`),
   WebFetch: (n) => `opened ${n === 1 ? "a page" : `${n} pages`}`,
   WebSearch: (n) => (n === 1 ? "searched the web" : `searched the web ${n} times`),
-  mcp__cowork__wait_for_sessions: () => "waited for its sessions",
+  [SEND]: (n) => (n === 1 ? "wrote to a session" : `wrote to sessions ${n} times`),
+  [WAIT]: () => "waited for its sessions",
   mcp__cowork__stop_session: (n) => `stopped ${n === 1 ? "a session" : `${n} sessions`}`,
   Skill: (n) => `used ${n === 1 ? "a skill" : `${n} skills`}`,
 };

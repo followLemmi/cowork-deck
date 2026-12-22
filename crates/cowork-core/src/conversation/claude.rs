@@ -702,7 +702,7 @@ mod tests {
     #[test]
     fn the_two_prompts_are_one_and_nothing_is_taken_for_a_server() {
         let memory = ["--mcp-config", "{}", "--append-system-prompt", "Remember."].map(String::from).to_vec();
-        let args = args(super::super::instructions::instructions(None, false), memory, None, None, Some("abc"), None);
+        let args = args(super::super::instructions::instructions(None, ""), memory, None, None, Some("abc"), None);
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         assert!(args.windows(2).any(|w| w == ["--permission-mode", "default"]));
         assert!(!args.iter().any(|a| a == "--model"));
@@ -716,7 +716,7 @@ mod tests {
     #[test]
     fn a_profile_chooses_the_model_and_the_endpoint() {
         let profile = Profile { name: "Work".into(), model: Some("claude-sonnet-5-5".into()), ..Profile::default() };
-        let args = args(super::super::instructions::instructions(None, false), Vec::new(), None, None, None, Some(&profile));
+        let args = args(super::super::instructions::instructions(None, ""), Vec::new(), None, None, None, Some(&profile));
         assert!(args.windows(2).any(|w| w == ["--model", "claude-sonnet-5-5"]));
         assert_eq!(ClaudeCode.endpoint("https://llm.example.com"), [("ANTHROPIC_BASE_URL".to_string(), "https://llm.example.com".to_string())]);
     }

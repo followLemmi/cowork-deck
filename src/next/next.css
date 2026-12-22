@@ -599,6 +599,10 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .started .state { flex: 1 1 0; text-align: right; color: var(--mid); font-variant-numeric: tabular-nums; }
 .me.theirs { justify-self: start; background: none; }
 .me .from { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; color: var(--mid); font-size: 12.5px; white-space: nowrap; }
+.me .from .waits { flex: none; }
+.me .from .waits::before { content: "·"; margin-right: 6px; }
+.queue .whose { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; max-width: 34%; margin-right: 8px; color: var(--mid); }
+.letter { display: grid; gap: 4px; max-height: 14em; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; }
 .me .from button { color: inherit; }
 .me .from button:hover { color: var(--fg); text-decoration: underline; }
 .bar .parent { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 24%; color: var(--mid); }

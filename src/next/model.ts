@@ -73,6 +73,8 @@ export interface Listed {
   parent?: string | null;
   /** Tokens it has used. An older daemon does not count. */
   spent?: number;
+  /** The messages of other sessions that wait for it, by their ids. */
+  unread?: string[];
 }
 
 /** `Task` in the core's `work`. */
@@ -239,6 +241,8 @@ export interface Session {
   parent: string | null;
   /** Tokens it has used, or 0 where nobody counts. */
   spent: number;
+  /** The messages of other sessions that wait for it, by their ids. */
+  unread?: string[];
 }
 
 /** How a process ended outranks what it was doing: the last word of an agent that
@@ -387,6 +391,7 @@ export interface Limits {
   treeDepth?: number;
   treeAgents?: number;
   treeTokens?: number;
+  treeMessages?: number;
 }
 
 /** `machine::Machine` in the core. */
@@ -451,6 +456,7 @@ export function sessionsOf(known: Known): Session[] {
       agent,
       parent: c.parent ?? null,
       spent: c.spent ?? 0,
+      unread: c.unread,
     };
   });
   const planned = (known.tasks ?? []).filter((t) => t.planned).map((t): Session => ({

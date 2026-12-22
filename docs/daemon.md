@@ -359,6 +359,19 @@ refuses it as a whole. What was approved is started once. No rule or profile ski
 of every project above it and its own, the stricter one counts for each approval, and so does the stricter
 way of working unasked. A runtime the target project does not allow is refused.
 
+**They write to each other.** Every session of a tree, the one a person began included, can write to any other
+of it with **`send_message`**, whatever runtime each one has. One that may start none gets this tool and
+`list_sessions` only.
+
+- The receiver is told which session wrote it, that it is not the person's word, and that it approves nothing.
+  A message never answers a question: a session that waits for the person goes on waiting.
+- It waits while the receiver works, and starts its next turn. One in `wait_for_sessions` gets it at once,
+  as what that call returns.
+- To a session the person stopped, or one that may not go on, it waits for the person. Both conversations show
+  it as waiting, and the person can let it in or remove it.
+- After `treeMessages` of them without a word from the person to any session of the tree, 20 unless changed,
+  the next is put to the person. They let the sessions write as many again, or have them finish.
+
 Three more numbers in `limits.json` hold for everything one session set off, together:
 
 | | |

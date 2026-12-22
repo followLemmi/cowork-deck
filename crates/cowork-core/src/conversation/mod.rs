@@ -469,7 +469,8 @@ impl Conversations {
                 if let Some(text) = note {
                     c.log(st).push(None, Body::Note { text });
                 }
-                c.begin(st, words.text, files, from);
+                let whole = files::told(&words.text, &files);
+                c.begin(st, whole, Body::Person { text: words.text, files, from });
             });
             all.insert(c.session(), c.clone());
         }
@@ -674,6 +675,11 @@ impl State {
         if self.meta.work.is_some() { machine::Kind::Changing } else { machine::Kind::Reading }
     }
 
+    /// The session at the top of the tree it is in, which may be itself.
+    fn root(&self) -> &str {
+        self.meta.origin.as_ref().map_or(&self.meta.session, |o| &o.root)
+    }
+
     /// The state to show: somebody is needed, something goes on, or how it ended.
     fn shown(&self) -> SessionState {
         if !self.asks.is_empty() {
@@ -697,6 +703,7 @@ impl State {
             agent: self.meta.work.as_ref().and_then(|w| w.agent),
             parent: self.meta.origin.as_ref().map(|o| o.parent.clone()),
             spent: self.meta.spent,
+            unread: self.meta.queue.iter().filter(|q| q.from.is_some()).map(|q| q.id.clone()).collect(),
         }
     }
 
@@ -810,6 +817,7 @@ impl Conversation {
         let check = tool == "Bash" && input["command"].as_str().is_some_and(|line| self.checks(st).iter().any(|c| c.trim() == line.trim()));
         match st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check) {
             Verdict::Yes | Verdict::Fine if self.spent_all(st) && !spawn::OTHERS.contains(&tool) => Verdict::Ask(spawn::BUDGET),
+            Verdict::Yes if tool == spawn::SEND && self.shared.trees.talked_enough(st.root(), &self.shared.limits.get()) => Verdict::Ask(spawn::MESSAGES),
             verdict => verdict,
         }
     }
@@ -846,6 +854,10 @@ impl Conversation {
             if let Some(log) = &mut st.log {
                 log.touch();
             }
+        }
+        if before.as_ref().is_some_and(|b| b.listed.unread != head.listed.unread) {
+            // The one that wrote it is shown whether it was read.
+            (self.shared.listed)();
         }
         if before.is_some_and(|b| b.listed.state != state) {
             let session = st.meta.session.clone();
@@ -909,11 +921,12 @@ impl Conversation {
             self.may_work(st)?;
             let files = self.shared.disk.1.keep(&st.meta.session, &files).map_err(failed)?;
             st.meta.held = false;
+            self.shared.trees.attended(st.root());
+            let queued = Queued { id: ulid::Ulid::generate().to_string(), text, files, from: None };
             if !st.turn {
-                self.begin(st, text, files, None);
+                self.take_up(st, queued);
                 return Ok(());
             }
-            let queued = Queued { id: ulid::Ulid::generate().to_string(), text, files };
             if now {
                 st.meta.queue.insert(0, queued);
                 self.interrupt(st);
@@ -931,12 +944,13 @@ impl Conversation {
             self.may_work(st)?;
             let queued = take_queued(st, id)?;
             st.meta.held = false;
+            self.shared.trees.attended(st.root());
             if st.turn {
                 st.meta.queue.insert(0, queued);
                 self.interrupt(st);
                 self.next(st);
             } else {
-                self.begin(st, queued.text, queued.files, None);
+                self.take_up(st, queued);
             }
             Ok(())
         })
@@ -976,6 +990,7 @@ impl Conversation {
                         self.shared.trees.extend(&origin.root, &self.shared.limits.get());
                     }
                 }
+                Verdict::Ask(spawn::MESSAGES) => self.shared.trees.attended(st.root()),
                 Verdict::Ask(why) if reply.always && ask.can_always => {
                     st.allowed.insert(permit(&ask.tool, why));
                 }
@@ -999,12 +1014,21 @@ impl Conversation {
         self.shared.let_in(st.meta.workspace_id.as_deref(), &*self.runtime)
     }
 
-    /// Give the agent something to do. It must have nothing.
-    fn begin(self: &Arc<Self>, st: &mut State, text: String, files: Vec<Attached>, from: Option<Sender>) {
-        let whole = files::told(&text, &files);
-        self.log(st).push(None, Body::Person { text, files, from });
+    /// Give the agent a message that waited, or need not. It must have nothing to do.
+    fn take_up(self: &Arc<Self>, st: &mut State, Queued { text, files, from, .. }: Queued) {
+        let whole = match &from {
+            Some(sender) => spawn::marked(sender, st.meta.origin.as_ref().is_some_and(|o| o.parent == sender.session), &text),
+            None => files::told(&text, &files),
+        };
+        self.begin(st, whole, Body::Person { text, files, from });
+    }
+
+    /// Give the agent something to do, which it is told as `whole`. It must have nothing.
+    fn begin(self: &Arc<Self>, st: &mut State, whole: String, said: Body) {
+        let person = matches!(said, Body::Person { from: None, .. });
+        self.log(st).push(None, said);
         // Whatever its task waited for a person to decide, they have spoken.
-        if let Some(work) = &st.meta.work {
+        if let Some(work) = st.meta.work.as_ref().filter(|_| person) {
             let waited = self.shared.tasks.get(&work.task).is_ok_and(|t| t.waiting.is_some());
             if waited && self.shared.tasks.heard(&work.task).is_ok() {
                 (self.shared.listed)();
@@ -1188,7 +1212,7 @@ impl Conversation {
     fn next(self: &Arc<Self>, st: &mut State) {
         if !st.turn && !st.meta.held && !st.meta.queue.is_empty() && self.shared.open_for_work().is_ok() {
             let next = st.meta.queue.remove(0);
-            self.begin(st, next.text, next.files, None);
+            self.take_up(st, next);
         }
     }
 
@@ -1375,14 +1399,14 @@ impl Conversation {
         })
     }
 
-    /// Let go on what only waited because its tree had used what it may, once a person
-    /// has said in another of its sessions that they go on. What the runtime may have
+    /// Let go on what only waited because its tree had used what it may, or its sessions
+    /// had written to each other as often as they may, once a person has said in another of its sessions that they go on. What the runtime may have
     /// rules of the person's about is still asked, as the ordinary question it now is.
     fn go_on(&self) {
         let waits = {
             let st = lock(&self.state);
-            st.asks.iter().filter(|a| a.about == Some(About::Budget))
-                .find_map(|a| Some((a.id.clone(), self.may(&st, &a.tool, &a.whole))).filter(|(_, v)| *v != Verdict::Ask(spawn::BUDGET)))
+            st.asks.iter().filter(|a| matches!(a.about, Some(About::Budget | About::Messages)))
+                .find_map(|a| Some((a.id.clone(), self.may(&st, &a.tool, &a.whole))).filter(|(_, v)| !matches!(v, Verdict::Ask(spawn::BUDGET | spawn::MESSAGES))))
         };
         match waits {
             Some((id, Verdict::Yes)) => drop(self.answer(&id, Reply { allow: true, ..Reply::default() })),
