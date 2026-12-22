@@ -81,6 +81,11 @@ added delay. Not yet measured between two real networks or on macOS.
 - **A device learns its public address from one of iroh's relays**, which is
   added for the asking and removed, now and every five minutes. With ours as its
   only relay the direct path still came up.
+- **SSH is tried four seconds after the peer connection**, and only for a machine
+  that was set up over it (#648). Its far end is `cowork-deckd --stdio`, which
+  asks the daemon whether the device is paired, so one list decides both ways in.
+  Setup pairs over SSH as well, with no code: who is signed in there may let a
+  machine in.
 - **The free plan is the limit, not the money.** Durable Objects take 100,000
   requests a day there, and Cloudflare does not say whether its 20:1 count for
   WebSocket messages applies to that day. So the relay counts each message as a

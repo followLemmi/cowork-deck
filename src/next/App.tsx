@@ -110,7 +110,7 @@ export function App({ deck, looking, wanted, seen }: {
     <div className="shell">
       <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go}
         machine={looking && <>
-          <MachineLine looking={looking} direct={state.direct} go={() => go({ at: "machines" })} />
+          <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
         </>} />
       <main className="stage">

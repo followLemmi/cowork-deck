@@ -43,6 +43,11 @@ pub fn relay_of(path: &Path, id: &str) -> io::Result<Option<Relay>> {
     Ok(read_list::<Host>(path)?.into_iter().find(|h| h.machine.id == id).and_then(|h| h.relay))
 }
 
+/// The SSH host `id` was set up through, read in the same way.
+pub fn ssh_of(path: &Path, id: &str) -> io::Result<Option<String>> {
+    Ok(read_list::<Host>(path)?.into_iter().find(|h| h.machine.id == id).and_then(|h| h.ssh))
+}
+
 impl Hosts {
     pub fn open(path: &Path) -> io::Result<Hosts> {
         Ok(Hosts { path: path.to_path_buf(), list: Mutex::new(read_list(path)?) })
@@ -123,6 +128,7 @@ mod tests {
         hosts.add("k1", "desktop", None).unwrap();
         assert_eq!(Hosts::open(&path).unwrap().ssh_of("k1").as_deref(), Some("desk"), "pairing again keeps it");
         assert!(serde_json::to_string(&hosts.list()).unwrap().contains(r#""ssh":"desk""#));
+        assert_eq!(ssh_of(&path, "k1").unwrap().as_deref(), Some("desk"));
         assert_eq!(hosts.ssh_of("k2"), None);
         assert!(hosts.remove("k2").unwrap() && !hosts.remove("k2").unwrap());
         assert_eq!(names(&Hosts::open(&path).unwrap()), ["k1=desktop"]);

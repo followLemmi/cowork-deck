@@ -72,9 +72,9 @@ enum Heard {
     Output { session: String, offset: u64, data: String },
     /// It prints nothing more.
     Ended { session: String },
-    /// Whether the connection to another machine goes straight to it or through a
-    /// relay. Said when it is made and whenever that changes.
-    Route { direct: bool },
+    /// Which way the connection to another machine goes. Said when it is made and
+    /// whenever that changes.
+    Route { way: peer::Way },
     /// The connection is gone, and nothing follows this.
     Closed,
 }
@@ -127,7 +127,7 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
     let unreachable = |why: String| NotAttached::from(Failed::Unreachable(why));
     let host: peer::EndpointId = machine.parse().map_err(|_| unreachable(format!("`{machine}` is not a machine's id")))?;
     let caller = deck.caller(&app).await.map_err(unreachable)?;
-    let (conn, client, arrivals, core) = caller.attach(host, &Hello::client(cowork_core::version())).await
+    let peer::Reached { link, client, arrivals, core } = caller.attach(host, &Hello::client(cowork_core::version())).await
         .map_err(|why| match why {
             peer::Unreached::NotPaired(said) => NotAttached { kind: "notPaired", message: said },
             peer::Unreached::Unreachable(said) => unreachable(said),
@@ -136,14 +136,14 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
     deck.forwards().remove(&machine);
     deck.clients().insert(machine, client);
     let outdated = core.version != cowork_core::version();
-    tauri::async_runtime::spawn(pass_on(arrivals, heard, Some(conn)));
+    tauri::async_runtime::spawn(pass_on(arrivals, heard, Some(link)));
     Ok(Attached { core, outdated })
 }
 
-/// What the daemon sends, to the page, until the connection ends. Over a peer
-/// connection also which way it goes, looked at every two seconds.
-async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, conn: Option<peer::Connection>) {
-    let mut said: Option<bool> = None;
+/// What the daemon sends, to the page, until the connection ends. From another
+/// machine also which way it comes, looked at every two seconds.
+async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, link: Option<peer::Link>) {
+    let mut said = None;
     let mut look = tokio::time::interval(Duration::from_secs(2));
     loop {
         tokio::select! {
@@ -159,11 +159,11 @@ async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, conn: Option<pee
                     }
                 };
             }
-            _ = look.tick(), if conn.is_some() => {
-                let direct = conn.as_ref().is_some_and(peer::is_direct);
-                if said != Some(direct) {
-                    said = Some(direct);
-                    let _ = heard.send(Heard::Route { direct });
+            _ = look.tick(), if link.is_some() => {
+                let way = link.as_ref().map(peer::Link::way);
+                if let Some(way) = way.filter(|_| said != way) {
+                    said = Some(way);
+                    let _ = heard.send(Heard::Route { way });
                 }
             }
         }
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(json!(output), json!({ "kind": "output", "session": "s", "offset": 3, "data": "aGk=" }));
         assert_eq!(json!(Heard::Ended { session: "s".into() }), json!({ "kind": "ended", "session": "s" }));
         assert_eq!(json!(Heard::Closed), json!({ "kind": "closed" }));
-        assert_eq!(json!(Heard::Route { direct: true }), json!({ "kind": "route", "direct": true }));
+        assert_eq!(json!(Heard::Route { way: peer::Way::Ssh }), json!({ "kind": "route", "way": "ssh" }));
 
         let attached = json!(Attached { core: Hello::core("0.6.0"), outdated: true });
         assert_eq!(attached["version"], "0.6.0");

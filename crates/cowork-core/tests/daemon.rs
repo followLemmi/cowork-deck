@@ -185,6 +185,24 @@ fn the_first_to_attach_starts_it_and_the_next_one_finds_it() {
     assert!(program.exists() && program.with_file_name("cowork_report").exists());
 }
 
+/// Linux refuses to run a file that some process may still write to.
+#[test]
+fn a_program_still_open_from_its_copying_is_waited_for() {
+    let place = Place::new();
+    drop(place.attach().unwrap_or_else(|e| panic!("{e}")));
+    let pid = place.pid().unwrap();
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    wait("it to be gone", || std::os::unix::net::UnixStream::connect(socket(&place.dir())).is_err().then_some(()));
+    let program = place.dir().join("bin").join(cowork_core::version()).join("cowork-deckd");
+    let open = wait("the file to be free", || std::fs::File::options().append(true).open(&program).ok());
+    let closing = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(open);
+    });
+    drop(place.attach().unwrap_or_else(|e| panic!("{e}")));
+    closing.join().unwrap();
+}
+
 #[test]
 fn two_windows_opened_at_once_share_one() {
     let place = Place::new();
@@ -264,4 +282,97 @@ fn an_older_one_is_replaced_if_it_agrees_and_worked_with_if_not() {
     older(&place, false);
     let old = place.attach().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((old.core.version.as_str(), old.outdated), ("0.0.1", true));
+}
+
+/// Two machines, one with a daemon that no peer connection reaches, and an `ssh`
+/// that leads to it. Neither is on a network.
+struct OverSsh {
+    /// The far one's home, with what `ssh` is and what it was asked.
+    home: tempfile::TempDir,
+    dir: PathBuf,
+    host: cowork_core::peer::EndpointId,
+    caller: cowork_core::peer::Caller,
+    _near: tempfile::TempDir,
+}
+
+impl OverSsh {
+    fn new() -> OverSsh {
+        use cowork_core::core::{Core, Host};
+        use cowork_core::daemon::{listen, Daemon, Ear};
+        use cowork_core::peer::{self, hosts::Hosts, Caller, Peers, Reach};
+        use std::os::unix::fs::PermissionsExt;
+        let (home, near) = (short_dir(), short_dir());
+        let at = home.path();
+        let dir = at.join(if cfg!(target_os = "macos") { "Library/Application Support" } else { ".config" }).join("dev.coworkdeck");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(at.join(".local/lib/cowork-deck")).unwrap();
+        std::os::unix::fs::symlink(BIN, at.join(".local/lib/cowork-deck/cowork-deckd")).unwrap();
+        // It signs in, as sshd does, to a shell whose profile greets.
+        std::fs::write(at.join("ssh"), format!(
+            "#!/bin/sh\necho \"$@\" >> '{0}/asked'\nwhile [ \"$1\" != -- ]; do shift; done\n\
+             echo 'Welcome to desk!'\nexec env -i HOME='{0}' PATH=/usr/bin:/bin sh -c \"$3\"\n", at.display(),
+        )).unwrap();
+        std::fs::set_permissions(at.join("ssh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (host, me) = (peer::key(&dir).unwrap().public(), peer::key(near.path()).unwrap().public());
+        std::fs::write(dir.join("devices.json"), json!([{ "id": me.to_string(), "name": "Laptop", "pairedMs": 1 }]).to_string()).unwrap();
+        let hosts = Hosts::open(&near.path().join("hosts.json")).unwrap();
+        hosts.add(&host.to_string(), "desk", None).unwrap();
+        hosts.set_up_over(&host.to_string(), "desk").unwrap();
+        let mut caller = Caller::open(near.path(), Reach::Here).unwrap();
+        caller.ssh = at.join("ssh").into();
+
+        let _in = runtime().enter();
+        let (ear, _due) = Ear::new();
+        let core = Core::new(dir.clone(), ear.clone(), Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() });
+        let daemon = Daemon::new(std::sync::Arc::new(core), ear, false);
+        daemon.open_to(Peers::open(&dir, Reach::Here).unwrap());
+        runtime().spawn(daemon.serve(listen(&dir).unwrap()));
+        OverSsh { home, dir, host, caller, _near: near }
+    }
+
+    fn reach(&self) -> Result<cowork_core::peer::Reached, cowork_core::peer::Unreached> {
+        runtime().block_on(self.caller.attach(self.host, &Hello::client("1")))
+    }
+}
+
+#[test]
+fn a_machine_no_peer_connection_reaches_is_reached_over_ssh_until_it_is_unpaired() {
+    use cowork_core::peer::{Unreached, Way};
+    let far = OverSsh::new();
+    let mut reached = far.reach().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(reached.link.way(), Way::Ssh);
+    let said = runtime().block_on(reached.client.call("this_device", Value::Null)).unwrap();
+    assert_eq!(said["id"], json!(far.host.to_string()));
+    let asked = std::fs::read_to_string(far.home.path().join("asked")).unwrap();
+    assert!(asked.contains("BatchMode=yes") && asked.contains("StrictHostKeyChecking=yes") && asked.contains("-- desk "), "{asked}");
+
+    runtime().block_on(async {
+        let stream = tokio::net::UnixStream::connect(socket(&far.dir)).await.unwrap();
+        let (here, _, _) = client::connect(stream, &Hello::client("1")).await.unwrap();
+        let devices = here.call("list_devices", Value::Null).await.unwrap();
+        here.call("revoke_device", json!({ "id": devices[0]["id"] })).await.unwrap();
+        let ended = async { while reached.arrivals.recv().await.is_some() {} };
+        tokio::time::timeout(Duration::from_secs(10), ended).await.expect("the connection to end");
+    });
+    let refused = far.reach().err().unwrap();
+    assert!(matches!(&refused, Unreached::NotPaired(why) if why.contains("not paired")), "{refused:?}");
+}
+
+#[test]
+fn a_machine_that_neither_way_reaches_says_why_for_both() {
+    let far = OverSsh::new();
+    std::fs::remove_file(socket(&far.dir)).unwrap();
+    let said = far.reach().err().unwrap().to_string();
+    assert!(said.contains("could not reach the machine") && said.contains("not running there"), "{said}");
+
+    std::fs::remove_file(far.home.path().join(".local/lib/cowork-deck/cowork-deckd")).unwrap();
+    let said = far.reach().err().unwrap().to_string();
+    assert!(said.contains("Set it up again"), "{said}");
+
+    std::fs::write(far.home.path().join("ssh"), "#!/bin/sh\necho 'ssh: connect to host desk port 22: No route to host' >&2\nexit 255\n").unwrap();
+    let said = far.reach().err().unwrap().to_string();
+    assert!(said.contains("could not reach desk") && said.contains("No route to host"), "{said}");
+    let said = runtime().block_on(far.caller.forward(far.host, 3000)).err().unwrap();
+    assert!(said.contains("could not reach the machine") && said.contains("No route to host"), "{said}");
 }

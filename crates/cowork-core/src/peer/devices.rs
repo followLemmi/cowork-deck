@@ -124,6 +124,15 @@ impl Devices {
             return Err(Refused::Wrong);
         }
         *held = None;
+        // A device that is not written down is not paired, whatever it was told.
+        self.add(id, name).map_err(|e| {
+            eprintln!("warning: could not keep the paired devices ({e})");
+            Refused::NoCode
+        })
+    }
+
+    /// Pair `id` with no code, for someone who is at this machine.
+    pub fn add(&self, id: &str, name: &str) -> io::Result<Device> {
         let name: String = name.trim().chars().filter(|c| !c.is_control()).take(NAME).collect();
         let device = Device {
             id: id.to_string(),
@@ -134,12 +143,10 @@ impl Devices {
         // Paired again: the newer name, and the one entry.
         list.retain(|d| d.id != id);
         list.push(device.clone());
-        // A device that is not written down is not paired, whatever it was told.
-        self.write(&list).map_err(|e| {
-            eprintln!("warning: could not keep the paired devices ({e})");
+        if let Err(e) = self.write(&list) {
             list.retain(|d| d.id != id);
-            Refused::NoCode
-        })?;
+            return Err(e);
+        }
         Ok(device)
     }
 
