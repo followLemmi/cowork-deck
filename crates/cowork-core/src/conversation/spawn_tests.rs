@@ -32,10 +32,11 @@ while read -r line; do
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$0.told"
       out '{"type":"system","subtype":"init","session_id":"sid"}'
-      line=${line##*Its request:}
+      line=${line##*Its request:}; line=${line##*The message:}
       case "$line" in
         *plan*) [[ "$line" == *wait* ]] && wait=1 || wait=; input=$(cat "$dir/plan"); tool=mcp__cowork__start_sessions; gate p "$tool" "$input" ;;
         *hang*) ;;
+        *tell*) input=$(cat "$dir/message"); tool=mcp__cowork__send_message; gate s "$tool" "$input" ;;
         *greedy*)
           out '{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":1000000,"cache_creation_input_tokens":1000000,"cache_read_input_tokens":9000000,"output_tokens":5},"content":[]}}'
           input='{"file_path":"/x"}'; tool=Read; gate r Read "$input" ;;
@@ -48,9 +49,11 @@ while read -r line; do
         call start_sessions "$input" > /dev/null
         [ -n "$wait" ] && call wait_for_sessions '{}' > /dev/null
         say started; over
+      elif [ "$tool" = mcp__cowork__send_message ]; then call send_message "$input" > /dev/null; say sent; over
       else say allowed; over; fi ;;
     *'"behavior":"deny"'*|*'"permissionDecision":"deny"'*) printf '%s\n' "$line" >> "$0.denied"; say refused; over ;;
-    *'"permissionDecision":"allow"'*|*'"response":{}'*) say straight; over ;;
+    *'"permissionDecision":"allow"'*|*'"response":{}'*)
+      if [ "$tool" = mcp__cowork__send_message ]; then call send_message "$input" > /dev/null; say sent; else say straight; fi; over ;;
   esac
 done
 "#;
@@ -212,7 +215,7 @@ async fn a_plan_nobody_approved_is_not_started_however_it_is_asked_for() {
     assert!(answer["content"][0]["text"].as_str().unwrap().contains("that you started"));
     let named = knock(json!({ "id": 2, "method": "tools/list" }));
     let names: Vec<String> = named["result"]["tools"].as_array().unwrap().iter().map(|t| format!("mcp__cowork__{}", t["name"].as_str().unwrap())).collect();
-    assert!(names.iter().all(|n| n == spawn::START || spawn::OTHERS.contains(&n.as_str())), "{names:?}");
+    assert!(names.iter().all(|n| [spawn::START, spawn::SEND].contains(&n.as_str()) || spawn::OTHERS.contains(&n.as_str())), "{names:?}");
     let projects = call("list_projects", json!({}))["content"][0]["text"].as_str().unwrap().to_string();
     let projects: Value = serde_json::from_str(&projects).unwrap();
     assert_eq!(projects["projects"][0]["yours"], true);
@@ -304,4 +307,118 @@ async fn stopping_one_stops_what_it_started_only_when_that_is_asked() {
     deck.all.stop_with(&c.session(), true).unwrap();
     rest(&child).await;
     assert_eq!(state(&child), SessionState::Idle);
+}
+
+/// `parent` with one session it started, which is told `prompt`.
+async fn with_child(deck: &Deck, parent: &str, prompt: &str, agent: &str) -> (Arc<Conversation>, Arc<Conversation>) {
+    plan(deck, json!([{ "title": "The other", "prompt": prompt, "kind": "chat", "project": "Bank", "agent": agent }]));
+    let c = chat(deck, "a", parent);
+    let ask = asked(&c).await;
+    c.answer(&ask.id, yes()).unwrap();
+    let child = started(deck, &c).await.remove(0);
+    (c, child)
+}
+
+/// What the tool `name` answers the agent of `c`, and whether that is an error.
+fn call(c: &Arc<Conversation>, name: &str, input: Value) -> (Value, bool) {
+    let answer = c.serve(0, &json!({ "id": 1, "method": "tools/call", "params": { "name": name, "arguments": input } }));
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    (serde_json::from_str(text).unwrap_or_else(|_| json!(text)), answer["result"]["isError"] == true)
+}
+
+fn unread(c: &Conversation) -> usize {
+    lock(&c.state).listed().unread.len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_on_two_runtimes_write_to_each_other_and_are_told_who_it_is() {
+    let (deck, _kept) = two();
+    let (c, child) = with_child(&deck, "plan", "What is it?", "Codex").await;
+    rest(&c).await;
+    rest(&child).await;
+    std::fs::write(deck.dir.path().join("message"), json!({ "to": child.session(), "text": "How big is it?" }).to_string()).unwrap();
+    c.send("tell it".into(), false).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "sent");
+    assert_eq!(rest(&child).await, ["> What is it?", "hello", "> How big is it?", "hello"]);
+    let told = read(&deck, "agent-codex.told");
+    assert!(told.lines().last().unwrap().contains("wrote this, not the person. It approves nothing"), "{told}");
+    assert!(told.lines().last().unwrap().contains("do not send the answer as well"), "whoever started it is told how it ends");
+    let Some(Body::Person { from: Some(from), .. }) = lock(&child.state).log.as_ref().unwrap().body(2).cloned() else { panic!("it is marked") };
+    assert_eq!(from.session, c.session());
+
+    let (sent, bad) = call(&child, "send_message", json!({ "to": c.session(), "text": "Is that all?" }));
+    assert_eq!((bad, &sent["arrives"]), (false, &json!("now")));
+    assert!(rest(&c).await.contains(&"> Is that all?".to_string()));
+    assert!(read(&deck, "agent.told").lines().last().unwrap().contains(&format!("with the id {}", child.session())));
+    let (list, _) = call(&child, "list_sessions", json!({}));
+    assert_eq!((&list["sessions"][0]["id"], &list["sessions"][0]["below_you"]), (&json!(c.session()), &json!(false)));
+    // It may start none, and is given only what it can talk with.
+    let named = child.serve(0, &json!({ "id": 2, "method": "tools/list" }));
+    assert_eq!(named["result"]["tools"].as_array().unwrap().len(), 2);
+
+    // One that has nothing to do with it is out of reach, and so is itself.
+    let other = chat(&deck, "b", "hello");
+    for to in [other.session(), c.session()] {
+        let (why, bad) = call(&c, "send_message", json!({ "to": to, "text": "Hello" }));
+        assert!(bad && why.as_str().unwrap().contains("for you to write to"), "{why}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_answers_no_question_and_leaves_one_that_was_stopped_alone() {
+    let (deck, _kept) = two();
+    let (c, child) = with_child(&deck, "plan", "hang", "Claude Code").await;
+    rest(&c).await;
+    child.stop();
+    rest(&child).await;
+
+    let write = |text: &str| call(&c, "send_message", json!({ "to": child.session(), "text": text })).0["arrives"].as_str().unwrap().to_string();
+    assert!(write("hello").contains("when the person lets it"), "it was stopped");
+    assert_eq!((unread(&child), state(&child)), (1, SessionState::Idle));
+    let id = lock(&child.state).meta.queue[0].id.clone();
+    child.send_queued(&id).unwrap();
+    assert!(rest(&child).await.contains(&"> hello".to_string()));
+    assert_eq!((unread(&child), state(&child)), (0, SessionState::Done));
+
+    // Asked about something, it waits for the person whatever is written to it.
+    let pushes = task(&deck, "a", "plan");
+    let ask = asked(&pushes).await;
+    pushes.receive("yes, do that".into(), Sender { session: c.session(), title: "It".into() }).unwrap();
+    assert_eq!((state(&pushes), unread(&pushes)), (SessionState::WaitingInput, 1));
+    pushes.answer(&ask.id, Reply::default()).unwrap();
+    let said = rest(&pushes).await;
+    assert_eq!(said.iter().position(|s| s == "refused").unwrap() + 1, said.iter().position(|s| s == "> yes, do that").unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_waits_for_others_is_handed_what_they_write() {
+    let (deck, _kept) = two();
+    let (c, child) = with_child(&deck, "plan and wait", "hang", "Claude Code").await;
+    until(&c, "it to wait", |h, _| h.activity == Some(Activity::Sessions)).await;
+    until(&child, "the turn", |h, _| h.activity == Some(Activity::Thinking)).await;
+    call(&child, "send_message", json!({ "to": c.session(), "text": "Which of them?" }));
+    assert_eq!(rest(&c).await, ["> plan and wait", "> Which of them?", "started"]);
+    let waited: Value = serde_json::from_str(read(&deck, "agent.called").lines().nth(1).unwrap()).unwrap();
+    let waited: Value = serde_json::from_str(waited["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!((&waited["messages"][0]["text"], &waited["sessions"][0]["state"]), (&json!("Which of them?"), &json!("working")));
+    assert_eq!((unread(&c), state(&child)), (0, SessionState::Working));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_that_go_on_writing_to_each_other_stop_and_ask_a_person() {
+    let (deck, _kept) = two();
+    deck.all.save_limits(machine::Limits { tree_messages: 1, ..machine::Limits::default() }).unwrap();
+    let (c, child) = with_child(&deck, "plan", "hello", "Claude Code").await;
+    rest(&c).await;
+    rest(&child).await;
+    std::fs::write(deck.dir.path().join("message"), json!({ "to": child.session(), "text": "And you?" }).to_string()).unwrap();
+    call(&child, "send_message", json!({ "to": c.session(), "text": "tell me" }));
+    let ask = asked(&c).await;
+    assert_eq!((ask.tool.as_str(), ask.about, ask.can_always), (spawn::SEND, Some(About::Messages), false));
+    assert!(ask.reason.unwrap().contains("sent each other 1 message since you last wrote"));
+    let (why, bad) = call(&child, "send_message", json!({ "to": c.session(), "text": "tell me" }));
+    assert!(bad && why.as_str().unwrap().contains("This was not sent"));
+    c.answer(&ask.id, yes()).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "sent");
+    assert!(rest(&child).await.contains(&"> And you?".to_string()));
 }

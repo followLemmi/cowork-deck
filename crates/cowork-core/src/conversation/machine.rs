@@ -46,15 +46,16 @@ pub struct Limits {
     pub container_cpus: u32,
     /// What the sessions that one session starts may come to, itself and through
     /// others ([`super::tree`]): how deep, how many at work at once, and how many
-    /// million tokens before a person is asked.
+    /// million tokens and messages to each other before a person is asked.
     pub tree_depth: u32,
     pub tree_agents: u32,
     pub tree_tokens: u32,
+    pub tree_messages: u32,
 }
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { changing: 3, reading: 4, memory: 75, container_memory: 4, container_cpus: 2, tree_depth: 2, tree_agents: 4, tree_tokens: 2 }
+        Limits { changing: 3, reading: 4, memory: 75, container_memory: 4, container_cpus: 2, tree_depth: 2, tree_agents: 4, tree_tokens: 2, tree_messages: 20 }
     }
 }
 
@@ -70,6 +71,7 @@ impl Limits {
             tree_depth: self.tree_depth.clamp(1, 5),
             tree_agents: self.tree_agents.clamp(1, 16),
             tree_tokens: self.tree_tokens.clamp(1, 1000),
+            tree_messages: self.tree_messages.clamp(1, 1000),
         }
     }
 }
@@ -354,8 +356,8 @@ mod tests {
         let path = dir.path().join("limits.json");
         let s = Settings::open(path.clone());
         assert_eq!(s.get(), Limits::default());
-        let saved = s.save(Limits { changing: 0, reading: 99, memory: 100, container_memory: 8, container_cpus: 0, tree_depth: 9, tree_agents: 0, tree_tokens: 5 }).unwrap();
-        assert_eq!(saved, Limits { changing: 1, reading: 16, memory: 95, container_memory: 8, container_cpus: 1, tree_depth: 5, tree_agents: 1, tree_tokens: 5 });
+        let saved = s.save(Limits { changing: 0, reading: 99, memory: 100, container_memory: 8, container_cpus: 0, tree_depth: 9, tree_agents: 0, tree_tokens: 5, tree_messages: 0 }).unwrap();
+        assert_eq!(saved, Limits { changing: 1, reading: 16, memory: 95, container_memory: 8, container_cpus: 1, tree_depth: 5, tree_agents: 1, tree_tokens: 5, tree_messages: 1 });
         assert_eq!(Settings::open(path).get(), saved);
     }
 

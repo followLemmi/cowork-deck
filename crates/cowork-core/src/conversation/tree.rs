@@ -72,6 +72,9 @@ struct Inner {
     lines: HashMap<String, Line>,
     /// By root. A tree keeps the budget it began with, and what a person added.
     budgets: BTreeMap<String, u64>,
+    /// By root: the messages its sessions wrote to each other since a person last said
+    /// anything to one of them. Not kept over a restart, which cuts all of them off.
+    messages: HashMap<String, u32>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -92,7 +95,7 @@ impl Inner {
 impl Trees {
     pub fn open(path: PathBuf) -> Trees {
         let budgets = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        Trees { path, inner: Mutex::new(Inner { lines: HashMap::new(), budgets }) }
+        Trees { path, inner: Mutex::new(Inner { lines: HashMap::new(), budgets, messages: HashMap::new() }) }
     }
 
     /// How a session stands now. Said each time it changes.
@@ -105,7 +108,11 @@ impl Trees {
     pub fn forget(&self, session: &str) {
         let mut inner = lock(&self.inner);
         let Some(line) = inner.lines.remove(session) else { return };
-        if !inner.lines.values().any(|l| l.root == line.root) && inner.budgets.remove(&line.root).is_some() {
+        if inner.lines.values().any(|l| l.root == line.root) {
+            return;
+        }
+        inner.messages.remove(&line.root);
+        if inner.budgets.remove(&line.root).is_some() {
             self.save(&inner);
         }
     }
@@ -158,6 +165,25 @@ impl Trees {
         }
     }
 
+    /// Whether its sessions have written to each other as often as they may unattended.
+    pub fn talked_enough(&self, root: &str, limits: &Limits) -> bool {
+        lock(&self.inner).messages.get(root).is_some_and(|n| *n >= limits.tree_messages)
+    }
+
+    /// One of its sessions writes to another, if it still may.
+    pub fn writes(&self, root: &str, limits: &Limits) -> bool {
+        let mut inner = lock(&self.inner);
+        let so_far = inner.messages.entry(root.into()).or_default();
+        let may = *so_far < limits.tree_messages;
+        *so_far += u32::from(may);
+        may
+    }
+
+    /// A person said something to one of its sessions, so they are not by themselves.
+    pub fn attended(&self, root: &str) {
+        lock(&self.inner).messages.remove(root);
+    }
+
     /// Everything a session set off, itself and through others, the nearest first.
     pub fn below(&self, session: &str) -> Vec<String> {
         let inner = lock(&self.inner);
@@ -208,6 +234,18 @@ mod tests {
         assert_eq!(trees.refuses("other", 1, 2, &limits()), None, "another tree is another matter");
         trees.note("a", &origin("r", 1), MILLION, false);
         assert!(trees.refuses("r", 1, 1, &limits()).unwrap().contains("used 1000000 tokens"));
+    }
+
+    #[test]
+    fn sessions_write_to_each_other_so_often_until_a_person_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let trees = Trees::open(dir.path().join("trees.json"));
+        let limits = Limits { tree_messages: 2, ..limits() };
+        assert!(trees.writes("r", &limits) && !trees.talked_enough("r", &limits) && trees.writes("r", &limits));
+        assert!(trees.talked_enough("r", &limits) && !trees.writes("r", &limits));
+        assert!(trees.writes("other", &limits));
+        trees.attended("r");
+        assert!(trees.writes("r", &limits));
     }
 
     #[test]

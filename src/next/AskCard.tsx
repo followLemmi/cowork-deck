@@ -4,7 +4,7 @@ import { subject, toolName } from "./blocks";
 import type { Ask, Question, Reply } from "./chat";
 import { messageOf } from "./host";
 import { Button, Mark } from "./parts";
-import { BudgetCard, PlanCard } from "./Started";
+import { BudgetCard, MessagesCard, PlanCard } from "./Started";
 
 interface Props {
   ask: Ask;
@@ -100,7 +100,7 @@ function Permission({ ask, cwd, answer }: Props) {
 }
 
 function About({ ask, answer }: Props) {
-  const Card = ask.about === "plan" ? PlanCard : BudgetCard;
+  const Card = { plan: PlanCard, budget: BudgetCard, messages: MessagesCard }[ask.about!];
   return <Card ask={ask} {...useReply(answer)} />;
 }
 

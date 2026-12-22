@@ -59,15 +59,15 @@ const HELPER: &str = "You are agent {n} on a task that other agents work on too.
     try it.";
 
 /// Everything an agent keeps in mind: what one at work on a task is told, from
-/// [`task_prompt`], or [`CHAT`] for a chat, and [`FILE_TASK`] for either. With
-/// `starts` it has the tools to start other sessions.
-pub fn instructions(task: Option<String>, starts: bool) -> String {
+/// [`task_prompt`], or [`CHAT`] for a chat, and [`FILE_TASK`] for either, and last
+/// what it is to know of the sessions around it.
+pub fn instructions(task: Option<String>, sessions: &str) -> String {
     let mut told = task.unwrap_or_else(|| CHAT.to_string());
     told.push_str("\n\n");
     told.push_str(FILE_TASK);
-    if starts {
+    if !sessions.is_empty() {
         told.push_str("\n\n");
-        told.push_str(super::spawn::TOLD);
+        told.push_str(sessions);
     }
     told
 }

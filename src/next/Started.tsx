@@ -1,6 +1,7 @@
 /** Sessions that one session starts (ADR-0026): the plan a person approves, those
  *  that were started, and whose request a session works on. */
 import { createContext, useContext, useState } from "react";
+import type { SentOne } from "./blocks";
 import type { Ask, Reply, Sender } from "./chat";
 import { messageOf } from "./host";
 import { below, STATUS_WORD, tokens, type Session } from "./model";
@@ -78,6 +79,27 @@ export function BudgetCard({ ask, sending, problem, reply }: { ask: Ask; sending
   );
 }
 
+/** Whether sessions may go on writing to each other, with what one is about to write. */
+export function MessagesCard({ ask, sending, problem, reply }: { ask: Ask; sending: boolean; problem: React.ReactNode; reply: (r: Reply) => void }) {
+  const { sessions } = useContext(Others);
+  const to = sessions.find((s) => s.id === ask.input.to);
+  return (
+    <div className="ask sheet">
+      <h3><Mark status="needsYou" label={false} />Let the sessions go on writing to each other?</h3>
+      <p className="dim">{ask.reason}</p>
+      <div className="letter">
+        <p className="dim">The next message{to && <>, to “{to.title}”</>}:</p>
+        <p>{String(ask.input.text ?? "")}</p>
+      </div>
+      {problem}
+      <div className="go">
+        <Button look="filled" disabled={sending} onClick={() => reply({ allow: true })}>Go on</Button>
+        <Button disabled={sending} onClick={() => reply({ allow: false, message: "The person does not want the sessions to write to each other any more. Finish with what you have, and say what is open." })}>Finish without it</Button>
+      </div>
+    </div>
+  );
+}
+
 /** Those one call started, as they are now. */
 export function Started({ started }: { started: { id: string; title: string; project: string | null }[] }) {
   const { sessions, open } = useContext(Others);
@@ -100,14 +122,25 @@ export function Started({ started }: { started: { id: string; title: string; pro
   );
 }
 
-/** Above what another session said, in place of the person. */
-export function From({ from }: { from: Sender }) {
+/** The other one of a message between sessions, and the way there. */
+function Other({ session, title }: Sender) {
   const { sessions, open } = useContext(Others);
-  const s = sessions.find((x) => x.id === from.session);
+  const s = sessions.find((x) => x.id === session);
+  return s ? <button type="button" className="cut" onClick={() => open(s.id)}>{s.title}</button> : <span className="cut">{title}</span>;
+}
+
+/** Above what another session said, in place of the person. */
+export const From = ({ from }: { from: Sender }) => <span className="from"><Icon name="tree" />From <Other {...from} /></span>;
+
+/** What the agent wrote to another session, and whether that has read it. */
+export function Sent({ sent }: { sent: SentOne }) {
+  const { sessions } = useContext(Others);
+  const waits = sessions.find((s) => s.id === sent.to)?.unread?.includes(sent.id);
   return (
-    <span className="from">
-      <Icon name="tree" />From {s ? <button type="button" className="cut" onClick={() => open(s.id)}>{s.title}</button> : <span className="cut">{from.title}</span>}
-    </span>
+    <div className="me theirs">
+      <span className="from"><Icon name="tree" />To <Other session={sent.to} title={sent.title} />{waits && <span className="waits">Waits to be read</span>}</span>
+      {sent.text}
+    </div>
   );
 }
 
