@@ -43,6 +43,9 @@ pub fn may(tool: &str, input: &Value) -> Verdict {
         "Agent" | "Task" if input["isolation"].is_null() => Verdict::Fine,
         // Our own, in `memory::session_args`.
         "mcp__cowork-memory__search_memory" | "mcp__cowork-memory__read_note" => Verdict::Yes,
+        // Those of [`super::spawn`]. What they start is asked about there, as one plan.
+        super::spawn::START => Verdict::Ask(super::spawn::PLAN),
+        _ if super::spawn::OTHERS.contains(&tool) => Verdict::Yes,
         "Skill" => Verdict::Ask("A skill may run commands of its own."),
         _ if READING.contains(&tool) => Verdict::Fine,
         _ if tool.starts_with("mcp__") => Verdict::Ask("This uses a connected service."),

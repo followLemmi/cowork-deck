@@ -36,18 +36,24 @@ export function Sidebar({ workspaces, sessions: all, canChat, canTask, place, go
   const elsewhere = sessions.filter((s) => !s.workspace);
   // Another agent on a task is shown under the task's first.
   const helpers = (s: Session) => (s.task && !s.agent ? sessions.filter((h) => h.agent && h.task?.id === s.task!.id) : []);
-  const row = (s: Session) => (
-    <li key={s.id} className={s.agent ? "sub" : undefined}>
+  const row = (s: Session, depth: number) => (
+    <li key={s.id} className={depth > 0 ? "sub" : undefined} style={depth > 1 ? { paddingLeft: 12 * (depth - 1) } : undefined}>
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
         <span className="cut" title={s.title}>{s.title}</span>
         {s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
+        {s.parent && depth === 0 && <span className="kind dim" title={`Started by ${all.find((p) => p.id === s.parent)?.title ?? "a session that is gone"}`}><Icon name="tree" /></span>}
         {s.agent && <span className="kind dim" title={`Agent ${s.agent}`}>{s.agent}</span>}
       </button>
     </li>
   );
-  const rows = (list: Session[]) => list.filter((s) => !s.agent || !list.some((m) => !m.agent && m.task?.id === s.task?.id))
-    .flatMap((s) => [row(s), ...helpers(s).map(row)]);
+  // And one that a session here started is under that. In another project it is in its own.
+  const rows = (list: Session[]) => {
+    const under = (s: Session, depth: number): ReactNode[] =>
+      [row(s, depth), ...helpers(s).map((h) => row(h, depth + 1)), ...list.filter((c) => c.parent === s.id).flatMap((c) => under(c, depth + 1))];
+    return list.filter((s) => (!s.agent || !list.some((m) => !m.agent && m.task?.id === s.task?.id)) && !list.some((p) => p.id === s.parent))
+      .flatMap((s) => under(s, 0));
+  };
   return (
     <aside className="sidebar glass">
       <header>

@@ -5,11 +5,32 @@ import type { Item, Of } from "./chat";
 export type Block =
   | { kind: "item"; id: number; item: Of<"person" | "text" | "note" | "failure" | "merge" | "other"> }
   | { kind: "steps"; id: number; steps: Of<"tool">[] }
+  | { kind: "started"; id: number; started: StartedOne[] }
   | { kind: "answered"; id: number; item: Of<"tool"> }
   | { kind: "subagent"; id: number; item: Of<"subagent">; inside: Item[] };
 
+export interface StartedOne {
+  id: string;
+  title: string;
+  project: string | null;
+}
+
 /** The agent's own notes and lookups, which say nothing to a person. */
-const UNSEEN = /^(ToolSearch|TodoWrite|Task(Create|Get|List|Update|Output))$/;
+const UNSEEN = /^(ToolSearch|TodoWrite|Task(Create|Get|List|Update|Output)|mcp__cowork__list_(projects|sessions))$/;
+
+const START = "mcp__cowork__start_sessions";
+const WAIT = "mcp__cowork__wait_for_sessions";
+
+/** The sessions a call started, if it did. */
+function startedBy({ tool, output, progress }: Of<"tool">): StartedOne[] | null {
+  if (tool !== START || progress !== "done") return null;
+  try {
+    const { started } = JSON.parse(output ?? "") as { started?: StartedOne[] };
+    return Array.isArray(started) && started.length > 0 ? started : null;
+  } catch {
+    return null;
+  }
+}
 
 export function blocksOf(items: Item[], parent?: number): Block[] {
   const blocks: Block[] = [];
@@ -26,6 +47,10 @@ export function blocksOf(items: Item[], parent?: number): Block[] {
     } else if (item.tool === "AskUserQuestion") {
       // While it is open, it is asked below the conversation.
       if (item.progress !== "running") blocks.push({ kind: "answered", id, item });
+    } else if ((item.tool === START || item.tool === WAIT) && item.progress === "running") {
+      // One is asked about below the conversation, the other is said there as what goes on.
+    } else if (startedBy(item)) {
+      blocks.push({ kind: "started", id, started: startedBy(item)! });
     } else if (!UNSEEN.test(item.tool)) {
       const last = blocks[blocks.length - 1];
       if (last?.kind === "steps") last.steps.push(item);
@@ -35,8 +60,16 @@ export function blocksOf(items: Item[], parent?: number): Block[] {
   return blocks;
 }
 
+/** The deck's own tools, for a person. */
+const OURS: Record<string, string> = {
+  [START]: "Start sessions",
+  mcp__cowork__wait_for_sessions: "Wait for sessions",
+  mcp__cowork__stop_session: "Stop a session",
+};
+
 /** A tool's name without what connects it. */
 export function toolName(tool: string): string {
+  if (OURS[tool]) return OURS[tool];
   return tool.replace(/^mcp__/, "").replace(/__/g, ": ").replace(/_/g, " ");
 }
 
@@ -69,6 +102,8 @@ const DID: Record<string, (n: number) => string> = {
   Edit: (n) => (n === 1 ? "made a change" : `made ${n} changes`),
   WebFetch: (n) => `opened ${n === 1 ? "a page" : `${n} pages`}`,
   WebSearch: (n) => (n === 1 ? "searched the web" : `searched the web ${n} times`),
+  mcp__cowork__wait_for_sessions: () => "waited for its sessions",
+  mcp__cowork__stop_session: (n) => `stopped ${n === 1 ? "a session" : `${n} sessions`}`,
   Skill: (n) => `used ${n === 1 ? "a skill" : `${n} skills`}`,
 };
 

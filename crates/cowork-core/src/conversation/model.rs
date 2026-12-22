@@ -28,6 +28,9 @@ pub enum Body {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<Attached>,
+        /// The session that said it, when it was no person.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Sender>,
     },
     /// What the agent wrote, in Markdown.
     Text { text: String },
@@ -59,6 +62,14 @@ pub enum Body {
     Other { name: String, data: Value },
 }
 
+/// A session that says something to another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sender {
+    pub session: String,
+    /// As it was then: the session may be gone by now.
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Progress {
@@ -84,6 +95,9 @@ pub struct Ask {
     #[serde(skip)]
     pub whole: Value,
     pub reason: Option<String>,
+    /// It is about sessions one started, and not only about the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<About>,
     /// The subagent that asks, by its title.
     pub by: Option<String>,
     /// Whether it can be allowed for the rest of the conversation.
@@ -91,6 +105,15 @@ pub struct Ask {
     /// What allowing it for the rest of the conversation comes to.
     #[serde(skip)]
     pub always: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum About {
+    /// Whether to start these. `input` has them as they would run.
+    Plan,
+    /// Whether those that were started may use more tokens.
+    Budget,
 }
 
 /// What a person makes of an [`Ask`].
@@ -150,6 +173,8 @@ pub enum Activity {
     Waiting,
     Starting,
     Thinking,
+    /// It waits for sessions it started.
+    Sessions,
     /// It is writing out a call to a tool.
     Preparing,
     Writing,
@@ -182,6 +207,11 @@ pub struct Listed {
     /// Which of the task's agents it is, if not the first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<u32>,
+    /// The session that started it, which may be gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Tokens it has used so far.
+    pub spent: u64,
 }
 
 /// Cut a text to what is kept, between two characters.

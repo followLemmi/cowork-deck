@@ -17,12 +17,14 @@ const PAUSE = 1500;
 const WORD: Partial<Record<Status, string>> = { needsYou: "Needs your answer", failed: "Stopped with an error" };
 
 /** What there is to say of a session that was `before` and is now this, if anything. */
-export function news(before: Status | undefined, s: Session, level: Level): string | null {
+export function news(before: Status | undefined, s: Session, level: Level, all: Session[] = []): string | null {
   if (level === "none" || before === s.status) return null;
   const word = WORD[s.status];
   if (word) return word;
   // A helper's end is its task's business, and a pull request that merges says so itself.
   const ended = before === "working" && !s.agent && (s.status === "finished" || s.status === "inReview");
+  // What a session started for itself is for that one to hear of, while it is at it.
+  if (ended && all.some((p) => p.id === s.parent && p.status === "working")) return null;
   return ended && level === "all" ? "Finished" : null;
 }
 
@@ -41,7 +43,7 @@ export function tellOf(deck: Deck, asked: { level: () => Level; inSight: (sessio
     last = known;
     const sessions = sessionsOf(known);
     for (const s of before ? sessions : []) {
-      const what = news(before!.get(s.id), s, asked.level());
+      const what = news(before!.get(s.id), s, asked.level(), sessions);
       if (before!.get(s.id) !== s.status) {
         clearTimeout(waiting.get(s.id));
         waiting.delete(s.id);

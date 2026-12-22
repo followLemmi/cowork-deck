@@ -7,6 +7,7 @@ import { useMachine } from "./elsewhere";
 import { PlannedText } from "./Plan";
 import type { Status } from "./model";
 import { Icon, Mark } from "./parts";
+import { From, Started } from "./Started";
 
 /** As `Status` has it, so that a shape means the same everywhere. */
 const SHOWN: Record<Of<"tool">["progress"], Status> = { running: "working", done: "finished", failed: "failed" };
@@ -106,7 +107,7 @@ function Merge({ item }: { item: Of<"merge"> }) {
 
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
-    case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className="me">{item.text}</div>}</>;
+    case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className={item.from ? "me theirs" : "me"}>{item.from && <From from={item.from} />}{item.text}</div>}</>;
     case "text": return <PlannedText text={item.text} />;
     case "note": return <p className="aside"><span>{item.text}</span></p>;
     case "failure": return <p className="failure"><Mark status="failed" />{item.text}</p>;
@@ -125,13 +126,14 @@ export function Blocks({ items, cwd, parent }: { items: Item[]; cwd: string; par
     switch (b.kind) {
       case "item": return <Said key={b.id} item={b.item} />;
       case "steps": return <Steps key={b.id} steps={b.steps} cwd={cwd} />;
+      case "started": return <Started key={b.id} started={b.started} />;
       case "answered": return <Answered key={b.id} item={b.item} />;
       case "subagent": return <Subagent key={b.id} item={b.item} inside={b.inside} cwd={cwd} />;
     }
   });
 }
 
-const DOING = { copying: "Making a copy of the project", waiting: "Waiting for room on", starting: "Starting the agent", thinking: "Thinking", preparing: "Preparing the next step", writing: null };
+const DOING = { copying: "Making a copy of the project", waiting: "Waiting for room on", starting: "Starting the agent", thinking: "Thinking", sessions: "Waiting for the sessions it started", preparing: "Preparing the next step", writing: null };
 
 /** What goes on that nothing above shows. */
 export function Doing({ head }: { head: Head }) {

@@ -1,5 +1,5 @@
 /** A conversation with an agent, and the place to go on with it. */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AskCard } from "./AskCard";
 import { ChangesPage } from "./ChangesPage";
 import type { Place } from "./App";
@@ -15,6 +15,7 @@ import type { Checked, Issue, Pull, Session, Standing, Task } from "./model";
 import { issueName } from "./New";
 import { STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { atWorkBelow, Others, StopWhich } from "./Started";
 import { ShellPanel, ShellToggle } from "./ShellPanel";
 
 /** How near the end counts as being at it. */
@@ -187,12 +188,22 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   };
   // Where the agent works, as long as that is there. A chat about nothing has no folder.
   const inShell = s.workspace && (!task || standing?.here) ? { id: s.id, cwd: s.cwd, workspaceId: s.workspace.id } : null;
+  const { sessions } = useContext(Others);
+  const parent = sessions.find((p) => p.id === s.parent);
+  const others = atWorkBelow(sessions, s.id);
+  const [stopping, askStop] = useState(false);
+  const stop = async () => { if (others.length > 0) askStop(true); else await chat.stop(); };
   const working = head && (head.busy || head.state === "working");
   return (
     <div className="session chat">
       <header className="bar glass">
         <h2 className="cut" title={s.title}>{s.title}</h2>
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
+        {parent && (
+          <button type="button" className="parent" title={`Started by “${parent.title}”`} aria-label={`Started by ${parent.title}`} onClick={() => go({ at: "session", id: parent.id })}>
+            <Icon name="tree" /><span className="cut">{parent.title}</span>
+          </button>
+        )}
         {s.agent ? <span className="agent">Agent {s.agent}</span> : <>
           {standing && task?.copy.base && <Branch standing={standing} />}
           {task?.issue && <IssueChip issue={task.issue} />}
@@ -235,8 +246,9 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         </div>
         <div className="dock">
           {behind && <Button look="edged" className="latest" onClick={toEnd}>To the latest</Button>}
-          <Composer key={draft} id={chat.session} send={send} stop={working && !head.stopping ? chat.stop : undefined}
+          <Composer key={draft} id={chat.session} send={send} stop={(working && !head.stopping) || others.length > 0 ? stop : undefined}
             placeholder={head?.busy ? "Write the next message. It waits for the agent" : "Reply"}>
+            {stopping && others.length > 0 && <StopWhich others={others} stop={chat.stop} close={() => askStop(false)} />}
             {head && <Waiting chat={chat} head={head} edit={(text, files) => { addToDraft(chat.session, text, false, files); setDraft((n) => n + 1); }} />}
           </Composer>
           {head && <p className="how dim" title={MODES[head.mode][1]}>{head.runtime} · {MODES[head.mode][0]}</p>}
