@@ -163,6 +163,17 @@ it: one team's goals are Jira issues called Capabilities, another team may have 
 **Session** — in the rebuild, one agent's conversation, in a chat or a task. It is drawn by
 the deck and is not a terminal.
 
+**Runtime** — the program an agent runs in, such as Claude Code or Codex. It brings its own
+tools and login; the deck drives it and judges what it does. A project says which may see its
+code.
+
+**Endpoint** — where a runtime sends its requests to a model: its maker's own, or another
+that speaks the same protocol. Chosen apart from the runtime (ADR-0020).
+
+**Agent profile** — a runtime with its model, endpoint and settings under one name, kept on
+one host. It holds no key, only where a key is read from. A project's agents start with the
+profile chosen for it.
+
 **Plan** — who a task's main agent wants to bring in, for what, on which model and at what
 estimated cost. A person approves it once; going beyond it asks again.
 

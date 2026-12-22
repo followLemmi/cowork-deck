@@ -20,6 +20,7 @@ use crate::conversation::model::Reply;
 use crate::core::launch::{which_claude, LaunchRequest};
 use crate::core::sessions::CaptureOnClose;
 use crate::core::{tracker, transcript};
+use crate::events::EventSink;
 use crate::ownership::MAIN;
 use crate::wire::message::{Code, WireError};
 use crate::wire::output::OutputLog;
@@ -58,6 +59,7 @@ pub const OWN: &[&str] = &[
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
+    "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
@@ -247,6 +249,7 @@ pub const HERE: &[&str] = &[
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules",
+    "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "this_device", "list_devices", "pair_device", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
@@ -561,6 +564,48 @@ impl Attached {
                 struct P { workspace_id: String }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.issues(&p.workspace_id))
+            }
+            "look_in_folder" => {
+                #[derive(Deserialize)]
+                struct P { #[serde(default)] path: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.look_in_folder(&p.path))
+            }
+            "make_folder" => {
+                #[derive(Deserialize)]
+                struct P { within: String, name: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.make_folder(&p.within, &p.name))
+            }
+            // `workspace_id` where the project is known and only has no folder here.
+            "add_project" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { path: String, #[serde(default)] workspace_id: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.add_project(&p.path, p.workspace_id.as_deref()).inspect(|_| daemon.ear.workspaces_changed()))
+            }
+            "clone_project" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { url: String, within: String, #[serde(default)] workspace_id: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.clone_project(&p.url, &p.within, p.workspace_id.as_deref()).inspect(|_| daemon.ear.workspaces_changed()))
+            }
+            "remove_project" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String }
+                let p: P = read(params)?;
+                work(move || {
+                    let open = daemon.conversations.tasks().iter().filter(|t| t.workspace_id == p.workspace_id && t.done_ms.is_none()).count();
+                    if open > 0 {
+                        return Err(format!("{open} of its tasks {} not done. Finish or delete them first.", if open == 1 { "is" } else { "are" }));
+                    }
+                    daemon.core.remove_workspace(&p.workspace_id)?;
+                    daemon.ear.workspaces_changed();
+                    Ok(())
+                })
             }
             // Who may connect is decided at the machine itself, never by one of the
             // devices it lets in.

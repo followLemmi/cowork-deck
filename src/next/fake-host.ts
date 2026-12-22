@@ -88,14 +88,17 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return was;
     },
   };
+  // "handbook" came from another machine.
+  const projects: Workspace[] = ask.has("empty") ? [] : workspaces.map((w) => ({ ...w, path: w.id === "handbook" ? "" : w.path }));
   const answers: Record<string, unknown> = {
-    list_workspaces: ask.has("empty") ? [] : workspaces,
+    list_workspaces: projects,
     list_sessions: { you: "client-1", sessions },
     load_layout: placed,
     session_snapshots: {},
   };
   let tell = (_: Heard) => {};
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"));
+  Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null })));
   let losing = ask.has("lose");
   return {
     async attach(heard: (heard: Heard) => void) {
@@ -121,6 +124,61 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     async unforward() {},
     open(url) {
       window.open(url, "_blank", "noreferrer");
+    },
+  };
+}
+
+/** A made-up disk with the projects on it, and the methods that look through it. */
+function fakeProjects(workspaces: Workspace[], tell: (event: string) => void): Record<string, (p: Record<string, unknown>) => unknown> {
+  const HOME = "/home/dev";
+  const repositories = new Set([...workspaces.map((w) => w.path), `${HOME}/work/ledger`]);
+  const folders = new Set(["/", "/home", HOME, `${HOME}/Documents`, `${HOME}/Downloads`, `${HOME}/work`, `${HOME}/work/scratch`, `${HOME}/work/ledger/web`, ...repositories]);
+  folders.delete("");
+  const failed = (message: string) => ({ code: "failed", message });
+  const up = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+  const add = (path: string, id: unknown): Workspace => {
+    const was = workspaces.find((w) => w.path === path);
+    if (was) throw failed(`This folder is already the project ${was.name}.`);
+    let made = workspaces.find((w) => w.id === id);
+    if (made) made.path = path;
+    else workspaces.push((made = { id: `p-${workspaces.length}`, name: path.slice(path.lastIndexOf("/") + 1), color: "#6ea0ff", path }));
+    tell("workspaces://changed");
+    return made;
+  };
+  return {
+    look_in_folder: ({ path }) => {
+      const at = (String(path).replace(/^~|^$/, HOME).replace(/(.)\/+$/, "$1"));
+      if (!folders.has(at)) throw failed(`There is no folder ${path}.`);
+      const above = [at];
+      while (above[0] !== "/") above.unshift(up(above[0]));
+      return {
+        path: at, parent: at === "/" ? null : up(at),
+        repository: above.find((a) => repositories.has(a)) ?? null,
+        project: workspaces.find((w) => w.path === at)?.name ?? null,
+        folders: [...folders].filter((f) => f !== "/" && up(f) === at).sort().map((f) => ({ name: f.slice(f.lastIndexOf("/") + 1), git: repositories.has(f) })),
+        more: false,
+      };
+    },
+    make_folder: ({ within, name }) => {
+      const at = `${within}/${String(name).trim()}`;
+      if (folders.has(at)) throw failed(`There is a ${name} here already.`);
+      folders.add(at);
+      return at;
+    },
+    add_project: ({ path, workspaceId }) => add(String(path), workspaceId),
+    clone_project: ({ url, within, workspaceId }) => {
+      const name = /[/:]([^/:]+?)(\.git)?$/.exec(String(url))?.[1];
+      if (!name || !/^(https:|ssh:|git@)/.test(String(url))) throw failed("That is not the address of a repository. It begins with https:// or ssh://, or is like git@host:owner/name.");
+      const at = `${within}/${name}`;
+      folders.add(at);
+      repositories.add(at);
+      return add(at, workspaceId);
+    },
+    remove_project: ({ workspaceId }) => {
+      if (workspaceId === "relay") throw failed("3 of its tasks are not done. Finish or delete them first.");
+      workspaces.splice(workspaces.findIndex((w) => w.id === workspaceId), 1);
+      tell("workspaces://changed");
+      return null;
     },
   };
 }

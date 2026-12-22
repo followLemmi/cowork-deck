@@ -4,7 +4,7 @@ import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
 import type { Changes, Patch, Written } from "./changes";
-import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Usage, Workspace } from "./model";
+import type { Checked, Exit, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -134,6 +134,27 @@ export class Deck {
     return checked;
   };
 
+  /** What is in a folder of the daemon's machine, or in home there. */
+  readonly lookInFolder = (path: string) => this.host.call<Folder>("look_in_folder", { path });
+  /** Make a folder, and say where it is. */
+  readonly makeFolder = (within: string, name: string) => this.host.call<string>("make_folder", { within, name });
+  /** Make a project of a folder, or give the folder to one that has none here. */
+  readonly addProject = async (path: string, workspaceId?: string): Promise<Workspace> => {
+    const made = await this.host.call<Workspace>("add_project", { path, workspaceId });
+    await this.refresh();
+    return made;
+  };
+  /** Fetch a repository into a folder of its own in `within`, and make a project of it. */
+  readonly cloneProject = async (url: string, within: string, workspaceId?: string): Promise<Workspace> => {
+    const made = await this.host.call<Workspace>("clone_project", { url, within, workspaceId });
+    await this.refresh();
+    return made;
+  };
+  /** Take a project off the list. Nothing on disk is touched. */
+  readonly removeProject = async (workspaceId: string): Promise<void> => {
+    await this.host.call("remove_project", { workspaceId });
+    await this.refresh();
+  };
   /** The open issues in a workspace's tracker. Asks the tracker, so it can be slow, and fails where none is set up. */
   readonly listIssues = (workspaceId: string) => this.host.call<Issue[]>("list_issues", { workspaceId });
 

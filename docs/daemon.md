@@ -178,6 +178,17 @@ A change is read when the daemon and the app next start, and is kept in `relay.j
 names its relay and token, so a machine paired with it goes through that relay to it; after a host
 changes relay, pair its machines again. A build given no relay of its own uses iroh's public relays.
 
+## Projects
+
+A project is added from the window by choosing its folder. The daemon lists the folders of its own machine,
+so this works the same for a machine the window is only connected to. A repository can also be fetched
+there by its address, over `https` or `ssh`, with whatever git on that machine signs in by; nobody can be
+asked for a password, so a repository git has no access to is refused with what git said. A project that
+sync brought from another machine has no folder until it is given one.
+
+Removing a project takes it off the list and touches nothing on disk. One with tasks that are not done
+stays. Where sync is on, the project leaves the lists of the other machines too.
+
 ## Conversations
 
 A chat with an agent is run by the daemon, which talks to `claude` itself and shows no terminal. What was

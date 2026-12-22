@@ -1,0 +1,129 @@
+/** Making a project of a folder, on whichever machine is looked at. The system's own
+ *  file dialog sees only the machine the window is on, so the daemon says what is in
+ *  a folder and this draws it, the same way for every machine. */
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Deck } from "./deck";
+import { codeOf, messageOf } from "./host";
+import type { Folder, Workspace } from "./model";
+import { Button, Icon } from "./parts";
+
+const within = (path: string, name: string) => `${path.replace(/\/$/, "")}/${name}`;
+const last = (path: string) => path.slice(path.lastIndexOf("/") + 1) || path;
+
+export function AddProject({ deck, known, machine, added }: {
+  deck: Deck;
+  /** One that came from another machine, and has no folder on this one. */
+  known?: Workspace;
+  /** What the machine is called, where it is not this one. */
+  machine?: string;
+  added: (workspace: Workspace) => void;
+}) {
+  const [folder, setFolder] = useState<Folder | null>(null);
+  const [path, setPath] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [asking, ask] = useState<"folder" | "repository" | null>(null);
+  const [answer, setAnswer] = useState("");
+  // Only what was asked for last is shown.
+  const round = useRef(0);
+
+  const look = useCallback((to: string) => {
+    const mine = ++round.current;
+    deck.lookInFolder(to).then((found) => {
+      if (mine !== round.current) return;
+      setFolder(found);
+      setPath(found.path);
+      setProblem(null);
+    }, (why) => {
+      if (mine !== round.current) return;
+      setProblem(codeOf(why) === "unknown-method" ? "The background service there is of an older release, and cannot add projects from here." : messageOf(why));
+    });
+  }, [deck]);
+  useEffect(() => {
+    look("");
+    return () => { round.current += 1; };
+  }, [look]);
+
+  const act = async (what: string, does: () => Promise<unknown>) => {
+    setBusy(what);
+    setProblem(null);
+    try {
+      await does();
+    } catch (why) {
+      setProblem(messageOf(why));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const add = (path: string) => act("Adding it.", async () => added(await deck.addProject(path, known?.id)));
+  const go = (to: string) => { ask(null); look(to); };
+  const start = (what: "folder" | "repository") => { setAnswer(""); setProblem(null); ask(what); };
+  const submit = () => {
+    if (!folder || !answer.trim()) return;
+    if (asking === "folder") {
+      void act("Making it.", async () => { const made = await deck.makeFolder(folder.path, answer); ask(null); look(made); });
+    } else {
+      void act("Fetching it. A large repository takes a while.", async () => added(await deck.cloneProject(answer, folder.path, known?.id)));
+    }
+  };
+
+  return (
+    <div className="page scroll add-project">
+      <h2 className="title">{known ? `A folder for ${known.name}` : "Add a project"}</h2>
+      <p className="lead">
+        {known ? `${known.name} came from another machine. Choose where its code is on ${machine ?? "this one"}.`
+          : `A project is a folder with its code${machine ? ` on ${machine}` : ""}. Adding it changes nothing in it.`}
+      </p>
+      <form className="row-of" onSubmit={(e) => { e.preventDefault(); go(path); }}>
+        <Button className="square" aria-label="The folder it is in" title="The folder it is in" disabled={!folder?.parent || !!busy} onClick={() => go(folder!.parent!)}><Icon name="up" /></Button>
+        <input className="field mono" aria-label="Folder" spellCheck={false} autoComplete="off" value={path} onChange={(e) => setPath(e.target.value)} />
+        {folder && path !== folder.path && <Button look="edged" type="submit">Go</Button>}
+      </form>
+      {problem && <p className="bad" role="alert">{problem}</p>}
+      {folder && (
+        <>
+          <ul className="sheet folders" aria-label="Folders in it">
+            {folder.folders.map((f) => (
+              <li key={f.name}>
+                <button type="button" className="line" disabled={!!busy} onClick={() => go(within(folder.path, f.name))}>
+                  <Icon name="folder" />
+                  <span className="name cut">{f.name}</span>
+                  {f.git && <span className="dim">repository</span>}
+                </button>
+              </li>
+            ))}
+            {folder.folders.length === 0 && <li className="note dim">No folders in it.</li>}
+            {folder.more && <li className="note dim">There are more. Write the path of one that is not here.</li>}
+          </ul>
+          {asking ? (
+            <form className="asked" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+              <label htmlFor="asked">
+                {asking === "folder" ? `The new folder's name, in ${last(folder.path)}` : `The repository's address. It is fetched into ${last(folder.path)}, with what git on ${machine ?? "this machine"} signs in by.`}
+              </label>
+              <div className="row-of">
+                <input id="asked" key={asking} className={`field ${asking === "repository" ? "mono" : ""}`} autoFocus spellCheck={false} autoComplete="off" disabled={!!busy}
+                  placeholder={asking === "repository" ? "git@github.com:owner/name.git" : ""} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+                <Button look="filled" type="submit" disabled={!!busy || !answer.trim()}>{asking === "folder" ? "Make it" : "Fetch and add"}</Button>
+                <Button look="edged" disabled={!!busy} onClick={() => ask(null)}>Cancel</Button>
+              </div>
+            </form>
+          ) : (
+            <div className="actions">
+              <Button look={folder.repository ? "filled" : "edged"} disabled={!!busy || !!folder.project} onClick={() => void add(folder.path)}>{known ? "Use" : "Add"} {last(folder.path)}</Button>
+              {!folder.repository && <Button look="edged" disabled={!!busy} onClick={() => start("repository")}>Fetch a repository here</Button>}
+              <Button look="edged" disabled={!!busy} onClick={() => start("folder")}>New folder</Button>
+            </div>
+          )}
+          <p className="dim" role="status">{busy ?? about(folder)}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function about({ path, project, repository }: Folder): string {
+  if (project) return `This folder is already the project ${project}.`;
+  if (!repository) return `${last(path)} is not a git repository. Chats work in it; tasks need a repository with a commit.`;
+  if (repository !== path) return `${last(path)} is a part of the repository ${last(repository)}. A task copies all of that, and works in this folder.`;
+  return `${last(path)} is a git repository.`;
+}

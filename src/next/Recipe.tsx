@@ -82,7 +82,28 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
       {!draft && said && <p className="bad" role="alert">{said.text}</p>}
       <RulesPart deck={deck} id={id} />
       <AgentPart deck={deck} workspace={workspace} />
+      <RemovePart deck={deck} workspace={workspace} />
     </div>
+  );
+}
+
+function RemovePart({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
+  const [sure, setSure] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <section className="remove-part" aria-labelledby="remove">
+      <h3 id="remove" className="part-of">Remove</h3>
+      <p className="lead">Takes {workspace.name} off the list. Its folder and everything in it stay. Where sync is on, it leaves your other machines' lists too.</p>
+      <div className="actions">
+        {sure ? (
+          <>
+            <Button look="edged" className="danger" onClick={() => void deck.removeProject(workspace.id).catch((why) => { setSure(false); setProblem(messageOf(why)); })}>Remove {workspace.name}</Button>
+            <Button look="edged" onClick={() => setSure(false)}>Keep it</Button>
+          </>
+        ) : <Button look="edged" onClick={() => { setProblem(null); setSure(true); }}>Remove from Cowork</Button>}
+        {problem && <span className="bad" role="alert">{problem}</span>}
+      </div>
+    </section>
   );
 }
 
