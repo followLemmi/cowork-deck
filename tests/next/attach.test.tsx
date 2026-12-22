@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FilesOf, type Attached } from "../../src/next/attach";
 import { Composer } from "../../src/next/Composer";
 import { addToDraft, draftOf } from "../../src/next/drafts";
@@ -65,6 +65,9 @@ it("sends files with a message, and without one", async () => {
   const there = daemon();
   show(there.host);
   await choose(new File(["x".repeat(2 ** 20 + 5)], "run.log"), new File([], "empty.txt"));
+  // A machine at work takes longer than a moment to read a megabyte.
+  await act(() => vi.waitFor(() => expect(there.pieces).toHaveLength(3), 5000));
+  await settle();
   expect(there.pieces.sort((a, b) => a - b)).toEqual([0, 5, 2 ** 20]);
   expect(chips()).toEqual(["run.log1.0 MB", "empty.txt0 B"]);
   await click("Take out empty.txt");

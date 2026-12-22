@@ -216,11 +216,7 @@ it("says what deleting a task loses", async () => {
   expect(page.textContent).not.toContain("Read the refund again");
 });
 
-it("drafts a recipe that nothing runs until it is saved, and checks a task by it", async () => {
-  await click("Read the refund again");
-  await click("Check", page.querySelector(".bar")!);
-  expect(feed()).toContain("no checks");
-
+it("drafts a recipe that nothing runs until it is saved, and holds a pull request by its checks", async () => {
   await click("Settings of relay");
   expect(page.querySelector("main")!.textContent).toContain("A draft read from the project");
   const [files, , checks] = page.querySelectorAll<HTMLTextAreaElement>(".recipe textarea");
@@ -232,7 +228,12 @@ it("drafts a recipe that nothing runs until it is saved, and checks a task by it
   expect(button("Save").disabled).toBe(true);
 
   await click("Read the refund again");
-  await click("Check", page.querySelector(".bar")!);
+  await click("Prepare PR", page.querySelector(".bar")!);
+  expect(page.querySelector(".round")!.textContent).toContain("Running the project's checks");
+  expect(page.querySelector(".bar .word")!.textContent).toBe("Working");
+  await wait(700);
+  expect(page.querySelector(".round h3")!.textContent).toContain("Before the pull request: held");
+  expect(page.querySelector(".waiting")!.textContent).toContain("The project's checks failed");
   const checked = page.querySelector(".checks")!;
   expect(checked.querySelector("h3")!.textContent).toBe("1 of 2 checks failed");
   const [passed, failed] = checked.querySelectorAll("details");
@@ -243,6 +244,75 @@ it("drafts a recipe that nothing runs until it is saved, and checks a task by it
   await click("Settings of relay");
   await click("Forget it");
   expect(page.querySelector("main")!.textContent).toContain("Forgotten");
+});
+
+const round = () => page.querySelector(".round")!;
+const passes = () => [...round().querySelectorAll("li")].map((li) => li.textContent!.replace(/Skip$/, ""));
+
+it("runs a project's reviews in order, leaves what they found on its lines, and offers the pull request", async () => {
+  await click("Read the refund again");
+  await click("Prepare PR");
+  await wait(700);
+  expect(passes()).toEqual(["CorrectnessReading the changes", "MoneyWaits", "TestsWaits"]);
+  // Who reads is under the task for as long as they do, and the task is at work.
+  expect(page.querySelector(".sidebar")!.textContent).toContain("Review: Correctness");
+  expect(page.querySelector(".bar .word")!.textContent).toBe("Working");
+  expect([...page.querySelectorAll(".bar button")].some((b) => b.textContent === "Prepare PR")).toBe(false);
+  await click("Skip Tests");
+  await wait(3100);
+  expect(passes()).toEqual(["Correctness1 for you", "MoneyThe agent fixes 1 thing", "TestsSkipped"]);
+  await wait(1600);
+  expect(passes()[1]).toBe("Money1 for the agent, 1 for you");
+  expect(page.querySelector(".sidebar")!.textContent).not.toContain("Review:");
+  expect(page.querySelector(".bar .word")!.textContent).toBe("Needs you");
+  expect(page.querySelector(".waiting")!.textContent).toContain("Ready for a pull request.");
+
+  await click("See 2 notes");
+  await wait(100);
+  const noted = () => [...page.querySelectorAll(".noted")];
+  expect(noted()).toHaveLength(2);
+  // On its own line, though that line has moved.
+  expect(noted()[1].previousElementSibling!.textContent).toContain("await pause(n);");
+  await click("Dismiss", noted()[0]);
+  await wait(400);
+  expect(noted()).toHaveLength(1);
+  await click("Ask the agent for it", noted()[0]);
+  await wait(400);
+  expect(noted()).toHaveLength(0);
+  expect(page.querySelector(".said")!.textContent).toContain("The last try waits for 32 seconds");
+  await click("Send to the agent");
+  expect(feed()).toContain("About your changes, in src/refunds/retry.ts");
+});
+
+it("stops a round, and goes on with it where it was", async () => {
+  await click("Read the refund again");
+  await click("Prepare PR");
+  await wait(2300);
+  await click("Stop", round());
+  expect(round().querySelector("h3")!.textContent).toContain("stopped");
+  await wait(3000);
+  expect(passes()[0]).toBe("Correctness1 for you");
+  await click("Go on", round());
+  await wait(5600);
+  expect(round().querySelector("h3")!.textContent).toContain("all through");
+});
+
+it("sets up a project's reviews, in an order of its own", async () => {
+  await click("Settings of atlas");
+  const part = () => page.querySelector(".reviews-part")!;
+  const names = () => [...part().querySelectorAll<HTMLInputElement>(".first input")].map((i) => i.value);
+  await click("Correctness", part());
+  await click("Security", part());
+  await click("One of your own", part());
+  await click("Move Security up", part());
+  await click("Remove review 3", part());
+  expect(names()).toEqual(["Security", "Correctness"]);
+  await click("Save the reviews", part());
+  expect(part().textContent).toContain("Saved. They run when you prepare a pull request.");
+  await click("Overview");
+  await click("Settings of atlas");
+  expect(names()).toEqual(["Security", "Correctness"]);
+  expect([...part().querySelectorAll(".add-review button")].map((b) => b.textContent)).toEqual(["Tests", "Simplicity", "One of your own"]);
 });
 
 it("puts what a pull request waits for to the person, with one thing to do", async () => {

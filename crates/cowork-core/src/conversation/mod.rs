@@ -40,6 +40,7 @@ mod log;
 pub mod machine;
 pub mod model;
 pub mod plan;
+mod reviews;
 mod process;
 pub mod runtime;
 mod spawn;
@@ -125,6 +126,7 @@ struct Shared {
     all: OnceLock<Weak<Conversations>>,
     recipes: crate::work::recipe::Recipes,
     rules: crate::work::rules::AllRules,
+    reviews: crate::work::reviews::AllReviews,
     profiles: crate::work::profiles::Profiles,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
@@ -158,6 +160,8 @@ struct Beginning {
     session: Option<String>,
     /// What it runs in, and with which profile, when that is not its workspace's to say.
     runs: Option<(Arc<dyn Runtime>, Option<String>)>,
+    /// It reviews a task's changes. See [`reviews`].
+    review: bool,
 }
 
 pub struct Conversation {
@@ -279,6 +283,7 @@ impl Conversations {
             all: OnceLock::new(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
+            reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
             profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
@@ -348,6 +353,7 @@ impl Conversations {
         for c in this.shared.far.children() {
             this.shared.trees.note(&c.session, &c.origin, c.now.spent, c.now.live);
         }
+        this.hold_all_reviews();
         std::thread::spawn(move || tend(weak));
         this
     }
@@ -435,7 +441,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, words, told: String::new(), origin: None, session: None, runs: None })
+        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, review: false, words, told: String::new(), origin: None, session: None, runs: None })
     }
 
     /// Where a workspace is on this machine.
@@ -449,7 +455,7 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs } = new;
+        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs, review } = new;
         let (runtime, profile) = match runs {
             Some(runs) => runs,
             None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
@@ -476,6 +482,7 @@ impl Conversations {
             spent: 0,
             worked_ms: 0,
             model: None,
+            review,
         };
         let c = Conversation::new(&self.shared, meta, runtime);
         {
@@ -745,6 +752,7 @@ impl State {
             parent: self.meta.origin.as_ref().map(|o| o.parent.clone()),
             parent_on: self.meta.origin.as_ref().and_then(|o| o.machine.clone()),
             spent: self.meta.spent,
+            review: self.meta.review,
             unread: self.meta.queue.iter().filter(|q| q.from.is_some()).map(|q| q.id.clone()).collect(),
         }
     }
@@ -849,7 +857,10 @@ impl Conversation {
     }
 
     fn may(&self, st: &State, tool: &str, input: &Value) -> Verdict {
-        let rules = self.rules(st);
+        let mut rules = self.rules(st);
+        if rules.pull_request == crate::work::rules::Say::Allow && self.unreviewed(st) {
+            rules.pull_request = crate::work::rules::Say::Ask;
+        }
         // A check just as the person wrote it down is no news to them.
         let check = tool == "Bash" && input["command"].as_str().is_some_and(|line| self.checks(st).iter().any(|c| c.trim() == line.trim()));
         match st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check) {
@@ -857,6 +868,13 @@ impl Conversation {
             Verdict::Yes if tool == spawn::SEND && self.shared.trees.talked_enough(st.root(), &self.shared.limits.get()) => Verdict::Ask(spawn::MESSAGES),
             verdict => verdict,
         }
+    }
+
+    /// Its project has reviews, and they have not been through the task's changes.
+    fn unreviewed(&self, st: &State) -> bool {
+        let Some(task) = st.meta.work.as_ref().and_then(|w| self.shared.tasks.get(&w.task).ok()) else { return false };
+        let ready = task.round.is_some_and(|r| r.phase == crate::work::reviews::Phase::Ready);
+        !ready && task.pull.is_none() && !self.shared.reviews.get(&task.workspace_id).is_empty()
     }
 
     fn session(&self) -> String {

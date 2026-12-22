@@ -35,6 +35,17 @@ while read -r line; do
       printf '%s\n' "$line" >> "$0.told"
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       case "$line" in
+        *'You review the changes'*)
+          case "$line" in
+            *aim-hang*) ;;
+            *aim-mute*) say 'It is fine.'; over ;;
+            *aim-serious*) say 'Look:\n```findings\n[{\"path\":\"shared.txt\",\"line\":1,\"serious\":true,\"text\":\"It is wrong.\"},{\"path\":\"shared.txt\",\"line\":1,\"text\":\"It is odd.\"}]\n```'; over ;;
+            *) say '```findings\n[]\n```'; over ;;
+          esac ;;
+        *'ran the review'*)
+          printf 'right\n' > shared.txt
+          git add -A && git -c user.name=t -c user.email=t@t commit -q -m fixed >/dev/null 2>&1
+          say fixed; over ;;
         *subheavy*) out '{"type":"control_request","request_id":"g6","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t6","agent_id":"a1","tool_input":{"command":"npm test"}}}}' ;;
         *container*) out '{"type":"control_request","request_id":"g7","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t7","tool_input":{"command":"docker run --rm alpine true"}}}}' ;;
         *heavy*) out '{"type":"control_request","request_id":"g5","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t5","tool_input":{"command":"npm test"}}}}' ;;
@@ -179,6 +190,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         all: OnceLock::new(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         rules: crate::work::rules::AllRules::open(dir.join("rules")),
+        reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
         profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
@@ -1162,4 +1174,138 @@ async fn a_file_goes_with_its_message() {
 
     deck.all.remove(&listed.session).unwrap();
     assert!(!std::path::Path::new(&file.path).exists());
+}
+
+fn aims(names: &[&str]) -> Vec<crate::work::reviews::Review> {
+    names.iter().map(|n| crate::work::reviews::Review { name: n.to_string(), aim: format!("aim-{n}"), profile: None }).collect()
+}
+
+impl Deck {
+    /// Wait until the round of the only task is as `like` says.
+    async fn round(&self, what: &str, like: impl Fn(&crate::work::reviews::Round) -> bool) -> crate::work::Task {
+        for _ in 0..600 {
+            let task = self.all.tasks().remove(0);
+            if task.round.as_ref().is_some_and(&like) {
+                return task;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("{what} never came: {:#?}", self.all.tasks()[0].round);
+    }
+
+    async fn prepare(&self, id: &str) -> Result<(), crate::wire::message::WireError> {
+        let (all, id) = (self.all.clone(), id.to_string());
+        tokio::task::spawn_blocking(move || all.prepare_pull(&id)).await.unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reviews_run_in_order_and_what_is_serious_is_fixed_once() {
+    use crate::work::reviews::{Phase, State};
+    let (deck, _dir, _shop) = Deck::with_project();
+    deck.all.save_reviews("w", aims(&["first", "serious", "last"])).unwrap();
+    let (c, task) = deck.task(None, "just say");
+    rest(&c).await;
+    assert!(deck.prepare(&task.id).await.unwrap_err().message.contains("Nothing is changed"));
+    c.send("write-it".into(), false).unwrap();
+    rest(&c).await;
+    deck.prepare(&task.id).await.unwrap();
+    assert!(deck.prepare(&task.id).await.is_err(), "one at a time");
+    let task = deck.round("the offer", |r| r.phase == Phase::Ready).await;
+    let round = task.round.unwrap();
+    assert_eq!(round.passes.iter().map(|p| p.state).collect::<Vec<_>>(), [State::Done; 3]);
+    let found = &round.passes[1].findings;
+    assert_eq!(found.iter().map(|f| (&*f.text, f.line, &*f.code, f.asked)).collect::<Vec<_>>(), [("It is wrong.", Some(1), "it", true), ("It is odd.", Some(1), "it", false)]);
+    let waiting = task.waiting.unwrap();
+    assert_eq!((&*waiting.text, &*waiting.action), ("Ready for a pull request. The reviews left 1 note for you in Changes.", "Open it"));
+
+    let told = deck.told();
+    let at = |s: &str| told.find(s).unwrap_or_else(|| panic!("{s} was never said: {told}"));
+    assert!(at("aim-first") < at("aim-serious") && at("aim-serious") < at("ran the review") && at("ran the review") < at("aim-last"));
+    assert_eq!(told.matches("ran the review").count(), 1);
+    let fix = told.lines().find(|l| l.contains("ran the review")).unwrap();
+    assert!(fix.contains("shared.txt, line 1: It is wrong.") && !fix.contains("It is odd."), "{fix}");
+    assert_eq!(std::fs::read_to_string(Path::new(&task.copy.path).join("shared.txt")).unwrap(), "right\n");
+    let all = rest(&c).await;
+    assert!(all.iter().any(|l| l.contains("found nothing")) && all.last().unwrap().contains("“last” found nothing"), "{all:?}");
+    let listed = deck.all.list();
+    assert_eq!(listed.iter().filter(|l| l.review).count(), 3);
+    assert!(listed.iter().filter(|l| l.review).all(|l| l.task.is_none() && l.state == SessionState::Done));
+
+    let first = deck.all.tasks()[0].round.as_ref().unwrap().passes[1].findings[1].id.clone();
+    deck.all.dismiss_finding(&task.id, &first).unwrap();
+    assert_eq!(deck.all.tasks()[0].round.as_ref().unwrap().passes[1].findings.len(), 1);
+
+    // Another round begins anew, and those who read for the last one go.
+    deck.all.save_reviews("w", aims(&["first"])).unwrap();
+    deck.prepare(&task.id).await.unwrap();
+    deck.round("the second offer", |r| r.phase == Phase::Ready && r.passes.len() == 1).await;
+    assert_eq!(deck.all.list().iter().filter(|l| l.review).count(), 1);
+    let all = deck.all.clone();
+    tokio::task::spawn_blocking(move || all.remove_task(&task.id, true).unwrap()).await.unwrap();
+    assert!(deck.all.list().is_empty(), "and with the task");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_without_reviews_goes_straight_to_the_offer_once_its_checks_pass() {
+    use crate::work::reviews::Phase;
+    let (deck, _dir, _shop) = Deck::with_project();
+    deck.all.save_recipe("w", Some(Recipe { checks: vec!["test -e ok.txt".into()], ..Recipe::default() })).unwrap();
+    let (c, task) = deck.task(None, "write-it");
+    rest(&c).await;
+    deck.prepare(&task.id).await.unwrap();
+    let held = deck.round("the hold", |r| r.phase == Phase::Held).await;
+    assert_eq!(held.waiting.unwrap().action, "Fix it");
+    c.send("write-ok".into(), false).unwrap();
+    rest(&c).await;
+    deck.prepare(&task.id).await.unwrap();
+    let ready = deck.round("the offer", |r| r.phase == Phase::Ready).await;
+    assert_eq!(ready.waiting.unwrap().text, "Ready for a pull request.");
+    assert!(!deck.told().contains("You review the changes"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_can_be_skipped_held_and_gone_on_with() {
+    use crate::work::reviews::{Phase, State};
+    let (deck, _dir, _shop) = Deck::with_project();
+    deck.all.save_reviews("w", aims(&["hang", "mute", "last"])).unwrap();
+    let (c, task) = deck.task(None, "write-it");
+    rest(&c).await;
+    deck.prepare(&task.id).await.unwrap();
+    let reading = |r: &crate::work::reviews::Round| r.passes[0].state == State::Reading;
+    let at = deck.round("the first", reading).await;
+    let all = deck.all.clone();
+    let id = task.id.clone();
+    let refused = tokio::task::spawn_blocking(move || all.finish_task(&id)).await.unwrap().unwrap_err();
+    assert!(refused.message.contains("being prepared"));
+
+    deck.all.hold_reviews(&task.id).unwrap();
+    let reader = deck.all.get(at.round.unwrap().passes[0].session.as_ref().unwrap()).unwrap();
+    until(&reader, "the reader's end", |h, _| h.activity.is_none()).await;
+    deck.prepare(&task.id).await.unwrap();
+    deck.round("the first again", reading).await;
+    deck.all.skip_review(&task.id, 0).unwrap();
+    // One that says nothing of use holds it, and is not taken for a clean one.
+    let held = deck.round("the hold", |r| r.phase == Phase::Held).await.round.unwrap();
+    assert_eq!((held.passes[0].state, held.passes[1].state), (State::Skipped, State::Failed));
+    deck.all.skip_review(&task.id, 1).unwrap();
+    deck.prepare(&task.id).await.unwrap();
+    let ready = deck.round("the offer", |r| r.phase == Phase::Ready).await.round.unwrap();
+    assert_eq!(ready.passes.iter().map(|p| p.state).collect::<Vec<_>>(), [State::Skipped, State::Skipped, State::Done]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_round_cut_off_by_a_restart_waits_for_the_person() {
+    use crate::work::reviews::{Phase, State};
+    let (mut deck, dir, _shop) = Deck::with_project();
+    deck.all.save_reviews("w", aims(&["hang"])).unwrap();
+    let (c, task) = deck.task(None, "write-it");
+    rest(&c).await;
+    deck.prepare(&task.id).await.unwrap();
+    deck.round("the first", |r| r.passes[0].state == State::Reading).await;
+    deck.all.stop();
+    (deck.all, deck.heard) = open(deck.dir.path());
+    let round = deck.all.tasks()[0].round.clone().unwrap();
+    assert!(round.phase == Phase::Held && round.why.unwrap().contains("cut off"));
+    drop(dir);
 }

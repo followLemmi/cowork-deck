@@ -476,7 +476,7 @@ right. It has three lists, each relative to the workspace's folder:
   where the file system can, and a file already in the copy is left as it is.
 - **setup**, commands run in order in a new copy, up to the first that fails. The agent is told what that
   one printed, and the conversation says it stopped.
-- **checks**, commands run in order whenever somebody asks (`check_task`), all of them whatever one says.
+- **checks**, commands run in order before a pull request and whenever somebody asks (`check_task`), all of them whatever one says.
   The agent is told them too. How they went last is kept with the task.
 
 A recipe runs commands on the host, so only one a person saved is run. `read_recipe` offers a draft read
@@ -506,6 +506,31 @@ are read with `read_rules{workspaceId}` and saved with `save_rules{workspaceId, 
 A project with no rules written down, and one whose rules cannot be read, is strict: everything is asked
 about and only Claude Code works on it. A chat about nothing in particular has no project and no rules
 to keep.
+
+### Reviews
+
+What an agent looks for in a task's changes before its pull request is a list of the project's own, on
+its page, in `<config>/reviews/<workspace>.json`: `read_reviews{workspaceId}` and
+`save_reviews{workspaceId, reviews}`. Each has a name, one aim, and an agent profile if it is to run with
+another model than the project's agents do. A project has none until a person writes them, and six at
+most, since each reads the changes anew.
+
+`prepare_pull{task}` runs a round, which is the task's `round` in `list_tasks`:
+
+1. The recipe's checks. If one fails, the round is held and the task offers to have it fixed.
+2. Each review in order, in a session of its own under the task's. It works in the task's copy, changes
+   nothing, and ends with what it found as a list. An answer without that list is not taken for a clean
+   one: the round is held.
+3. After each, the task's agent gets what was serious, once, and fixes it. There is no second look at the
+   fix. The rest stays with the task, each on its line, until the person asks for it or dismisses it
+   (`dismiss_finding{task, finding}`).
+4. The checks again if anything was committed or an agent was asked to fix something.
+5. The pull request, or the push where one is open, is offered. The agent opens it when the person says so.
+
+`skip_review{task, review}` leaves one out, by its place, unless its findings are being fixed.
+`hold_reviews{task}` stops the round where it is, and `prepare_pull` goes on from there. A round that was
+going when the daemon stopped is held. While a project has reviews, an agent that opens a pull request
+before they are through is asked about, even where the rules let it go ahead.
 
 ### What a task has changed
 

@@ -12,10 +12,11 @@ import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
 import { Link } from "./Markdown";
 import { messageOf } from "./host";
-import type { Checked, Issue, Pull, Session, Standing, Task } from "./model";
+import { going, type Checked, type Issue, type Pull, type Session, type Standing, type Task } from "./model";
 import { issueName } from "./New";
 import { below, STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { RoundCard } from "./Round";
 import { atWorkBelow, Others, StopWhich } from "./Started";
 import { ShellPanel, ShellToggle } from "./ShellPanel";
 
@@ -114,9 +115,7 @@ function PullChip({ pull }: { pull: Pull }) {
 const took = (ms: number) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60_000)} min`);
 
 /** How the project's checks went last in a task's copy. What failed is open. */
-function Checks({ checked, running }: { checked: Checked | null | undefined; running: boolean }) {
-  if (running) return <p className="aside" role="status"><span>Running the project's checks</span></p>;
-  if (!checked) return null;
+function Checks({ checked }: { checked: Checked }) {
   const failed = checked.ran.filter((r) => !r.ok).length;
   const said = failed === 0 ? (checked.ran.length === 1 ? "The check passed" : `All ${checked.ran.length} checks passed`)
     : `${failed} of ${checked.ran.length} check${checked.ran.length === 1 ? "" : "s"} failed`;
@@ -163,11 +162,9 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   );
   /** Its changes are looked at, in place of the conversation. */
   const [changes, seeChanges] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const check = (id: string) => {
-    setChecking(true);
+  const prepare = (id: string) => {
     say(null);
-    deck.checkTask(id).catch((why) => say(messageOf(why))).finally(() => setChecking(false));
+    deck.preparePull(id).then(() => { seeChanges(false); requestAnimationFrame(() => page.current && toEnd()); }, (why) => { seeChanges(false); say(messageOf(why)); });
   };
   const { head, items, problem } = useSyncExternalStore(chat.watch, chat.read);
   const page = useRef<HTMLDivElement>(null);
@@ -195,11 +192,13 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   const { sessions, far, open } = useContext(Others);
   const parent = sessions.find((p) => p.id === s.parent)?.title ?? (s.parentOn && `a session on ${s.parentOn.name}`);
   const toParent = parent && open(s.parent!, s.parentOn ?? undefined);
-  const others = atWorkBelow([...sessions, ...far], s.id);
+  // Its reviews are stopped where the round is.
+  const own = [...sessions, ...far].filter((o) => !o.review);
+  const others = atWorkBelow(own, s.id);
   const [stopping, askStop] = useState(false);
   const stop = async () => { if (others.length > 0) askStop(true); else await chat.stop(); };
   // Whoever is one of several can have them all beside it.
-  const several = !!s.parent || below([...sessions, ...far], s.id).length > 0 || items.some((i) => i.kind === "subagent")
+  const several = !!s.parent || below(own, s.id).length > 0 || items.some((i) => i.kind === "subagent")
     || !!task && sessions.some((o) => o.task?.id === task.id && o.id !== s.id);
   const [beside, setBeside] = useBeside();
   const showing = several && beside && !changes;
@@ -224,10 +223,10 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           {(standing || changes) && (
             <Button look="edged" onClick={() => seeChanges(!changes)}>{changes ? "Conversation" : "Changes"}</Button>
           )}
-          {standing?.here && !working && (
-            <Button look="edged" disabled={checking} title="Runs the checks in the project's recipe" onClick={() => check(task.id)}>Check</Button>
+          {standing?.here && !working && !task.doneMs && !going(task) && task.round?.phase !== "held" && !(task.waiting && task.round?.phase === "ready") && (
+            <Button look="edged" title="Runs the project's checks and reviews, and then offers it to you" onClick={() => prepare(task.id)}>{task.pull?.state === "OPEN" ? "Prepare the push" : "Prepare PR"}</Button>
           )}
-          {s.status !== "done" && !working && <Button look="edged" title="Deletes its copy and keeps its branch" onClick={() => void finish(task.id)}>Mark done</Button>}
+          {s.status !== "done" && !working && !going(task) && <Button look="edged" title="Deletes its copy and keeps its branch" onClick={() => void finish(task.id)}>Mark done</Button>}
           {!task.doneMs && (
             <Button className="square" aria-label="Add an agent" title="Add an agent, in a copy of its own" onClick={() => go({ at: "new", workspace: null, joining: s })}><Icon name="plus" /></Button>
           )}
@@ -236,16 +235,17 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           <Button className="square" aria-label="Agents of this run" title="Agents of this run" aria-pressed={beside} onClick={() => setBeside(!beside)}><Icon name="tree" /></Button>
         )}
         {inShell && <ShellToggle deck={deck} beside={inShell} />}
-        {!task && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
+        {!task && !s.review && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
         {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
       </header>
       {changes && task ? (
-        <ChangesPage deck={deck} task={task.id} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} send={(text) => send(text).then(() => seeChanges(false))} />
+        <ChangesPage deck={deck} task={task.id} passes={task.round?.passes ?? []} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} send={(text) => send(text).then(() => seeChanges(false))} />
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>
           <Within value={s.id}><Blocks items={items} cwd={s.cwd} /></Within>
           {head && <Doing head={head} />}
-          {task && <Checks checked={task.checked} running={checking} />}
+          {task?.checked && task.round?.phase !== "checking" && <Checks checked={task.checked} />}
+          {task?.round && !s.agent && <RoundCard deck={deck} task={task} round={task.round} open={open} see={() => seeChanges(true)} />}
           {task?.waiting && !working && (
             <div className="waiting" role="status">
               <Mark status="needsYou" label={false} />

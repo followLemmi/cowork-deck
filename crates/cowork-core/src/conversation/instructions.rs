@@ -28,7 +28,7 @@ const FILE_TASK: &str = "When the person asks you to make a task of something, a
 
 /// What an agent at work on a task is told: [`TASK`], and what the project's recipe
 /// says of its checks and port, and of a setup that failed.
-pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>, agent: Option<u32>) -> String {
+pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>, agent: Option<u32>, reviewed: bool) -> String {
     let mut prompt = match agent {
         None => TASK.to_string(),
         Some(n) => HELPER.replace("{n}", &n.to_string()),
@@ -37,6 +37,10 @@ pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setu
         let list = checks.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
         prompt.push_str(&format!("\n\nThe project decides whether work is right with these commands, run in this \
             folder: {list}. Run them before you say the work is done."));
+    }
+    if reviewed && agent.is_none() {
+        prompt.push_str("\n\nThis project has the changes reviewed before a pull request, which the person starts when you say that \
+            the work is done. So do not open one unless you are asked to.");
     }
     if port != 0 {
         prompt.push_str(&format!("\n\nThis copy has a port of its own, {port}, in ${}. Start a server on it rather \

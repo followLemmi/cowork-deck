@@ -105,7 +105,8 @@ impl Conversation {
             }
             self.copying(&launch, false);
             env = crate::work::with_port(&env, taken.port);
-            task = Some(instructions::task_prompt(recipe.as_ref(), taken.port, taken.agent, launch.agent));
+            let reviewed = ws.is_some_and(|ws| !self.shared.reviews.get(ws).is_empty());
+            task = Some(instructions::task_prompt(recipe.as_ref(), taken.port, taken.agent, launch.agent, reviewed));
         }
         if !Path::new(&launch.cwd).is_dir() {
             return Err(format!("There is no folder {}.", launch.cwd));
