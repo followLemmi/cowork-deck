@@ -6,7 +6,7 @@ import { messageOf } from "./host";
 import {
   ALL, besideOf, columnOf, initials, NOBODY, passes, put, type Board, type Cards, type JiraCard, type JiraMove, type Laid, type Sieve, type Spot, type Which,
 } from "./jira-board";
-import { JiraIssue } from "./JiraIssue";
+import { JiraIssue, JiraNew } from "./JiraIssue";
 import type { JiraAccount, JiraProject } from "./model";
 import { Button, Icon } from "./parts";
 
@@ -15,6 +15,8 @@ const LAST = "cowork.jira";
 const EVERY = 60_000;
 /** As many projects as the core gives at once. */
 const OFFERED = 50;
+/** In the place of an open issue: one that is being made. */
+const NEW = "+";
 /** How far a press has to go before it is a drag. */
 const SLIP = 5;
 /** How near the edge a drag turns the board. */
@@ -39,14 +41,23 @@ function Pick({ label, value, change, children }: { label: string; value: string
   );
 }
 
-export function JiraPage({ deck, accounts, now }: { deck: Deck; accounts: JiraAccount[]; now: number }) {
+export function JiraPage({ deck, accounts, now, first, work }: {
+  deck: Deck;
+  accounts: JiraAccount[];
+  now: number;
+  /** An issue to have open. */
+  first?: string;
+  /** Begin the work of an issue, or go to what was begun. */
+  work?: (account: string, card: JiraCard) => { word: string; go: () => void };
+}) {
   const [last, setLast] = useState(lastOf);
   const [projects, setProjects] = useState<JiraProject[] | null>(null);
   const [named, name] = useState("");
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [problem, say] = useState<string | null>(null);
   const [query, look] = useState("");
-  const [open, show] = useState<string | null>(null);
+  const [open, show] = useState<string | null>(first ?? null);
+  const [sprint, setSprint] = useState<{ id: number; name: string } | null>(null);
   const [turn, setTurn] = useState(0);
   const account = accounts.find((a) => a.id === last.account) ?? accounts[0];
   const project = last.project ?? "";
@@ -105,13 +116,22 @@ export function JiraPage({ deck, accounts, now }: { deck: Deck; accounts: JiraAc
         )}
         <input className="field jira-query" type="search" aria-label="Search Jira" placeholder="Search by words or key" value={query} onChange={(e) => look(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Escape") look(""); }} />
+        {project && <Button look="edged" onClick={() => show(NEW)}><Icon name="plus" />New issue</Button>}
       </header>
       {problem && <p className="bad jira-said" role="alert">{problem}</p>}
       <div className="jira-main">
         {searching ? <Found key={account.id} deck={deck} account={account.id} project={project} query={query.trim()} open={open} show={show} />
-          : board ? <BoardView key={`${account.id} ${board.id}`} deck={deck} account={account} board={board} open={open} show={show} turn={turn} />
+          : board ? <BoardView key={`${account.id} ${board.id}`} deck={deck} account={account} board={board} open={open} show={show} turn={turn} within={setSprint} />
           : boards && <div className="blank"><h2>No board in this project</h2><p>Its issues can be found with the search above.</p></div>}
-        {open && <JiraIssue key={open} deck={deck} account={account.id} id={open} now={now} show={show} changed={() => setTurn((n) => n + 1)} />}
+        {open === NEW && (
+          <JiraNew key={project} deck={deck} account={account.id} project={project} sprint={sprint} close={() => show(null)}
+            made={(key, astray) => {
+              show(key);
+              setTurn((n) => n + 1);
+              if (astray) say(`${key} is made, and is in the backlog: it could not be put in the sprint. ${astray}`);
+            }} />
+        )}
+        {open && open !== NEW && <JiraIssue key={open} deck={deck} account={account.id} id={open} now={now} show={show} changed={() => setTurn((n) => n + 1)} work={work && ((card) => work(account.id, card))} />}
       </div>
     </div>
   );
@@ -209,8 +229,10 @@ function useCards(deck: Deck, account: string, board: number, which: Which | nul
 
 interface Drag { card: JiraCard; x: number; y: number; dx: number; dy: number; width: number; spot: Spot | null; moves: JiraMove[] | null }
 
-function BoardView({ deck, account, board, open, show, turn }: {
+function BoardView({ deck, account, board, open, show, turn, within }: {
   deck: Deck; account: JiraAccount; board: Board; open: string | null; show: (key: string) => void; turn: number;
+  /** Told which sprint is looked at. */
+  within: (sprint: { id: number; name: string } | null) => void;
 }) {
   const [laid, setLaid] = useState<Laid | null>(null);
   const [failed, fail] = useState<string | null>(null);
@@ -352,8 +374,13 @@ function BoardView({ deck, account, board, open, show, turn }: {
     }
   };
 
-  if (failed) return <div className="blank"><h2>The board could not be opened</h2><p>{failed}</p></div>;
   const sprint = laid?.sprints.find((s) => String(s.id) === period);
+  useEffect(() => {
+    within(sprint ? { id: sprint.id, name: sprint.name } : null);
+    return () => within(null);
+  }, [within, sprint]);
+
+  if (failed) return <div className="blank"><h2>The board could not be opened</h2><p>{failed}</p></div>;
   const sifted = sieve.who || sieve.kind || sieve.label || quick.length;
   const lost = got ? cards.filter((c) => columnOf(columns, c) < 0).length : 0;
   return (

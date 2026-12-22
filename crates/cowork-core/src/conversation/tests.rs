@@ -700,6 +700,30 @@ async fn a_task_from_an_issue_is_named_after_it_and_told_what_it_says() {
     assert!(!told.contains("Closes #"), "only an issue on GitHub is closed by a pull request: {told}");
 }
 
+/// The person picked it on the Jira page, so it need not be of the workspace's tracker.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_begins_from_a_jira_issue_of_a_project_no_workspace_is_bound_to() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let ws = serde_json::from_value(serde_json::json!({ "id": "w", "name": "Shop", "path": shop, "color": "#fff" })).unwrap();
+    deck.all.shared.core.save_workspace(ws).unwrap();
+    let site = crate::jira::tests::FakeJira::start();
+    let all = deck.all.clone();
+    let (none, listed, code) = tokio::task::spawn_blocking(move || {
+        let jira = &all.shared.core.jira;
+        let account = jira.connect(&site.site, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
+        let start = |key: &str| all.start_task_from(Some("w".into()), None, Some(key.into()), Some(account.clone()), "Close it".into());
+        let none = start("BANK-7").is_err() && jira.code_of(&account, "BANK").unwrap().is_none();
+        (none, start("BANK-1").unwrap(), jira.code_of(&account, "BANK").unwrap())
+    }).await.unwrap();
+    assert!(none, "one that cannot be read begins nothing and is not remembered");
+    assert_eq!(code.as_deref(), Some("w"));
+    rest(&deck.all.get(&listed.session).unwrap()).await;
+    let issue = deck.all.tasks().remove(0).issue.unwrap();
+    assert_eq!((issue.id.as_str(), issue.title.as_str()), ("BANK-1", "The vault is open"));
+    assert!(issue.url.unwrap().ends_with("/browse/BANK-1"));
+    assert!(deck.told().contains("It says **why**."));
+}
+
 /// What was said to an agent that did not start is not lost on the next one.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_not_heard_is_told_again() {

@@ -583,13 +583,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       tell("sessions://changed", null);
       return f.head;
     },
-    start_task({ workspaceId, chat, issue, text, files }) {
+    start_task({ workspaceId, chat, issue, card: picked, text, files }) {
       const from = chat ? get(chat).head : null;
-      const card = issue ? ISSUES[String(workspaceId)]?.find((i) => i.id === issue) : undefined;
+      const card = (picked as Issue | undefined) ?? (issue ? ISSUES[String(workspaceId)]?.find((i) => i.id === issue) : undefined);
       const title = card?.title ?? from?.title ?? String(text).split("\n")[0];
       const ws = (from?.workspaceId ?? workspaceId) as string;
       const id = addTask(title, ws, 0, "a-new-branch", 0, 0, { chat: (chat as string) ?? null, issue: card ?? null });
-      const note = card ? `The work of issue #${card.id}.` : from ? `Goes on from the chat “${title}”.` : null;
+      const note = card ? `The work of issue ${picked ? "" : "#"}${card.id}.` : from ? `Goes on from the chat “${title}”.` : null;
       const f = add(title, ws, 0, note ? [{ kind: "note", text: note }] : [], { task: id });
       begin(f, String(text), "copying", named(files));
       tell("sessions://changed", null);

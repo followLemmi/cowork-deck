@@ -193,3 +193,69 @@ it("reads the board again while it is looked at, but not under a held card", asy
   await wait(60_000);
   expect(reads()).toBe(was + 1);
 });
+
+it("gives an issue to somebody, and shows its pictures", async () => {
+  await click(at("15"));
+  await wait(50);
+  await pick("Assignee", "u1");
+  expect(did("assign_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-15", person: "u1" }]);
+  expect(at("15").querySelector(".who")!.textContent).toBe("AL");
+  await pick("Assignee", "");
+  expect(at("15").querySelector(".who")).toBeNull();
+  // The video is a link and nothing else.
+  expect(did("read_jira_picture").map((p) => p.id)).toEqual(["2"]);
+  expect(page.querySelector(".jira-thumbs img")).not.toBeNull();
+});
+
+it("makes an issue in the sprint that is looked at, and says when it did not get there", async () => {
+  await click(button("New issue"));
+  await type(page.querySelector<HTMLInputElement>('.jira-new [aria-label="Title"]')!, "Say thanks");
+  await click(button("Create"));
+  expect(did("create_jira_issue")).toEqual([{ account: "jira0", project: "SHOP", kind: "Task", title: "Say thanks", body: "", sprint: 7 }]);
+  expect(column("To do")).toEqual(["12", "15", "17", "49"]);
+  expect(page.querySelector(".jira-issue .title")!.textContent).toBe("Say thanks");
+
+  await pick("Sprint", "8");
+  await click(button("New issue"));
+  await type(page.querySelector<HTMLInputElement>('.jira-new [aria-label="Title"]')!, "Later");
+  await click(button("Create"));
+  expect(said()).toContain("could not be put in the sprint");
+});
+
+const start = async (key: string) => {
+  await click(at(key));
+  await wait(50);
+  await click(button("Start work"));
+};
+const jiraRow = () => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Jira")!;
+
+it("asks once which code an unbound project belongs to, and remembers", async () => {
+  await start("15");
+  expect(page.textContent).toContain("Which project has the code of SHOP?");
+  expect(page.querySelector(".composer"), "nothing can begin before it is known").toBeNull();
+  await pick("Project", "relay");
+  await click(button("Send"));
+  await wait(400);
+  expect(did("start_task")).toMatchObject([{ workspaceId: "relay", issue: "SHOP-15", jira: "jira0", text: "Do what the issue asks." }]);
+
+  await click(jiraRow());
+  await wait(100);
+  await start("17");
+  expect(page.textContent).not.toContain("Which project has the code");
+  expect(page.querySelector<HTMLSelectElement>('[aria-label="Project"]')!.value).toBe("relay");
+  await click(button("Back to Jira"));
+  expect(page.querySelector(".jira-issue")!.textContent).toContain("Say why a card was refused");
+
+  // What was begun is gone to, and not begun twice.
+  await click(at("15"));
+  await wait(50);
+  await click(button("Open its task"));
+  expect(page.querySelector(".jira-page")).toBeNull();
+  expect(did("start_task")).toHaveLength(1);
+});
+
+it("does not ask where a project here is bound to it", async () => {
+  await act(() => deck.saveTracker("atlas", { type: "jira", account: "jira0", site: "acme.atlassian.net", project: "SHOP" }));
+  await start("15");
+  expect(page.querySelector<HTMLSelectElement>('[aria-label="Project"]')!.value).toBe("atlas");
+});

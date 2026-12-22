@@ -4,7 +4,12 @@
 //! (ADR-0025) and none of it is among the tools of an agent.
 
 use super::http::{Http, Refusal};
-use super::{adf, Accounts};
+use super::{adf, lock, provider, Accounts, JiraProvider, Scope};
+use crate::tasks::board::KindId;
+use crate::tasks::model::{Task, TaskDraft, TaskOrigin};
+use crate::tasks::provider::TaskProvider;
+use base64::{prelude::BASE64_STANDARD, Engine};
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -14,6 +19,9 @@ const CARDS: usize = 500;
 const FOUND: usize = 50;
 const PAGE: usize = 50;
 const COMMENTS: usize = 100;
+const PICTURE: u64 = 5 * 1024 * 1024;
+/// Not SVG, which is a program as well.
+const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// What was done long ago is not on a board that has no sprints.
 const RECENT: &str = "(statusCategory != Done OR updated >= -14d)";
 
@@ -140,6 +148,16 @@ pub struct Attachment {
     pub name: String,
     pub size: u64,
     pub url: String,
+    /// It is a picture that can be shown.
+    pub picture: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Made {
+    pub key: String,
+    /// Why it is not in the sprint it was made for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub astray: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -362,7 +380,8 @@ impl Accounts {
                 subtasks: list(&f["subtasks"]).filter_map(|i| card(&site, i)).collect(),
                 attachments: list(&f["attachment"]).filter_map(|a| {
                     let id = id(&a["id"])?;
-                    Some(Attachment { url: format!("https://{site}/rest/api/3/attachment/content/{id}"), name: text(&a["filename"])?, size: a["size"].as_u64().unwrap_or(0), id })
+                    Some(Attachment { url: format!("https://{site}/rest/api/3/attachment/content/{id}"), name: text(&a["filename"])?, size: a["size"].as_u64().unwrap_or(0),
+                        picture: a["mimeType"].as_str().is_some_and(|m| PICTURES.contains(&m)) && a["size"].as_u64().is_some_and(|s| s <= PICTURE), id })
                 }).collect(),
                 earlier: said["total"].as_u64().unwrap_or(0).saturating_sub(comments.len() as u64),
                 comments,
@@ -407,5 +426,89 @@ impl Accounts {
             id: id(&said["id"]).unwrap_or_default(), by: text(&said["author"]["displayName"]).unwrap_or_default(),
             at: text(&said["created"]).unwrap_or_default(), body: body.trim().to_string(),
         })
+    }
+
+    /// A picture that is attached to an issue, as an address with all of it inside.
+    pub fn picture(&self, account: &str, raw: &str) -> Result<String, String> {
+        if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_digit()) {
+            return Err("There is no such attachment.".into());
+        }
+        // Sent by the site itself: another host would be given the token.
+        let bytes = self.ask(account, |http| http.file(&format!("/rest/api/3/attachment/content/{raw}"), &[("redirect", "false")], PICTURE))?;
+        // By what it is, since its name and type are whatever somebody said they were.
+        let kind = match bytes.as_slice() {
+            [0x89, b'P', b'N', b'G', ..] => "png",
+            [0xff, 0xd8, ..] => "jpeg",
+            [b'G', b'I', b'F', b'8', ..] => "gif",
+            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+            _ => return Err("This is not a picture.".into()),
+        };
+        Ok(format!("data:image/{kind};base64,{}", BASE64_STANDARD.encode(bytes)))
+    }
+
+    /// Who can be given an issue.
+    pub fn people(&self, account: &str, raw: &str, query: &str) -> Result<Vec<Person>, String> {
+        let key = key(raw)?;
+        let size = PAGE.to_string();
+        let said = self.ask(account, |http| http.get("/rest/api/3/user/assignable/search", &[("issueKey", &key), ("query", query.trim()), ("maxResults", &size)]))?;
+        Ok(list(&said).filter_map(|p| Some(Person { id: text(&p["accountId"])?, name: text(&p["displayName"])? })).collect())
+    }
+
+    /// Give an issue to somebody, or to nobody.
+    pub fn assign(&self, account: &str, raw: &str, person: Option<&str>) -> Result<(), String> {
+        let key = key(raw)?;
+        self.ask(account, |http| http.put(&format!("/rest/api/3/issue/{key}/assignee"), &json!({ "accountId": person })))?;
+        Ok(())
+    }
+
+    /// The kinds of issue that can be made in a project, by name.
+    pub fn kinds(&self, account: &str, project: &str) -> Result<Vec<String>, String> {
+        let project = super::project(project)?;
+        let all = self.ask(account, |http| provider::plain_kinds(http, &project))?;
+        Ok(all.iter().filter_map(|k| text(&k["name"])).collect())
+    }
+
+    fn whole(&self, account: &str, project: &str) -> Result<Scope, String> {
+        Ok(Scope { account: account.to_string(), site: self.account(account)?.site, project: super::project(project)?, filter: None })
+    }
+
+    /// Make an issue, in a sprint if one is named, and say its key. That it did not get
+    /// into the sprint is said too, since it is made by then.
+    pub fn make_issue(&self, account: &str, project: &str, kind: &str, title: &str, body: &str, sprint: Option<u64>) -> Result<Made, String> {
+        if title.trim().is_empty() {
+            return Err("Say what the issue is called.".into());
+        }
+        let scope = self.whole(account, project)?;
+        let draft = TaskDraft { title: title.into(), kind: KindId(kind.into()), body: body.into(), project: String::new(), origin: TaskOrigin::Human, session: None };
+        let key = JiraProvider::new(self, scope).create(draft).map_err(|e| e.to_string())?.id;
+        let astray = sprint.and_then(|s| self.board(account, |http| http.post(&format!("/rest/agile/1.0/sprint/{s}/issue"), &json!({ "issues": [&key] }))).err());
+        Ok(Made { key, astray })
+    }
+
+    /// An issue as the work of a task, of any project the account can open.
+    pub fn as_work(&self, account: &str, raw: &str) -> Result<Task, String> {
+        let key = key(raw)?;
+        let project = key.rsplit_once('-').map_or("", |(p, _)| p);
+        JiraProvider::new(self, self.whole(account, project)?).read("", &key).map_err(|e| e.to_string())
+    }
+
+    fn codes(&self) -> BTreeMap<String, String> {
+        std::fs::read(self.path.with_file_name("jira-code.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// The workspace that work from a project was last begun in.
+    pub fn code_of(&self, account: &str, project: &str) -> Result<Option<String>, String> {
+        let scope = self.whole(account, project)?;
+        Ok(self.codes().remove(&format!("{}/{}", scope.site, scope.project)))
+    }
+
+    /// Remember which workspace has the code of an issue's project.
+    pub fn remember_code(&self, account: &str, raw: &str, workspace: &str) -> Result<(), String> {
+        let scope = self.whole(account, raw.rsplit_once('-').map_or("", |(p, _)| p))?;
+        let _one = lock(&self.changing);
+        let mut all = self.codes();
+        all.insert(format!("{}/{}", scope.site, scope.project), workspace.to_string());
+        let text = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+        crate::store::Store::write_atomic(&self.path.with_file_name("jira-code.json"), &text).map_err(|e| e.to_string())
     }
 }

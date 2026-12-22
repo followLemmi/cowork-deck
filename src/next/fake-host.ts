@@ -128,6 +128,10 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return { version: "0.6.0", outdated: ask.has("old") };
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
+      if (method === "start_task" && params.jira) {
+        const { key, title, url } = machines.jira_work({ key: params.issue, workspaceId: params.workspaceId }) as { key: string; title: string; url: string };
+        params = { ...params, card: { id: key, title, url } };
+      }
       if (method in chats) return structuredClone(await chats[method](params)) as T;
       if (method in machines) return structuredClone(machines[method](params)) as T;
       if (!(method in answers)) throw { code: "unknown-method", message: `there is no method \`${method}\`` };

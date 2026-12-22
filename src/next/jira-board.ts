@@ -28,12 +28,14 @@ export interface OpenedIssue {
   by: string;
   created: string;
   subtasks: JiraCard[];
-  attachments: { id: string; name: string; size: number; url: string }[];
+  attachments: { id: string; name: string; size: number; url: string; picture: boolean }[];
   comments: JiraComment[];
   /** How many older comments were not read. */
   earlier: number;
   moves: JiraMove[];
 }
+/** An issue that is made, and why it is not in its sprint, if it is not. */
+export interface MadeIssue { key: string; astray?: string }
 export interface Which { sprint?: number; backlog?: boolean; filters: number[] }
 
 /** Whom, what kind and which label is in sight. Empty is everything. */

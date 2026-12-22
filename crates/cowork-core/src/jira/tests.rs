@@ -120,7 +120,12 @@ fn serve(stream: std::net::TcpStream, like: &Mutex<Site>, asked: &Mutex<Vec<(Str
         let who = String::from_utf8(base64::Engine::decode(&base64::prelude::BASE64_STANDARD, auth).unwrap()).unwrap();
         lock(asked).push((method.clone(), path.clone(), body.clone()));
         let (status, more, answer) = answer(&lock(like), &method, &path, &body, &who);
-        let answer = if answer.is_null() { String::new() } else { answer.to_string() };
+        let answer = match answer {
+            Value::Null => String::new(),
+            // A file, and not JSON.
+            Value::String(file) => file,
+            answer => answer.to_string(),
+        };
         let _ = write!(stream, "HTTP/1.1 {status} X\r\n{more}content-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}", answer.len());
     }
 }
@@ -193,6 +198,11 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
             { "id": "2", "author": { "displayName": "Bo" }, "created": "2026-12-03T10:00:00.000+0100", "body": adf::from_markdown("Newer") },
             { "id": "1", "author": { "displayName": "Ann" }, "created": "2026-12-02T10:00:00.000+0100", "body": adf::from_markdown("Older") },
         ] })),
+        ("GET", ["user", "assignable", "search"]) => ok(json!([{ "accountId": "5b", "displayName": "Ann" }, { "accountId": "6c", "displayName": "Bo" }])),
+        ("PUT", ["issue", _, "assignee"]) => (204, "", Value::Null),
+        ("GET", ["attachment", "content", "4"]) => ok(json!("GIF89a")),
+        ("GET", ["attachment", "content", "6"]) => ok(json!("<svg onload=alert(1)>")),
+        ("GET", ["attachment", "content", _]) => (303, "location: http://elsewhere.test/\r\n", Value::Null),
         ("POST", ["issue", _, "comment"]) => (201, "", json!({ "id": "3", "author": { "displayName": "Ann" }, "created": "2026-12-04T10:00:00.000+0100", "body": body["body"] })),
         ("GET", ["issue", _, "transitions"]) => ok(json!({ "transitions": [
             { "id": "11", "name": "Start", "to": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
@@ -233,6 +243,8 @@ fn agile(like: &Site, method: &str, path: &str, query: &str, body: &Value) -> (u
         ("GET", ["board", _, "backlog"]) => ok(page(within("BANK"))),
         ("PUT", ["issue", "rank"]) if body["rankAfterIssue"] == "BANK-1" => (207, "", json!({ "entries": [{ "issueId": 1, "status": 403, "errors": ["You may not rank it."] }] })),
         ("PUT", ["issue", "rank"]) => (204, "", Value::Null),
+        ("POST", ["sprint", "7", "issue"]) => (204, "", Value::Null),
+        ("POST", ["sprint", _, "issue"]) => (400, "", json!({ "errorMessages": ["The sprint is over"] })),
         _ => panic!("nobody asks {method} {path}"),
     }
 }
@@ -514,4 +526,43 @@ fn a_card_is_moved_ordered_and_commented_on_and_an_order_jira_did_not_take_is_sa
     let said = all.comment(&id, "SHOP-1", "Done in **main**.").unwrap();
     assert_eq!((said.by.as_str(), said.body.as_str()), ("Ann", "Done in **main**."));
     assert!(all.comment(&id, "SHOP-1", "  ").is_err());
+}
+
+#[test]
+fn an_issue_is_made_given_away_and_put_in_the_sprint_and_one_that_missed_it_is_made_all_the_same() {
+    let (jira, _dir, all, id) = connected();
+    assert_eq!(all.kinds(&id, "SHOP").unwrap(), ["Bug", "Task"]);
+    assert_eq!(all.make_issue(&id, "SHOP", "Bug", "It blinks", "", Some(7)).unwrap(), board::Made { key: "SHOP-9".into(), astray: None });
+    assert_eq!(jira.asked("/sprint/7/issue")[0].2, json!({ "issues": ["SHOP-9"] }));
+    let made = all.make_issue(&id, "SHOP", "Bug", "It blinks", "", Some(6)).unwrap();
+    assert!(made.key == "SHOP-9" && made.astray.unwrap().contains("The sprint is over"));
+    assert!(all.make_issue(&id, "SHOP", "Bug", " ", "", None).is_err());
+
+    assert_eq!(all.people(&id, "SHOP-1", "").unwrap().len(), 2);
+    all.assign(&id, "SHOP-1", Some("6c")).unwrap();
+    all.assign(&id, "SHOP-1", None).unwrap();
+    assert_eq!(jira.asked("/assignee").into_iter().map(|a| a.2["accountId"].clone()).collect::<Vec<_>>(), [json!("6c"), Value::Null]);
+}
+
+#[test]
+fn a_picture_comes_from_the_site_and_the_token_follows_it_nowhere_else() {
+    let (jira, _dir, all, id) = connected();
+    assert_eq!(all.picture(&id, "4").unwrap(), "data:image/gif;base64,R0lGODlh");
+    assert_eq!(all.picture(&id, "6").unwrap_err(), "This is not a picture.");
+    assert!(jira.asked("/content/4")[0].1.contains("redirect=false"));
+    assert!(all.picture(&id, "5").unwrap_err().contains("elsewhere"));
+    assert!(all.picture(&id, "4/../../myself").is_err());
+}
+
+#[test]
+fn where_the_code_of_a_project_is_is_remembered_by_site_and_outlives_the_account() {
+    let (jira, dir, all, id) = connected();
+    assert_eq!(all.code_of(&id, "BANK").unwrap(), None);
+    // Not in any workspace's tracker, and work can begin from it all the same.
+    assert_eq!(all.as_work(&id, "BANK-1").unwrap().title, "The vault is open");
+    all.remember_code(&id, "BANK-1", "w1").unwrap();
+    all.remove(&id).unwrap();
+    let all = Accounts::open(dir.path(), Box::new(Pocket::default()));
+    let id = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap().id;
+    assert_eq!((all.code_of(&id, "bank").unwrap().as_deref(), all.code_of(&id, "SHOP").unwrap()), (Some("w1"), None));
 }
