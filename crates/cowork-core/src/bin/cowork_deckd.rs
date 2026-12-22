@@ -14,7 +14,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(unix)]
 mod unix {
-    use cowork_core::daemon::{self, Daemon, Ear};
+    use cowork_core::daemon::{self, stdio, Daemon, Ear};
     use cowork_core::instance::{self, Held};
     use cowork_core::peer::{self, Peers, Reach, Ticket};
     use cowork_core::wire::client::{self, Client};
@@ -60,6 +60,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         SetUp(String),
         Remove(String),
         Forward(String, String),
+        Stdio(String, String),
+        LetIn(String, String),
     }
 
     enum RelaySetting {
@@ -95,6 +97,10 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                     for_app = true;
                     continue;
                 }
+                // Nor these two: another machine runs them, over ssh, to be paired with
+                // this one and to reach it.
+                "--let-in" => Command::LetIn(one("the machine id", &mut args)?, one("its name", &mut args)?),
+                "--stdio" => Command::Stdio(one("this machine's id", &mut args)?, one("the machine id", &mut args)?),
                 "status" => Command::Status(None),
                 "invite" => Command::Invite,
                 "pair" => Command::Pair(one("the ticket", &mut args)?),
@@ -236,9 +242,13 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             Command::Status(Some(id)) => {
                 let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
                 let caller = peer::Caller::open(dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))?;
-                let (conn, client, _, core) = caller.attach(host, &Hello::client(cowork_core::version())).await?;
-                println!("reached {} {}", host.fmt_short(), if peer::is_direct(&conn) { "directly" } else { "through a relay" });
-                status(client, core).await
+                let reached = caller.attach(host, &Hello::client(cowork_core::version())).await?;
+                println!("reached {} {}", host.fmt_short(), match reached.link.way() {
+                    peer::Way::Direct => "directly",
+                    peer::Way::Relayed => "through a relay",
+                    peer::Way::Ssh => "over SSH, as the peer connection did not get there",
+                });
+                status(reached.client, reached.core).await
             }
             Command::Invite => {
                 let invitation = call(here(dir).await?.0, "pair_device", Value::Null).await?;
@@ -268,6 +278,23 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 Ok(())
             }
             Command::Relay(setting) => relay(dir, setting),
+            Command::LetIn(id, name) => {
+                let said = call(here(dir).await?.0, "let_device_in", serde_json::json!({ "id": id, "name": name })).await?;
+                println!("{said}");
+                Ok(())
+            }
+            Command::Stdio(me, device) => {
+                let done = stdio::carry(dir, &me, &device, tokio::io::stdin(), tokio::io::stdout()).await;
+                if let Err(why) = &done {
+                    eprintln!("cowork-deckd: {why}");
+                }
+                // Not by returning, which waits for a read of standard input to end.
+                std::process::exit(match done {
+                    Ok(()) => 0,
+                    Err(stdio::No::NotPaired) => stdio::NOT_PAIRED.into(),
+                    Err(stdio::No::Other(_)) => 1,
+                });
+            }
             Command::SetUp(host) => {
                 let client = here(dir).await?.0;
                 let look = call(client.clone(), "look_over_ssh", serde_json::json!({ "host": host })).await?;

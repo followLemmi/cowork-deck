@@ -13,14 +13,17 @@ export interface Core {
   outdated: boolean;
 }
 
+/** Straight to another machine, through a relay, or through ssh when neither gets there. */
+export type Way = "direct" | "relayed" | "ssh";
+
 /** What the daemon sends unasked. `closed` is the last thing a connection says. */
 export type Heard =
   | { kind: "event"; event: string; data: unknown }
   /** What a shell printed, in base64, and where that is in all it printed. */
   | { kind: "output"; session: string; offset: number; data: string }
   | { kind: "ended"; session: string }
-  /** Whether the connection to another machine goes straight to it or through a relay. */
-  | { kind: "route"; direct: boolean }
+  /** Which way the connection to another machine goes. */
+  | { kind: "route"; way: Way }
   | { kind: "closed" };
 
 /** Why there is no connection. `message` is for a person. */

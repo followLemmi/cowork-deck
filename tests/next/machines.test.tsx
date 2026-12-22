@@ -58,6 +58,17 @@ it("looks at another machine and back, and says which way it is reached", async 
   expect(page.querySelector(".machine .route")).toBeNull();
 });
 
+it("says when only SSH gets to it", async () => {
+  act(() => root.unmount());
+  root = createRoot(page);
+  act(() => root.render(<Root hostFor={(machine) => fakeHost(new URLSearchParams("route=ssh"), machine)} />));
+  await wait(400);
+  await pickMachine(SERVER);
+  const badge = page.querySelector<HTMLElement>(".machine .route")!;
+  expect(badge.textContent).toBe("SSH");
+  expect(badge.title).toContain("neither a direct connection nor the relay got through");
+});
+
 it("pairs with another machine by its ticket, and forgets it", async () => {
   await click("Machines");
   expect(page.querySelector("main h2")?.textContent).toBe("Machines");

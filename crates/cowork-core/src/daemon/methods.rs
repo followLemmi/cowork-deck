@@ -62,7 +62,7 @@ pub const OWN: &[&str] = &[
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
-    "this_device", "list_devices", "pair_device", "revoke_device",
+    "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
 ];
@@ -253,7 +253,7 @@ pub const HERE: &[&str] = &[
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
-    "this_device", "list_devices", "pair_device", "revoke_device",
+    "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
 ];
@@ -646,6 +646,15 @@ impl Attached {
                 read::<Nothing>(params)?;
                 self.at_the_machine()?;
                 Box::pin(async move { answer(async { daemon.reach().await?; daemon.peers()?.invite() }.await) })
+            }
+            // Without a code, which is for the far end to prove that a person here
+            // meant it. Asked over an ssh, that is known.
+            "let_device_in" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { id: String, name: String }
+                let p: P = read(params)?;
+                Box::pin(async move { answer(async { daemon.reach().await?; daemon.peers()?.let_in(&p.id, &p.name) }.await) })
             }
             "revoke_device" => {
                 self.at_the_machine()?;

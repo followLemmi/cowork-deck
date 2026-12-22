@@ -9,7 +9,11 @@
 //!
 //! The forward ends with its connection: when the host goes, or when the
 //! [`Forward`] is dropped.
+//!
+//! To a machine that only SSH reaches, it is ssh's own forwarding instead
+//! ([`super::over_ssh::Tunnel`]).
 
+use super::over_ssh::Tunnel;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
@@ -91,8 +95,18 @@ async fn write(send: &mut SendStream, value: &impl Serialize) -> Result<(), Stri
 pub struct Forward {
     /// The port here: the same as there when it was free.
     pub local: u16,
-    conn: Connection,
-    listening: tokio::task::JoinHandle<()>,
+    by: By,
+}
+
+enum By {
+    Peer { conn: Connection, listening: tokio::task::JoinHandle<()> },
+    Ssh(Tunnel),
+}
+
+impl From<Tunnel> for Forward {
+    fn from(tunnel: Tunnel) -> Forward {
+        Forward { local: tunnel.local, by: By::Ssh(tunnel) }
+    }
 }
 
 impl Forward {
@@ -127,19 +141,25 @@ impl Forward {
                 }
             }
         });
-        Ok(Forward { local, conn, listening })
+        Ok(Forward { local, by: By::Peer { conn, listening } })
     }
 
     /// Whether the host has gone, and with it the forward.
     pub fn ended(&self) -> bool {
-        self.conn.close_reason().is_some() || self.listening.is_finished()
+        match &self.by {
+            By::Peer { conn, listening } => conn.close_reason().is_some() || listening.is_finished(),
+            By::Ssh(tunnel) => tunnel.ended(),
+        }
     }
 }
 
 impl Drop for Forward {
     fn drop(&mut self) {
-        self.listening.abort();
-        self.conn.close(0u32.into(), b"no longer forwarded");
+        // An ssh ends by being dropped.
+        if let By::Peer { conn, listening } = &self.by {
+            listening.abort();
+            conn.close(0u32.into(), b"no longer forwarded");
+        }
     }
 }
 

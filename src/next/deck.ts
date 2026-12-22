@@ -1,7 +1,7 @@
 /** What this window knows of the daemon, kept up to date, and the connection it
  *  comes by. React reads it through `useDeck`; nothing here needs React. */
 import { Chat } from "./chat";
-import type { Core, Heard, Host, NotAttached } from "./host";
+import type { Core, Heard, Host, NotAttached, Way } from "./host";
 import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Changes, Patch, Written } from "./changes";
@@ -20,9 +20,9 @@ export interface DeckState {
   known: Known | null;
   /** Why what is shown may be out of date although the connection is there. */
   problem: string | null;
-  /** Whether the connection to another machine goes straight to it; `null` for
-   *  this machine's, and until it is known. */
-  direct: boolean | null;
+  /** Which way the connection to another machine goes; `null` for this machine's,
+   *  and until it is known. */
+  way: Way | null;
 }
 
 /** How long a lost connection is left alone before it is made again. A daemon that
@@ -37,7 +37,7 @@ export type Start =
   | { kind: "task"; chat: string };
 
 export class Deck {
-  private state: DeckState = { link: { at: "connecting" }, known: null, problem: null, direct: null };
+  private state: DeckState = { link: { at: "connecting" }, known: null, problem: null, way: null };
   private watchers = new Set<() => void>();
   /** Counts connections, so that what is left of an old one is not listened to. */
   private round = 0;
@@ -205,7 +205,7 @@ export class Deck {
           gone = true;
           this.lost();
         } else if (heard.kind === "route") {
-          this.set({ direct: heard.direct });
+          this.set({ way: heard.way });
         } else if (heard.kind === "output" || heard.kind === "ended") {
           this.shells.hear(heard);
         } else {

@@ -42,7 +42,7 @@ const started: [title: string, workspace: string | null, state: Reported, minute
 const SERVER: Machine = { id: "5e7a0c".padEnd(64, "0"), name: "build-server", pairedMs: Date.now() - 3 * 86_400_000 };
 
 export function fakeHost(ask: URLSearchParams, machine: string | null = null): Host {
-  if (machine) return otherMachine(machine === SERVER.id);
+  if (machine) return otherMachine(machine === SERVER.id, ask.get("route") === "ssh");
   const now = Date.now();
   const sessions: Info[] = ask.has("empty") ? [] : started.map(([, workspaceId, state, minutes], i) => ({
     session: `s${i}`,
@@ -208,9 +208,10 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void): R
   };
 }
 
-/** The server: one project and nothing running, through a relay and then direct.
+/** The server: one project and nothing running, through a relay and then direct,
+ *  or over SSH with `?route=ssh`.
  *  Any other machine has unpaired this one. */
-function otherMachine(lets: boolean): Host {
+function otherMachine(lets: boolean, bySsh: boolean): Host {
   const chats = fakeChats(() => {}, true);
   const answers: Record<string, unknown> = {
     list_workspaces: [{ id: "deploy", name: "deploy", color: "#7fb7be", path: "/srv/deploy" }],
@@ -226,8 +227,8 @@ function otherMachine(lets: boolean): Host {
     async attach(heard) {
       await new Promise((r) => setTimeout(r, 300));
       if (!lets) throw { kind: "notPaired", message: "this device is not paired with the machine" } satisfies NotAttached;
-      setTimeout(() => heard({ kind: "route", direct: false }), 0);
-      setTimeout(() => heard({ kind: "route", direct: true }), 2000);
+      setTimeout(() => heard({ kind: "route", way: bySsh ? "ssh" : "relayed" }), 0);
+      if (!bySsh) setTimeout(() => heard({ kind: "route", way: "direct" }), 2000);
       return { version: "0.6.0", outdated: false };
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {

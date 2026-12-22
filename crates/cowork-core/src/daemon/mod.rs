@@ -22,6 +22,7 @@
 pub mod local;
 mod methods;
 mod sessions;
+pub mod stdio;
 pub mod notices;
 mod unattended;
 
