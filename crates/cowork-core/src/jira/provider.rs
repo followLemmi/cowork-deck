@@ -1,5 +1,6 @@
 //! A Jira project as a workspace's tracker.
 
+use super::http::Http;
 use super::{adf, search, Accounts, Refusal, Scope};
 use crate::tasks::board::{KindId, StepId};
 use crate::tasks::model::{Task, TaskDraft, TaskError, TaskOrigin};
@@ -76,6 +77,14 @@ impl<'a> JiraProvider<'a> {
     }
 }
 
+/// The kinds of issue that can be made in a project: neither an epic nor a part of
+/// another issue.
+pub(super) fn plain_kinds(http: &Http, project: &str) -> Result<Vec<Value>, Refusal> {
+    let said = http.get(&format!("/rest/api/3/issue/createmeta/{project}/issuetypes"), &[])?;
+    let plain = |k: &&Value| k["subtask"] != true && k["hierarchyLevel"].as_i64().unwrap_or(0) == 0;
+    Ok(["issueTypes", "values"].iter().filter_map(|n| said[*n].as_array()).flatten().filter(plain).cloned().collect())
+}
+
 impl TaskProvider for JiraProvider<'_> {
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities { can_create: true, can_resolve: false, statuses: self.accounts.known_states(&self.scope).unwrap_or_default() }
@@ -98,10 +107,7 @@ impl TaskProvider for JiraProvider<'_> {
     fn create(&self, draft: TaskDraft) -> Result<Task, TaskError> {
         let Scope { account, project, site, .. } = &self.scope;
         let made = self.accounts.ask(account, |http| {
-            let kinds = http.get(&format!("/rest/api/3/issue/createmeta/{project}/issuetypes"), &[])?;
-            // Neither an epic nor a part of another issue.
-            let plain = |k: &&Value| k["subtask"] != true && k["hierarchyLevel"].as_i64().unwrap_or(0) == 0;
-            let kinds: Vec<&Value> = ["issueTypes", "values"].iter().filter_map(|n| kinds[*n].as_array()).flatten().filter(plain).collect();
+            let kinds = plain_kinds(http, project)?;
             let kind = kinds.iter().find(|k| k["name"] == draft.kind.as_str())
                 .or_else(|| kinds.iter().find(|k| k["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("task"))))
                 .or(kinds.first());

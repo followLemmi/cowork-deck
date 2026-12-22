@@ -306,6 +306,15 @@ The person's page shows every project and board the account can open. The worksp
 - `list_jira_moves`, `move_jira_issue{transition}`, `rank_jira_issue{before | after}` and `comment_jira_issue{body}`
   change an issue at once: the person did it by hand, so nobody is asked.
 
+- `list_jira_people`, `assign_jira_issue{person | null}`, `list_jira_kinds` and `create_jira_issue{project, kind,
+  title, body, sprint?}` do the same. The answer to the last has `astray` where the issue was made and could not be
+  put in the sprint.
+- `read_jira_picture{account, id}`: an attached picture of up to 5 MB, told by its first bytes. SVG is none.
+
+`start_task{workspaceId, issue, jira}` begins the work of an issue of any project, read by the account `jira`. Which
+workspace it was is kept by site and project, in `jira-code.json`, and `read_jira_code{account, project}` answers
+with it. The window asks only where no one workspace is bound to the project and nothing is remembered.
+
 A card can go only where Jira's workflow lets it, which is read when it is picked up. Boards are a part of Jira
 with scopes of its own, so a token with scopes that does not cover them opens issues and no boards.
 
