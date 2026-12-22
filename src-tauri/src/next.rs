@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::ipc::Channel;
+use base64::{prelude::BASE64_STANDARD, Engine};
 use tauri::{AppHandle, Manager, State};
 
 const PAGE: &str = "next.html";
@@ -66,6 +67,11 @@ impl Deck {
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Heard {
     Event { event: String, data: Value },
+    /// What a shell printed, in base64 since it need not be text, and where that is
+    /// in all it printed.
+    Output { session: String, offset: u64, data: String },
+    /// It prints nothing more.
+    Ended { session: String },
     /// Whether the connection to another machine goes straight to it or through a
     /// relay. Said when it is made and whenever that changes.
     Route { direct: bool },
@@ -145,8 +151,8 @@ async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, conn: Option<pee
                 let Some(arrival) = arrival else { break };
                 let _ = match arrival {
                     Arrival::Event { event, data } => heard.send(Heard::Event { event, data }),
-                    // It comes to who asks for it, and this window does not yet.
-                    Arrival::Output { .. } | Arrival::OutputEnd { .. } => Ok(()),
+                    Arrival::Output { session, offset, bytes } => heard.send(Heard::Output { session, offset, data: BASE64_STANDARD.encode(bytes) }),
+                    Arrival::OutputEnd { session, .. } => heard.send(Heard::Ended { session }),
                     Arrival::Refused(why) => {
                         eprintln!("warning: the daemon and this window misunderstand each other: {why}");
                         Ok(())
@@ -269,6 +275,9 @@ mod tests {
     fn what_the_page_is_sent() {
         let event = Heard::Event { event: "sessions://changed".into(), data: Value::Null };
         assert_eq!(json!(event), json!({ "kind": "event", "event": "sessions://changed", "data": null }));
+        let output = Heard::Output { session: "s".into(), offset: 3, data: "aGk=".into() };
+        assert_eq!(json!(output), json!({ "kind": "output", "session": "s", "offset": 3, "data": "aGk=" }));
+        assert_eq!(json!(Heard::Ended { session: "s".into() }), json!({ "kind": "ended", "session": "s" }));
         assert_eq!(json!(Heard::Closed), json!({ "kind": "closed" }));
         assert_eq!(json!(Heard::Route { direct: true }), json!({ "kind": "route", "direct": true }));
 

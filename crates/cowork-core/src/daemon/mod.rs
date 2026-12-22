@@ -115,6 +115,10 @@ pub struct Daemon {
     peers: OnceLock<Arc<Peers>>,
 }
 
+/// What the id of a shell beside a session begins with. The session's own follows.
+/// `src/next/shell.ts` names them so.
+const BESIDE: &str = "shell:";
+
 /// Where the socket is, under a config directory.
 pub fn socket(dir: &Path) -> PathBuf {
     dir.join("run").join("deckd.sock")
@@ -142,8 +146,36 @@ impl Daemon {
     /// Over a core that reports to this `ear`.
     pub fn new(core: Arc<Core>, ear: Arc<Ear>, for_app: bool) -> Arc<Daemon> {
         let hub = ear.clone();
-        let conversations = Conversations::open(core.clone(), move || hub.hub.sessions_changed());
-        Arc::new(Daemon { core, ear, conversations, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() })
+        Arc::new_cyclic(|me: &std::sync::Weak<Daemon>| {
+            let me = me.clone();
+            let conversations = Conversations::open(core.clone(), move || {
+                hub.hub.sessions_changed();
+                if let Some(daemon) = me.upgrade() {
+                    daemon.close_left_shells();
+                }
+            });
+            Daemon { core, ear, conversations, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() }
+        })
+    }
+
+    /// End the shells that were opened beside a session that is gone, or in a folder
+    /// that is, as a task's copy when the task is done. Not on this thread: a
+    /// conversation may be held by whoever says that something changed.
+    fn close_left_shells(self: &Arc<Self>) {
+        let beside = |s: &sessions::Info| s.session.strip_prefix(BESIDE).map(str::to_string);
+        let shells: Vec<_> = self.ear.sessions.list().into_iter().filter_map(|s| Some((beside(&s)?, s))).collect();
+        if shells.is_empty() {
+            return;
+        }
+        let daemon = self.clone();
+        std::thread::spawn(move || {
+            for (of, shell) in shells {
+                let there = daemon.conversations.get(&of).is_ok() || daemon.ear.sessions.log(&of).is_ok();
+                if !there || !Path::new(&shell.cwd).is_dir() {
+                    daemon.close(&shell.session, None);
+                }
+            }
+        });
     }
 
     /// Have `say` tell a person of a session that wants them, by a title and a text,
