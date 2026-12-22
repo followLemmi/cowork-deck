@@ -5,7 +5,7 @@ import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Changes, Patch, Written } from "./changes";
-import type { Checked, Exit, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Usage, Workspace } from "./model";
+import type { Checked, Exit, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -167,6 +167,11 @@ export class Deck {
   readonly readRecipe = (workspaceId: string) => this.host.call<{ recipe: Recipe; saved: boolean }>("read_recipe", { workspaceId });
   /** `null` forgets it. */
   readonly saveRecipe = (workspaceId: string, recipe: Recipe | null) => this.host.call("save_recipe", { workspaceId, recipe });
+  /** Set the one tracker of a workspace, or none. Moves nothing. */
+  readonly saveTracker = async (workspaceId: string, tracker: Tracker | null): Promise<void> => {
+    await this.host.call("save_tracker", { workspaceId, tracker });
+    await this.refresh();
+  };
   readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
   readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
   readonly readProfiles = () => this.host.call<ReadProfiles>("read_profiles", {});

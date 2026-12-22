@@ -117,7 +117,7 @@ export function issuePrompt(task: Task, repo: string): string {
   if (body) lines.push("", body);
   lines.push(
     "",
-    `When the work is finished, close the issue: gh issue close ${task.id}`,
+    `When the work is finished, close the issue: gh issue close ${task.id}${repo ? ` --repo ${repo}` : ""}`,
     "Do not close it if the work is incomplete — a closed issue is visible to",
     "everyone in the repository.",
   );

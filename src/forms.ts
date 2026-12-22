@@ -7,7 +7,7 @@ import { pickFolder } from "./dialog";
 import { ghStatus, trackerOpenCount, trackerRootPreview } from "./ipc";
 import type { BoardConfig, KindId, MergeOptions, Schedule, SchedulePreset, TaskDraft, TrackerConfig, TrackerRootPreview, WorkspaceGithub } from "./ipc";
 import { accountChoices } from "./github";
-import { closeConfirmText, fsRootOf } from "./issues";
+import { closeConfirmText, fsRootOf, sourceOf, trackerOf } from "./issues";
 import { parsePlaceholders } from "./placeholders";
 import { validateSchedule, schedulePreview } from "./schedule";
 import { openDialog } from "./dialog-shell";
@@ -265,7 +265,8 @@ export function workspaceForm(
     };
     const projectRadio = mkRadio("project", "in the project (.cowork/tasks)");
     const pathRadio = mkRadio("path", "a folder of my own");
-    const githubRadio = mkRadio("github", "the repository's GitHub issues");
+    const githubRadio = mkRadio("github", ((named) => named && "repo" in named
+      ? `the GitHub issues of ${named.repo}` : "the repository's GitHub issues")(trackerOf(initial?.tracker)));
 
     // Shown only for a source this build cannot name — a record a newer build
     // wrote. The checkbox is on because there *is* a tracker, and no radio is
@@ -388,11 +389,18 @@ export function workspaceForm(
     // provider *variant*, and its last arm is the one that matters: a source this
     // build cannot name is left unselected and carried through by `submit`,
     // because reconstructing it would mean guessing what a newer build meant.
-    const initialProvider = initial?.tracker?.providers[0] ?? null;
+    const several = (initial?.tracker?.providers.length ?? 0) > 1;
+    const initialProvider = trackerOf(initial?.tracker);
     const initialRoot = fsRootOf(initialProvider);
-    if (initialProvider === null) {
+    if (several) {
+      // Which of them is meant is for the person to say, so none is selected, and a
+      // save that chooses none carries them all through.
+      onInput.checked = true;
+      unknownNote.textContent = "Several trackers are on record and one is used. Choose which. Nothing in the others changes.";
+      unknownNote.classList.remove("tk-hidden");
+    } else if (initialProvider === null) {
       projectRadio.checked = true;              // a new or tracker-less workspace
-    } else if (initialProvider.type === "github") {
+    } else if (sourceOf(initial?.tracker) === "github") {
       onInput.checked = true;
       githubRadio.checked = true;
     } else if (initialRoot) {
@@ -464,7 +472,10 @@ export function workspaceForm(
             const ok = await confirmModal(await abandonFolderWarning());
             if (!ok) return;   // the form stays open, the radio stays where it is
           }
-          tracker = { providers: [{ type: "github" }] };
+          // Another repository's issues are chosen in the new window; kept here.
+          tracker = initialProvider && sourceOf(initial?.tracker) === "github"
+            ? { providers: [initialProvider] }
+            : { providers: [{ type: "github" }] };
         } else if (pathRadio.checked) {
           const tp = trackerPath.value.trim();
           // An empty path is not "off", it is a typo: keep the form open.

@@ -190,13 +190,15 @@ pub struct PreviousLocation {
     pub was_project_root: bool,
 }
 
-/// Per-workspace tracker configuration. A list of providers rather than a
-/// single one, so GitHub/Jira arrive as an added element instead of a schema
-/// rewrite. Tokens never live here — they belong in the system keychain.
+/// Per-workspace tracker configuration: one tracker or none (ADR-0025). Tokens
+/// never live here — they belong in the system keychain.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackerConfig {
-    #[serde(default)]
-    pub providers: Vec<TrackerProvider>,
+    /// Written as the list `providers` it always was: a build that reads a list
+    /// would take any other shape for no tracker, and its next save would make
+    /// that so.
+    #[serde(rename = "providers", default)]
+    pub tracker: Tracked,
     /// Where this workspace's cards were before its effective root last moved.
     #[serde(rename = "previousLocation", default, skip_serializing_if = "Option::is_none")]
     pub previous_location: Option<PreviousLocation>,
@@ -208,6 +210,84 @@ pub struct TrackerConfig {
     pub version: u8,
 }
 
+impl TrackerConfig {
+    /// The tracker, where it is known which one it is.
+    pub fn one(&self) -> Option<&TrackerProvider> {
+        match &self.tracker {
+            Tracked::One(t) => Some(t),
+            Tracked::None | Tracked::Several(_) => None,
+        }
+    }
+}
+
+/// Which tracker a workspace has.
+///
+/// The stored list once permitted several. Nothing ever used more than the first,
+/// but which of them the person means is theirs to say, so several are kept as
+/// they are and used for nothing until one is chosen.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(from = "Vec<TrackerProvider>", into = "Vec<TrackerProvider>")]
+pub enum Tracked {
+    #[default]
+    None,
+    One(TrackerProvider),
+    /// Two or more.
+    Several(Vec<TrackerProvider>),
+}
+
+impl From<Vec<TrackerProvider>> for Tracked {
+    fn from(mut all: Vec<TrackerProvider>) -> Self {
+        match all.len() {
+            0 | 1 => all.pop().map_or(Tracked::None, Tracked::One),
+            _ => Tracked::Several(all),
+        }
+    }
+}
+
+impl From<Tracked> for Vec<TrackerProvider> {
+    fn from(t: Tracked) -> Self {
+        match t {
+            Tracked::None => Vec::new(),
+            Tracked::One(t) => vec![t],
+            Tracked::Several(all) => all,
+        }
+    }
+}
+
+/// A repository on GitHub as `owner/name`, which is also how `gh -R` takes it. One
+/// that is not written so cannot be made, so what is read back can be passed on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RepoName(String);
+
+impl RepoName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<RepoName> for String {
+    fn from(r: RepoName) -> String {
+        r.0
+    }
+}
+
+impl TryFrom<String> for RepoName {
+    type Error = String;
+    /// The address of the repository's page is taken too, since that is what is copied.
+    fn try_from(text: String) -> Result<Self, String> {
+        let t = text.trim();
+        let t = t.strip_prefix("https://github.com/").unwrap_or(t);
+        let t = t.trim_end_matches('/');
+        let t = t.strip_suffix(".git").unwrap_or(t);
+        let ok = t.split_once('/').is_some_and(|(owner, name)| {
+            let of = |s: &str, more: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c));
+            of(owner, "-_") && !owner.starts_with('-') && of(name, "-_.") && !matches!(name, "." | "..")
+        });
+        if ok { Ok(RepoName(t.to_string())) } else { Err(format!("“{}” is not a repository. Write it as owner/name.", text.trim())) }
+    }
+}
+
 fn tracker_v1() -> u8 { 1 }
 
 pub const TRACKER_CONFIG_VERSION: u8 = 3;
@@ -215,16 +295,20 @@ pub const TRACKER_CONFIG_VERSION: u8 = 3;
 #[derive(Debug, Clone)]
 pub enum TrackerProvider {
     Fs { root: TrackerRoot },
-    /// The workspace's board is the GitHub issues of the repository its folder
-    /// *is*. No fields: `owner/name` comes from `gh` itself, once per app run
-    /// (decision 11), and storing it here would be a second source of truth.
+    /// The GitHub issues of a repository. `None` is the one the workspace's folder
+    /// *is*: its `owner/name` comes from `gh` itself, once per app run (decision
+    /// 11), and storing it here would be a second source of truth.
+    ///
+    /// Another repository is written under a tag of its own, `github-repo`. A build
+    /// that knows only `github` would ignore a field beside it, and put issues in
+    /// the wrong repository; a tag it does not know it leaves alone.
     ///
     /// A build predating this variant reads it as `Unknown` and keeps the rest of
     /// the workspace (#117, Task 2). A build predating *that* empties the whole
     /// list, and its own next save makes it permanent — the write happens in
     /// whichever binary is running, so the fix is effective from here on and
     /// inert for anything already installed. The README warns about that half.
-    GitHub,
+    GitHub { repo: Option<RepoName> },
     /// A source this build cannot read — written by a newer version, or damaged.
     ///
     /// Carries the original JSON and is serialized back verbatim, so opening an
@@ -255,6 +339,8 @@ enum TrackerProviderOnDisk {
 enum KnownTrackerProvider {
     Fs { root: TrackerRoot },
     GitHub,
+    #[serde(rename = "github-repo")]
+    GitHubRepo { repo: RepoName },
 }
 
 impl From<TrackerProviderOnDisk> for TrackerProvider {
@@ -263,7 +349,8 @@ impl From<TrackerProviderOnDisk> for TrackerProvider {
             TrackerProviderOnDisk::Known(KnownTrackerProvider::Fs { root }) => {
                 TrackerProvider::Fs { root }
             }
-            TrackerProviderOnDisk::Known(KnownTrackerProvider::GitHub) => TrackerProvider::GitHub,
+            TrackerProviderOnDisk::Known(KnownTrackerProvider::GitHub) => TrackerProvider::GitHub { repo: None },
+            TrackerProviderOnDisk::Known(KnownTrackerProvider::GitHubRepo { repo }) => TrackerProvider::GitHub { repo: Some(repo) },
             TrackerProviderOnDisk::Raw(v) => TrackerProvider::Unknown(v),
         }
     }
@@ -285,7 +372,10 @@ impl Serialize for TrackerProvider {
             TrackerProvider::Fs { root } => {
                 KnownTrackerProvider::Fs { root: root.clone() }.serialize(s)
             }
-            TrackerProvider::GitHub => KnownTrackerProvider::GitHub.serialize(s),
+            TrackerProvider::GitHub { repo: None } => KnownTrackerProvider::GitHub.serialize(s),
+            TrackerProvider::GitHub { repo: Some(repo) } => {
+                KnownTrackerProvider::GitHubRepo { repo: repo.clone() }.serialize(s)
+            }
             // Verbatim in *value*, not in bytes: `serde_json::Value`'s object is a
             // BTreeMap, so keys come back alphabetised and whitespace is the
             // writer's. Nothing anywhere compares these bytes, so this is
@@ -1087,25 +1177,25 @@ mod tests {
     #[test]
     fn tracker_config_round_trips_both_root_kinds() {
         let in_project = TrackerConfig {
-            providers: vec![TrackerProvider::Fs { root: TrackerRoot::Project }],
+            tracker: Tracked::One(TrackerProvider::Fs { root: TrackerRoot::Project }),
             previous_location: None,
             version: TRACKER_CONFIG_VERSION,
         };
         let json = serde_json::to_string(&in_project).unwrap();
         let back: TrackerConfig = serde_json::from_str(&json).unwrap();
-        assert!(matches!(back.providers[0], TrackerProvider::Fs { root: TrackerRoot::Project }));
+        assert!(matches!(back.one(), Some(TrackerProvider::Fs { root: TrackerRoot::Project })));
 
         let external = TrackerConfig {
-            providers: vec![TrackerProvider::Fs {
+            tracker: Tracked::One(TrackerProvider::Fs {
                 root: TrackerRoot::Path { path: "/home/u/vault/Tasks".into() },
-            }],
+            }),
             previous_location: None,
             version: TRACKER_CONFIG_VERSION,
         };
         let json = serde_json::to_string(&external).unwrap();
         let back: TrackerConfig = serde_json::from_str(&json).unwrap();
-        match &back.providers[0] {
-            TrackerProvider::Fs { root: TrackerRoot::Path { path } } => assert_eq!(path, "/home/u/vault/Tasks"),
+        match back.one() {
+            Some(TrackerProvider::Fs { root: TrackerRoot::Path { path } }) => assert_eq!(path, "/home/u/vault/Tasks"),
             other => panic!("wrong root: {other:?}"),
         }
     }
@@ -1266,7 +1356,7 @@ mod tests {
         assert_eq!(w.name, "A");
         assert_eq!(w.github.unwrap().login, "me");
         assert!(matches!(
-            w.tracker.unwrap().providers.first(),
+            w.tracker.unwrap().one(),
             Some(TrackerProvider::Unknown(_))
         ));
     }
@@ -1291,7 +1381,7 @@ mod tests {
         let cfg: TrackerConfig =
             serde_json::from_str(r#"{"providers":[{"type":"fs","root":{"kind":"project"}}],"v":3}"#)
                 .unwrap();
-        assert!(matches!(cfg.providers.first(), Some(TrackerProvider::Fs { .. })));
+        assert!(matches!(cfg.one(), Some(TrackerProvider::Fs { .. })));
         let back = serde_json::to_string(&cfg).unwrap();
         assert!(back.contains(r#""type":"fs""#), "{back}");
     }
@@ -1303,7 +1393,7 @@ mod tests {
     fn a_malformed_known_provider_is_kept_rather_than_fatal() {
         let cfg: TrackerConfig =
             serde_json::from_str(r#"{"providers":[{"type":"fs"}],"v":3}"#).unwrap();
-        assert!(matches!(cfg.providers.first(), Some(TrackerProvider::Unknown(_))));
+        assert!(matches!(cfg.one(), Some(TrackerProvider::Unknown(_))));
     }
 
     /// `{"type":"github"}` is the whole encoding: the repository is resolved
@@ -1316,7 +1406,7 @@ mod tests {
         // THIS is the line that guards against the variant being added to
         // `TrackerProvider` but not to `KnownTrackerProvider` — the one mistake
         // Task 2's two-enum shape makes possible. Do not trim it as redundant.
-        assert!(matches!(cfg.providers.first(), Some(TrackerProvider::GitHub)));
+        assert!(matches!(cfg.one(), Some(TrackerProvider::GitHub { repo: None })));
         let back = serde_json::to_string(&cfg).unwrap();
         // And this line guards nothing of the sort, which is worth knowing: with
         // the variant missing from `KnownTrackerProvider` the value deserializes
@@ -1324,6 +1414,42 @@ mod tests {
         // exactly the scenario it looks like it is checking. It is here for the
         // encoding, not for the wiring.
         assert!(back.contains(r#"{"type":"github"}"#), "round trip: {back}");
+    }
+
+    /// Under a tag an older build does not know, and so leaves alone.
+    #[test]
+    fn another_repository_is_a_tracker_of_its_own() {
+        let json = r#"{"providers":[{"type":"github-repo","repo":"acme/plans"}],"v":3}"#;
+        let cfg: TrackerConfig = serde_json::from_str(json).unwrap();
+        assert!(matches!(cfg.one(), Some(TrackerProvider::GitHub { repo: Some(r) }) if r.as_str() == "acme/plans"));
+        assert_eq!(serde_json::to_string(&cfg).unwrap(), json);
+
+        // One that names no repository is kept, and not taken for the project's own.
+        for bad in [r#"{"type":"github-repo"}"#, r#"{"type":"github-repo","repo":"-R x/y"}"#] {
+            let kept: TrackerProvider = serde_json::from_str(bad).unwrap();
+            assert!(matches!(kept, TrackerProvider::Unknown(_)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_repository_is_an_owner_and_a_name() {
+        let read = |t: &str| RepoName::try_from(t.to_string()).map(String::from);
+        for good in ["acme/plans", " acme/plans ", "https://github.com/acme/plans", "https://github.com/acme/plans.git", "https://github.com/acme/plans/"] {
+            assert_eq!(read(good).as_deref(), Ok("acme/plans"), "{good}");
+        }
+        for bad in ["", "plans", "acme/", "/plans", "acme/plans/issues", "-R/x", "acme/..", "acme/a b", "https://gitlab.com/acme/plans"] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Which of several is meant is the person's to say.
+    #[test]
+    fn several_trackers_are_kept_and_none_of_them_is_taken() {
+        let json = r#"{"providers":[{"type":"github"},{"type":"fs","root":{"kind":"project"}},{"site":"acme","type":"jira"}],"v":3}"#;
+        let cfg: TrackerConfig = serde_json::from_str(json).unwrap();
+        assert!(matches!(&cfg.tracker, Tracked::Several(all) if all.len() == 3));
+        assert!(cfg.one().is_none());
+        assert_eq!(serde_json::to_string(&cfg).unwrap(), json);
     }
 
     /// A card file has no labels, and every record written before this change

@@ -1362,7 +1362,7 @@ mod tests {
         let all = s.workspaces();
         assert_eq!(all.len(), 2, "both records survive");
         assert!(matches!(
-            all[0].tracker.as_ref().and_then(|c| c.providers.first()),
+            all[0].tracker.as_ref().and_then(|c| c.one()),
             Some(TrackerProvider::Unknown(_)),
         ));
     }

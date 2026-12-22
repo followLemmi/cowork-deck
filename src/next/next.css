@@ -408,7 +408,14 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .recipe .runtimes .name { font-weight: 600; padding: 0; }
 .recipe .check { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .recipe .check input { accent-color: var(--accent); width: 15px; height: 15px; }
-.recipe .agent-part, .recipe .remove-part { margin-top: 44px; }
+.recipe .agent-part, .recipe .remove-part, .recipe .tracker-part { margin-top: 44px; }
+.recipe .tracker-part form { gap: 18px; margin-top: 18px; }
+.recipe .tracker-part .part { justify-items: start; gap: 8px; }
+.recipe .tracker-part > [role] { margin-top: 12px; }
+.recipe .tracker-part .several { margin-top: 18px; }
+.recipe .tracker-part .several .name { min-width: 0; overflow-wrap: anywhere; }
+.recipe .tracker-part .several .button { flex: none; }
+.unsettled { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
 .recipe .remove-part .actions { margin-top: 14px; }
 .recipe .profiles { margin-top: 18px; }
 .recipe .profile { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 8px 4px 14px; }
