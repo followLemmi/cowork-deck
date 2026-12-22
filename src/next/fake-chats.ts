@@ -2,6 +2,7 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Ask, Head, Item } from "./chat";
+import type { Attached } from "./attach";
 import type { Changed } from "./changes";
 import type { Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
 
@@ -317,10 +318,10 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     };
     f.timer = setTimeout(more, 30);
   };
-  const begin = (f: Fake, text: string, first: Head["activity"] = "thinking") => {
+  const begin = (f: Fake, text: string, first: Head["activity"] = "thinking", files: Attached[] = []) => {
     const task = tasks.get(f.head.task ?? "");
     if (task) Object.assign(task, { doneMs: null, waiting: null });
-    put(f, { kind: "person", text });
+    put(f, { kind: "person", text, files });
     changed(f, { state: "working", busy: true, activity: first, held: false });
     f.timer = setTimeout(() => {
       if (/ask/i.test(text)) changed(f, { state: "waitingInput", activity: null, asks: [question, permission] });
@@ -339,6 +340,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     changed(f, { queue: f.head.queue.filter((q) => q !== waiting) });
     return waiting;
   };
+  const attached = new Map<string, { file: Attached; data: string }>();
+  const named = (ids: unknown) => ((ids ?? []) as string[]).map((id) => attached.get(id)!.file);
   const methods: Record<string, (p: Record<string, unknown>) => unknown> = {
     list_conversations: () => [...all.values()].map(({ head }): Listed => head),
     async read_conversation({ session, since }) {
@@ -406,7 +409,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       tell("sessions://changed", null);
       return f.head;
     },
-    start_task({ workspaceId, chat, issue, text }) {
+    start_task({ workspaceId, chat, issue, text, files }) {
       const from = chat ? get(chat).head : null;
       const card = issue ? ISSUES[String(workspaceId)]?.find((i) => i.id === issue) : undefined;
       const title = card?.title ?? from?.title ?? String(text).split("\n")[0];
@@ -414,7 +417,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       const id = addTask(title, ws, 0, "a-new-branch", 0, 0, { chat: (chat as string) ?? null, issue: card ?? null });
       const note = card ? `The work of issue #${card.id}.` : from ? `Goes on from the chat “${title}”.` : null;
       const f = add(title, ws, 0, note ? [{ kind: "note", text: note }] : [], { task: id });
-      begin(f, String(text), "copying");
+      begin(f, String(text), "copying", named(files));
       tell("sessions://changed", null);
       return f.head;
     },
@@ -437,12 +440,12 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       tell("sessions://changed", null);
       return t.standing;
     },
-    add_agent({ task, text }) {
+    add_agent({ task, text, files }) {
       const t = tasks.get(String(task))!;
       const agent = (t.helpers?.length ?? 0) + 2;
       t.helpers = [...(t.helpers ?? []), { agent, copy: { path: `${t.copy.path}-agent-${agent}`, branch: `${t.copy.branch}-agent-${agent}` } }];
       const f = add(String(text).split("\n")[0], t.workspaceId, 0, [{ kind: "note", text: `Agent ${agent} on “${t.title}”, in a copy of its own.` }], { task: t.id, agent });
-      begin(f, String(text), "copying");
+      begin(f, String(text), "copying", named(files));
       tell("sessions://changed", null);
       return f.head;
     },
@@ -513,23 +516,32 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       for (const g of goals.values()) g.tasks = g.tasks.filter((t) => t !== task);
       for (const f of all.values()) if (f.head.task === task) methods.remove_conversation({ session: f.head.session });
     },
-    start_conversation({ workspaceId, text }) {
-      const f = add(String(text).split("\n")[0], (workspaceId as string) || null, 0, []);
-      begin(f, String(text));
+    start_conversation({ workspaceId, text, files }) {
+      const f = add(String(text).split("\n")[0] || named(files)[0]?.name, (workspaceId as string) || null, 0, []);
+      begin(f, String(text), "thinking", named(files));
       tell("sessions://changed", null);
       return f.head;
     },
-    send_message({ session, text }) {
+    send_message({ session, text, files }) {
       const f = get(session);
-      if (f.head.busy) changed(f, { held: false, queue: [...f.head.queue, { id: `w${f.rev}`, text: String(text) }] });
-      else begin(f, String(text));
+      if (f.head.busy) changed(f, { held: false, queue: [...f.head.queue, { id: `w${f.rev}`, text: String(text), files: named(files) }] });
+      else begin(f, String(text), "thinking", named(files));
     },
     send_queued_message({ session, message }) {
       const f = get(session);
-      const { text } = take(f, message);
+      const { text, files } = take(f, message);
       if (f.head.busy) methods.stop_conversation({ session });
-      begin(f, text);
+      begin(f, text, "thinking", files);
     },
+    attach_file({ id, name, at, data }) {
+      const it = attached.get(String(id)) ?? { file: { id: `f${attached.size}`, name: String(name), path: `/home/dev/.config/cowork-deck/${name}`, size: 0, image: /\.(png|jpe?g|gif|webp)$/i.test(String(name)) }, data: "" };
+      if (at !== it.file.size) throw { code: "failed", message: "a part of it was lost on the way" };
+      it.data += atob(String(data));
+      it.file = { ...it.file, size: it.data.length };
+      attached.set(it.file.id, it);
+      return it.file;
+    },
+    read_attachment: ({ id }) => `data:image/png;base64,${btoa(attached.get(String(id))!.data)}`,
     unqueue_message: ({ session, message }) => take(get(session), message),
     stop_conversation({ session }) {
       const f = get(session);
