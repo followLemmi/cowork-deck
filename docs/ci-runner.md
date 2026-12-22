@@ -6,10 +6,10 @@ GitHub counts as passed. Until then the same commands are run by hand before a
 merge. Once the runner is online, delete the `if: false` of `frontend` and of
 `rust`.
 
-`.github/workflows/ci.yml` is written to run on our own machine, not on GitHub's: a virtual
-machine with Ubuntu 24.04, under a runner with the label `cowork-deck`. Both
-jobs, `frontend` and `rust (linux)`, go to it. One runner takes one job at a
-time, so they run one after the other.
+`.github/workflows/ci.yml` is written to run on our own machine, not on
+GitHub's: a virtual machine with Ubuntu 24.04, under a runner with the label
+`cowork-deck`. Both jobs, `frontend` and `rust (linux)`, go to it. One runner
+takes one job at a time, so they run one after the other.
 
 macOS is not tested. The job `rust (macos)` is switched off in the workflow and
 only reports as skipped. `.github/workflows/release.yml` still uses GitHub's
