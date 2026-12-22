@@ -8,6 +8,7 @@
 import { fakeChats, HERE, SERVER } from "./fake-chats";
 import { fakeShells } from "./fake-shell";
 import type { Heard, Host, NotAttached } from "./host";
+import { fakeJira } from "./fake-jira";
 import type { Info, JiraAccount, JiraProject, Placed, Reported, Tracker, Workspace } from "./model";
 import type { Machine } from "./Machines";
 
@@ -111,7 +112,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   };
   let tell = (_: Heard) => {};
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"));
-  Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null })));
+  Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira());
   Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
   let losing = ask.has("lose");
   return {
@@ -147,8 +148,8 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
 }
 
 /** A made-up disk with the projects on it, and the methods that look through it. */
-function fakeProjects(workspaces: Workspace[], tell: (event: string) => void): Record<string, (p: Record<string, unknown>) => unknown> {
-  const jira: JiraAccount[] = [];
+function fakeProjects(workspaces: Workspace[], tell: (event: string) => void, connected: boolean): Record<string, (p: Record<string, unknown>) => unknown> {
+  const jira: JiraAccount[] = connected ? [{ id: "jira0", site: "acme.atlassian.net", email: "dev@acme.com", name: "Dev", held: "keychain" }] : [];
   const HOME = "/home/dev";
   const repositories = new Set([...workspaces.map((w) => w.path), `${HOME}/work/ledger`]);
   const folders = new Set(["/", "/home", HOME, `${HOME}/Documents`, `${HOME}/Downloads`, `${HOME}/work`, `${HOME}/work/scratch`, `${HOME}/work/ledger/web`, ...repositories]);
