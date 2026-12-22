@@ -269,6 +269,31 @@ version keeps without using it; a field beside `github` it would have ignored, a
 A list with several entries is kept as it is and none of them is used until the person chooses one. A tracker
 that this version does not know is kept in the same way.
 
+#### Jira
+
+`{"type": "jira", "account", "site", "project", "filter"?}` is a project of a Jira Cloud site. `filter` is a
+condition in JQL that narrows it, for a project in Jira that holds the work of several workspaces. It is checked
+to be closed in itself, so that it cannot reach out of the project it stands beside. `save_tracker` asks Jira
+whether the account can read the project and whether the filter is one, and saves nothing if not.
+
+`connect_jira{site, email, token}` connects an account, and is how one gets a new token. The site has to be one
+of Atlassian's own addresses. The token is tried before anything is kept, and then goes into the system's
+keychain (ADR-0001), or, on a machine without one, into a file only its owner can read, in `jira-tokens/`. The
+account says which, in `held`. `list_jira_accounts`, `remove_jira_account{id}`, `list_jira_projects{account,
+query}` and `check_jira{scope}`, which names what the account may not do there, are the rest. Nothing answers
+with a token, writes one to a log, or puts one in a session's environment. Neither the accounts nor a tracker
+that names one travels with sync: the other machine connects its own.
+
+Jira answers a wrong token and an expired one alike. The deck tells them apart by when it happens: one that was
+never accepted is wrong, and one that worked when the account was connected has expired or was revoked. A token
+with scopes is refused by the site itself and works through `api.atlassian.com`, which is found out when it is
+connected. Text goes to Jira and comes from it as Markdown.
+
+What is done with a session's own shell is as with any other secret of the person's: a process of the same user
+can ask the keychain too. The deck gives it no way there and no hint.
+
+#### What an agent can do
+
 An agent whose project has a tracker is given four tools for it, on the `cowork` server that also has those for
 [other sessions](#sessions-that-start-sessions): `list_issues`, `read_issue`, `create_issue` and `move_issue`.
 None of them takes a tracker, a project or a repository. The core takes the tracker from the workspace the

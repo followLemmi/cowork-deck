@@ -388,7 +388,7 @@ impl Core {
         let ws = self.store().workspaces().into_iter().find(|w| w.id == workspace_id);
         let named = ws.as_ref().and_then(super::tracker::tracker_kind).and_then(|k| match k {
             super::tracker::TrackerKind::GitHub { repo } => repo,
-            super::tracker::TrackerKind::Fs { .. } => None,
+            super::tracker::TrackerKind::Fs { .. } | super::tracker::TrackerKind::Jira(_) => None,
         });
         let repo = super::tracker::issue_repo_for(self, &workspace_id, named.as_ref())?;
         let out = run_gh_for_workspace(self, &workspace_id, &issue_totals_argv_with_headers(&repo))?;

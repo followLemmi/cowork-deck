@@ -194,7 +194,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .md li.task input { margin-right: 0.5em; }
 .md code { font: 0.88em "Geist Mono", ui-monospace, monospace; padding: 0.12em 0.38em; border-radius: 5px; background: var(--hover); }
 .md pre code { font: inherit; padding: 0; background: none; }
-.md a, .merge.line a { color: var(--accent); text-underline-offset: 2px; }
+.md a, .merge.line a, .jira-connect a { color: var(--accent); text-underline-offset: 2px; }
 .md blockquote { padding-left: 12px; border-left: 2px solid var(--line-2); color: var(--mid); }
 .md hr { border: 0; border-top: 1px solid var(--line-2); }
 .md .table { overflow: auto; }
@@ -440,6 +440,14 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .recipe .tracker-part form { gap: 18px; margin-top: 18px; }
 .recipe .tracker-part .part { justify-items: start; gap: 8px; }
 .recipe .tracker-part > [role] { margin-top: 12px; }
+.tracker-part .entry :is(input, select) { width: 100%; height: 34px; padding: 0 11px; border-radius: 9px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); outline: 0; min-width: 0; }
+.tracker-part .entry :is(input, select):focus-visible { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.recipe .tracker-part .entry:has(.jira-project) { align-items: start; }
+.recipe .tracker-part .entry:has(.jira-project) > .name { padding-top: 7px; }
+.jira-connect, .jira-fields { display: grid; gap: 12px; }
+.jira-account { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin: -4px 0 4px 110px; }
+.jira-account[role] { padding: 11px 13px; border-radius: 10px; background: var(--hover); }
+.jira-project { display: grid; gap: 6px; min-width: 0; }
 .recipe .tracker-part .several { margin-top: 18px; }
 .recipe .tracker-part .several .name { min-width: 0; overflow-wrap: anywhere; }
 .recipe .tracker-part .several .button { flex: none; }
@@ -454,8 +462,8 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .recipe .profile .name { font-weight: 500; }
 .recipe .agent-part > .actions { margin-top: 14px; }
 .recipe .profile-form { display: grid; gap: 12px; margin-top: 16px; padding: 16px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
-.recipe .profile-form .entry { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; column-gap: 14px; row-gap: 4px; }
-.recipe .profile-form .entry > .name { font-weight: 500; }
+.recipe :is(.profile-form, .tracker-part) .entry { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; column-gap: 14px; row-gap: 4px; }
+.recipe :is(.profile-form, .tracker-part) .entry > .name { font-weight: 500; }
 .recipe .profile-form .entry:has(textarea) { align-items: start; }
 .recipe .profile-form .entry:has(textarea) > .name { padding-top: 7px; }
 .recipe .profile-form .wide { grid-column: 2; }

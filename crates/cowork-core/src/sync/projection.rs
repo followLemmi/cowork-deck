@@ -164,6 +164,9 @@ pub fn project_workspace(ws: &Workspace) -> WireWorkspace {
                     wire_tracker.push(WireTracker::ProjectFolder)
                 }
                 TrackerProvider::Fs { root: TrackerRoot::Path { .. } } => needs_path = true,
+                // Its account is this machine's alone, so another could do nothing
+                // with it. That one is connected and bound there.
+                TrackerProvider::Jira(_) => {}
                 // Written by a newer build. It round-trips verbatim in the local
                 // store (#117) but must not be re-published from here: this build
                 // cannot tell whether it names a path, an account or a secret.

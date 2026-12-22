@@ -61,6 +61,8 @@ pub enum TaskError {
     /// exactly right, and degrading the honest sender to fix the dishonest one
     /// trades one wrong message for eleven.
     Remote(String),
+    /// Jira refused, in a whole sentence that says so.
+    Jira(String),
     NotFound(String),
     Conflict(String),
     /// The card has an `id` but is otherwise incomplete (see
@@ -82,11 +84,10 @@ impl std::fmt::Display for TaskError {
             TaskError::NotConfigured => write!(f, "no task tracker is configured for this workspace"),
             TaskError::RootMissing(p) => write!(f, "the task folder is unreachable: {p}"),
             TaskError::Io(e) => write!(f, "filesystem error: {e}"),
-            // Names GitHub rather than "the task source", because GitHub is the
-            // only remote source there is and a vaguer sentence helps nobody. A
-            // second provider is the moment the variant has to carry its own
-            // name — not the moment to reword this one.
+            // Names GitHub rather than "the task source": a vaguer sentence helps
+            // nobody, and Jira has a variant of its own.
             TaskError::Remote(e) => write!(f, "GitHub: {e}"),
+            TaskError::Jira(e) => write!(f, "{e}"),
             TaskError::NotFound(id) => write!(f, "card not found: {id}"),
             TaskError::Conflict(id) => {
                 write!(f, "more than one file carries id {id} — fix it by hand")

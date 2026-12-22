@@ -166,6 +166,7 @@ pub enum TrackerKind {
     /// `repo` only where it is another than the workspace's own folder is of, which
     /// `gh` resolves once per app run (decision 11). See [`issue_repo_for`].
     GitHub { repo: Option<RepoName> },
+    Jira(crate::jira::Scope),
 }
 
 pub fn tracker_kind(ws: &Workspace) -> Option<TrackerKind> {
@@ -176,6 +177,7 @@ pub fn tracker_kind(ws: &Workspace) -> Option<TrackerKind> {
             Some(TrackerKind::Fs { root, creation })
         }
         TrackerProvider::GitHub { repo } => Some(TrackerKind::GitHub { repo: repo.clone() }),
+        TrackerProvider::Jira(scope) => Some(TrackerKind::Jira(scope.clone())),
         // A source a newer build wrote (Task 2). There is nothing here to list
         // from, and resolving it as anything else would act on a folder nobody
         // named. The board says so in words — see Task 8's capabilities branch.
@@ -208,7 +210,7 @@ pub fn resolve_root(ws: &Workspace) -> Option<(PathBuf, RootCreation)> {
         // watcher, no migration offer, no step rewrite, no board editor. The one
         // caller for which it is *not* enough is `start_session`, which asks
         // `tracker_kind` instead (Tasks 7 and 12).
-        TrackerProvider::GitHub { .. } => None,
+        TrackerProvider::GitHub { .. } | TrackerProvider::Jira(_) => None,
         // A source this build cannot read has no root here — same answer as no
         // tracker at all, and the board says which of the two it is (#117).
         TrackerProvider::Unknown(_) => None,
@@ -378,7 +380,7 @@ fn unusable(ws: &Workspace) -> Option<&'static str> {
 /// What the six file-backed commands say to a workspace whose board is GitHub
 /// issues. One message, in one place: six variations on it would drift.
 const FILE_ONLY: &str =
-    "this needs a folder-backed tracker — this workspace's board is its GitHub issues";
+    "this needs a folder-backed tracker — this workspace's issues are on GitHub or in Jira";
 
 /// The concrete provider, for the callers that need more than the trait: the
 /// migration (`offer_for`), the step rewrite and the ⚙ editor. Each of those is
@@ -390,7 +392,7 @@ fn fs_provider_for(ws: &Workspace) -> Result<FsTaskProvider, String> {
             // one decision, one configuration (decision 1).
             Ok(FsTaskProvider::with_board(root, creation, board_for(ws).config))
         }
-        Some(TrackerKind::GitHub { .. }) => Err(FILE_ONLY.to_string()),
+        Some(TrackerKind::GitHub { .. } | TrackerKind::Jira(_)) => Err(FILE_ONLY.to_string()),
         None => Err(unusable(ws).unwrap_or("not-configured").to_string()),
     }
 }
@@ -425,6 +427,7 @@ fn provider_for<'a>(
                 }),
             )))
         }
+        Some(TrackerKind::Jira(scope)) => Ok(Box::new(crate::jira::JiraProvider::new(&state.jira, scope))),
         None => Err(unusable(ws).unwrap_or("not-configured").to_string()),
     }
 }
@@ -478,6 +481,12 @@ pub fn board_for(ws: &Workspace) -> crate::tasks::board::Loaded {
             crate::tasks::board::Loaded { config: github_board(), error: None }
         }
         Some(TrackerKind::Fs { root, .. }) => crate::tasks::board::load_or_create(&root),
+        // Its states are the project's own and asked for where they are needed, by
+        // `Core::tasks_steps`. This is the board of the old window, which only wants
+        // to know open from done.
+        Some(TrackerKind::Jira(_)) => {
+            crate::tasks::board::Loaded { config: github_board(), error: None }
+        }
         // Unconfigured: the caller has already decided there is no provider, and
         // the default is what every other unconfigured read gets.
         None => crate::tasks::board::Loaded {
@@ -599,9 +608,17 @@ impl Core {
         // The sidebar badge's only source for this workspace. Recorded here rather
         // than fetched there, because `tasks_open_counts` runs across every
         // workspace after every mutation and must never spend a GraphQL point.
-        if matches!(tracker_kind(&ws), Some(TrackerKind::GitHub { .. })) {
-            self.issue_open_counts()
-                .insert(ws.id.clone(), open_count(&cards, &board_for(&ws).config));
+        match tracker_kind(&ws) {
+            Some(TrackerKind::GitHub { .. }) => {
+                let open = open_count(&cards, &board_for(&ws).config);
+                self.issue_open_counts().insert(ws.id.clone(), open);
+            }
+            // By what Jira counts as done, since its states are not the board's.
+            Some(TrackerKind::Jira(_)) => {
+                let open = cards.iter().filter(|c| c.resolved.is_none()).count();
+                self.issue_open_counts().insert(ws.id.clone(), open);
+            }
+            _ => {}
         }
         Ok(cards)
     }
@@ -669,12 +686,26 @@ impl Core {
 
     /// The names of the steps a card can be in.
     pub fn tasks_steps(&self, workspace_id: &str) -> Result<Vec<String>, String> {
-        Ok(board_for(&workspace(self, workspace_id)?).config.step_ids())
+        let ws = workspace(self, workspace_id)?;
+        match tracker_kind(&ws) {
+            Some(TrackerKind::Jira(scope)) => self.jira.states(&scope),
+            _ => Ok(board_for(&ws).config.step_ids()),
+        }
     }
 
-    /// The step called `name`, by its id or as a person sees it.
+    /// The step called `name`, by its id or as a person sees it. Asks nobody: where a
+    /// tracker has not said yet which it has, the name is taken as it is, and the move
+    /// itself finds out.
     pub fn tasks_step(&self, workspace_id: &str, name: &str) -> Result<crate::tasks::board::Step, String> {
-        let board = board_for(&workspace(self, workspace_id)?).config;
+        let ws = workspace(self, workspace_id)?;
+        if let Some(TrackerKind::Jira(scope)) = tracker_kind(&ws) {
+            let step = |s: &str| crate::tasks::board::Step { id: StepId(s.into()), label: s.into(), terminal: false, working: false };
+            let Some(known) = self.jira.known_states(&scope) else { return Ok(step(name)) };
+            return known.iter().find(|s| s.eq_ignore_ascii_case(name)).map(|s| step(s)).ok_or_else(|| {
+                format!("There is no state {name} in this project's tracker. There are {}.", known.join(", "))
+            });
+        }
+        let board = board_for(&ws).config;
         let is = |s: &&crate::tasks::board::Step| s.id.as_str() == name || s.label.eq_ignore_ascii_case(name);
         board.steps.iter().find(is).cloned().ok_or_else(|| {
             format!("There is no state {name} in this project's tracker. There are {}.", board.step_ids().join(", "))
@@ -692,6 +723,7 @@ impl Core {
                 format!("the cards in {}", home.unwrap_or_else(|| root.display().to_string()))
             }
             TrackerKind::GitHub { repo: Some(repo) } => format!("the GitHub issues of {}", repo.as_str()),
+            TrackerKind::Jira(scope) => scope.name(),
             TrackerKind::GitHub { repo: None } => "the GitHub issues of this repository".to_string(),
         })
     }
@@ -735,7 +767,7 @@ impl Core {
                 // board. The better answer — one batched GraphQL query returning
                 // `totalCount` for every GitHub workspace in a single point — is an
                 // addition, not a rewrite, if that staleness turns out to matter.
-                Some(TrackerKind::GitHub { .. }) => {
+                Some(TrackerKind::GitHub { .. } | TrackerKind::Jira(_)) => {
                     if let Some(n) =
                         self.issue_open_counts().get(&ws.id).copied()
                     {
@@ -795,6 +827,11 @@ impl Core {
             }
             _ => {}
         }
+        // As it was checked, so that what is on record is what works.
+        let tracker = match tracker {
+            Some(TrackerProvider::Jira(scope)) => Some(TrackerProvider::Jira(self.jira.check(&scope)?.scope)),
+            tracker => tracker,
+        };
         ws.tracker = tracker.map(|t| TrackerConfig {
             tracker: Tracked::One(t),
             previous_location: None,
@@ -889,7 +926,7 @@ pub fn offer_for(ws: &Workspace) -> Result<Option<(MigrationOffer, MigrationPlan
 
 /// Why a migration question cannot be asked of this workspace, when it cannot.
 ///
-/// Only a GitHub board refuses: an unconfigured workspace and a source this
+/// Only a board on a server refuses: an unconfigured workspace and a source this
 /// build cannot read both have *no offer*, which is `Ok(None)` and not an error —
 /// `offer_for` has always answered them that way (`:734` and `:736`). The broader
 /// `fs_provider_for` check the other five file-only commands use turned both of
@@ -898,7 +935,7 @@ pub fn offer_for(ws: &Workspace) -> Result<Option<(MigrationOffer, MigrationPlan
 /// `console.debug` (`main.ts:248`). Nobody could read the refusal there, and the
 /// only thing keeping it invisible was that one `catch`.
 fn migration_refusal(ws: &Workspace) -> Option<String> {
-    matches!(tracker_kind(ws), Some(TrackerKind::GitHub { .. })).then(|| FILE_ONLY.to_string())
+    matches!(tracker_kind(ws), Some(TrackerKind::GitHub { .. } | TrackerKind::Jira(_))).then(|| FILE_ONLY.to_string())
 }
 
 /// Whether the `previousLocation` pointer has done its job and may be forgotten.
