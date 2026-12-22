@@ -6,7 +6,7 @@ import { subject } from "./blocks";
 import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { Changed } from "./changes";
-import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
+import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Review, Rules, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -273,6 +273,11 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
   const rules = new Map<string, Rules>();
+  const reviews = new Map<string, Review[]>(empty ? [] : [["relay", [
+    { name: "Correctness", aim: "Behaviour that is wrong: a case that is not handled, a race, an error that is swallowed." },
+    { name: "Money", aim: "What could pay twice, or not at all." },
+    { name: "Tests", aim: "Behaviour this adds that no test would notice breaking." },
+  ]]]);
   const profiles: Profile[] = [];
   const defaults: Record<string, string> = {};
   let profileIds = 0;
@@ -605,10 +610,78 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       tell("sessions://changed", null);
       return f.head;
     },
+    // The first finds a small thing, the second a serious one, and the rest nothing.
+    prepare_pull({ task }) {
+      const t = tasks.get(String(task))!;
+      const main = [...all.values()].find((f) => f.head.task === t.id && !f.head.agent)!;
+      if (main.head.busy) throw { code: "failed", message: "The agent is still at work." };
+      const checks = recipes.get(t.workspaceId)?.checks ?? [];
+      t.waiting = null;
+      if (t.round?.phase === "held") for (const p of t.round.passes) if (p.state === "failed" || p.state === "reading") p.state = "waiting";
+      t.round = { atMs: Date.now(), phase: "checking", passes: t.round?.phase === "held" ? t.round.passes : (reviews.get(t.workspaceId) ?? []).map((r) => ({ ...r, state: "waiting", findings: [] })) };
+      const round = t.round;
+      const mine = () => t.round === round && round.phase !== "held" && tasks.has(t.id);
+      const finding = (line: number, code: string, text: string, serious = false) =>
+        ({ id: `n${Math.random()}`, path: "src/refunds/retry.ts", line, code, text, serious, asked: serious });
+      const next = () => {
+        if (!mine()) return;
+        const at = round.passes.findIndex((p) => p.state === "waiting");
+        const p = round.passes[at];
+        if (!p) {
+          round.phase = "ready";
+          const n = round.passes.flatMap((p) => p.findings).filter((f) => !f.asked).length;
+          t.waiting = { text: `Ready for a pull request.${n ? ` The reviews left ${n === 1 ? "1 note" : `${n} notes`} for you in Changes.` : ""}`, action: "Open it", ask: "Commit what is not committed yet, push the branch, and open a pull request the way this project does." };
+          return tell("sessions://changed", null);
+        }
+        const f = add(`Review: ${p.name}`, t.workspaceId, 0, [{ kind: "person", text: p.aim, from: { session: main.head.session, title: main.head.title } }], { parent: main.head.session, review: true, state: "working", busy: true, activity: "thinking" });
+        [p.state, p.session] = ["reading", f.head.session];
+        tell("sessions://changed", null);
+        setTimeout(() => {
+          rest(f, { state: "done" });
+          if (!mine() || p.state !== "reading") return p.state === "skipped" ? next() : undefined;
+          p.findings = at === 0 ? [finding(30, "    await pause(n);", "The last try waits for 32 seconds before the person is told, though nothing is tried after it.")]
+            : at === 1 ? [finding(24, "    if (sent.ok) {", "A refund that the bank took but answered late is sent again under a new key.", true),
+              finding(5, "/** How often a refund is tried before a person is told. */", "Five tries can take a minute, and support is told nothing meanwhile.")] : [];
+          p.state = at === 1 ? "fixing" : "done";
+          put(main, { kind: "note", text: at === 2 ? `The review “${p.name}” found nothing.` : `The review “${p.name}” left 1 note for you, on the lines in Changes.` });
+          tell("sessions://changed", null);
+          if (at === 1) setTimeout(() => { if (mine()) { p.state = "done"; next(); } }, 1500);
+          else next();
+        }, 1500);
+      };
+      setTimeout(() => {
+        if (!mine()) return;
+        if (checks.length > 0) methods.check_task({ task });
+        if (t.checked?.ran.some((r) => !r.ok)) {
+          Object.assign(round, { phase: "held", why: "The checks failed." });
+          t.waiting = { text: "The project's checks failed, so its pull request is held.", action: "Fix it", ask: "These checks of the project fail in this copy. Find out why, fix it, run them again, and commit." };
+          return tell("sessions://changed", null);
+        }
+        round.phase = "reviewing";
+        next();
+      }, 600);
+      tell("sessions://changed", null);
+    },
+    hold_reviews({ task }) {
+      tasks.get(String(task))!.round!.phase = "held";
+      tell("sessions://changed", null);
+    },
+    skip_review({ task, review }) {
+      tasks.get(String(task))!.round!.passes[Number(review)].state = "skipped";
+      tell("sessions://changed", null);
+    },
+    dismiss_finding({ task, finding }) {
+      for (const p of tasks.get(String(task))!.round!.passes) p.findings = p.findings.filter((f) => f.id !== finding);
+      tell("sessions://changed", null);
+    },
+    read_reviews: ({ workspaceId }) => reviews.get(String(workspaceId)) ?? [],
+    save_reviews({ workspaceId, reviews: to }) {
+      reviews.set(String(workspaceId), to as Review[]);
+      return to;
+    },
     check_task({ task }) {
       const t = tasks.get(String(task))!;
-      const recipe = recipes.get(t.workspaceId);
-      if (!recipe?.checks.length) throw new Error("The project's recipe has no checks.");
+      const recipe = recipes.get(t.workspaceId)!;
       t.checked = { atMs: Date.now(), ran: recipe.checks.map((command, i) => ({ command, ok: i < 1, ms: 1800 + i * 700, tail: i < 1 ? "" : "FAIL  tests/cart.test.ts > total of an empty cart\nexpected 0 to be null" })) };
       return t.checked;
     },

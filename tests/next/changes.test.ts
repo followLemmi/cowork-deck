@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { adrift, commentOn, hunksOf, messageFor, type Comment } from "../../src/next/changes";
+import { adrift, commentOn, hunksOf, lineOf, messageFor, placeOf, type Comment } from "../../src/next/changes";
 import { found } from "../../src/next/EditFile";
 
 const PATCH = "@@ -3,3 +3,4 @@ function pay() {\n a\n-b\n+c\n+d\n e\n@@ -20 +21 @@\n-x\n+y\n\\ No newline at end of file\n";
@@ -36,4 +36,14 @@ it("finds a file by parts of its name, its last part before its folders", () => 
   expect(found(files, "retry")).toEqual(["src/refunds/retry.ts", "tests/refunds/retry.test.ts", "src/retry/index.ts"]);
   expect(found(files, "tests RETRY")).toEqual(["tests/refunds/retry.test.ts"]);
   expect(found(files, " ")).toEqual([]);
+});
+
+it("finds the line a note is about again, and says so where it is gone", () => {
+  const note = (line: number | null, code: string) => ({ id: "n", path: "pay.ts", line, code, text: "Wrong.", serious: false, asked: false });
+  const hunks = hunksOf("@@ -1,2 +1,4 @@\n+x\n a\n+b\n+x\n");
+  expect(placeOf(note(4, "x"), hunks)?.after).toBe(4);
+  expect(placeOf(note(9, "a"), hunks)?.after).toBe(2);
+  expect(placeOf(note(2, "gone"), hunks)).toBeNull();
+  expect(placeOf(note(null, ""), hunks)).toBeNull();
+  expect(messageFor([{ path: "pay.ts", line: lineOf(note(null, "")), text: "Wrong." }])).toBe("About your changes, in pay.ts, the file:\n\nWrong.");
 });

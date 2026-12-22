@@ -52,6 +52,9 @@ pub struct Meta {
     /// As the runtime last named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// It reviews the changes of the task its parent works on.
+    #[serde(default)]
+    pub review: bool,
 }
 
 fn before_there_were_two() -> String {

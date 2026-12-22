@@ -33,10 +33,12 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
 
 export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask, place, go, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
-  const sessions = all.filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id));
+  // Nor is a review that is over: what it found is with its task.
+  const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
+  const sessions = all.filter((s) => !over(s) || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
   // One on another machine counts with those it started there.
-  const working = sessions.filter((s) => s.kind === "chat" && s.status === "working").length
+  const working = sessions.filter((s) => s.kind === "chat" && !s.review && s.status === "working").length
     + far.reduce((n, s) => n + (s.away ? 0 : s.atWork ?? Number(s.status === "working")), 0);
   const elsewhere = sessions.filter((s) => !s.workspace);
   // Another agent on a task is shown under the task's first.
