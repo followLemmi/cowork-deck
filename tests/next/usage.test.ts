@@ -25,7 +25,7 @@ it("never makes a zero of what is not known", () => {
   expect(profileUsage(null, codex, all({ windows: [unknown], error: "not signed in — run `codex login`" }))).toBe("Codex: not signed in — run `codex login`");
   expect(profileUsage(null, codex, null)).toBe("Reading its limits…");
   expect(profileUsage(null, codex, "failed")).toBe("Its limits could not be read");
-  expect(profileUsage(null, codex, [{ runtime: codex, usage: null }])).toBe("Codex is not on this machine");
+  expect(profileUsage(null, codex, [{ runtime: codex, usage: null }])).toBe("Codex is not on the machine");
 });
 
 it("keeps paid credit apart from the limits", () => {

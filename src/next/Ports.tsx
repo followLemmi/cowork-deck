@@ -1,7 +1,8 @@
 /** The ports that something the deck started listens on, on another machine, and
  *  each opened in this machine's browser with one press (#574). This machine's own
  *  are on `localhost` already, so the line is only for another. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { forwardsOf } from "./elsewhere";
 import type { Host } from "./host";
 import { messageOf } from "./host";
 import { Icon } from "./parts";
@@ -17,13 +18,10 @@ export interface Listening {
 /** How often the list is asked for again while it is shown. */
 const EVERY = 4000;
 
-/** What is open here, by the port there, kept with the connection rather than the
- *  line: looking at another machine for a while ends no forward. */
-const opened = new WeakMap<Host, Map<number, number>>();
-
 export function Ports({ host }: { host: Host }) {
   const [ports, setPorts] = useState<Listening[]>([]);
-  const [open, setOpen] = useState<ReadonlyMap<number, number>>(() => new Map(opened.get(host)));
+  const forwards = forwardsOf(host);
+  const open = useSyncExternalStore(forwards.watch, forwards.read);
   const [busy, setBusy] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -37,32 +35,16 @@ export function Ports({ host }: { host: Host }) {
     };
   }, [host]);
 
-  const keep = (next: Map<number, number>) => {
-    opened.set(host, next);
-    setOpen(next);
-  };
   const go = async (port: number) => {
     setProblem(null);
-    let local = open.get(port);
-    if (local === undefined) {
-      setBusy(port);
-      try {
-        local = await host.forward(port);
-      } catch (why) {
-        setProblem(messageOf(why));
-        return;
-      } finally {
-        setBusy(null);
-      }
-      keep(new Map(open).set(port, local));
+    setBusy(port);
+    try {
+      await forwards.page(new URL(`http://localhost:${port}/`));
+    } catch (why) {
+      setProblem(messageOf(why));
+    } finally {
+      setBusy(null);
     }
-    host.open(`http://localhost:${local}/`);
-  };
-  const stop = (port: number) => {
-    const next = new Map(open);
-    next.delete(port);
-    keep(next);
-    void host.unforward(port);
   };
 
   // One that is open stays in the line after its program stopped listening.
@@ -84,7 +66,7 @@ export function Ports({ host }: { host: Host }) {
               <Icon name="out" />
             </button>
             {local !== undefined && (
-              <button type="button" className="stop" aria-label={`Stop opening ${p.port} here`} title="Stop opening it here" onClick={() => stop(p.port)}>
+              <button type="button" className="stop" aria-label={`Stop opening ${p.port} here`} title="Stop opening it here" onClick={() => forwards.stop(p.port)}>
                 <Icon name="close" />
               </button>
             )}

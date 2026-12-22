@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AddProject } from "./AddProject";
 import { FilesOf } from "./attach";
 import { useNoStrayDrops } from "./Composer";
 import type { Deck, DeckState } from "./deck";
+import { Elsewhere, usePages } from "./elsewhere";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
 import { MachineLine, MachinesPage, type Looking } from "./Machines";
@@ -31,6 +32,7 @@ function useNow(): number {
 /** What has to be said about the connection while everything else is in sight. */
 function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
   const { link, problem } = state;
+  const machine = useContext(Elsewhere);
   if (link.at === "lost") {
     return <p className="notice glass" role="status"><Mark status="working" label={false} />Connection lost. Connecting again.</p>;
   }
@@ -38,7 +40,7 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
     return <p className="notice glass" role="alert"><Mark status="failed" label={false} />{problem}<Button look="edged" onClick={retry}>Try again</Button></p>;
   }
   if (link.at === "open" && link.core.outdated) {
-    return <p className="notice glass" role="status">The background service still runs version {link.core.version}.</p>;
+    return <p className="notice glass" role="status">The background service{machine && ` on ${machine}`} still runs version {link.core.version}.</p>;
   }
   return null;
 }
@@ -75,11 +77,13 @@ export function App({ deck, looking, wanted, seen }: {
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);
   // Another machine that cannot be had leaves the way back to this one open.
   const back = looking?.current ? () => looking.choose(null) : undefined;
+  const elsewhere = looking?.current ? looking.machines.read().hosts.find((h) => h.id === looking.current)?.name ?? "the other machine" : null;
+  const pages = usePages(deck.host, elsewhere);
 
-  if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} />;
+  if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
   if (!known) {
     return state.problem
-      ? <Failed why={{ kind: "refused", message: state.problem }} retry={() => void deck.connect()} back={back} />
+      ? <Failed why={{ kind: "refused", message: state.problem }} retry={() => void deck.connect()} back={back} machine={elsewhere} />
       : <Connecting back={back} />;
   }
   // A session that was closed elsewhere leaves nothing to be on.
@@ -105,7 +109,8 @@ export function App({ deck, looking, wanted, seen }: {
     openTask: goTask,
   } : null;
   return (
-    <OpenLink value={deck.host.open}>
+    <Elsewhere value={elsewhere}>
+    <OpenLink value={pages.open}>
     <FilesOf value={deck.host}>
     <div className="shell">
       <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go}
@@ -123,7 +128,7 @@ export function App({ deck, looking, wanted, seen }: {
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
-              machine={looking?.machines.read().hosts.find((h) => h.id === looking.current)?.name}
+              machine={elsewhere ?? undefined}
               added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
@@ -138,10 +143,13 @@ export function App({ deck, looking, wanted, seen }: {
           )
           : current ? <SessionPage key={current.id} deck={deck} session={current} />
           : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} goTask={goTask} />}
-        <Notice state={state} retry={() => void deck.refresh()} />
+        {pages.problem ? (
+          <p className="notice glass" role="alert"><Mark status="failed" label={false} />{pages.problem}<Button look="edged" onClick={pages.close}>Close</Button></p>
+        ) : <Notice state={state} retry={() => void deck.refresh()} />}
       </main>
     </div>
     </FilesOf>
     </OpenLink>
+    </Elsewhere>
   );
 }
