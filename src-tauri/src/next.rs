@@ -201,6 +201,47 @@ fn deck_unforward(deck: State<'_, Deck>, machine: Option<String>, port: u16) {
     }
 }
 
+/// Tell the person at this machine, and whether they clicked on it, which is known
+/// once the notification is gone. A click brings the window to the front.
+#[tauri::command]
+async fn deck_notify(app: AppHandle, title: String, body: String) -> bool {
+    let clicked = shown(&app, title, body).await;
+    if clicked {
+        if let Some(window) = app.webview_windows().into_values().next() {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }
+    clicked
+}
+
+#[cfg(target_os = "linux")]
+async fn shown(_: &AppHandle, title: String, body: String) -> bool {
+    let (tell, told) = tokio::sync::oneshot::channel();
+    // One may stay for as long as the person leaves it there.
+    std::thread::spawn(move || {
+        // The body is markup.
+        let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let shown = notify_rust::Notification::new()
+            .appname("Cowork").icon("cowork-deck").summary(&title).body(&body).action("default", "Open").show();
+        match shown {
+            Ok(notification) => notification.wait_for_action(|action| { let _ = tell.send(action == "default"); }),
+            Err(e) => eprintln!("warning: could not show a notification ({e})"),
+        }
+    });
+    told.await.unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn shown(app: &AppHandle, title: String, body: String) -> bool {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+        eprintln!("warning: could not show a notification ({e})");
+    }
+    false
+}
+
 /// Run the new window until it is closed. The sessions go on without it.
 pub fn run(mut context: tauri::Context) {
     for window in &mut context.config_mut().app.windows {
@@ -209,8 +250,9 @@ pub fn run(mut context: tauri::Context) {
     tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(Deck::default())
-        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward])
+        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward, deck_notify])
         .run(context)
         .expect("error while running cowork-deck");
 }

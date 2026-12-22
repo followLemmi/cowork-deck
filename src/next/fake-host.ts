@@ -50,9 +50,12 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   // Pairing, as far as the window sees it.
   let hosts: Machine[] = ask.has("empty") ? [] : [SERVER];
   let devices: Machine[] = ask.has("empty") ? [] : [{ id: "a1b2c3".padEnd(64, "0"), name: "travel-laptop", pairedMs: now - 20 * 86_400_000 }];
+  let notices = "all";
   const machines: Record<string, (p: Record<string, unknown>) => unknown> = {
     this_device: () => ({ id: "d00d".padEnd(64, "f"), name: "workstation" }),
     list_hosts: () => hosts,
+    read_notices: () => ({ level: notices }),
+    save_notices: ({ level }) => ({ level: (notices = String(level)) }),
     list_devices: () => devices,
     pair_device: () => ({ code: "7PVX-YW9B", ticket: `${"d00d".padEnd(64, "f")}:7PVX-YW9B`, expiresInS: 600 }),
     revoke_device: ({ id }) => {
@@ -122,6 +125,10 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return port;
     },
     async unforward() {},
+    async notify(title, body) {
+      console.info(`notification: ${title}. ${body}`);
+      return false;
+    },
     open(url) {
       window.open(url, "_blank", "noreferrer");
     },
@@ -217,6 +224,10 @@ function otherMachine(lets: boolean): Host {
       return port === 5173 ? 5174 : port;
     },
     async unforward() {},
+    async notify(title, body) {
+      console.info(`notification: ${title}. ${body}`);
+      return false;
+    },
     open(url) {
       window.open(url, "_blank", "noreferrer");
     },

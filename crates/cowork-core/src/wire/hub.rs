@@ -24,6 +24,11 @@ impl Hub {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(peer);
     }
 
+    /// Whether no client is attached.
+    pub fn nobody(&self) -> bool {
+        !self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(Peer::is_open)
+    }
+
     /// A session was started, closed or let go of. For a client to read the list
     /// again, whoever did it.
     pub fn sessions_changed(&self) {

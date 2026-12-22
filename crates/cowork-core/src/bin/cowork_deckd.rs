@@ -184,6 +184,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         let daemon = Daemon::new(core, ear, for_app);
         let launching = daemon.clone();
         std::thread::spawn(move || launching.launch_due(due));
+        daemon.tell_when_alone(daemon::notices::show);
         tokio::spawn(daemon.clone().serve(listener));
         let peers = match Peers::open(&dir_of_peers, Reach::Host) {
             Ok(peers) => {

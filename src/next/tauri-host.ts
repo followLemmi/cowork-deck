@@ -20,6 +20,9 @@ export function tauriHost(machine: string | null): Host {
     unforward(port) {
       return invoke<void>("deck_unforward", { machine, port });
     },
+    notify(title, body) {
+      return invoke<boolean>("deck_notify", { title, body }).catch(() => false);
+    },
     open(url) {
       // The browser comes to the front, or there is none to say it in.
       openUrl(url).catch((why) => console.warn("could not open", url, why));
