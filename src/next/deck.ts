@@ -6,7 +6,7 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
-import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
+import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -173,6 +173,15 @@ export class Deck {
   readonly readRecipe = (workspaceId: string) => this.host.call<{ recipe: Recipe; saved: boolean }>("read_recipe", { workspaceId });
   /** `null` forgets it. */
   readonly saveRecipe = (workspaceId: string, recipe: Recipe | null) => this.host.call("save_recipe", { workspaceId, recipe });
+  /** The Jira accounts connected on the machine. None of them says its token. */
+  readonly jiraAccounts = (): Promise<JiraAccount[]> => this.host.call("list_jira_accounts");
+  /** Connect one, or give one that is a new token. Fails with why Jira would not have it. */
+  readonly connectJira = (site: string, email: string, token: string): Promise<JiraAccount> => this.host.call("connect_jira", { site, email, token });
+  readonly removeJiraAccount = (id: string): Promise<void> => this.host.call("remove_jira_account", { id });
+  readonly jiraProjects = (account: string, query: string): Promise<JiraProject[]> => this.host.call("list_jira_projects", { account, query });
+  /** What the account may not do in a project it can read. */
+  readonly checkJira = ({ account, site, project, filter }: Tracker): Promise<{ lacks: string[] }> =>
+    this.host.call("check_jira", { scope: { account, site, project, filter } });
   /** Set the one tracker of a workspace, or none. Moves nothing. */
   readonly saveTracker = async (workspaceId: string, tracker: Tracker | null): Promise<void> => {
     await this.host.call("save_tracker", { workspaceId, tracker });

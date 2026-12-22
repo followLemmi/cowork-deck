@@ -309,6 +309,8 @@ pub enum TrackerProvider {
     /// whichever binary is running, so the fix is effective from here on and
     /// inert for anything already installed. The README warns about that half.
     GitHub { repo: Option<RepoName> },
+    /// A project of a Jira Cloud site, reached by an account of this machine.
+    Jira(crate::jira::Scope),
     /// A source this build cannot read — written by a newer version, or damaged.
     ///
     /// Carries the original JSON and is serialized back verbatim, so opening an
@@ -341,6 +343,7 @@ enum KnownTrackerProvider {
     GitHub,
     #[serde(rename = "github-repo")]
     GitHubRepo { repo: RepoName },
+    Jira(crate::jira::Scope),
 }
 
 impl From<TrackerProviderOnDisk> for TrackerProvider {
@@ -351,6 +354,7 @@ impl From<TrackerProviderOnDisk> for TrackerProvider {
             }
             TrackerProviderOnDisk::Known(KnownTrackerProvider::GitHub) => TrackerProvider::GitHub { repo: None },
             TrackerProviderOnDisk::Known(KnownTrackerProvider::GitHubRepo { repo }) => TrackerProvider::GitHub { repo: Some(repo) },
+            TrackerProviderOnDisk::Known(KnownTrackerProvider::Jira(scope)) => TrackerProvider::Jira(scope),
             TrackerProviderOnDisk::Raw(v) => TrackerProvider::Unknown(v),
         }
     }
@@ -376,6 +380,7 @@ impl Serialize for TrackerProvider {
             TrackerProvider::GitHub { repo: Some(repo) } => {
                 KnownTrackerProvider::GitHubRepo { repo: repo.clone() }.serialize(s)
             }
+            TrackerProvider::Jira(scope) => KnownTrackerProvider::Jira(scope.clone()).serialize(s),
             // Verbatim in *value*, not in bytes: `serde_json::Value`'s object is a
             // BTreeMap, so keys come back alphabetised and whitespace is the
             // writer's. Nothing anywhere compares these bytes, so this is
