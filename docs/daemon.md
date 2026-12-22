@@ -215,6 +215,16 @@ them itself. One that was attached and never sent is deleted after a week.
 A chat changes nothing: every tool the agent calls is judged before it runs, by the rules in
 `crates/cowork-core/src/conversation/chat.rs`, and what is not known to only read is refused.
 
+## A shell beside a session
+
+A project's chat, a task and a session of the old interface each have a shell of their own: the terminal
+button in the bar, or `Ctrl+`` `. It is the person's login shell, on the machine the session is on and in
+the folder it works in, for a task its copy. The agent neither sees it nor is told of it.
+
+Hiding it, going to another session and closing the window leave it running. Ending it, or `exit`, leaves
+the session as it is. It ends by itself when the session is removed or its folder is deleted, as a task's
+copy is when the task is done. Eight can be open on a machine at once.
+
 ## Tasks
 
 A task has a copy of its project to itself, so that its agent may change files while you work in yours. The

@@ -801,9 +801,10 @@ impl Daemon {
     }
 
     /// End a session and take it off the list.
-    pub(super) fn close(&self, session: &str, capture: Option<CaptureOnClose>) {
+    pub(super) fn close(self: &Arc<Self>, session: &str, capture: Option<CaptureOnClose>) {
         self.core.close_session(session, capture);
         self.ear.sessions.remove(session);
         self.ear.hub.sessions_changed();
+        self.close_left_shells();
     }
 }

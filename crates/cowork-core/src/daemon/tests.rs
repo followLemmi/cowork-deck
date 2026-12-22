@@ -172,6 +172,34 @@ async fn all_may_watch_a_session_and_the_last_to_ask_may_type() {
     until(&mut a_heard, "got-two").await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_goes_with_the_session_it_is_beside_or_with_its_folder() {
+    let deck = deck().await;
+    let (c, mut heard) = deck.client().await;
+    let copy = tempfile::tempdir().unwrap();
+    for s in ["a", "b", "c"] {
+        run(&c, s, "read x").await;
+        let cwd = if s == "b" { copy.path().to_path_buf() } else { std::env::temp_dir() };
+        let shell = json!({ "session": format!("shell:{s}"), "cwd": cwd, "workspaceId": null, "cols": 80, "rows": 24 });
+        c.call("start_shell_session", shell).await.unwrap();
+    }
+    c.call("write_session", json!({ "session": "shell:c", "data": "echo it-$((1+1))\n" })).await.unwrap();
+    until(&mut heard, "it-2").await;
+
+    copy.close().unwrap();
+    c.call("close_session", json!({ "session": "a" })).await.unwrap();
+    soon("the two shells to end", async {
+        while !listed(&c, "shell:a").await.is_null() || !listed(&c, "shell:b").await.is_null() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(listed(&c, "shell:c").await["exit"], Value::Null);
+    // And a shell that ends leaves its session.
+    c.call("close_session", json!({ "session": "shell:c" })).await.unwrap();
+    assert_eq!(listed(&c, "c").await["exit"], Value::Null);
+}
+
 /// A key typed at an agent that has hung must not take the connection with it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_that_does_not_read_holds_up_nothing_but_itself() {

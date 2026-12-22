@@ -13,7 +13,7 @@ use crate::model::SessionState;
 use crate::run_journal::ScenarioLaunch;
 use crate::runs::RunTrigger;
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 
 /// The holder of a session nobody has claimed. No client can be called this.
 const NOBODY: &str = "schedule";
@@ -24,7 +24,7 @@ const SIZE: (u16, u16) = (120, 40);
 impl Daemon {
     /// Launch what comes due, one at a time, for as long as there is a scheduler.
     /// Blocks, so it has a thread of its own.
-    pub fn launch_due(&self, due: mpsc::Receiver<FirePayload>) {
+    pub fn launch_due(self: &Arc<Self>, due: mpsc::Receiver<FirePayload>) {
         self.core.scheduler_ready();
         for fire in due {
             // A fault in one launch must not be the end of every schedule.
@@ -42,7 +42,7 @@ impl Daemon {
         }
     }
 
-    fn launch(&self, fire: &FirePayload) -> &'static str {
+    fn launch(self: &Arc<Self>, fire: &FirePayload) -> &'static str {
         let skill = self.core.skills().into_iter().find(|s| s.id == fire.skill_id);
         let Some((skill, schedule)) = skill.and_then(|s| {
             let schedule = s.schedule.clone().filter(|x| x.enabled)?;
