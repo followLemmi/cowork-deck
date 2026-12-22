@@ -236,13 +236,15 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .changes .all { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; padding: 72px 0 28px; }
 .changes .sum { padding: 0 2px; }
 .changes .files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.file > .line { min-height: 40px; }
-.file > .line .icon { width: 14px; color: var(--dim); }
-.file > .line[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.file .head > .line { min-height: 40px; }
+.file .head > .line .icon { width: 14px; color: var(--dim); }
+.file .head > .line[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .file .size { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .file .plus { color: var(--done); }
 .file .minus { color: var(--err); }
 .file .mine { padding: 1px 8px; border-radius: 9px; font-size: 12px; color: var(--accent); box-shadow: inset 0 0 0 1px currentColor; white-space: nowrap; }
+.file > .head { display: flex; align-items: center; gap: 10px; }
+.file > .head > .button { flex: none; height: 28px; margin-right: 6px; }
 .file .none { padding: 11px 14px; }
 .lines { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; padding: 4px 0; }
 .hunk { min-width: max-content; content-visibility: auto; contain-intrinsic-block-size: auto 400px; }
@@ -265,6 +267,20 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .adrift .said { position: static; width: 100%; margin: 6px 0 0; }
 .adrift .dim { overflow-wrap: anywhere; font-size: 12.5px; }
 section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 11px 14px; }
+.left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.seek { display: grid; gap: 8px; max-width: 520px; }
+.seek .go { flex-wrap: nowrap; }
+.seek .line { min-height: 34px; padding-block: 5px; }
+.changes > .edit { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 72px auto 16px; }
+.edit > .head { padding: 6px 6px 6px 14px; }
+.edit > .head > .name { flex: 1; font-weight: 500; }
+.edit > .head > .button { margin: 0; }
+.edit > textarea { flex: 1; min-height: 240px; padding: 12px 14px; font: 12.5px/1.6 "Geist Mono", ui-monospace, monospace; tab-size: 4; resize: none; outline: 0; }
+.both { display: grid; gap: 10px; padding: 12px 14px; box-shadow: inset 3px 0 0 var(--wait); }
+.both summary { display: flex; align-items: center; gap: 6px; color: var(--mid); list-style: none; cursor: pointer; }
+.both summary .icon { width: 14px; }
+.both details[open] summary .icon { transform: rotate(90deg); }
+.both pre { max-height: 260px; margin-top: 8px; padding: 11px 13px; border-radius: 10px; font: 12px/1.6 "Geist Mono", ui-monospace, monospace; background: var(--hover); overflow: auto; user-select: text; -webkit-user-select: text; }
 .tell { background: var(--solid); display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 16px; border-radius: 14px; }
 
 /* It stands over what scrolls under it, and grows upwards. */

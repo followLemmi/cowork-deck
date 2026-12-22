@@ -209,7 +209,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
       </header>
       {changes && task ? (
-        <ChangesPage deck={deck} task={task.id} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} send={(text) => send(text).then(() => seeChanges(false))} />
+        <ChangesPage deck={deck} task={task.id} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} send={(text) => send(text).then(() => seeChanges(false))} />
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>
           <Blocks items={items} cwd={s.cwd} />
