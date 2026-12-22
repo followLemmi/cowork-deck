@@ -1,0 +1,87 @@
+/** A made-up Jira behind the made-up host: a board with sprints, and one without. */
+import type { JiraCard, JiraMove, JiraState } from "./jira-board";
+
+const STATES: JiraState[] = [
+  { id: "1", name: "To Do", done: false }, { id: "3", name: "In Progress", done: false }, { id: "4", name: "Blocked", done: false },
+  { id: "5", name: "In Review", done: false }, { id: "6", name: "Done", done: true },
+];
+const DEV = { id: "u0", name: "Dev" };
+const ANN = { id: "u1", name: "Ann Lee" };
+const EPIC = { key: "SHOP-1", title: "Pay by card" };
+
+type Made = [n: number, title: string, state: number, more?: Partial<JiraCard>];
+const SPRINT: Made[] = [
+  [12, "Show the total before the card is asked for", 0, { assignee: DEV, parent: EPIC, labels: ["web"] }],
+  [15, "The pay button can be pressed twice", 0, { kind: "Bug", priority: "High", parent: EPIC, labels: ["web"] }],
+  [17, "Say why a card was refused", 0, { assignee: ANN }],
+  [11, "Keep the cart when the session ends", 1, { assignee: DEV, labels: ["web"] }],
+  [9, "Refunds from the order page", 1, { assignee: ANN, parent: EPIC, labels: ["orders"] }],
+  [14, "Round prices the way the invoice does", 3, { kind: "Bug", assignee: DEV }],
+  [8, "Ask for the postcode first", 4, { assignee: ANN, labels: ["web"] }],
+];
+const BACKLOG: Made[] = [[21, "Pay in two parts", 0], [22, "A receipt in the language of the buyer", 0, { labels: ["orders"] }]];
+
+export function fakeJira(): Record<string, (p: Record<string, unknown>) => unknown> {
+  const made = ([n, title, state, more]: Made): JiraCard => ({
+    key: `SHOP-${n}`, title, url: `https://acme.atlassian.net/browse/SHOP-${n}`, project: "SHOP", state: STATES[state], kind: "Task",
+    labels: [], updated: "2026-12-20T10:00:00.000+0100", priority: "Medium", ...more,
+  });
+  let cards = SPRINT.map(made);
+  const backlog = BACKLOG.map(made);
+  const said: { id: string; by: string; at: string; body: string }[] = [
+    { id: "c1", by: "Ann Lee", at: "2026-12-20T10:00:00.000+0100", body: "Happens on a slow phone. The second press gets through before the first is answered." },
+  ];
+  const failed = (message: string) => ({ code: "failed", message });
+  const all = () => [...cards, ...backlog];
+  const one = (key: unknown) => {
+    const card = all().find((c) => c.key === key);
+    if (!card) throw failed("Jira has nothing there, or nothing this account may see.");
+    return card;
+  };
+  // What is new goes nowhere but to work, as a strict project would have it.
+  const moves = (card: JiraCard): JiraMove[] => STATES.filter((s) => s !== card.state && (card.state.id !== "1" || !s.done)).map((to) => ({ id: `t${to.id}`, to }));
+  return {
+    list_jira_boards: ({ project }) => (project === "SHOP" ? [{ id: 1, name: "Shop sprints", sprints: true }, { id: 2, name: "Support", sprints: false }] : []),
+    open_jira_board: ({ board }) => ({
+      columns: [{ name: "To do", states: ["1"] }, { name: "In progress", states: ["3", "4"], max: 3 }, { name: "In review", states: ["5"] }, { name: "Done", states: ["6"] }],
+      sprints: board === 1 ? [{ id: 7, name: "Sprint 7", active: true, goal: "A card can be paid with" }, { id: 8, name: "Sprint 8", active: false }] : [],
+      filters: [{ id: 5, name: "Only bugs" }], ranked: true,
+    }),
+    list_jira_cards: ({ sprint, backlog: later, filters }) => ({
+      cards: (later ? backlog : sprint === 8 ? [] : cards).filter((c) => !(filters as number[]).includes(5) || c.kind === "Bug"), more: false,
+    }),
+    find_jira_issues: ({ query, project }) => ({
+      cards: project && project !== "SHOP" ? [] : all().filter((c) => `${c.key} ${c.title}`.toLowerCase().includes(String(query).toLowerCase())), more: false,
+    }),
+    list_jira_moves: ({ key }) => moves(one(key)),
+    move_jira_issue: ({ key, transition }) => {
+      const card = one(key);
+      const to = moves(card).find((m) => m.id === transition);
+      if (!to) throw failed("Jira says: It is not on the workflow of this issue.");
+      if (key === "SHOP-17") throw failed("Jira says: resolution: Say how it was settled.");
+      card.state = to.to;
+      return null;
+    },
+    rank_jira_issue: ({ key, before, after }) => {
+      const card = one(key);
+      const rest = cards.filter((c) => c !== card);
+      const at = rest.findIndex((c) => c.key === (before ?? after));
+      rest.splice(before ? at : at + 1, 0, card);
+      cards = rest;
+      return null;
+    },
+    open_jira_issue: ({ key }) => {
+      const card = one(key);
+      return {
+        card, body: "The total appears only on the last page, after the card's number.\n\n- Show it **beside the form**\n- Update it when a code is entered",
+        by: "Ann Lee", created: "2026-12-18T10:00:00.000+0100", subtasks: [], earlier: 0, comments: said, moves: moves(card),
+        attachments: key === "SHOP-15" ? [{ id: "a1", name: "twice.mp4", size: 2_400_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/a1" }] : [],
+      };
+    },
+    comment_jira_issue: ({ body }) => {
+      const comment = { id: `c${said.length + 1}`, by: "Dev", at: new Date().toISOString(), body: String(body) };
+      said.push(comment);
+      return comment;
+    },
+  };
+}

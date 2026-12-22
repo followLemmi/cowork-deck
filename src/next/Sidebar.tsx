@@ -14,6 +14,8 @@ interface Props {
   canChat: boolean;
   /** Tasks, and so recipes, are there. */
   canTask: boolean;
+  /** An account of Jira is connected. */
+  jira?: boolean;
   place: Place;
   go: (to: Place) => void;
   /** Which machine this is, under the header. */
@@ -31,7 +33,7 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask, place, go, machine }: Props) {
+export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask, jira, place, go, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
@@ -79,6 +81,12 @@ export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask,
             <Icon name="tree" />
             <span className="cut">Agents</span>
             {working > 0 && <span className="count at-work">{working} working</span>}
+          </button>
+        )}
+        {jira && (
+          <button type="button" className="row" aria-current={place.at === "jira" || undefined} onClick={() => go({ at: "jira" })}>
+            <Icon name="board" />
+            <span className="cut">Jira</span>
           </button>
         )}
         {canChat && (

@@ -6,6 +6,7 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
+import type { Board, Cards, JiraComment, JiraMove, Laid, OpenedIssue, Which } from "./jira-board";
 import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
@@ -182,6 +183,17 @@ export class Deck {
   /** What the account may not do in a project it can read. */
   readonly checkJira = ({ account, site, project, filter }: Tracker): Promise<{ lacks: string[] }> =>
     this.host.call("check_jira", { scope: { account, site, project, filter } });
+  readonly jiraBoards = (account: string, project: string): Promise<Board[]> => this.host.call("list_jira_boards", { account, project });
+  readonly openJiraBoard = (account: string, board: number): Promise<Laid> => this.host.call("open_jira_board", { account, board });
+  readonly jiraCards = (account: string, board: number, which: Which): Promise<Cards> => this.host.call("list_jira_cards", { account, board, ...which });
+  /** Issues with these words, or the one with this key. In every project if none is named. */
+  readonly findJira = (account: string, query: string, project?: string): Promise<Cards> => this.host.call("find_jira_issues", { account, query, project });
+  readonly openJiraIssue = (account: string, key: string): Promise<OpenedIssue> => this.host.call("open_jira_issue", { account, key });
+  /** Where an issue can go from the state it is in. */
+  readonly jiraMoves = (account: string, key: string): Promise<JiraMove[]> => this.host.call("list_jira_moves", { account, key });
+  readonly moveJira = (account: string, key: string, transition: string): Promise<void> => this.host.call("move_jira_issue", { account, key, transition });
+  readonly rankJira = (account: string, key: string, beside: { before?: string; after?: string }): Promise<void> => this.host.call("rank_jira_issue", { account, key, ...beside });
+  readonly commentJira = (account: string, key: string, body: string): Promise<JiraComment> => this.host.call("comment_jira_issue", { account, key, body });
   /** Set the one tracker of a workspace, or none. Moves nothing. */
   readonly saveTracker = async (workspaceId: string, tracker: Tracker | null): Promise<void> => {
     await this.host.call("save_tracker", { workspaceId, tracker });

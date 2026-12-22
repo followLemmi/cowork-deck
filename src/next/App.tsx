@@ -11,11 +11,12 @@ import { Connecting, Failed } from "./Link";
 import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
-import { farOf, sessionsOf, type Session } from "./model";
+import { farOf, sessionsOf, type JiraAccount, type Session } from "./model";
 import { New } from "./New";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
+import { JiraPage } from "./JiraPage";
 import { PlanIn, type Planning } from "./Plan";
 import { PlannedPage } from "./PlannedPage";
 import { SessionPage } from "./SessionPage";
@@ -51,6 +52,7 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "agents" }
+  | { at: "jira" }
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session }
   | { at: "recipe"; workspace: string }
@@ -93,6 +95,16 @@ export function App({ deck, looking, wanted, seen }: {
     },
   }), [sessions, known, looking]);
 
+  // Asked again at every step, because one is connected in a project's settings.
+  const [jira, setJira] = useState<JiraAccount[]>([]);
+  const connected = link.at === "open";
+  useEffect(() => {
+    if (!connected) return;
+    let left = false;
+    deck.jiraAccounts().then((all) => { if (!left) setJira(all); }, () => {});
+    return () => { left = true; };
+  }, [deck, connected, place]);
+
   if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
   if (!known) {
     return state.problem
@@ -102,7 +114,7 @@ export function App({ deck, looking, wanted, seen }: {
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
   const recipeOf = place.at === "recipe" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
-  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf) ? OVERVIEW : place;
+  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf) || (place.at === "jira" && !jira.length) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
   const goals = known.goals ?? [];
@@ -127,7 +139,7 @@ export function App({ deck, looking, wanted, seen }: {
     <FilesOf value={deck.host}>
     <Others value={others}>
     <div className="shell">
-      <Sidebar workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} place={here} go={go}
+      <Sidebar workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} jira={jira.length > 0} place={here} go={go}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
@@ -146,6 +158,7 @@ export function App({ deck, looking, wanted, seen }: {
               added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
+          : here.at === "jira" ? <JiraPage deck={deck} accounts={jira} now={now} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>

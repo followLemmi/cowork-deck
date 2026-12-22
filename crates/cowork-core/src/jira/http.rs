@@ -93,7 +93,15 @@ impl Http {
     }
 
     pub fn post(&self, path: &str, body: &Value) -> Result<Value, Refusal> {
-        let request = self.agent.post(format!("{}{path}", self.base)).header("Authorization", &self.header);
+        self.send(self.agent.post(format!("{}{path}", self.base)), body)
+    }
+
+    pub fn put(&self, path: &str, body: &Value) -> Result<Value, Refusal> {
+        self.send(self.agent.put(format!("{}{path}", self.base)), body)
+    }
+
+    fn send(&self, request: ureq::RequestBuilder<ureq::typestate::WithBody>, body: &Value) -> Result<Value, Refusal> {
+        let request = request.header("Authorization", &self.header);
         read(request.header("Accept", "application/json").header("Content-Type", "application/json").send(body.to_string()))
     }
 }
