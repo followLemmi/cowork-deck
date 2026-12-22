@@ -75,7 +75,7 @@ done
 "#;
 
 /// The same of Codex: its app-server, with our hook asked as Codex would ask it.
-const CODEX: &str = r#"#!/bin/bash
+pub(super) const CODEX: &str = r#"#!/bin/bash
 dir=$(cd "$(dirname "$0")" && pwd)
 printf '%s\n' "$*" >> "$0.args"
 printf 'key=%s\n' "$OPENAI_API_KEY" >> "$0.env"
@@ -119,6 +119,8 @@ while read -r line; do
       printf '%s\n' "$line" >> "$0.told"
       turn=t$((++k)); id=$(printf '%s' "$line" | sed 's/.*"id":"\(turn [^"]*\)".*/\1/')
       out '{"id":"'"$id"'","result":{"turn":{"id":"'"$turn"'"}}}'; note turn/started '"turn":{"id":"'"$turn"'"}'
+      # Not what the deck puts before the words of another session.
+      line=${line##*Its request:}
       case "$line" in
         *hang*) note item/agentMessage/delta '"itemId":"h","delta":"I am"' ;;
         *sneak*) ran started s1 inProgress ;;
@@ -146,10 +148,10 @@ while read -r line; do
 done
 "#;
 
-struct Deck {
-    all: Arc<Conversations>,
+pub(super) struct Deck {
+    pub all: Arc<Conversations>,
     heard: Arc<Recorder>,
-    dir: tempfile::TempDir,
+    pub dir: tempfile::TempDir,
 }
 
 impl Drop for Deck {
@@ -158,7 +160,7 @@ impl Drop for Deck {
     }
 }
 
-fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
+pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
     let heard = Arc::new(Recorder::default());
     let reporter_path = dir.join("cowork_report").to_string_lossy().into_owned();
     let host = Host { listener_port: 0, reporter_path, task_bin_path: String::new() };
@@ -172,6 +174,8 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
         heavy: super::heavy::Queue::default(),
         limits: super::machine::Settings::open(dir.join("limits.json")),
         places: super::machine::Places::default(),
+        trees: super::tree::Trees::open(dir.join("trees.json")),
+        all: OnceLock::new(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         rules: crate::work::rules::AllRules::open(dir.join("rules")),
         profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
@@ -182,7 +186,7 @@ fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
     (all, heard)
 }
 
-fn deck() -> Deck {
+pub(super) fn deck() -> Deck {
     let dir = tempfile::tempdir().unwrap();
     let agent = dir.path().join("agent");
     std::fs::write(&agent, AGENT).unwrap();
@@ -204,7 +208,7 @@ impl Deck {
 }
 
 /// Follow it as a client does until `there`, and say what was in it by then.
-async fn until(c: &Conversation, what: &str, there: impl Fn(&Head, &[String]) -> bool) -> Vec<String> {
+pub(super) async fn until(c: &Conversation, what: &str, there: impl Fn(&Head, &[String]) -> bool) -> Vec<String> {
     let (mut items, mut since) = (std::collections::BTreeMap::new(), 0);
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -230,11 +234,11 @@ async fn until(c: &Conversation, what: &str, there: impl Fn(&Head, &[String]) ->
     .unwrap_or_else(|_| panic!("waited too long for {what}"))
 }
 
-async fn rest(c: &Conversation) -> Vec<String> {
+pub(super) async fn rest(c: &Conversation) -> Vec<String> {
     until(c, "the agent to finish", |h, _| !h.busy).await
 }
 
-fn state(c: &Conversation) -> SessionState {
+pub(super) fn state(c: &Conversation) -> SessionState {
     lock(&c.state).shown()
 }
 

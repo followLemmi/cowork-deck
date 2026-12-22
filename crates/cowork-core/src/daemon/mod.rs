@@ -191,9 +191,15 @@ impl Daemon {
             level: Box::new(move || notices::read(&at).level),
             alone: Box::new(move || here.ear.hub.nobody()),
             find: Box::new(move |session, state| {
-                let c = daemon.conversations.list().into_iter().find(|c| c.session == session && c.state == state)?;
+                let all = daemon.conversations.list();
+                let c = all.iter().find(|c| c.session == session && c.state == state)?.clone();
                 // What a helper has finished is the task's first agent's to hear of.
                 if c.agent.is_some() && state == crate::model::SessionState::Done {
+                    return None;
+                }
+                // And what a session started for itself is for that one, while it is at it.
+                let waits = |p: &String| all.iter().any(|c| c.session == *p && c.state == crate::model::SessionState::Working);
+                if state == crate::model::SessionState::Done && c.parent.as_ref().is_some_and(waits) {
                     return None;
                 }
                 let project = daemon.core.workspaces().ok()?.into_iter().find(|w| Some(&w.id) == c.workspace_id.as_ref());

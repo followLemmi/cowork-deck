@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AddProject } from "./AddProject";
+import { Others } from "./Started";
 import { FilesOf } from "./attach";
 import { useNoStrayDrops } from "./Composer";
 import type { Deck, DeckState } from "./deck";
@@ -79,6 +80,7 @@ export function App({ deck, looking, wanted, seen }: {
   const back = looking?.current ? () => looking.choose(null) : undefined;
   const elsewhere = looking?.current ? looking.machines.read().hosts.find((h) => h.id === looking.current)?.name ?? "the other machine" : null;
   const pages = usePages(deck.host, elsewhere);
+  const others = useMemo(() => ({ sessions, open: (id: string) => go({ at: "session", id }) }), [sessions]);
 
   if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
   if (!known) {
@@ -112,6 +114,7 @@ export function App({ deck, looking, wanted, seen }: {
     <Elsewhere value={elsewhere}>
     <OpenLink value={pages.open}>
     <FilesOf value={deck.host}>
+    <Others value={others}>
     <div className="shell">
       <Sidebar workspaces={known.workspaces} sessions={sessions} canChat={canChat} canTask={canTask} place={here} go={go}
         machine={looking && <>
@@ -148,6 +151,7 @@ export function App({ deck, looking, wanted, seen }: {
         ) : <Notice state={state} retry={() => void deck.refresh()} />}
       </main>
     </div>
+    </Others>
     </FilesOf>
     </OpenLink>
     </Elsewhere>

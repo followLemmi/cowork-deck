@@ -7,7 +7,7 @@
 use super::chat::Verdict;
 use super::log::Log;
 use crate::work::profiles::Profile;
-use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Start};
+use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Spent, Start};
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -19,7 +19,7 @@ const RAN: &str = "ran";
 
 /// How it is started, after the program's name. `told` is from
 /// [`super::instructions::instructions`].
-fn args(told: String, memory: Vec<String>, settings: Option<String>, resume: Option<&str>, profile: Option<&Profile>) -> Vec<String> {
+fn args(told: String, memory: Vec<String>, tools: Option<&(String, Vec<String>)>, settings: Option<String>, resume: Option<&str>, profile: Option<&Profile>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
@@ -39,6 +39,15 @@ fn args(told: String, memory: Vec<String>, settings: Option<String>, resume: Opt
         } else {
             args.push(arg);
         }
+    }
+    if let Some((program, given)) = tools {
+        // Longer than a call that waits for sessions ever takes.
+        let server = json!({ "command": program, "args": given, "timeout": 3_600_000 });
+        // Beside the memory's, which is one more value of the same flag.
+        if args.len() < 2 || args[args.len() - 2] != "--mcp-config" {
+            args.push("--mcp-config".into());
+        }
+        args.push(json!({ "mcpServers": { super::spawn::SERVER: server } }).to_string());
     }
     // After the memory's `--mcp-config`, which takes everything up to the next flag.
     args.extend(["--append-system-prompt".into(), prompt]);
@@ -192,7 +201,7 @@ impl Runtime for ClaudeCode {
 
     fn open(&self, start: &Start) -> Result<Opened, String> {
         let memory = crate::memory::session_args(start.workspace);
-        let args = args(start.instructions.clone(), memory, recall(start.core, start.session, start.workspace), start.resume, start.profile);
+        let args = args(start.instructions.clone(), memory, start.tools.as_ref(), recall(start.core, start.session, start.workspace), start.resume, start.profile);
         Ok(Opened { args, link: Box::<Reader>::default(), door: None })
     }
 
@@ -243,6 +252,14 @@ struct Reader {
     /// The next of it belongs to a new block. With `live` set, that one was given up
     /// half way, and the new one takes its place.
     fresh: bool,
+    /// The answer whose tokens were counted last. It comes once for each of its blocks.
+    counted: String,
+    spent: Option<Spent>,
+}
+
+/// The tokens that are new to the provider, from a count with these names for them.
+fn new_tokens(usage: &Value, names: [&str; 3]) -> u64 {
+    names.iter().filter_map(|n| usage[n].as_u64()).sum()
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -284,8 +301,26 @@ impl Link for Reader {
         m["type"] == "stream_event"
     }
 
+    fn spent(&mut self) -> Option<Spent> {
+        self.spent.take()
+    }
+
     fn read(&mut self, m: &Value, log: &mut Log) -> Heard {
         let kind = m["type"].as_str().unwrap_or_default();
+        match (kind, m["message"]["id"].as_str(), m["modelUsage"].as_object()) {
+            // As it goes. What it writes is known only roughly here, and well at the end.
+            ("assistant", Some(id), _) if self.counted != id => {
+                self.counted = id.into();
+                let names = ["input_tokens", "cache_creation_input_tokens", "output_tokens"];
+                self.spent = Some(Spent::More(new_tokens(&m["message"]["usage"], names)));
+            }
+            // By model, its subagents' too, and from before it was resumed as well.
+            ("result", _, Some(models)) if !models.is_empty() => {
+                let names = ["inputTokens", "cacheCreationInputTokens", "outputTokens"];
+                self.spent = Some(Spent::All(models.values().map(|m| new_tokens(m, names)).sum()));
+            }
+            _ => {}
+        }
         match kind {
             "stream_event" if m["parent_tool_use_id"].is_null() => self.stream(&m["event"], log),
             "stream_event" => Heard::Nothing,
@@ -444,7 +479,7 @@ impl Reader {
                 Some("text") => {
                     let said = block["text"].as_str().unwrap_or_default();
                     if parent.is_some() {
-                        log.push(parent, Body::Person { text: cut(said), files: Vec::new() });
+                        log.push(parent, Body::Person { text: cut(said), files: Vec::new(), from: None });
                     } else if let Some(printed) = said.strip_prefix("<local-command-stdout>") {
                         let printed = printed.trim_end().trim_end_matches("</local-command-stdout>").trim();
                         if !printed.is_empty() {
@@ -530,6 +565,7 @@ impl Reader {
                     input: cut_all(&r["input"]),
                     whole: r["input"].clone(),
                     reason: text(&r["decision_reason"]).filter(|r| !r.is_empty()),
+                    about: None,
                     by: by.and_then(|b| match b {
                         Body::Subagent { title, .. } => Some(title.clone()),
                         _ => None,
@@ -666,7 +702,7 @@ mod tests {
     #[test]
     fn the_two_prompts_are_one_and_nothing_is_taken_for_a_server() {
         let memory = ["--mcp-config", "{}", "--append-system-prompt", "Remember."].map(String::from).to_vec();
-        let args = args(super::super::instructions::instructions(None), memory, None, Some("abc"), None);
+        let args = args(super::super::instructions::instructions(None, false), memory, None, None, Some("abc"), None);
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         assert!(args.windows(2).any(|w| w == ["--permission-mode", "default"]));
         assert!(!args.iter().any(|a| a == "--model"));
@@ -680,7 +716,7 @@ mod tests {
     #[test]
     fn a_profile_chooses_the_model_and_the_endpoint() {
         let profile = Profile { name: "Work".into(), model: Some("claude-sonnet-5-5".into()), ..Profile::default() };
-        let args = args(super::super::instructions::instructions(None), Vec::new(), None, None, Some(&profile));
+        let args = args(super::super::instructions::instructions(None, false), Vec::new(), None, None, None, Some(&profile));
         assert!(args.windows(2).any(|w| w == ["--model", "claude-sonnet-5-5"]));
         assert_eq!(ClaudeCode.endpoint("https://llm.example.com"), [("ANTHROPIC_BASE_URL".to_string(), "https://llm.example.com".to_string())]);
     }
@@ -714,5 +750,36 @@ mod tests {
         let vars = |all: &[&str]| inherited(&mut all.iter().map(|v| v.to_string()));
         assert!(vars(&["CLAUDE_CODE_USE_BEDROCK", "PATH"]).is_empty());
         assert_eq!(vars(&["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR", "PATH"]), ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
+    }
+
+    #[test]
+    fn the_deck_s_tools_go_beside_the_memory_s_in_one_flag() {
+        let tools = ("/app/cowork_report".to_string(), vec!["tools".to_string(), "4100".into(), "word".into()]);
+        let memory: Vec<String> = ["--mcp-config", "{\"m\":1}", "--append-system-prompt", "Remember."].map(String::from).into();
+        let with = args("Told.".into(), memory, Some(&tools), None, None, None);
+        let at = with.iter().position(|a| a == "--mcp-config").unwrap();
+        assert_eq!(with.iter().filter(|a| *a == "--mcp-config").count(), 1);
+        assert_eq!(with[at + 1], "{\"m\":1}");
+        let server: Value = serde_json::from_str(&with[at + 2]).unwrap();
+        assert_eq!(server["mcpServers"]["cowork"]["args"], json!(["tools", "4100", "word"]));
+        assert_eq!(with[at + 3], "--append-system-prompt");
+        let alone = args("Told.".into(), Vec::new(), Some(&tools), None, None, None);
+        assert!(alone.windows(2).any(|w| w[0] == "--mcp-config" && w[1].contains("cowork_report")));
+        assert!(!args("Told.".into(), Vec::new(), None, None, None, None).contains(&"--mcp-config".to_string()));
+    }
+
+    #[test]
+    fn tokens_are_counted_once_an_answer_and_put_right_at_the_end() {
+        let (mut reader, mut log) = (Reader::default(), Log::default());
+        let answer = json!({ "type": "assistant", "message": { "id": "m1", "content": [], "usage": {
+            "input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 5000, "output_tokens": 8 } } });
+        let mut spent = |m: &Value| { reader.read(m, &mut log); reader.spent() };
+        assert_eq!(spent(&answer), Some(Spent::More(110)));
+        assert_eq!(spent(&answer), None, "another block of the same");
+        let over = json!({ "type": "result", "modelUsage": {
+            "big": { "inputTokens": 6, "outputTokens": 209, "cacheReadInputTokens": 62869, "cacheCreationInputTokens": 13871 },
+            "small": { "inputTokens": 1, "outputTokens": 1, "cacheCreationInputTokens": 0 } } });
+        assert_eq!(spent(&over), Some(Spent::All(14088)));
+        assert_eq!(spent(&json!({ "type": "result" })), None);
     }
 }

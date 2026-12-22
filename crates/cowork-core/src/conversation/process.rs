@@ -61,6 +61,7 @@ pub struct Launch {
     /// The copy of the task it works in, and which of its agents it is.
     pub copy: String,
     pub agent: Option<u32>,
+    pub profile: Option<String>,
 }
 
 impl Conversation {
@@ -89,7 +90,7 @@ impl Conversation {
         let ws = launch.workspace_id.as_deref();
         let runtime = self.runtime.clone();
         let (program, mut env) = self.shared.agent(ws, &*runtime);
-        let profile = ws.and_then(|ws| self.shared.profiles.of(ws)).filter(|p| p.runtime == runtime.id());
+        let profile = self.shared.profile(ws, runtime.id(), launch.profile.as_deref())?;
         if let Some(profile) = &profile {
             env.extend(self.shared.profiled(profile, &*runtime)?);
         }
@@ -113,6 +114,11 @@ impl Conversation {
         let program = self.shared.program.clone().or(program);
         let program = program.ok_or_else(|| format!("{} was not found on this machine.", runtime.name()))?;
         let session = self.session();
+        // The tools for sessions of its own, where it may start any. Without the program
+        // that carries what they are asked, it does without them.
+        let reporter = &core.reporter_path;
+        let tools = (self.starts_others() && Path::new(reporter).is_file())
+            .then(|| Door::open().map(Arc::new)).transpose().map_err(|e| format!("The tools for sessions could not be made ready: {e}."))?;
         let resume = launch.resume.as_deref().filter(|_| runtime.capabilities().resume);
         let start = Start {
             core,
@@ -121,7 +127,8 @@ impl Conversation {
             task: launch.task.is_some(),
             session: &session,
             resume,
-            instructions: instructions::instructions(task),
+            instructions: instructions::instructions(task, tools.is_some()),
+            tools: tools.as_ref().map(|t| t.tools(reporter)),
             profile: profile.as_ref(),
         };
         let Opened { args, mut link, door } = runtime.open(&start)?;
@@ -183,6 +190,17 @@ impl Conversation {
         if let Some(door) = &door {
             let (this, number) = (self.clone(), launch.number);
             door.listen(move |asked| this.heard(number, &asked)).map_err(|e| format!("{} could not be listened to: {e}", runtime.name()))?;
+        }
+        if let Some(tools) = &tools {
+            // Not held by who listens, or it would never close.
+            let (this, number, door) = (self.clone(), launch.number, Arc::downgrade(tools));
+            let answer = move |asked: Value| {
+                let answer = this.serve(number, &asked["asked"]);
+                if let Some(door) = door.upgrade() {
+                    door.take(&serde_json::json!({ "door": asked["door"], "answer": answer }));
+                }
+            };
+            tools.listen(answer).map_err(|e| format!("The tools for sessions could not be made ready: {e}."))?;
         }
         std::thread::spawn(move || {
             // Until it stops reading, or nobody has anything to say to it any more,

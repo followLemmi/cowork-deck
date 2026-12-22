@@ -341,6 +341,41 @@ changes them. The overview shows them and lets the person change them.
   it sets its own. When the task is removed, its containers go with it: those with its label, and those
   Compose started in its copy. Compose's own are not limited.
 
+### Sessions that start sessions
+
+Where a project's rules let its agents do it, each of them gets a tool server named `cowork` (ADR-0026),
+carried by `cowork_report tools`. It works the same for every runtime. An agent can:
+
+- **`list_projects`**: the projects of this machine, with the profiles and runtimes each may be worked on with.
+- **`start_sessions`**: start one or several, each with a title, a prompt, a project, a profile and a model,
+  as a chat that only reads or as a task with its own copy and branch.
+- **`list_sessions`**, **`wait_for_sessions`** and **`stop_session`**: only those below its own. Waiting costs
+  no tokens, frees the agent's place on the machine, and gives it each session's last message.
+
+One call of `start_sessions` is a plan. The person sees who does what, where and in what, and approves or
+refuses it as a whole. What was approved is started once. No rule or profile skips this question.
+
+**A started session never may do more than the one that started it.** A chat starts only chats. Of the rules
+of every project above it and its own, the stricter one counts for each approval, and so does the stricter
+way of working unasked. A runtime the target project does not allow is refused.
+
+Three more numbers in `limits.json` hold for everything one session set off, together:
+
+| | |
+|---|---|
+| `treeAgents`, 4 | how many may be at work at once |
+| `treeDepth`, 2 | how deep sessions start others |
+| `treeTokens`, 2 million | what they may use before the person is asked again |
+
+Going over the first two is refused, and the agent is told which limit and what to do instead. When the
+tokens are used, the next tool call of any of them waits for the person, who lets them use as much again or
+has them finish with what there is. The tokens are what the runtime reports for a session and its subagents,
+without what was read from the cache.
+
+`stop_conversation{session, below}` stops a session, and with `below` all it set off. Without it they go on,
+which the window asks about. The end of a started session is no notification while the one that started it is
+at work. So far they start on the machine the first one runs on.
+
 ### Several agents
 
 A task has one agent by default. `add_agent{task, text}` sets another to work on it, in a copy of its own on
@@ -405,8 +440,9 @@ are read with `read_rules{workspaceId}` and saved with `save_rules{workspaceId, 
   starting containers are each `ask` or `allow`. Our hook asks the person about each of them unless the
   project allows it, and holds from the agent's next step after a save.
 - **Runtimes.** The ones that may work on the project. A session with any other is refused before
-  anything is made for it, with the rule named, and so is the next message to one already running. Claude
-  Code is the only runtime so far.
+  anything is made for it, with the rule named, and so is the next message to one already running.
+- **Other sessions.** Whether the project's agents may start sessions, which is off until a person turns
+  it on. See [Sessions that start sessions](#sessions-that-start-sessions).
 
 A project with no rules written down, and one whose rules cannot be read, is strict: everything is asked
 about and only Claude Code works on it. A chat about nothing in particular has no project and no rules

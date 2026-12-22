@@ -453,7 +453,10 @@ impl Attached {
                 work(move || daemon.conversations.picture(&p.id, p.session.as_deref()))
             }
             "stop_conversation" => {
-                self.daemon.conversations.get(&read::<One>(params)?.session)?.stop();
+                #[derive(Deserialize)]
+                struct P { session: String, #[serde(default)] below: bool }
+                let p: P = read(params)?;
+                self.daemon.conversations.stop_with(&p.session, p.below)?;
                 now(ok(()))
             }
             "answer_conversation" => {

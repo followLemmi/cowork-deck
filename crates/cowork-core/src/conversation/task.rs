@@ -58,6 +58,7 @@ fn free(tool: &str, input: &Value, copy: &Path) -> Verdict {
         "Agent" | "Task" | "Skill" | "KillShell" | "KillBash" | "TaskStop" => Verdict::Yes,
         _ if tool.starts_with("mcp__") => match chat::may(tool, input) {
             Verdict::Yes => Verdict::Yes,
+            Verdict::Ask(super::spawn::PLAN) => Verdict::Ask(super::spawn::PLAN),
             _ => Verdict::Ask(SERVICE),
         },
         _ => match chat::may(tool, input) {
