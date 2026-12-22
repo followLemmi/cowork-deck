@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Changes, Patch } from "./changes";
+import type { Changes, Patch, Written } from "./changes";
 import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Usage, Workspace } from "./model";
 
 export type Link =
@@ -117,6 +117,11 @@ export class Deck {
   readonly lookAtTask = (task: string) => this.host.call<Standing>("look_at_task", { task });
   readonly readChanges = (task: string) => this.host.call<Changes>("read_changes", { task });
   readonly readPatch = (task: string, path: string, was: string | null) => this.host.call<Patch>("read_patch", { task, path, was });
+  readonly listFiles = (task: string) => this.host.call<string[]>("list_files", { task });
+  readonly readFile = (task: string, path: string) => this.host.call<string>("read_file", { task, path });
+  /** `text` is what a person made of `from`. */
+  readonly writeFile = (task: string, path: string, text: string, from: string) =>
+    this.host.call<Written>("write_file", { task, path, text, from });
   /** Its copy is still there afterwards if something in it is not committed. */
   readonly finishTask = (task: string) => this.host.call<Standing>("finish_task", { task });
   /** With what is not committed only if that is `meant`. */

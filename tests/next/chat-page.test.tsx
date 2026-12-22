@@ -379,7 +379,7 @@ it("says of each session what it runs in and how far it goes without asking", as
 it("shows what a task has changed, and sends the agent what is said about its lines", async () => {
   await click("Read the refund again before each attempt");
   await click("Changes", page.querySelector(".bar")!);
-  const files = () => [...page.querySelectorAll(".file > .line")].map((f) => f.textContent);
+  const files = () => [...page.querySelectorAll(".file .line")].map((f) => f.textContent);
   expect(files()).toEqual(["src/refunds/retry.ts+9 −4", "tests/refunds/retry.test.tsnew+8 −0", "docs/refunds.mdrenamed+0 −0", "docs/flow.pngnot text"]);
   expect(page.querySelectorAll(".codeline.added")).toHaveLength(17);
 
@@ -399,4 +399,35 @@ it("shows what a task has changed, and sends the agent what is said about its li
   expect(feed()).toContain("Say which version.");
   await click("Changes", page.querySelector(".bar")!);
   expect(page.querySelector(".said")).toBeNull();
+});
+
+it("edits a file by hand, and never over what the agent wrote meanwhile", async () => {
+  await click("Read the refund again before each attempt");
+  await click("Changes", page.querySelector(".bar")!);
+  await click("Open a file");
+  type(page.querySelector<HTMLInputElement>(".seek input")!, "model");
+  await click("src/refunds/model.ts", page.querySelector(".seek")!);
+  expect(area().value).toContain("export interface Refund");
+  expect(button("Save").disabled).toBe(true);
+  const save = async () => {
+    // As with a Cyrillic layout.
+    act(() => { area().dispatchEvent(new KeyboardEvent("keydown", { key: "ы", code: "KeyS", ctrlKey: true, bubbles: true, cancelable: true })); });
+    await wait(50);
+  };
+  type(area(), "// for the agent\n");
+  await save();
+  expect(page.querySelector(".edit")!.textContent).toContain("Saved.");
+
+  type(area(), "// mine\n");
+  await click("Back");
+  await click("src/refunds/model.ts", page.querySelector(".left")!);
+  expect(area().value).toBe("// mine\n");
+  await save();
+  expect(page.querySelector(".both")!.textContent).toContain("Yours is not saved");
+  expect(page.querySelector(".both pre")!.textContent).toBe("// for the agent\n// The agent was here.\n");
+  expect(area().value).toBe("// mine\n");
+  await click("Save mine over it");
+  expect(page.querySelector(".both")).toBeNull();
+  await click("Back");
+  expect(page.querySelector(".left")).toBeNull();
 });

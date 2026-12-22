@@ -12,6 +12,7 @@
 
 pub mod changes;
 pub mod copy;
+pub mod files;
 pub mod goals;
 pub mod profiles;
 pub mod recipe;
@@ -418,6 +419,22 @@ impl Tasks {
 
     pub fn patch(&self, id: &str, path: &str, was: Option<&str>) -> Result<changes::Patch, String> {
         changes::patch(&self.copy_now(id)?, path, was)
+    }
+
+    pub fn files(&self, id: &str) -> Result<Vec<String>, String> {
+        files::list(&self.get(id)?.copy)
+    }
+
+    pub fn read_file(&self, id: &str, path: &str) -> Result<String, String> {
+        files::read(&self.get(id)?.copy, path)
+    }
+
+    pub fn write_file(&self, id: &str, path: &str, text: &str, from: &str) -> Result<files::Written, String> {
+        let entry = self.entry(id)?;
+        // The copy is not deleted from under it.
+        let _hands = lock(&entry.hands);
+        let copy = lock(&entry.task).copy.clone();
+        files::write(&copy, path, text, from)
     }
 
     /// Set it down as done, and delete its copy unless there are changes in it that
