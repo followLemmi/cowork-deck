@@ -12,12 +12,16 @@
 //! relay forwards what it cannot read, and sees that two keys talk, when, and how
 //! much. It is ours unless [`relay`] says otherwise; the address lookup is iroh's.
 //!
+//! Where neither gets through, a machine that was set up over SSH is reached
+//! [`over_ssh`], with the same protocol inside.
+//!
 //! A machine with nothing paired is on no network: the endpoint is bound when a
 //! code is first asked for, or at start when the list is not empty.
 
 pub mod devices;
 pub mod forward;
 pub mod hosts;
+pub mod over_ssh;
 pub mod relay;
 pub mod ssh;
 
@@ -25,11 +29,16 @@ pub mod ssh;
 pub use iroh::endpoint::Connection;
 pub use iroh::EndpointId;
 
+use crate::wire::client::{self, Arrivals, Client};
+use crate::wire::hello::Hello;
 use devices::{Device, Devices};
 use relay::{Relay, Relays};
 use iroh::endpoint::{presets, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::future::Future;
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -177,6 +186,14 @@ pub struct Invitation {
     pub expires_in_s: u64,
 }
 
+/// What a host that let a device in without a code says of itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LetIn {
+    pub host: String,
+    pub name: String,
+    pub relay: Option<Relay>,
+}
+
 /// One line each way.
 #[derive(Serialize, Deserialize)]
 struct Asked {
@@ -276,14 +293,26 @@ impl Peers {
         self.endpoint.get().map(Endpoint::addr)
     }
 
+    /// The relay a device needs the token of to reach this machine.
+    fn relay(&self) -> Option<Relay> {
+        match &self.relays {
+            Relays::Ours(relay) => Some(relay.clone()),
+            Relays::Public => None,
+        }
+    }
+
+    /// Pair the device of key `id` with no code, for someone who is at this machine,
+    /// and what that device is to keep of this one.
+    pub fn let_in(&self, id: &str, name: &str) -> Result<LetIn, String> {
+        let id: EndpointId = id.parse().map_err(|_| format!("`{id}` is not a machine's id"))?;
+        self.devices.add(&id.to_string(), name).map_err(|e| format!("could not keep the paired devices ({e})"))?;
+        Ok(LetIn { host: self.id().to_string(), name: machine_name(), relay: self.relay() })
+    }
+
     /// A code for one more device. The endpoint must be bound by then.
     pub fn invite(&self) -> Result<Invitation, String> {
         let code = self.devices.new_code(Instant::now())?;
-        let relay = match &self.relays {
-            Relays::Ours(relay) => Some(relay.clone()),
-            Relays::Public => None,
-        };
-        let ticket = Ticket { host: self.id(), code: code.clone(), relay }.to_string();
+        let ticket = Ticket { host: self.id(), code: code.clone(), relay: self.relay() }.to_string();
         Ok(Invitation { code, ticket, expires_in_s: devices::CODE_LIFE.as_secs() })
     }
 
@@ -413,6 +442,16 @@ pub enum Unreached {
     Unreachable(String),
 }
 
+impl Unreached {
+    /// This, when ssh did not get there either.
+    fn nor(self, ssh: &str) -> Unreached {
+        match self {
+            Unreached::Unreachable(why) => Unreached::Unreachable(format!("{why}. Nor over SSH: {ssh}")),
+            refused => refused,
+        }
+    }
+}
+
 impl std::fmt::Display for Unreached {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -438,17 +477,50 @@ async fn refused_or(conn: &Connection, why: String) -> Unreached {
     }
 }
 
+/// Which way the bytes go to another machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Way {
+    Direct,
+    Relayed,
+    /// Through an ssh, as nothing else got there.
+    Ssh,
+}
+
+/// What carries the protocol to another machine.
+pub enum Link {
+    Peer(Connection),
+    Ssh,
+}
+
+impl Link {
+    /// The way it goes now: a peer connection may begin relayed and become direct.
+    pub fn way(&self) -> Way {
+        match self {
+            Link::Peer(conn) if is_direct(conn) => Way::Direct,
+            Link::Peer(_) => Way::Relayed,
+            Link::Ssh => Way::Ssh,
+        }
+    }
+}
+
+/// Another machine's daemon, greeted.
+pub struct Reached {
+    pub link: Link,
+    pub client: Client,
+    pub arrivals: Arrivals,
+    pub core: Hello,
+}
+
 /// A host that has paired this machine, greeted as a client of [`crate::wire`].
-/// The connection is for asking which way it goes.
-pub async fn attach(ep: &Endpoint, host: EndpointAddr, me: &crate::wire::hello::Hello)
-    -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
+pub async fn attach(ep: &Endpoint, host: EndpointAddr, me: &Hello) -> Result<Reached, Unreached> {
     let conn = ep.connect(host, ALPN).await.map_err(|e| Unreached::Unreachable(format!("could not reach the machine ({e})")))?;
     let (send, recv) = match conn.open_bi().await {
         Ok(stream) => stream,
         Err(e) => return Err(refused_or(&conn, e.to_string()).await),
     };
-    match crate::wire::client::connect(tokio::io::join(recv, send), me).await {
-        Ok((client, arrivals, core)) => Ok((conn, client, arrivals, core)),
+    match client::connect(tokio::io::join(recv, send), me).await {
+        Ok((client, arrivals, core)) => Ok(Reached { link: Link::Peer(conn), client, arrivals, core }),
         Err(e) => Err(refused_or(&conn, e.to_string()).await),
     }
 }
@@ -463,9 +535,16 @@ impl Reach {
     }
 }
 
+/// How long the peer transport is waited for before ssh is tried beside it. A
+/// connection through a relay takes a second or two.
+const HEAD_START: Duration = Duration::from_secs(4);
+/// The same for a machine that was last reached over ssh.
+const SHORT_START: Duration = Duration::from_millis(1500);
+
 /// This machine's way out to the machines it paired with: one endpoint for all of
 /// them, with this machine's key, bound when it is first needed, going through
-/// this machine's relay and each host's own.
+/// this machine's relay and each host's own. A machine that was set up over SSH is
+/// reached that way when the endpoint does not get there.
 pub struct Caller {
     key: SecretKey,
     reach: Reach,
@@ -474,6 +553,10 @@ pub struct Caller {
     endpoint: tokio::sync::OnceCell<Endpoint>,
     /// The hosts' relays already given to the endpoint.
     added: Mutex<Vec<String>>,
+    /// The machines last reached over ssh.
+    by_ssh: Mutex<HashSet<EndpointId>>,
+    /// The ssh that is run, which is a test's own in one.
+    pub ssh: OsString,
 }
 
 impl Caller {
@@ -486,6 +569,8 @@ impl Caller {
             hosts: dir.join("hosts.json"),
             endpoint: Default::default(),
             added: Default::default(),
+            by_ssh: Default::default(),
+            ssh: "ssh".into(),
         })
     }
 
@@ -503,41 +588,107 @@ impl Caller {
         Ok(ep)
     }
 
+    /// What gets to `host` first: the peer transport, or ssh, which sets off after
+    /// it. A no from the machine is an answer, whichever way it came.
+    async fn either<T>(&self, host: EndpointId, peer: impl Future<Output = Result<T, Unreached>>, ssh: impl Future<Output = Result<T, Unreached>>)
+        -> Result<T, Unreached> {
+        let peer = async {
+            let done = peer.await;
+            if done.is_ok() {
+                lock(&self.by_ssh).remove(&host);
+            }
+            done
+        };
+        let ssh = async {
+            let done = ssh.await;
+            if done.is_ok() {
+                lock(&self.by_ssh).insert(host);
+            }
+            done
+        };
+        tokio::pin!(peer, ssh);
+        let start = if lock(&self.by_ssh).contains(&host) { SHORT_START } else { HEAD_START };
+        let by_peer = tokio::select! {
+            done = &mut peer => done,
+            () = tokio::time::sleep(start) => tokio::select! {
+                done = &mut peer => done,
+                done = &mut ssh => match done {
+                    Err(Unreached::Unreachable(no_ssh)) => return peer.await.map_err(|why| why.nor(&no_ssh)),
+                    done => return done,
+                },
+            },
+        };
+        match by_peer {
+            Err(no_peer @ Unreached::Unreachable(_)) => ssh.await.map_err(|why| match why {
+                Unreached::Unreachable(no_ssh) => no_peer.nor(&no_ssh),
+                refused => refused,
+            }),
+            done => done,
+        }
+    }
+
     /// `host`, which must have paired this machine, greeted as a client.
-    pub async fn attach(&self, host: EndpointId, me: &crate::wire::hello::Hello)
-        -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
+    pub async fn attach(&self, host: EndpointId, me: &Hello) -> Result<Reached, Unreached> {
+        let peer = async {
+            let ep = self.endpoint_for(host).await.map_err(Unreached::Unreachable)?;
+            attach(ep, host.into(), me).await
+        };
+        let Some(name) = self.ssh_of(host) else { return peer.await };
+        let ssh = async {
+            let stream = over_ssh::reach(&self.ssh, &name, host, self.key.public()).await?;
+            let (client, arrivals, core) = client::connect(stream, me).await.map_err(|e| Unreached::Unreachable(e.to_string()))?;
+            Ok(Reached { link: Link::Ssh, client, arrivals, core })
+        };
+        self.either(host, peer, ssh).await
+    }
+
+    /// The endpoint, able to go through the relay `host` was paired through.
+    async fn endpoint_for(&self, host: EndpointId) -> Result<&Endpoint, String> {
         let relay = hosts::relay_of(&self.hosts, &host.to_string()).ok().flatten();
-        let ep = self.endpoint(relay.as_ref()).await.map_err(Unreached::Unreachable)?;
-        attach(ep, host.into(), me).await
+        self.endpoint(relay.as_ref()).await
+    }
+
+    /// The SSH host `host` was set up through, if it was.
+    fn ssh_of(&self, host: EndpointId) -> Option<String> {
+        hosts::ssh_of(&self.hosts, &host.to_string()).ok().flatten()
     }
 
     /// `host` at an address known without a lookup, as a test has it.
-    pub async fn attach_at(&self, host: EndpointAddr, me: &crate::wire::hello::Hello)
-        -> Result<(Connection, crate::wire::client::Client, crate::wire::client::Arrivals, crate::wire::hello::Hello), Unreached> {
+    pub async fn attach_at(&self, host: EndpointAddr, me: &Hello) -> Result<Reached, Unreached> {
         attach(self.endpoint(None).await.map_err(Unreached::Unreachable)?, host, me).await
     }
 
     /// Open `port` of `host`, which must have paired this machine, on this one.
     pub async fn forward(&self, host: EndpointId, port: u16) -> Result<forward::Forward, String> {
-        let relay = hosts::relay_of(&self.hosts, &host.to_string()).ok().flatten();
-        let ep = self.endpoint(relay.as_ref()).await?;
-        self.forward_at(ep, host.into(), port).await
+        // Inside, what the machine said of the port once it was reached: ssh would
+        // hear the same.
+        let peer = async {
+            let ep = self.endpoint_for(host).await.map_err(Unreached::Unreachable)?;
+            let conn = port_of(ep, host.into()).await.map_err(Unreached::Unreachable)?;
+            Ok(forward::Forward::open(conn, port).await)
+        };
+        let Some(name) = self.ssh_of(host) else { return peer.await? };
+        let ssh = async {
+            let tunnel = over_ssh::Tunnel::open(&self.ssh, &name, port).await.map_err(Unreached::Unreachable)?;
+            Ok(tunnel.map(forward::Forward::from))
+        };
+        self.either(host, peer, ssh).await?
     }
 
     /// The same, with the host at an address known without a lookup, as a test has it.
     pub async fn forward_to(&self, host: EndpointAddr, port: u16) -> Result<forward::Forward, String> {
-        self.forward_at(self.endpoint(None).await?, host, port).await
-    }
-
-    async fn forward_at(&self, ep: &Endpoint, host: EndpointAddr, port: u16) -> Result<forward::Forward, String> {
-        let conn = ep.connect(host, PORT_ALPN).await.map_err(|e| format!("could not reach the machine ({e})"))?;
-        forward::Forward::open(conn, port).await
+        forward::Forward::open(port_of(self.endpoint(None).await?, host).await?, port).await
     }
 
     /// Pair with the host of `ticket` as `name`; what the host calls itself, on a yes.
     pub async fn pair(&self, ticket: &Ticket, at: EndpointAddr, name: &str) -> Result<String, String> {
         pair(self.endpoint(ticket.relay.as_ref()).await?, at, &ticket.code, name).await
     }
+}
+
+/// A connection to `host` for its ports.
+async fn port_of(ep: &Endpoint, host: EndpointAddr) -> Result<Connection, String> {
+    ep.connect(host, PORT_ALPN).await.map_err(|e| format!("could not reach the machine ({e})"))
 }
 
 /// Why a host closed a connection, in words, if it said.
@@ -562,6 +713,44 @@ pub fn is_direct(conn: &Connection) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What comes of the two ways when each takes so many seconds and ends so, and
+    /// after how many.
+    async fn raced(caller: &Caller, host: EndpointId, peer: (u64, Result<&'static str, Unreached>), ssh: (u64, Result<&'static str, Unreached>))
+        -> (Result<&'static str, Unreached>, f32) {
+        let since = tokio::time::Instant::now();
+        let after = |(secs, done)| async move {
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+            done
+        };
+        let done = caller.either(host, after(peer), after(ssh)).await;
+        (done, since.elapsed().as_secs_f32().round())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ssh_sets_off_when_the_peer_transport_is_late_and_the_first_there_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let caller = Caller::open(dir.path(), Reach::Here).unwrap();
+        let host = SecretKey::generate().public();
+        let gone = |why: &str| Err(Unreached::Unreachable(why.into()));
+        let refused = || Err(Unreached::NotPaired("no".into()));
+
+        assert_eq!(raced(&caller, host, (3, Ok("peer")), (0, Ok("ssh"))).await, (Ok("peer"), 3.0), "ssh is not run at all");
+        assert_eq!(raced(&caller, host, (5, Ok("peer")), (3, Ok("ssh"))).await, (Ok("peer"), 5.0));
+        assert_eq!(raced(&caller, host, (30, gone("late")), (2, Ok("ssh"))).await, (Ok("ssh"), 6.0));
+        // Known by now to be reached over ssh, until the other way works again.
+        assert_eq!(raced(&caller, host, (30, gone("late")), (1, Ok("ssh"))).await, (Ok("ssh"), 3.0), "1.5 s and 1 s");
+        assert_eq!(raced(&caller, host, (1, Ok("peer")), (0, Ok("ssh"))).await, (Ok("peer"), 1.0));
+        assert_eq!(raced(&caller, host, (1, gone("no route")), (1, Ok("ssh"))).await, (Ok("ssh"), 2.0));
+
+        // A no is final whichever way it comes, and one way failing waits for the other.
+        assert_eq!(raced(&caller, host, (1, refused()), (0, Ok("ssh"))).await, (refused(), 1.0));
+        assert_eq!(raced(&caller, host, (30, gone("late")), (1, refused())).await.0, refused());
+        assert_eq!(raced(&caller, host, (9, Ok("peer")), (1, gone("no key"))).await, (Ok("peer"), 9.0));
+        let both = || gone("no route. Nor over SSH: no key");
+        assert_eq!(raced(&caller, host, (1, gone("no route")), (1, gone("no key"))).await, (both(), 2.0));
+        assert_eq!(raced(&caller, host, (9, gone("no route")), (1, gone("no key"))).await, (both(), 9.0));
+    }
 
     #[test]
     fn a_ticket_names_the_hosts_relay_only_when_it_asks_for_a_token() {

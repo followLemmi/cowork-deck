@@ -26,7 +26,7 @@ pub const PROTOCOL: u32 = 1;
 /// Sent before anything else, so a far end that is not a deck at all is told apart
 /// from one that is out of date. Over `ssh` that is an ordinary mishap: a shell
 /// profile that prints a welcome writes it into this stream.
-const MAGIC: &[u8; 12] = b"cowork-deck\n";
+pub(crate) const MAGIC: &[u8; 12] = b"cowork-deck\n";
 
 /// Far more than a greeting needs, and little enough to wait for from a stranger.
 const MAX_GREETING: usize = 64 * 1024;

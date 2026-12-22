@@ -8,9 +8,56 @@ use serde_json::{json, Value};
 use std::future::Future;
 use tokio::net::UnixStream;
 
+/// How the clients of a test come in.
+#[derive(Clone, Copy, PartialEq)]
+enum In {
+    Socket,
+    /// Through [`stdio`], which is what ssh runs at the far end.
+    Pipes,
+    /// As a paired device, over iroh.
+    Peer,
+}
+
+/// What a client may do is the same whichever way it came, so each of these runs
+/// once for every way.
+macro_rules! whichever_way {
+    ($($test:ident)*) => { $(mod $test {
+        use super::{deck, In};
+        #[tokio::test(flavor = "multi_thread")]
+        async fn over_the_socket() {
+            super::$test(deck(In::Socket).await).await;
+        }
+        #[tokio::test(flavor = "multi_thread")]
+        async fn over_two_pipes() {
+            super::$test(deck(In::Pipes).await).await;
+        }
+        #[tokio::test(flavor = "multi_thread")]
+        async fn from_a_paired_machine() {
+            super::$test(deck(In::Peer).await).await;
+        }
+    })* };
+}
+
+whichever_way! {
+    a_session_outlives_the_client_that_started_it
+    all_may_watch_a_session_and_the_last_to_ask_may_type
+    a_shell_goes_with_the_session_it_is_beside_or_with_its_folder
+    a_process_that_does_not_read_holds_up_nothing_but_itself
+    input_arrives_in_the_order_it_was_typed
+    a_session_that_has_ended_can_still_be_read
+    a_start_that_fails_changes_nothing
+    a_client_that_leaves_while_starting_holds_nothing
+    the_others_hear_that_the_list_changed
+    a_project_is_added_and_taken_off_without_a_file_dialog
+    it_makes_way_only_when_nothing_runs
+}
+
 struct Deck {
     daemon: Arc<Daemon>,
     dir: tempfile::TempDir,
+    way: In,
+    /// The machine the clients are on, when they are on another.
+    device: Option<(tempfile::TempDir, iroh::Endpoint, Arc<Peers>)>,
 }
 
 impl Drop for Deck {
@@ -19,18 +66,43 @@ impl Drop for Deck {
     }
 }
 
-async fn deck() -> Deck {
+async fn deck(way: In) -> Deck {
     let dir = tempfile::tempdir().unwrap();
     let (ear, _due) = Ear::new();
     let host = Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() };
     let core = Arc::new(Core::new(dir.path().to_path_buf(), ear.clone(), host));
     let daemon = Daemon::new(core, ear, true);
     tokio::spawn(daemon.clone().serve(listen(dir.path()).unwrap()));
-    Deck { daemon, dir }
+    let mut deck = Deck { daemon, dir, way, device: None };
+    if way != In::Socket {
+        let peers = Peers::open(deck.dir.path(), crate::peer::Reach::Here).unwrap();
+        deck.daemon.open_to(peers.clone());
+        let ticket = deck.over_socket().await.0.call("pair_device", Value::Null).await.unwrap();
+        let (dir, ep) = device().await;
+        crate::peer::pair(&ep, peers.addr().unwrap(), ticket["code"].as_str().unwrap(), "Laptop").await.unwrap();
+        deck.device = Some((dir, ep, peers));
+    }
+    deck
 }
 
 impl Deck {
     async fn client(&self) -> (Client, Arrivals) {
+        match (&self.device, self.way) {
+            (Some((_, ep, peers)), In::Peer) => from_device(ep, peers.addr().unwrap()).await.unwrap(),
+            (Some((_, ep, peers)), _) => {
+                let (dir, me, device) = (self.dir.path().to_path_buf(), peers.id().to_string(), ep.id().to_string());
+                let (here, there) = tokio::io::duplex(8 * 1024);
+                tokio::spawn(async move {
+                    let (from, to) = tokio::io::split(there);
+                    let _ = stdio::carry(&dir, &me, &device, from, to).await;
+                });
+                let (client, arrivals, _) = client::connect(here, &Hello::client("1")).await.unwrap();
+                (client, arrivals)
+            }
+            (None, _) => self.over_socket().await,
+        }
+    }
+    async fn over_socket(&self) -> (Client, Arrivals) {
         let stream = UnixStream::connect(socket(self.dir.path())).await.unwrap();
         let (client, arrivals, _) = client::connect(stream, &Hello::client("1")).await.unwrap();
         (client, arrivals)
@@ -105,7 +177,7 @@ fn every_command_of_the_app_is_served_or_is_said_not_to_be() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_name_listed_is_one_the_daemon_knows() {
-    let deck = deck().await;
+    let deck = deck(In::Socket).await;
     let (c, _a) = deck.client().await;
     // Parameters of the wrong shape, so that nothing is run.
     for name in methods::TABLE.iter().chain(methods::HERE) {
@@ -117,9 +189,7 @@ async fn every_name_listed_is_one_the_daemon_knows() {
 }
 
 /// What the daemon is for.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_session_outlives_the_client_that_started_it() {
-    let deck = deck().await;
+async fn a_session_outlives_the_client_that_started_it(deck: Deck) {
     let (first, mut heard) = deck.client().await;
     run(&first, "s", "echo one; read x; echo got-$x; read y").await;
     let seen = until(&mut heard, "one").await;
@@ -142,9 +212,7 @@ async fn a_session_outlives_the_client_that_started_it() {
     until(&mut heard, "got-two").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn all_may_watch_a_session_and_the_last_to_ask_may_type() {
-    let deck = deck().await;
+async fn all_may_watch_a_session_and_the_last_to_ask_may_type(deck: Deck) {
     let ((a, mut a_heard), (b, mut b_heard)) = (deck.client().await, deck.client().await);
     run(&a, "s", "while read x; do echo got-$x; done").await;
     b.call("attach_session", json!({ "session": "s" })).await.unwrap();
@@ -172,9 +240,7 @@ async fn all_may_watch_a_session_and_the_last_to_ask_may_type() {
     until(&mut a_heard, "got-two").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_shell_goes_with_the_session_it_is_beside_or_with_its_folder() {
-    let deck = deck().await;
+async fn a_shell_goes_with_the_session_it_is_beside_or_with_its_folder(deck: Deck) {
     let (c, mut heard) = deck.client().await;
     let copy = tempfile::tempdir().unwrap();
     for s in ["a", "b", "c"] {
@@ -201,9 +267,7 @@ async fn a_shell_goes_with_the_session_it_is_beside_or_with_its_folder() {
 }
 
 /// A key typed at an agent that has hung must not take the connection with it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_process_that_does_not_read_holds_up_nothing_but_itself() {
-    let deck = deck().await;
+async fn a_process_that_does_not_read_holds_up_nothing_but_itself(deck: Deck) {
     let (c, mut heard) = deck.client().await;
     run(&c, "deaf", "stty raw -echo; echo ready; exec sleep 600").await;
     until(&mut heard, "ready").await;
@@ -225,9 +289,7 @@ async fn a_process_that_does_not_read_holds_up_nothing_but_itself() {
     assert_eq!(listed(&c, "deaf").await, Value::Null);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn input_arrives_in_the_order_it_was_typed() {
-    let deck = deck().await;
+async fn input_arrives_in_the_order_it_was_typed(deck: Deck) {
     let (c, mut heard) = deck.client().await;
     run(&c, "s", "stty -echo; echo ready; read x; echo got-$x-end").await;
     until(&mut heard, "ready").await;
@@ -247,9 +309,7 @@ async fn input_arrives_in_the_order_it_was_typed() {
 
 /// An exit overtakes output on the wire, so the list says one thing and the end of
 /// the output another, and neither may be missing.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_session_that_has_ended_can_still_be_read() {
-    let deck = deck().await;
+async fn a_session_that_has_ended_can_still_be_read(deck: Deck) {
     let (c, mut heard) = deck.client().await;
     run(&c, "s", "seq 1 20000; exit 3").await;
     let first = soon("the end", to_the_end(&mut heard)).await;
@@ -267,9 +327,7 @@ async fn a_session_that_has_ended_can_still_be_read() {
     assert_eq!(code(&c, "write_session", json!({ "session": "s", "data": "x" })).await, Code::NoSession);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_start_that_fails_changes_nothing() {
-    let deck = deck().await;
+async fn a_start_that_fails_changes_nothing(deck: Deck) {
     let (c, mut heard) = deck.client().await;
     run(&c, "s", "echo one; read x; echo got-$x").await;
     let again = json!({ "session": "s", "cwd": "/tmp", "command": "echo two", "cols": 80, "rows": 24 });
@@ -293,9 +351,7 @@ async fn a_start_that_fails_changes_nothing() {
 }
 
 /// Nobody is left holding what a client started on its way out.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_client_that_leaves_while_starting_holds_nothing() {
-    let deck = deck().await;
+async fn a_client_that_leaves_while_starting_holds_nothing(deck: Deck) {
     for i in 0..20 {
         let (c, heard) = deck.client().await;
         let session = format!("s{i}");
@@ -317,9 +373,7 @@ async fn a_client_that_leaves_while_starting_holds_nothing() {
 }
 
 /// Two windows and a phone may be open. What one does, the others have to draw.
-#[tokio::test(flavor = "multi_thread")]
-async fn the_others_hear_that_the_list_changed() {
-    let deck = deck().await;
+async fn the_others_hear_that_the_list_changed(deck: Deck) {
     let ((a, _a), (_b, mut heard)) = (deck.client().await, deck.client().await);
     run(&a, "s", "read x").await;
     let changed = |e: &Arrival| matches!(e, Arrival::Event { event, .. } if event == "sessions://changed");
@@ -329,9 +383,7 @@ async fn the_others_hear_that_the_list_changed() {
 }
 
 /// A project can be begun from a window on another machine, and the rest hear of it.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_project_is_added_and_taken_off_without_a_file_dialog() {
-    let deck = deck().await;
+async fn a_project_is_added_and_taken_off_without_a_file_dialog(deck: Deck) {
     let ((a, _a), (_b, mut heard)) = (deck.client().await, deck.client().await);
     let (_code, shop) = crate::work::copy::tests::project();
     let changed = |e: &Arrival| matches!(e, Arrival::Event { event, .. } if event == "workspaces://changed");
@@ -351,9 +403,7 @@ async fn a_project_is_added_and_taken_off_without_a_file_dialog() {
 }
 
 /// An update must not cost anybody a session, nor start one in what is stopping.
-#[tokio::test(flavor = "multi_thread")]
-async fn it_makes_way_only_when_nothing_runs() {
-    let deck = deck().await;
+async fn it_makes_way_only_when_nothing_runs(deck: Deck) {
     let (c, _heard) = deck.client().await;
     run(&c, "s", "read x").await;
     assert_eq!(c.call("make_way", Value::Null).await.unwrap(), false);
@@ -392,8 +442,8 @@ async fn device() -> (tempfile::TempDir, iroh::Endpoint) {
 
 /// A device's connection, as far as it gets: the protocol, or why it was refused.
 async fn from_device(ep: &iroh::Endpoint, host: iroh::EndpointAddr) -> Result<(Client, Arrivals), crate::peer::Unreached> {
-    let (_, client, arrivals, _) = soon("the connection", crate::peer::attach(ep, host, &Hello::client("1"))).await?;
-    Ok((client, arrivals))
+    let reached = soon("the connection", crate::peer::attach(ep, host, &Hello::client("1"))).await?;
+    Ok((reached.client, reached.arrivals))
 }
 
 fn not_paired(attached: Result<(Client, Arrivals), crate::peer::Unreached>) -> String {
@@ -406,7 +456,7 @@ fn not_paired(attached: Result<(Client, Arrivals), crate::peer::Unreached>) -> S
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_revoked() {
-    let deck = deck().await;
+    let deck = deck(In::Socket).await;
     let peers = crate::peer::Peers::open(deck.dir.path(), crate::peer::Reach::Here).unwrap();
     deck.daemon.open_to(peers.clone());
     assert!(peers.addr().is_none(), "nothing paired, so on no network");
@@ -432,6 +482,14 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
     run(&there, "far", "echo over-the-peer").await;
     there.call("attach_session", json!({ "session": "far" })).await.unwrap();
     until(&mut arrivals, "over-the-peer").await;
+    let said = there.call("let_device_in", json!({ "id": phone.id().to_string(), "name": "Phone" })).await.unwrap_err();
+    assert!(said.message.contains("at the machine itself"), "{said:?}");
+    let itself: crate::peer::LetIn = serde_json::from_value(
+        here.call("let_device_in", json!({ "id": phone.id().to_string(), "name": "Phone" })).await.unwrap()).unwrap();
+    assert_eq!((itself.host, itself.relay), (peers.id().to_string(), None));
+    from_device(&phone, host.clone()).await.unwrap_or_else(|e| panic!("let in without a code: {e}"));
+    assert!(here.call("revoke_device", json!({ "id": phone.id().to_string() })).await.unwrap() == json!(true));
+    assert!(here.call("let_device_in", json!({ "id": "nobody", "name": "x" })).await.is_err());
     for method in ["list_devices", "pair_device"] {
         let said = there.call(method, Value::Null).await.unwrap_err();
         assert!(said.message.contains("at the machine itself"), "{method}: {said:?}");
@@ -466,4 +524,29 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
     soon("the revoked connection to close", async { while arrivals.recv().await.is_some() {} }).await;
     let refused = not_paired(from_device(&laptop, host).await);
     assert!(refused.contains("not paired"), "{refused}");
+}
+
+/// Whoever comes in over ssh is asked for the same as over iroh, and let go of when
+/// it stops being so.
+#[tokio::test(flavor = "multi_thread")]
+async fn pipes_carry_a_paired_device_to_the_machine_it_means_and_no_other() {
+    let deck = deck(In::Pipes).await;
+    let (_, ep, peers) = deck.device.as_ref().unwrap();
+    let (me, laptop) = (peers.id().to_string(), ep.id().to_string());
+    let carry = |machine: String, device: String| {
+        let dir = deck.dir.path().to_path_buf();
+        async move { soon("an answer", stdio::carry(&dir, &machine, &device, tokio::io::empty(), tokio::io::sink())).await }
+    };
+    assert_eq!(carry(me.clone(), me.clone()).await, Err(stdio::No::NotPaired));
+    let elsewhere = carry(laptop.clone(), laptop.clone()).await.unwrap_err().to_string();
+    assert!(elsewhere.contains("another machine"), "{elsewhere}");
+
+    let (_client, mut arrivals) = deck.client().await;
+    let (here, _) = deck.over_socket().await;
+    here.call("revoke_device", json!({ "id": laptop })).await.unwrap();
+    soon("the connection to close", async { while arrivals.recv().await.is_some() {} }).await;
+
+    let empty = tempfile::tempdir().unwrap();
+    let nobody = stdio::carry(empty.path(), &me, &laptop, tokio::io::empty(), tokio::io::sink()).await.unwrap_err().to_string();
+    assert!(nobody.contains("not running"), "{nobody}");
 }

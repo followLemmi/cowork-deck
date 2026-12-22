@@ -2,7 +2,7 @@
  *  this one either way (ADR-0023). What is paired is always this machine's to say,
  *  so all of it is asked of this machine's daemon, whichever one is looked at. */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { Host } from "./host";
+import type { Host, Way } from "./host";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
 
@@ -115,8 +115,14 @@ export interface Looking {
   choose: (machine: string | null) => void;
 }
 
+const WAYS: Record<Way, { name: string; means: string }> = {
+  direct: { name: "direct", means: "Straight to the machine" },
+  relayed: { name: "relayed", means: "Through a relay, which cannot read what passes" },
+  ssh: { name: "SSH", means: "Over SSH, because neither a direct connection nor the relay got through. They are tried first each time it reconnects." },
+};
+
 /** Under the sidebar's header: which machine this is, and the way to the others. */
-export function MachineLine({ looking, direct, go }: { looking: Looking; direct: boolean | null; go: () => void }) {
+export function MachineLine({ looking, way, go }: { looking: Looking; way: Way | null; go: () => void }) {
   const { me, hosts } = useSyncExternalStore(looking.machines.watch, looking.machines.read);
   const { current, choose } = looking;
   const here = `This machine${me ? ` · ${me.name}` : ""}`;
@@ -132,11 +138,7 @@ export function MachineLine({ looking, direct, go }: { looking: Looking; direct:
           <Icon name="chevron" />
         </span>
       ) : <span className="cut">{here}</span>}
-      {current && direct !== null && (
-        <span className={`route ${direct ? "direct" : ""}`} title={direct ? "Straight to the machine" : "Through a relay, which cannot read what passes"}>
-          {direct ? "direct" : "relayed"}
-        </span>
-      )}
+      {current && way && <span className={`route ${way}`} title={WAYS[way].means}>{WAYS[way].name}</span>}
       <Button className="square" aria-label="Machines" title="Pair machines" onClick={go}><Icon name="plus" /></Button>
     </div>
   );
@@ -184,7 +186,8 @@ export function MachinesPage({ looking }: { looking: Looking }) {
       <h2 className="title">Machines</h2>
       <p className="lead">
         Machines reach each other by key, from any network, with no port opened. The connection goes straight between them where it can, and
-        through a relay where it cannot; the relay forwards what it cannot read.
+        through a relay where it cannot; the relay forwards what it cannot read. A machine set up over SSH is reached that way when neither
+        gets through.
       </p>
       {problem && <p className="bad" role="alert">{problem}</p>}
       {note && <p className="note" role="status">{note}</p>}

@@ -170,13 +170,21 @@ cowork-deckd status --on <machine id>   # from a paired machine: is it there, an
 ```
 
 The new window does the same on its Machines page, and `pair` keeps the machine in `hosts.json`: the
-window then offers it under the sidebar's header, with whether the connection is direct or relayed. While
+window then offers it under the sidebar's header, with whether the connection is direct, relayed or over SSH. While
 another machine is looked at, its daemon answers everything; what is paired is still this machine's own.
 
 The connection goes straight between the two machines where it can, and through a relay where it cannot.
 The relay forwards what it cannot read: it sees which keys talk, when and how much, and never what is said.
 It is our own (`relay/`), which a release is built to use; the lookup that finds a machine by its key is
 iroh's. A daemon with nothing paired opens no connection at all until a code is asked for.
+
+Some networks let neither through. A machine that was set up over SSH is then reached over SSH: when the
+connection has not been made in four seconds, `ssh <host>` is started beside it, runs `cowork-deckd --stdio`
+there, and carries the same protocol; whichever gets through first is used. Its ports are forwarded by ssh
+too. The window says "SSH" where it otherwise says "direct" or "relayed", and it goes back to the peer
+connection when it next reconnects and that works again. Setting a machine up needs nothing but SSH either. The host's list of paired machines holds here as
+well: unpairing closes such a connection within a second or so. It does not take the SSH key off that
+machine, and whoever can sign in there can do all that its user can.
 
 ```bash
 cowork-deckd relay                   # which relay this machine goes through
