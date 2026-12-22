@@ -57,7 +57,7 @@ import { PrController } from "./pr-controller";
 import { holdRefits, settleMs } from "./motion";
 import {
   boardPollMs, needsCloseConfirmation,
-  fsRootOf, repoFromIssueUrl, sourceOf,
+  fsRootOf, repoFromIssueUrl, sourceOf, trackerOf,
 } from "./issues";
 import { HistoryView } from "./history";
 import { reconcileParams, type RunFilters } from "./runs";
@@ -2544,11 +2544,11 @@ export function startApp(role: WindowRole): Promise<void> {
    *  and is returned as null by the caller — a folder that happens to be the
    *  project's default is not the same fact as a folder somebody chose. */
   function describeTaskSource(ws: Workspace): string {
-    const provider = ws.tracker?.providers[0] ?? null;
+    const provider = trackerOf(ws.tracker);
+    if ((ws.tracker?.providers.length ?? 0) > 1) return "several on record; choose one in its settings";
     if (sourceOf(ws.tracker) === "github") {
-      return ws.github?.login
-        ? `issues in this repository, as ${ws.github.login}`
-        : "issues in this repository";
+      const repo = provider && "repo" in provider ? provider.repo : "this repository";
+      return ws.github?.login ? `issues in ${repo}, as ${ws.github.login}` : `issues in ${repo}`;
     }
     /* The folder is two rows above, so this does not repeat it: `.cowork/tasks`
        alone means "in this workspace", and a path here means "somewhere else". */

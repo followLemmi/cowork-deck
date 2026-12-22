@@ -385,9 +385,13 @@ impl Core {
     /// the frontend only calls it when the open page came back full — a shorter page
     /// *is* the total.
     pub fn issue_totals(&self, workspace_id: String) -> Result<IssueTotalsView, String> {
-        let facts = repo_facts_for(self, &workspace_id)?;
-        let out =
-            run_gh_for_workspace(self, &workspace_id, &issue_totals_argv_with_headers(&facts.repo))?;
+        let ws = self.store().workspaces().into_iter().find(|w| w.id == workspace_id);
+        let named = ws.as_ref().and_then(super::tracker::tracker_kind).and_then(|k| match k {
+            super::tracker::TrackerKind::GitHub { repo } => repo,
+            super::tracker::TrackerKind::Fs { .. } => None,
+        });
+        let repo = super::tracker::issue_repo_for(self, &workspace_id, named.as_ref())?;
+        let out = run_gh_for_workspace(self, &workspace_id, &issue_totals_argv_with_headers(&repo))?;
         let (remaining, body) = split_gh_response(&out);
         let t = crate::tasks::gh_issues::parse_issue_totals(body)?;
         Ok(IssueTotalsView { open: t.open, closed: t.closed, rate_remaining: remaining })

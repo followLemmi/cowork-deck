@@ -217,7 +217,8 @@ pub fn adopt(root: &Path, local: &[Workspace], local_skills: &[Skill]) -> Adopte
                 clone_from: wire.repo.clone(),
             });
         }
-        if wire.tracker_needs_path && !folding {
+        let has_one = merged.tracker.as_ref().is_some_and(|t| t.one().is_some());
+        if wire.tracker_needs_path && !has_one && !folding {
             out.questions.push(Question::NeedsBoardPath {
                 workspace_id: merged.id.clone(),
                 name: merged.name.clone(),
@@ -771,9 +772,9 @@ mod tests {
         let r = root("board");
         let mut w = ws("ws-1", "deck", "/elsewhere/deck");
         w.tracker = Some(crate::model::TrackerConfig {
-            providers: vec![crate::model::TrackerProvider::Fs {
+            tracker: crate::model::Tracked::One(crate::model::TrackerProvider::Fs {
                 root: crate::model::TrackerRoot::Path { path: "/elsewhere/vault".into() },
-            }],
+            }),
             previous_location: None,
             version: 3,
         });
@@ -785,6 +786,11 @@ mod tests {
             "{:?}",
             a.questions
         );
+
+        // Where the folder is known, there is nothing to ask.
+        let a = adopt(&r, &[w], &[]);
+        assert!(!a.questions.iter().any(|q| matches!(q, Question::NeedsBoardPath { .. })), "{:?}", a.questions);
+        assert!(a.workspaces[0].tracker.as_ref().unwrap().one().is_some());
     }
 
     #[test]

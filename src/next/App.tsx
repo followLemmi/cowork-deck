@@ -118,7 +118,8 @@ export function App({ deck, looking, wanted, seen }: {
           <New key={here.joining?.id ?? here.chat?.id ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} canTask={canTask}
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
-            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} />
+            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues}
+            settle={(workspace) => go({ at: "recipe", workspace })} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}

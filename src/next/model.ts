@@ -6,7 +6,20 @@ export interface Workspace {
   name: string;
   path: string;
   color: string;
+  /** Its tracker as it is kept: a list, for older versions' sake. See {@link trackersOf}. */
+  tracker?: { providers: Tracker[] } | null;
 }
+
+/** `TrackerProvider` in the core. One this version does not know is kept as it is. */
+export interface Tracker {
+  type: string;
+  root?: { kind: "project" } | { kind: "path"; path: string };
+  repo?: string;
+}
+
+/** What is on record as a workspace's tracker. More than one means that the person
+ *  has yet to say which, and none of them is used. */
+export const trackersOf = (w: Workspace): Tracker[] => w.tracker?.providers ?? [];
 
 /** `SessionState` in the core. */
 export type Reported = "idle" | "working" | "waitingInput" | "done" | "ended" | "error";

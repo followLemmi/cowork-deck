@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { Composer } from "./Composer";
 import { addToDraft } from "./drafts";
 import type { Start } from "./deck";
-import type { Issue, Session, Workspace } from "./model";
-import { Choice, Icon } from "./parts";
+import { trackersOf, type Issue, type Session, type Workspace } from "./model";
+import { Button, Choice, Icon } from "./parts";
 
 const LAST = "cowork.workspace";
 const KIND = "cowork.new";
@@ -17,7 +17,7 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
-export function New({ workspaces, workspace, chat, joining, canTask, start, join, issues }: {
+export function New({ workspaces, workspace, chat, joining, canTask, start, join, issues, settle }: {
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
   workspace: string | null;
@@ -30,6 +30,8 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
   join?: (task: string, text: string, files: string[]) => Promise<unknown>;
   /** The open issues in a workspace's tracker. */
   issues?: (workspaceId: string) => Promise<Issue[]>;
+  /** Go to the page of a workspace that has something to be settled. */
+  settle?: (workspaceId: string) => void;
 }) {
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
@@ -37,7 +39,9 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
   const [last, setKind] = useState(() => (localStorage.getItem(KIND) === "chat" ? "chat" : "task"));
   const kind: Kind = canTask && here.length > 0 ? (last as Kind) : "chat";
   const id = here.some((w) => w.id === chosen) ? chosen : kind === "task" ? here[0].id : "";
-  const open = useIssues(kind === "task" && !chat && !joining ? id : "", issues);
+  const at = here.find((w) => w.id === id);
+  const several = kind === "task" && !!at && trackersOf(at).length > 1;
+  const open = useIssues(kind === "task" && !chat && !joining && !several ? id : "", issues);
   const [issue, pick] = useState("");
   const from = open.find((i) => i.id === issue);
   const draft = chat ? `task:${chat.id}` : from ? `issue:${id}:${from.id}` : "new";
@@ -102,6 +106,12 @@ export function New({ workspaces, workspace, chat, joining, canTask, start, join
           )}
         </div>
       </Composer>
+      {several && settle && (
+        <p className="unsettled">
+          {at.name} has more than one tracker on record, so none is used.
+          <Button look="edged" onClick={() => settle(id)}>Choose one</Button>
+        </p>
+      )}
     </div>
   );
 }
