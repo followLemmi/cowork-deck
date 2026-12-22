@@ -1456,6 +1456,8 @@ export interface AiUsage {
   account: string | null;
   plan: string | null;
   windows: LimitWindow[];
+  /** What is paid for beyond the plan, in words. Never part of a window. */
+  credit?: string | null;
   /** The **weakest** source among the windows, so it cannot over-claim. A row
    *  that prints one number prints that window's own source, not this. */
   source: UsageSource;

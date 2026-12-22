@@ -3,7 +3,7 @@
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached } from "./host";
 import { codeOf, messageOf } from "./host";
-import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, Standing, Task, Workspace } from "./model";
+import type { Checked, Exit, Goal, Heavy, Info, Issue, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, Task, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -136,6 +136,14 @@ export class Deck {
   readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
   readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
   readonly readProfiles = () => this.host.call<ReadProfiles>("read_profiles", {});
+  /** The last answer of `readUsage`, to show while the next is on its way. */
+  usage: RuntimeUsage[] | null = null;
+  /** What each runtime's own login has left. The daemon asks the runtimes themselves, a few
+   *  minutes apart at most, so it takes seconds now and then. Not every AI it knows of is a runtime. */
+  readonly readUsage = async (): Promise<RuntimeUsage[]> => {
+    const [{ runtimes }, all] = await Promise.all([this.readProfiles(), this.host.call<Usage[]>("usage_snapshot", { force: false })]);
+    return (this.usage = runtimes.map((runtime) => ({ runtime, usage: all.find((u) => u.provider === runtime.id) ?? null })));
+  };
   readonly saveProfile = (profile: Profile) => this.host.call<Profile>("save_profile", { profile });
   readonly removeProfile = (id: string) => this.host.call<ReadProfiles>("remove_profile", { id });
   /** `null` for the runtime's own settings. */

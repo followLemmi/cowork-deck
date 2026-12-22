@@ -6,6 +6,7 @@ import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import type { Profile, ReadProfiles, Workspace } from "./model";
 import { Button, Choice } from "./parts";
+import { profileUsage, useUsage } from "./Usage";
 
 type KeyFrom = "own" | "variable" | "command";
 
@@ -66,6 +67,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
   const [draft, edit] = useState<Draft | null>(null);
   const [said, say] = useState<{ text: string; bad: boolean } | null>(null);
   const id = workspace.id;
+  const usage = useUsage(deck);
 
   useEffect(() => {
     let left = false;
@@ -148,6 +150,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
             <span className="what">
               <span className="name">{runtime.name}'s own settings</span>
               <span className="dim">Its own login, model and endpoint</span>
+              <span className="dim">{profileUsage(null, runtime, usage)}</span>
             </span>
           </label>
         </li>
@@ -158,6 +161,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
               <span className="what">
                 <span className="name">{p.name}</span>
                 <span className="dim">{about(p, read.runtimes)}</span>
+                <span className="dim">{profileUsage(p, read.runtimes.find((r) => r.id === p.runtime), usage)}</span>
               </span>
             </label>
             <Button look="plain" aria-label={`Change ${p.name}`} onClick={() => { say(null); edit(draftOf(p, keyOf(p.runtime))); }}>Change</Button>

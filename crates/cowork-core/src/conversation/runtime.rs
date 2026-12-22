@@ -155,6 +155,9 @@ pub trait Runtime: Send + Sync {
     fn endpoint(&self, address: &str) -> Vec<(String, String)>;
     /// The variable it reads a key from, offered when a profile is made.
     fn key(&self) -> &'static str;
+    /// The variables that take it to an account other than its own login's, so that the
+    /// limits of that login are not taken for a profile's.
+    fn elsewhere(&self) -> &'static [&'static str];
     /// Variables it must not inherit from the daemon's environment.
     fn unset(&self, inherited: &mut dyn Iterator<Item = String>) -> Vec<String>;
     /// A new name for a message.
