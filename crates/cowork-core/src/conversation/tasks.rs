@@ -45,7 +45,7 @@ impl Conversations {
         self.shared.open_for_work()?;
         self.shared.may_run(Some(&workspace_id))?;
         // Read before anything is made: an issue that cannot be read leaves nothing behind.
-        let card = issue.map(|id| self.shared.core.tasks_resolve(workspace_id.clone(), id)).transpose().map_err(failed)?;
+        let card = issue.map(|id| self.shared.core.tasks_read(&workspace_id, &id)).transpose().map_err(failed)?;
         let title = card.as_ref().map_or(title, |c| c.title.clone());
         let mut told = Vec::new();
         if let Some(card) = &card {

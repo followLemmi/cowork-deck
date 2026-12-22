@@ -23,6 +23,7 @@ const ICONS = {
   close: <path d="m5 5 6 6M11 5l-6 6" />,
   up: <path d="M8 12.500v-9M4.500 7 8 3.500 11.500 7" />,
   down: <path d="M8 3.500v9M4.500 9 8 12.500 11.500 9" />,
+  issue: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="1.100" /></>,
   goal: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="2.500" /><circle cx="8" cy="8" r=".6" fill="currentColor" stroke="none" /></>,
 };
 

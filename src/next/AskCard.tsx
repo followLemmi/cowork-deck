@@ -1,8 +1,9 @@
 /** Something the agent may not go on without, answered where it is asked. */
 import { useState, type FormEvent } from "react";
-import { subject, toolName } from "./blocks";
+import { CREATE, MOVE, subject, toolName } from "./blocks";
 import type { Ask, Question, Reply } from "./chat";
 import { messageOf } from "./host";
+import { Markdown } from "./Markdown";
 import { Button, Mark } from "./parts";
 import { BudgetCard, MessagesCard, PlanCard } from "./Started";
 
@@ -99,6 +100,32 @@ function Permission({ ask, cwd, answer }: Props) {
   );
 }
 
+/** An issue to be filed as it would read, or one to be put into another state. */
+function IssueChange({ ask, answer }: Props) {
+  const [why, setWhy] = useState("");
+  const { sending, problem, reply } = useReply(answer);
+  const { id, title, body, state } = ask.input as { id?: string; title?: string; body?: string; state?: string };
+  const files = ask.tool === CREATE;
+  return (
+    <form className="ask sheet" onSubmit={(e) => { e.preventDefault(); if (why.trim()) reply({ allow: false, message: why }); }}>
+      <h3><Mark status="needsYou" label={false} />{files ? "File this issue?" : `Move this issue to ${state}?`}</h3>
+      <By ask={ask} />
+      <div className="issue-text" tabIndex={0}>
+        <p className="name">{title || id}</p>
+        {body?.trim() && <Markdown text={body} />}
+      </div>
+      {ask.reason && <p className="dim">{ask.reason}</p>}
+      <input type="text" className="field" aria-label="Why not" placeholder="If not, say why. The agent reads this"
+        value={why} onChange={(e) => setWhy(e.target.value)} />
+      {problem}
+      <div className="go">
+        <Button look="filled" disabled={sending} onClick={() => reply({ allow: true })}>{files ? "File it" : "Move it"}</Button>
+        <Button disabled={sending} onClick={() => reply({ allow: false, message: why })}>{files ? "Don't file" : "Don't move"}</Button>
+      </div>
+    </form>
+  );
+}
+
 function About({ ask, answer }: Props) {
   const Card = { plan: PlanCard, budget: BudgetCard, messages: MessagesCard }[ask.about!];
   return <Card ask={ask} {...useReply(answer)} />;
@@ -106,5 +133,6 @@ function About({ ask, answer }: Props) {
 
 export function AskCard(props: Props) {
   if (props.ask.about) return <About {...props} />;
+  if (props.ask.tool === CREATE || props.ask.tool === MOVE) return <IssueChange {...props} />;
   return props.ask.tool === "AskUserQuestion" ? <Questions {...props} /> : <Permission {...props} />;
 }
