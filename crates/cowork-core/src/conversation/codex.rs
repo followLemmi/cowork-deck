@@ -18,7 +18,7 @@ use super::chat::Verdict;
 use super::door::Door;
 use super::log::Log;
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
-use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Start};
+use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Spent, Start};
 use crate::work::profiles::Profile;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -65,7 +65,7 @@ impl Runtime for Codex {
         }
         let door = Door::open().map_err(|e| format!("Codex cannot be held to the rules here: {e}."))?;
         let command = door.command(&start.core.reporter_path);
-        let args = args(&command, start.profile);
+        let args = args(&command, start.tools.as_ref(), start.profile);
         Ok(Opened { args, link: Box::new(Talk::new(command, start)), door: Some(door) })
     }
 
@@ -101,11 +101,16 @@ fn toml(text: &str) -> String {
     Value::from(text).to_string()
 }
 
-fn args(command: &str, profile: Option<&Profile>) -> Vec<String> {
+fn args(command: &str, tools: Option<&(String, Vec<String>)>, profile: Option<&Profile>) -> Vec<String> {
     let mut set = vec![
         format!("hooks.PreToolUse=[{{hooks=[{{type=\"command\",command={},timeout={PATIENCE},onFailure=\"block\"}}]}}]", toml(command)),
         "features.multi_agent=false".to_string(),
     ];
+    if let Some((program, given)) = tools {
+        let given = given.iter().map(|a| toml(a)).collect::<Vec<_>>().join(",");
+        // Longer than a call that waits for sessions ever takes.
+        set.push(format!("mcp_servers.{}={{command={},args=[{given}],tool_timeout_sec=3600}}", super::spawn::SERVER, toml(program)));
+    }
     if let Some(p) = profile.filter(|p| p.endpoint.is_some() || p.credential.is_some()) {
         let key = p.credential.as_ref().map(|c| format!(",env_key={}", toml(&c.variable))).unwrap_or_default();
         set.push(format!("model_provider={}", toml(PROVIDER)));
@@ -143,6 +148,7 @@ struct Talk {
     passed: HashSet<String>,
     /// The calls to connected services that go on, by call.
     services: HashMap<String, String>,
+    spent: Option<Spent>,
 }
 
 impl Talk {
@@ -163,6 +169,7 @@ impl Talk {
             asked: HashMap::new(),
             passed: HashSet::new(),
             services: HashMap::new(),
+            spent: None,
         }
     }
 
@@ -325,7 +332,7 @@ impl Talk {
                 let input = json!({ "questions": questions });
                 Heard::Ask(Ask {
                     id, call: String::new(), item: None, tool: "AskUserQuestion".into(), input: cut_all(&input), whole: input,
-                    reason: None, by: None, can_always: false, always: Value::Null,
+                    reason: None, about: None, by: None, can_always: false, always: Value::Null,
                 })
             }
             _ => Heard::Unsupported(id),
@@ -435,6 +442,12 @@ impl Link for Talk {
                 }
                 _ => Heard::Nothing,
             },
+            "thread/tokenUsage/updated" => {
+                let all = &p["tokenUsage"]["total"];
+                let count = |name: &str| all[name].as_u64().unwrap_or(0);
+                self.spent = Some(Spent::All((count("inputTokens") + count("outputTokens")).saturating_sub(count("cachedInputTokens"))));
+                Heard::Nothing
+            }
             "turn/started" => {
                 self.turn = text(&p["turn"]["id"]);
                 Heard::Busy(Activity::Thinking)
@@ -476,6 +489,10 @@ impl Link for Talk {
             // Much of it is for clients that show more than the conversation.
             _ => Heard::Nothing,
         }
+    }
+
+    fn spent(&mut self) -> Option<Spent> {
+        self.spent.take()
     }
 
     fn say(&mut self, said: Said) -> Vec<Value> {
@@ -620,13 +637,16 @@ mod tests {
 
     #[test]
     fn a_profile_with_an_endpoint_or_a_key_is_a_provider_of_its_own() {
-        assert!(!args("hook", None).iter().any(|a| a.contains("model_provider")));
+        assert!(!args("hook", None, None).iter().any(|a| a.contains("model_provider")));
+        let tools = ("/app/cowork_report".to_string(), vec!["tools".to_string(), "4100".into(), "word".into()]);
+        assert_eq!(args("hook", Some(&tools), None).last().unwrap(),
+            r#"mcp_servers.cowork={command="/app/cowork_report",args=["tools","4100","word"],tool_timeout_sec=3600}"#);
         let key = Credential { variable: "KEY".into(), from: Source::Variable { name: "X".into() } };
         let profile = Profile { name: "My \"own\"".into(), endpoint: Some("https://llm.example.com/v1".into()), credential: Some(key.clone()), ..Profile::default() };
-        assert_eq!(args("hook", Some(&profile)).last().unwrap(),
+        assert_eq!(args("hook", None, Some(&profile)).last().unwrap(),
             r#"model_providers.cowork={name="My \"own\"",base_url="https://llm.example.com/v1",wire_api="responses",env_key="KEY"}"#);
         let profile = Profile { endpoint: None, credential: Some(key), ..profile };
-        assert!(args("hook", Some(&profile)).last().unwrap().contains(OPENAI));
+        assert!(args("hook", None, Some(&profile)).last().unwrap().contains(OPENAI));
     }
 
     #[test]
@@ -645,7 +665,7 @@ mod tests {
         let fresh = Talk {
             command: String::new(), cwd: "/work/shop".into(), task: true, resume: None, instructions: String::new(), model: None,
             first: "first".into(), thread: None, turn: None, stop: false, began: HashMap::new(), items: HashMap::new(),
-            asked: HashMap::new(), passed: HashSet::new(), services: HashMap::new(),
+            asked: HashMap::new(), passed: HashSet::new(), services: HashMap::new(), spent: None,
         };
         let (mut talk, mut log, mut said, mut heard) = (fresh, Log::default(), Vec::new(), Vec::new());
         for line in RECORDED.lines() {

@@ -73,6 +73,9 @@ const LIMITS: { key: keyof Limits; label: string; unit: string; min: number; max
   { key: "memory", label: "Memory for all agents", unit: "%", min: 25, max: 95 },
   { key: "containerMemory", label: "Memory for one container", unit: "GB", min: 1, max: 256 },
   { key: "containerCpus", label: "Processors for one container", unit: "", min: 1, max: 128 },
+  { key: "treeAgents", label: "Sessions one session has at work at once", unit: "", min: 1, max: 16 },
+  { key: "treeDepth", label: "How deep sessions start others", unit: "", min: 1, max: 5 },
+  { key: "treeTokens", label: "Tokens they use before you are asked", unit: "M", min: 1, max: 1000 },
 ];
 
 /** How many agents are at work on the machine and what they may take of it, which
@@ -110,7 +113,7 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
       </h3>
       {draft ? (
         <form className="limits" onSubmit={(e) => { e.preventDefault(); void submit(draft); }}>
-          {LIMITS.map(({ key, label, unit, min, max }) => (
+          {LIMITS.filter(({ key }) => draft[key] !== undefined).map(({ key, label, unit, min, max }) => (
             <label key={key}>
               <span>{label}</span>
               <span className="amount">

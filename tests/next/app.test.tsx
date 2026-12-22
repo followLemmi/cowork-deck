@@ -42,8 +42,8 @@ const headings = () => [...page.querySelectorAll("main h3")].map((h) => h.textCo
 
 it("opens on what needs a person", async () => {
   await open();
-  expect(headings()).toEqual(["Tests and builds1 running, 1 waiting", "Goals1", "Needs you3", "Failed2", "Working3", "In review1", "Finished6", "Idle2", "Planned2", "Done1", "Usage", "This machineTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room"]);
-  expect(page.querySelector(".count")?.textContent).toBe("5");
+  expect(headings()).toEqual(["Tests and builds1 running, 1 waiting", "Goals1", "Needs you4", "Failed2", "Working5", "In review1", "Finished7", "Idle2", "Planned2", "Done1", "Usage", "This machineTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room"]);
+  expect(page.querySelector(".count")?.textContent).toBe("6");
 });
 
 it("goes to a session and back", async () => {

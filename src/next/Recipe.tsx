@@ -109,13 +109,14 @@ function RemovePart({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
   );
 }
 
-const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes">, string, string])[] = [
+const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "sessions">, string, string])[] = [
   ["push", "Push commits", "git push, from the task's copy"],
   ["pullRequest", "Open a pull request", "gh pr create, and changing one"],
   ["merge", "Merge a pull request", "gh pr merge"],
   ["database", "Migrations and databases", "a migration, psql, mysql and the like"],
   ["containers", "Start containers", "docker run, docker compose up"],
 ];
+const STARTS = [["no", "Off"], ["ask", "Ask me"]] as const;
 const SAYS = [["ask", "Ask me"], ["allow", "Go ahead"]] as const;
 
 function RulesPart({ deck, id }: { deck: Deck; id: string }) {
@@ -157,6 +158,12 @@ function RulesPart({ deck, id }: { deck: Deck; id: string }) {
                 <Choice label={name} hidden value={draft[key]} options={SAYS} onChange={(to) => change({ [key]: to })} />
               </li>
             ))}
+            {draft.sessions !== undefined && (
+              <li className="rule">
+                <span className="what"><span className="name">Start other sessions</span><span className="dim">In any project. You see who does what, and approve each plan</span></span>
+                <Choice label="Start other sessions" hidden value={draft.sessions ? "ask" : "no"} options={STARTS} onChange={(to) => change({ sessions: to === "ask" })} />
+              </li>
+            )}
           </ul>
           <fieldset className="runtimes">
             <legend className="name">Who may work on it</legend>

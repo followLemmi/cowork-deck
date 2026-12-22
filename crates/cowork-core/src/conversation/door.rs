@@ -3,6 +3,8 @@
 //! (ADR-0020). It knocks on a port of this machine with a word only it was given, and
 //! an answer may take as long as a person does.
 //!
+//! The tools the deck gives an agent come in the same way, by `cowork_report tools`.
+//!
 //! Whoever is not answered is refused. The command says no when it cannot get in,
 //! when this is closed, and when the daemon is gone.
 
@@ -44,6 +46,12 @@ impl Door {
     /// The hook, as a line for a shell.
     pub fn command(&self, reporter: &str) -> String {
         format!("'{}' gate {} {}", reporter.replace('\'', r"'\''"), self.port, self.word)
+    }
+
+    /// A server of tools that brings what it is asked here, as a program and its
+    /// arguments.
+    pub fn tools(&self, reporter: &str) -> (String, Vec<String>) {
+        (reporter.into(), vec!["tools".into(), self.port.to_string(), self.word.clone()])
     }
 
     /// Hand on whatever is asked as `{"door": <who asks>, "asked": …}`, until this is

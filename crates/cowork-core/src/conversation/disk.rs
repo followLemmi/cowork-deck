@@ -3,6 +3,7 @@
 
 use super::files::Files;
 use super::model::{Item, Queued};
+use super::tree::Origin;
 use crate::model::SessionState;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,16 @@ pub struct Meta {
     /// The task it works on. Without one it is a chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<Work>,
+    /// The session that started it, when that was not a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Origin>,
+    /// The agent profile it was started with. Without one, its workspace's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Tokens it has used: read for the first time, or written. What the provider had
+    /// at hand from before is not counted.
+    #[serde(default)]
+    pub spent: u64,
 }
 
 fn before_there_were_two() -> String {

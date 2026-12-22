@@ -42,6 +42,9 @@ pub struct Rules {
     /// Migrations, and commands that may change a database.
     pub database: Say,
     pub containers: Say,
+    /// Its agents may propose to start other sessions. A person approves each plan
+    /// either way; without this they are not given the means.
+    pub sessions: bool,
     /// The runtimes that may work on the project, and so see its code.
     pub runtimes: Vec<String>,
 }
@@ -54,6 +57,7 @@ impl Default for Rules {
             merge: Say::Ask,
             database: Say::Ask,
             containers: Say::Ask,
+            sessions: false,
             runtimes: vec!["claude".into()],
         }
     }
@@ -78,6 +82,18 @@ impl Rules {
         }
         let name = RUNTIMES.iter().find(|(id, _)| *id == runtime).map_or(runtime, |(_, name)| name);
         Some(format!("The rules of this project do not let {name} work on it. They are on the project's page."))
+    }
+
+    /// The same, and nothing let go ahead that `other` asks about: for a session that
+    /// one of another project started.
+    pub fn within(mut self, other: &Rules) -> Rules {
+        let stricter = |a: &mut Say, b: Say| if b == Say::Ask { *a = Say::Ask };
+        stricter(&mut self.push, other.push);
+        stricter(&mut self.pull_request, other.pull_request);
+        stricter(&mut self.merge, other.merge);
+        stricter(&mut self.database, other.database);
+        stricter(&mut self.containers, other.containers);
+        self
     }
 
     /// Only runtimes there are, each once.
@@ -176,5 +192,15 @@ mod tests {
         let why = all.get("w").refuses("claude").unwrap();
         assert!(why.contains("do not let Claude Code work on it"), "{why}");
         assert!(all.save("../x", Rules::default()).is_err());
+    }
+
+    #[test]
+    fn rules_within_others_let_nothing_go_ahead_that_those_ask_about() {
+        let free = Rules { push: Say::Allow, merge: Say::Allow, runtimes: vec!["codex".into()], ..Rules::default() };
+        let other = Rules { push: Say::Allow, database: Say::Allow, ..Rules::default() };
+        let both = free.clone().within(&other);
+        assert_eq!((both.push, both.merge, both.database), (Say::Allow, Say::Ask, Say::Ask));
+        assert_eq!(both.runtimes, free.runtimes, "who may see the code is its own project's to say");
+        assert!(!serde_json::from_str::<Rules>("{}").unwrap().sessions, "written down before there was such a rule");
     }
 }

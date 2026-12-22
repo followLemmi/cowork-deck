@@ -581,3 +581,28 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .limits .amount .dim { width: 22px; }
 .limits .field { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
 .limits .actions { display: flex; gap: 10px; margin-top: 4px; }
+
+/* --- sessions that sessions start --- */
+.starts ul { display: grid; border-radius: 10px; background: var(--hover); }
+.starts li + li { border-top: 1px solid var(--line); }
+.starts summary { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; }
+.starts summary:focus-visible { outline-offset: -2px; }
+.starts .what { flex: 1; display: grid; gap: 1px; min-width: 0; }
+.starts .name { font-weight: 500; overflow-wrap: anywhere; }
+.starts .kind { flex: none; color: var(--mid); font-size: 12.5px; }
+.starts li pre { padding-top: 0; font: inherit; background: none; }
+.started li + li { border-top: 1px solid var(--line); }
+.started button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 42px; padding: 8px 12px 8px 14px; font-size: 13.5px; text-align: left; }
+.started button:hover:enabled { background: var(--hover); }
+.started button:focus-visible { outline-offset: -2px; }
+.started .name { flex: 0 1 auto; font-weight: 500; }
+.started .state { flex: 1 1 0; text-align: right; color: var(--mid); font-variant-numeric: tabular-nums; }
+.me.theirs { justify-self: start; background: none; }
+.me .from { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; color: var(--mid); font-size: 12.5px; white-space: nowrap; }
+.me .from button { color: inherit; }
+.me .from button:hover { color: var(--fg); text-decoration: underline; }
+.bar .parent { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 24%; color: var(--mid); }
+.bar .parent:hover { color: var(--fg); }
+.stop-which { display: grid; gap: 9px; padding: 4px 4px 12px 11px; font-size: 13.5px; }
+.stop-which .go { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 760px) { .starts summary { flex-wrap: wrap; } }

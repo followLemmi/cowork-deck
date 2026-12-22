@@ -105,6 +105,17 @@ const question: Ask = {
   ] }] },
 };
 
+const plan: Ask = {
+  id: "s1", item: null, tool: "mcp__cowork__start_sessions", reason: null, by: null, canAlways: false, about: "plan",
+  input: {
+    sessions: [
+      { title: "Write invoices in the ledger's format", prompt: "In billing-api, write new invoices in the ledger's format (docs/ledger.md, version 2) beside the old one. Do not remove the old one.\n\nAnswer with the branch and what you could not cover.", task: true, project: "billing-api", runtime: "Codex", profile: null, model: null },
+      { title: "Read both formats in the shop", prompt: "Find every place in the shop that reads an invoice, and say what each needs to read version 2 as well.", task: false, project: "harbor", runtime: "Claude Code", profile: "Everyday", model: "sonnet" },
+    ],
+    tree: { live: 0, spent: 0, budget: 2_000_000 },
+  },
+};
+
 interface Fake {
   head: Head;
   items: Item[];
@@ -202,7 +213,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const goals = new Map<string, Goal>();
   const GB = 1024 ** 3;
   const machine: MachineState = {
-    limits: { changing: 3, reading: 4, memory: 75, containerMemory: 4, containerCpus: 2 },
+    limits: { changing: 3, reading: 4, memory: 75, containerMemory: 4, containerCpus: 2, treeDepth: 2, treeAgents: 4, treeTokens: 2 },
     atWork: empty ? { changing: 0, reading: 0, waiting: 0 } : { changing: 3, reading: 1, waiting: 1 },
     ceiling: true, memoryTotal: 32 * GB, memoryLeft: 19 * GB,
   };
@@ -278,6 +289,28 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       }),
     });
     add("Look up what the ticket says about the empty invoice", "harbor", 6, ASKS, { state: "waitingInput", busy: true, asks: [permission] });
+    // One that started two others, in its own project and in another, and asks for more.
+    const lead = add("Rename a customer everywhere", "relay", 15, [
+      { kind: "person", text: "A customer is called an account from now on. What would that take in every project?" },
+      { kind: "text", text: "Each project can be looked at by itself, so I propose a session for each." },
+      { kind: "tool", tool: "mcp__cowork__start_sessions", input: {}, progress: "done", output: "" },
+      { kind: "tool", tool: "mcp__cowork__wait_for_sessions", input: {}, progress: "running", output: null },
+    ], { state: "working", busy: true, activity: "sessions", spent: 41_000 });
+    const from = { session: lead.head.session, title: lead.head.title };
+    const near = add("Find “customer” in the relay", "relay", 14, [
+      { kind: "person", text: "List every type, table and endpoint named after a customer. Answer with the list and what each would break.", from },
+      read("src/bank/client.ts"), { kind: "text", text: "Eleven names in four files. Two of them are endpoints the bank calls." },
+    ], { parent: from.session, spent: 86_400 });
+    const far = add("Find “customer” in billing", "billing-api", 14, [
+      { kind: "person", text: "List every type, table and endpoint named after a customer. Answer with the list and what each would break.", from },
+      read("src/invoice.ts"),
+    ], { parent: from.session, spent: 1_240_000, runtime: "Codex", state: "working", busy: true, activity: "thinking" });
+    const start = lead.items[2];
+    if (start.kind === "tool") start.output = JSON.stringify({ started: [near, far].map(({ head }) => ({ id: head.session, title: head.title, project: head.workspaceId })) });
+    add("Move the invoices to the new ledger", "harbor", 5, [
+      { kind: "person", text: "Move the invoices to the new ledger, in the shop and in billing." },
+      { kind: "text", text: "The two sides do not depend on each other once the format is fixed, which it is." },
+    ], { state: "waitingInput", busy: true, asks: [plan] });
     add("What broke last night?", null, 300, [
       { kind: "person", text: "What broke last night?" }, { kind: "failure", text: "You've hit your session limit. It resets at 3 am." },
     ], { state: "error", held: true, queue: [{ id: "w1", text: "And who was told?" }] });
@@ -466,7 +499,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     read_rules({ workspaceId }) {
       const saved = rules.get(String(workspaceId));
-      const strict: Rules = { push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", runtimes: ["claude"] };
+      const strict: Rules = { push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", sessions: false, runtimes: ["claude"] };
       return { rules: saved ?? strict, saved: !!saved, runtimes: [["claude", "Claude Code"], ["codex", "Codex"]] };
     },
     usage_snapshot() {
@@ -543,8 +576,9 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     read_attachment: ({ id }) => `data:image/png;base64,${btoa(attached.get(String(id))!.data)}`,
     unqueue_message: ({ session, message }) => take(get(session), message),
-    stop_conversation({ session }) {
+    stop_conversation({ session, below }) {
       const f = get(session);
+      if (below) for (const c of all.values()) if (c.head.parent === f.head.session && c.head.busy) methods.stop_conversation({ session: c.head.session, below });
       put(f, { kind: "note", text: "Stopped." });
       changed(f, { held: f.head.queue.length > 0 });
       rest(f, { state: "idle" });

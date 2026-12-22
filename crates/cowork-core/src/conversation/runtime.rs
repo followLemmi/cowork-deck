@@ -51,6 +51,9 @@ pub struct Start<'a> {
     pub resume: Option<&'a str>,
     /// Everything the agent is to keep in mind, from [`super::instructions`].
     pub instructions: String,
+    /// The program and arguments of the server of the deck's own tools, if this agent
+    /// gets them. It is called [`super::spawn::SERVER`].
+    pub tools: Option<(String, Vec<String>)>,
     /// The workspace's agent profile, if it has one for this runtime: its model and how freely it edits.
     pub profile: Option<&'a crate::work::profiles::Profile>,
 }
@@ -120,6 +123,15 @@ pub enum Of {
     Unsaid,
 }
 
+/// Tokens a conversation used, as [`super::disk::Meta::spent`] counts them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spent {
+    /// On top of what was said before.
+    More(u64),
+    /// In the whole conversation, over all its processes.
+    All(u64),
+}
+
 /// One process's side of the talk, with whatever has to be remembered between two
 /// messages.
 pub trait Link: Send {
@@ -130,6 +142,8 @@ pub trait Link: Send {
     /// Whether a message is a piece of a text still being written, which is not worth
     /// a write to the disk.
     fn passing(&self, m: &Value) -> bool;
+    /// What the message just read said of tokens, if anything.
+    fn spent(&mut self) -> Option<Spent>;
 }
 
 /// How to start a process, and how to talk to it.
@@ -181,6 +195,8 @@ mod tests {
         ("process.rs", include_str!("process.rs")),
         ("instructions.rs", include_str!("instructions.rs")),
         ("plan.rs", include_str!("plan.rs")),
+        ("spawn.rs", include_str!("spawn.rs")),
+        ("tree.rs", include_str!("tree.rs")),
         ("tasks.rs", include_str!("tasks.rs")),
         ("heavy.rs", include_str!("heavy.rs")),
         ("machine.rs", include_str!("machine.rs")),
