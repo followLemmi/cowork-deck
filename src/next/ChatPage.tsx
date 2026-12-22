@@ -1,6 +1,7 @@
 /** A conversation with an agent, and the place to go on with it. */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AskCard } from "./AskCard";
+import { ChangesPage } from "./ChangesPage";
 import type { Place } from "./App";
 import type { Chat, Head, Mode } from "./chat";
 import { addToDraft, Composer } from "./Composer";
@@ -77,7 +78,7 @@ function Branch({ standing: { branch, commits, uncommitted } }: { standing: Stan
   const about = [commits > 0 && `${commits} commit${commits === 1 ? "" : "s"}`, uncommitted > 0 && `${uncommitted} not committed`].filter(Boolean).join(", ");
   return (
     <span className="branch" title={about ? `${branch}: ${about}` : branch}>
-      <Icon name="branch" /><span className="mono cut">{branch}</span>{about && <span className="holds">{about}</span>}
+      <Icon name="branch" /><span className="mono cut">{branch}</span>
     </span>
   );
 }
@@ -151,6 +152,8 @@ export function ChatPage({ deck, session: s, canTask, go }: {
     (left) => say(left.here ? `Done. Its copy stays, because it holds ${files(left.uncommitted)} not committed.` : null),
     (why) => say(messageOf(why)),
   );
+  /** Its changes are looked at, in place of the conversation. */
+  const [changes, seeChanges] = useState(false);
   const [checking, setChecking] = useState(false);
   const check = (id: string) => {
     setChecking(true);
@@ -171,7 +174,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
     setBehind(!atEnd.current);
   };
   // Whoever reads further up is left there.
-  useLayoutEffect(() => { if (atEnd.current) toEnd(); }, [items, head]);
+  useLayoutEffect(() => { if (atEnd.current && page.current) toEnd(); }, [items, head, changes]);
 
   const send = (text: string) => {
     atEnd.current = true;
@@ -191,6 +194,9 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         </>}
         <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>
         {task && !s.agent && <>
+          {(standing || changes) && (
+            <Button look="edged" onClick={() => seeChanges(!changes)}>{changes ? "Conversation" : "Changes"}</Button>
+          )}
           {standing?.here && !working && (
             <Button look="edged" disabled={checking} title="Runs the checks in the project's recipe" onClick={() => check(task.id)}>Check</Button>
           )}
@@ -202,7 +208,9 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         {!task && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
         {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
       </header>
-      <div className="page scroll" ref={page} onScroll={scrolled}>
+      {changes && task ? (
+        <ChangesPage deck={deck} task={task.id} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} send={(text) => send(text).then(() => seeChanges(false))} />
+      ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>
           <Blocks items={items} cwd={s.cwd} />
           {head && <Doing head={head} />}
@@ -226,7 +234,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           </Composer>
           {head && <p className="how dim" title={MODES[head.mode][1]}>{head.runtime} · {MODES[head.mode][0]}</p>}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

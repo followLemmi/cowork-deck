@@ -346,6 +346,17 @@ A project with no rules written down, and one whose rules cannot be read, is str
 about and only Claude Code works on it. A chat about nothing in particular has no project and no rules
 to keep.
 
+### What a task has changed
+
+`read_changes{task}` lists the files that differ between where the task's branch started and its copy as
+it is now, committed or not. New files count, ignored ones do not, and what the main branch got meanwhile
+is not in it. Once the copy is gone, it is what the branch holds. `read_patch{task, path, was}` gives one
+file's lines as git writes them, up to 256 KB. The agent's own index is not touched: git compares with a
+temporary one.
+
+The window keeps what a person writes about the lines until they send it. It goes to the agent as one
+ordinary message, which names the file and the line and quotes it, since the line may have moved by then.
+
 ### Agent profiles
 
 A profile says how a project's agents are started: a runtime, a model, an endpoint, how freely they

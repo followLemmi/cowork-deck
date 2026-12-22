@@ -62,6 +62,10 @@ for (const theme of ["dark", "light"]) {
     ["code and fields on the stage", on("hover", stage), ["fg", "mid", "accent", "err"], []],
     ["the solid stage", [c("solid")], ["fg", "mid", "dim", ...STATES], []],
     ["a sheet", sheet, ["fg", "mid", "dim"], STATES],
+    // `.codeline`, which is a sheet with this much of a colour in it.
+    ["a line that was added", [over([...c("done").slice(0, 3), 0.13], c("raised"))], ["fg", "dim", "done"], []],
+    ["a line that was removed", [over([...c("err").slice(0, 3), 0.12], c("raised"))], ["fg", "dim", "err"], []],
+    ["a comment on a line", [over([...c("accent").slice(0, 3), 0.12], c("raised"))], ["fg"], []],
     ["a sheet, hovered", on("hover", sheet), ["fg", "mid", "dim"], STATES],
     ["a bar over a page", on("tint", page), ["fg", "mid", ...STATES], ["accent"]],
     ["what waits in a bar", on("hover", on("tint", page)), ["fg", "mid"], []],
