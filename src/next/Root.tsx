@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { App } from "./App";
 import { Deck } from "./deck";
 import type { Host } from "./host";
-import { Machines } from "./Machines";
+import { Machines, wayTo } from "./Machines";
 import { NoticesIn, tellOf, type Level } from "./notices";
 
 /** Each machine's deck keeps
@@ -26,15 +26,24 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     here.call<{ level: Level }>("read_notices").then((n) => setLevel(n.level), () => setLevel(null));
   }, [link, machines, here]);
 
-  const choose = (machine: string | null) => {
-    if (machine && !decks.has(machine)) {
-      const deck = new Deck(hostFor(machine));
-      setDecks(new Map(decks).set(machine, deck));
-      void deck.connect();
-    }
+  const choose = useCallback((machine: string | null) => {
+    setDecks((decks) => (machine && !decks.has(machine) ? new Map(decks).set(machine, new Deck(hostFor(machine))) : decks));
     want(null);
     setCurrent(machine);
-  };
+  }, [hostFor]);
+  const visit = useCallback((machine: string | null, session: string) => {
+    choose(machine);
+    want({ session, machine });
+  }, [choose]);
+  // A machine is connected to when it is first looked at.
+  const met = useRef(new Set<Deck>([local]));
+  useEffect(() => {
+    for (const deck of decks.values()) {
+      if (met.current.has(deck)) continue;
+      met.current.add(deck);
+      void deck.connect();
+    }
+  }, [decks]);
 
   // What the timers below read when they run out.
   const now = useRef<{ level: Level; current: string | null; session: string | null }>({ level: "all", current: null, session: null });
@@ -44,19 +53,24 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
   useEffect(() => {
     const stops = [...decks].map(([machine, deck]) => tellOf(deck, {
       level: () => now.current.level,
+      // Where a window looks at that machine too, it hears of it there.
+      elsewhere: (id) => decks.has(id),
       inSight: (id) => document.hasFocus() && now.current.current === machine && now.current.session === id,
       say: (s, what) => {
-        const where = machine && machines.read().hosts.find((h) => h.id === machine)?.name;
+        const where = s.on?.name ?? (machine && machines.read().hosts.find((h) => h.id === machine)?.name);
         const about = [s.workspace?.name, where].filter(Boolean).join(" on ");
         void here.notify(s.title, about ? `${what} · ${about}` : what).then((clicked) => {
           if (!clicked) return;
-          setCurrent(machine);
-          want({ session: s.id, machine });
+          // One on another machine is shown there, or else beside what started it.
+          const to = s.on && wayTo(machines.read(), s.on.id);
+          if (!s.on) visit(machine, s.id);
+          else if (to !== undefined) visit(to, s.id);
+          else if (s.parent) visit(machine, s.parent);
         });
       },
     }));
     return () => { for (const stop of stops) stop(); };
-  }, [decks, here, machines]);
+  }, [decks, here, machines, visit]);
 
   const notices = useMemo(() => level && {
     level,
@@ -67,7 +81,7 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
   }, [level, here]);
   return (
     <NoticesIn.Provider value={notices}>
-      <App key={current ?? ""} deck={decks.get(current)!} looking={{ machines, current, choose }} wanted={wanted?.machine === current ? wanted : null} seen={seen} />
+      <App key={current ?? ""} deck={decks.get(current)!} looking={{ machines, current, choose, visit }} wanted={wanted?.machine === current ? wanted : null} seen={seen} />
     </NoticesIn.Provider>
   );
 }

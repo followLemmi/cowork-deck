@@ -7,6 +7,8 @@ import { blocksOf, summary, toolName } from "../../src/next/blocks";
 import type { Ask, Item, Of } from "../../src/next/chat";
 import { fakeHost } from "../../src/next/fake-host";
 import { App } from "../../src/next/App";
+import { Root as Window } from "../../src/next/Root";
+import { Others, Sent, Started } from "../../src/next/Started";
 import { Deck } from "../../src/next/deck";
 import { below, tokens, type Session } from "../../src/next/model";
 import { news } from "../../src/next/notices";
@@ -106,7 +108,7 @@ it("a session shows what it started and leads there and back, and asks which to 
   await open(row("Rename a customer everywhere"));
   expect(at.querySelector(".started")!.textContent).toContain("1.2M tokens");
   await press("Stop");
-  expect(at.querySelector(".stop-which")!.textContent).toContain("It started a session still at work: Find “customer” in billing.");
+  expect(at.querySelector(".stop-which")!.textContent).toContain("It started 2 sessions still at work: Find “customer” in billing, Find “customer” in deploy.");
   await press("Cancel");
   expect(calls.mock.calls.some(([m]) => m === "stop_conversation")).toBe(false);
   await open([...at.querySelectorAll<HTMLElement>(".started button")][1]);
@@ -136,4 +138,37 @@ it("a message to a busy session waits in view of both, until the person removes 
   await press("Send now");
   expect(at.querySelector(".queue")).toBeNull();
   expect([...at.querySelectorAll(".me.theirs")].pop()!.textContent).toContain("From Rename a customer everywhere");
+});
+
+it("one on another machine is shown beside what started it, and there and back is one step", async () => {
+  act(() => root.render(<Window hostFor={(machine) => fakeHost(new URLSearchParams(), machine)} />));
+  await act(() => new Promise((r) => setTimeout(r, 700)));
+  const click = (el: Element, ms = 80) => act(async () => { (el as HTMLElement).click(); await new Promise((r) => setTimeout(r, ms)); });
+  await click([...at.querySelectorAll(".sidebar .row")].find((r) => r.textContent!.includes("Rename a customer everywhere"))!);
+  const far = () => [...at.querySelectorAll<HTMLButtonElement>(".started button")][2];
+  expect(far().textContent).toContain("deploy on build-server · Working · 212k tokens");
+  const wrote = [...at.querySelectorAll(".me.theirs")].find((m) => m.textContent!.includes("old scripts"))!;
+  expect(wrote.querySelector(".from")!.textContent).toBe("To Find “customer” in deployon build-serverWaits to be read");
+  await press("Stop");
+  expect(at.querySelector(".stop-which")!.textContent).toContain("2 sessions still at work: Find “customer” in billing, Find “customer” in deploy");
+  await press("Cancel");
+  await click(far());
+  await act(() => new Promise((r) => setTimeout(r, 700)));
+  expect(at.querySelector(".bar h2")!.textContent).toBe("Find “customer” in deploy");
+  expect(at.querySelector(".me.theirs")!.textContent).toContain("From Rename a customer everywhereon workstation");
+  await click(button("Started by a session on workstation"), 100);
+  expect(at.querySelector(".bar h2")!.textContent).toBe("Rename a customer everywhere");
+});
+
+it("a machine that is out of reach leaves its sessions as they were, and what is written to them waits for it", () => {
+  const far = session("f", { on: { id: "s", name: "Server" }, away: true, spent: 5000 });
+  const sent = { id: "m", to: "f", title: "Far", text: "Hello", machine: "Server" };
+  act(() => root.render(
+    <Others value={{ sessions: [], far: [far], waiting: ["m"], open: () => null }}>
+      <Started started={[{ id: "f", title: "Far", project: "Bank", machine: "Server" }]} /><Sent sent={sent} />
+    </Others>));
+  const row = at.querySelector<HTMLButtonElement>(".started button")!;
+  expect(row.textContent).toContain("Bank on Server · Out of reach");
+  expect([row.title, row.disabled]).toEqual(["Server cannot be reached now. This was working when last heard of.", true]);
+  expect(at.querySelector(".waits")!.textContent).toBe("Waits for Server");
 });

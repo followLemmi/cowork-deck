@@ -83,6 +83,11 @@ where
 }
 
 impl Client {
+    /// Whether an answer can still come.
+    pub fn is_open(&self) -> bool {
+        lock(&self.waiting).is_some()
+    }
+
     /// Call a method and wait for what it returned.
     ///
     /// Calls reach the core in the order they were first polled.

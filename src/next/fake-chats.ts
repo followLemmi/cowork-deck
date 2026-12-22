@@ -4,7 +4,7 @@
 import type { Ask, Head, Item, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { Changed } from "./changes";
-import type { Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
+import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Rules, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -111,6 +111,7 @@ const plan: Ask = {
     sessions: [
       { title: "Write invoices in the ledger's format", prompt: "In billing-api, write new invoices in the ledger's format (docs/ledger.md, version 2) beside the old one. Do not remove the old one.\n\nAnswer with the branch and what you could not cover.", task: true, project: "billing-api", runtime: "Codex", profile: null, model: null },
       { title: "Read both formats in the shop", prompt: "Find every place in the shop that reads an invoice, and say what each needs to read version 2 as well.", task: false, project: "harbor", runtime: "Claude Code", profile: "Everyday", model: "sonnet" },
+      { title: "See what the nightly job reads", prompt: "Say which fields of an invoice the nightly job in deploy reads.", task: false, project: "deploy", machine: "build-server", runtime: "Claude Code", profile: null, model: null },
     ],
     tree: { live: 0, spent: 0, budget: 2_000_000 },
   },
@@ -194,7 +195,13 @@ const PATCHES: Record<string, string> = {
 `,
 };
 
-export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean) {
+/** The machines of the example, and the one session that is on both. */
+export const HERE = { id: "d00d".padEnd(64, "f"), name: "workstation" };
+export const SERVER = { id: "5e7a0c".padEnd(64, "0"), name: "build-server" };
+const LEAD = { session: "lead", title: "Rename a customer everywhere" };
+const FAR = { id: "far", title: "Find “customer” in deploy" };
+
+export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
@@ -231,7 +238,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     return id;
   };
   const add = (title: string, workspaceId: string | null, minutes: number, items: New[], more: Partial<Head> = {}): Fake => {
-    const session = `chat${all.size}`;
+    const session = more.session ?? `chat${all.size}`;
     const fake: Fake = {
       head: {
         session, title, workspaceId, cwd: `/home/dev/work/${workspaceId ?? "nowhere"}`, startedMs: Date.now() - minutes * MIN,
@@ -243,6 +250,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     all.set(session, fake);
     return fake;
   };
+  const distant: FarOne[] = [];
+  if (server) {
+    const words = "List every script and variable named after a customer. Answer with the list and what each would break.";
+    add(FAR.title, "deploy", 14, [
+      { kind: "person", text: words, from: { ...LEAD, machine: HERE } }, read("deploy/tenants.sh"),
+    ], { session: FAR.id, parent: LEAD.session, parentOn: HERE, spent: 212_000, state: "working", busy: true, activity: "thinking" });
+  }
   if (!empty) {
     add("Read the refund again before each attempt", "relay", 20, MADE, { task: addTask("Read the refund again before each attempt", "relay", 20, "fix-refund-retry", 2, 1) });
     add("Round invoices the way the ledger does", "billing-api", 4000, [{ kind: "person", text: "Round invoices the way the ledger does" }, { kind: "text", text: "It is merged." }],
@@ -290,14 +304,14 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     });
     add("Look up what the ticket says about the empty invoice", "harbor", 6, ASKS, { state: "waitingInput", busy: true, asks: [permission] });
     // One that started two others, in its own project and in another, and asks for more.
-    const lead = add("Rename a customer everywhere", "relay", 15, [
+    const lead = add(LEAD.title, "relay", 15, [
       { kind: "person", text: "A customer is called an account from now on. What would that take in every project?" },
       { kind: "text", text: "Each project can be looked at by itself, so I propose a session for each." },
       { kind: "tool", tool: "mcp__cowork__start_sessions", input: {}, progress: "done", output: "" },
       { kind: "tool", tool: "mcp__cowork__send_message", input: { text: "Leave the archived invoices out: nothing reads them any more." }, progress: "done", output: "" },
       { kind: "tool", tool: "mcp__cowork__wait_for_sessions", input: {}, progress: "running", output: null },
-    ], { state: "working", busy: true, activity: "sessions", spent: 41_000 });
-    const from = { session: lead.head.session, title: lead.head.title };
+    ], { state: "working", busy: true, activity: "sessions", spent: 41_000, session: LEAD.session });
+    const from = LEAD;
     const near = add("Find “customer” in the relay", "relay", 14, [
       { kind: "person", text: "List every type, table and endpoint named after a customer. Answer with the list and what each would break.", from },
       read("src/bank/client.ts"), { kind: "text", text: "Eleven names in four files. Two of them are endpoints the bank calls." },
@@ -310,7 +324,16 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     const wrote = lead.items[3];
     if (wrote.kind === "tool") wrote.output = JSON.stringify({ id: "m1", to: far.head.session, title: far.head.title, arrives: "when it is done with what it is at" });
     const start = lead.items[2];
-    if (start.kind === "tool") start.output = JSON.stringify({ started: [near, far].map(({ head }) => ({ id: head.session, title: head.title, project: head.workspaceId })) });
+    if (start.kind === "tool") {
+      const started = [near, far].map(({ head }) => ({ id: head.session, title: head.title, project: head.workspaceId as string }));
+      start.output = JSON.stringify({ started: [...started, { ...FAR, project: "deploy", machine: SERVER.name }] });
+    }
+    lead.items.splice(4, 0, { id: 4, kind: "tool", tool: "mcp__cowork__send_message", input: { text: "Leave the old scripts out too." }, progress: "done",
+      output: JSON.stringify({ id: "m2", to: FAR.id, title: FAR.title, machine: SERVER.name, arrives: "when it is done with what it is at" }) });
+    lead.items[5] = { ...lead.items[5], id: 5 };
+    lead.revs.push(lead.rev++);
+    distant.push({ session: FAR.id, machine: SERVER, title: FAR.title, project: "deploy", task: false, startedMs: Date.now() - 14 * MIN, state: "working",
+      parent: lead.head.session, spent: 212_000, unread: ["m2"], away: false });
     add("Move the invoices to the new ledger", "harbor", 5, [
       { kind: "person", text: "Move the invoices to the new ledger, in the shop and in billing." },
       { kind: "text", text: "The two sides do not depend on each other once the format is fixed, which it is." },
@@ -394,6 +417,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const named = (ids: unknown) => ((ids ?? []) as string[]).map((id) => attached.get(id)!.file);
   const methods: Record<string, (p: Record<string, unknown>) => unknown> = {
     list_conversations: () => [...all.values()].map(({ head }): Listed => head),
+    list_far: () => ({ sessions: distant, waiting: [] }),
     async read_conversation({ session, since }) {
       const f = get(session);
       if (f.rev <= Number(since)) await new Promise<void>((r) => f.wake.add(r));

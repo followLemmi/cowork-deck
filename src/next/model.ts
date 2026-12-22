@@ -71,10 +71,34 @@ export interface Listed {
   agent?: number | null;
   /** The session that started it, which may be gone. A person started one without. */
   parent?: string | null;
+  /** The machine that one is on, if it is another. */
+  parentOn?: { id: string; name: string } | null;
   /** Tokens it has used. An older daemon does not count. */
   spent?: number;
   /** The messages of other sessions that wait for it, by their ids. */
   unread?: string[];
+}
+
+/** One that a session here started on another machine, as `list_far` has it. */
+export interface FarOne {
+  session: string;
+  machine: { id: string; name: string };
+  title: string;
+  project: string | null;
+  task: boolean;
+  startedMs: number;
+  state: Reported;
+  parent: string;
+  spent: number;
+  unread: string[];
+  /** That machine cannot be reached now, and this is how it was. */
+  away: boolean;
+}
+
+export interface Far {
+  sessions: FarOne[];
+  /** The messages that wait for another machine, by their ids. */
+  waiting: string[];
 }
 
 /** `Task` in the core's `work`. */
@@ -239,6 +263,12 @@ export interface Session {
   agent: number | null;
   /** The session that started it, which may be gone. */
   parent: string | null;
+  /** The machine that one is on, if it is another. */
+  parentOn?: { id: string; name: string } | null;
+  /** The machine it is on itself, if that is another: see {@link farOf}. */
+  on?: { id: string; name: string };
+  /** That machine cannot be reached now. */
+  away?: boolean;
   /** Tokens it has used, or 0 where nobody counts. */
   spent: number;
   /** The messages of other sessions that wait for it, by their ids. */
@@ -278,6 +308,8 @@ export interface Known {
   titles: Record<string, string | null>;
   /** `null` when the daemon is too old to have any. */
   chats: Listed[] | null;
+  /** What was started from here on other machines. An older daemon starts none. */
+  far?: Far | null;
   /** `null` likewise. */
   tasks: Task[] | null;
   /** `null` likewise. */
@@ -455,6 +487,7 @@ export function sessionsOf(known: Known): Session[] {
       task,
       agent,
       parent: c.parent ?? null,
+      parentOn: c.parentOn,
       spent: c.spent ?? 0,
       unread: c.unread,
     };
@@ -487,6 +520,27 @@ function taskStatus(task: Task | null, status: Status): Status {
   if (task.pull?.state === "OPEN" && status !== "needsYou" && status !== "failed") return "inReview";
   return status;
 }
+
+/** Those on other machines that sessions here started. They are listed there and not
+ *  here, and are only named beside whatever started them. */
+export const farOf = (known: Known): Session[] => (known.far?.sessions ?? []).map((f) => ({
+  id: f.session,
+  kind: "chat",
+  title: f.title,
+  status: statusOf({ state: f.state, exit: null }),
+  workspace: null,
+  cwd: "",
+  startedMs: f.startedMs,
+  scheduled: false,
+  exit: null,
+  task: null,
+  agent: null,
+  parent: f.parent,
+  on: f.machine,
+  away: f.away,
+  spent: f.spent,
+  unread: f.unread,
+}));
 
 /** Everything a session set off, itself and through others. */
 export function below(sessions: Session[], id: string): Session[] {

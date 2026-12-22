@@ -191,9 +191,10 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   };
   // Where the agent works, as long as that is there. A chat about nothing has no folder.
   const inShell = s.workspace && (!task || standing?.here) ? { id: s.id, cwd: s.cwd, workspaceId: s.workspace.id } : null;
-  const { sessions } = useContext(Others);
-  const parent = sessions.find((p) => p.id === s.parent);
-  const others = atWorkBelow(sessions, s.id);
+  const { sessions, far, open } = useContext(Others);
+  const parent = sessions.find((p) => p.id === s.parent)?.title ?? (s.parentOn && `a session on ${s.parentOn.name}`);
+  const toParent = parent && open(s.parent!, s.parentOn ?? undefined);
+  const others = atWorkBelow([...sessions, ...far], s.id);
   const [stopping, askStop] = useState(false);
   const stop = async () => { if (others.length > 0) askStop(true); else await chat.stop(); };
   const working = head && (head.busy || head.state === "working");
@@ -203,8 +204,8 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         <h2 className="cut" title={s.title}>{s.title}</h2>
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
         {parent && (
-          <button type="button" className="parent" title={`Started by “${parent.title}”`} aria-label={`Started by ${parent.title}`} onClick={() => go({ at: "session", id: parent.id })}>
-            <Icon name="tree" /><span className="cut">{parent.title}</span>
+          <button type="button" className="parent" title={s.parentOn ? `Started by a session on ${s.parentOn.name}` : `Started by “${parent}”`} aria-label={`Started by ${parent}`} disabled={!toParent} onClick={toParent || undefined}>
+            <Icon name="tree" /><span className="cut">{parent}</span>
           </button>
         )}
         {s.agent ? <span className="agent">Agent {s.agent}</span> : <>
