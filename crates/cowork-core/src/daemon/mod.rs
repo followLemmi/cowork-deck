@@ -200,6 +200,11 @@ impl Daemon {
                     return (!heard).then_some((c.title, Some(c.machine.name)));
                 }
                 let c = all.iter().find(|c| c.session == session && c.state == state)?.clone();
+                // What a review comes to is told of its task, and the round goes on after a fix.
+                let round = |t: &String| daemon.conversations.tasks().iter().any(|x| x.id == *t && x.round.as_ref().is_some_and(|r| r.going()));
+                if state == crate::model::SessionState::Done && (c.review || c.task.as_ref().is_some_and(round)) {
+                    return None;
+                }
                 // What a helper has finished is the task's first agent's to hear of.
                 if c.agent.is_some() && state == crate::model::SessionState::Done {
                     return None;

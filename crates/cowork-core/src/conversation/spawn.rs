@@ -318,11 +318,11 @@ enum Other {
 }
 
 impl State {
-    fn sender(&self) -> Sender {
+    pub(super) fn sender(&self) -> Sender {
         Sender { session: self.meta.session.clone(), title: self.meta.title.clone(), machine: None }
     }
 
-    fn above(&self) -> Vec<Above> {
+    pub(super) fn above(&self) -> Vec<Above> {
         let meta = &self.meta;
         let mut above = meta.origin.as_ref().map(|o| o.above.clone()).unwrap_or_default();
         above.push(Above { workspace_id: meta.workspace_id.clone(), runtime: meta.runtime.clone(), profile: meta.profile.clone(), held: None });
@@ -858,6 +858,7 @@ impl Conversations {
             origin: Some((origin, sender)),
             session,
             runs: Some((runtime, profile.filter(|_| chosen).map(|p| p.id))),
+            review: false,
         });
         if let (Err(_), Some(task)) = (&begun, task) {
             // Nothing was made yet but the note that it is to be.

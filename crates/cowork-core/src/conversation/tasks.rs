@@ -74,6 +74,7 @@ impl Conversations {
             origin: None,
             session: None,
             runs: None,
+            review: false,
         });
         if begun.is_err() {
             // Nothing was made yet but the note that it is to be.
@@ -109,6 +110,7 @@ impl Conversations {
             origin: None,
             session: None,
             runs: None,
+            review: false,
         })
     }
 
@@ -184,6 +186,9 @@ impl Conversations {
     /// Set a task down as done and delete its copy, or leave the copy if it holds what
     /// is not committed. The next message takes the task up again.
     pub fn finish_task(&self, id: &str) -> Result<Standing, WireError> {
+        if self.shared.tasks.get(id).is_ok_and(|t| t.round.is_some_and(|r| r.going())) {
+            return Err(failed("Its pull request is being prepared. Stop that first."));
+        }
         let done = self.shared.tasks.finish(id, || self.put_away(id, false)).map_err(failed);
         (self.shared.listed)();
         if done.is_ok() {
@@ -194,9 +199,14 @@ impl Conversations {
 
     /// Forget a task with its conversations and its copy. See [`crate::work::Tasks::remove`].
     pub fn remove_task(&self, id: &str, meant: bool) -> Result<(), WireError> {
+        let reviewers = self.shared.tasks.get(id).ok().and_then(|t| t.round).into_iter().flat_map(|r| r.passes).filter_map(|p| p.session);
+        let reviewers: Vec<String> = reviewers.collect();
         let folders: Vec<String> = self.on_task(id).iter().map(|c| lock(&c.state).meta.cwd.clone()).collect();
         self.shared.tasks.remove(id, meant, || self.put_away(id, true)).map_err(failed)?;
         self.shared.goals.forget_task(id);
+        for session in reviewers {
+            let _ = self.forget(&session);
+        }
         // Docker's, and nothing waits for it.
         let task = id.to_string();
         std::thread::spawn(move || super::containers::remove(&task, &folders));
@@ -281,7 +291,7 @@ impl Conversations {
         }
     }
 
-    fn on_task(&self, id: &str) -> Vec<Arc<Conversation>> {
+    pub(super) fn on_task(&self, id: &str) -> Vec<Arc<Conversation>> {
         let on = |c: &Arc<Conversation>| lock(&c.state).meta.work.as_ref().is_some_and(|w| w.task == id);
         self.each().into_iter().filter(on).collect()
     }

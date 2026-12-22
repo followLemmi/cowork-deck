@@ -223,6 +223,9 @@ pub struct Listed {
     pub parent_on: Option<super::far::Machine>,
     /// Tokens it has used so far.
     pub spent: u64,
+    /// It reviews the changes of the task its parent works on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
     /// The messages of other sessions that wait for it, by their ids.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,

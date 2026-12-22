@@ -77,6 +77,8 @@ export interface Listed {
   spent?: number;
   /** The messages of other sessions that wait for it, by their ids. */
   unread?: string[];
+  /** It reviews the changes of the task its parent works on. */
+  review?: boolean;
 }
 
 /** One that a session here started on another machine, as `list_far` has it. */
@@ -121,6 +123,8 @@ export interface Task {
   pull?: Pull | null;
   /** What it waits for a person to decide, until they say something in it. */
   waiting?: Waiting | null;
+  /** How its pull request is being prepared, or was last. */
+  round?: Round | null;
   /** The issue in the project's tracker it is the work of. */
   issue?: Issue | null;
   /** Its other agents, each in a copy of its own. */
@@ -129,6 +133,43 @@ export interface Task {
   goal?: string | null;
   /** What it is to start from, while nobody has begun it. */
   planned?: Planned | null;
+}
+
+/** `reviews::Review` in the core: a pass over a task's changes with one aim. */
+export interface Review {
+  name: string;
+  aim: string;
+  /** The agent profile it runs with. The project's usual one if there is none. */
+  profile?: string;
+}
+
+/** `reviews::Finding`. */
+export interface Finding {
+  id: string;
+  path: string;
+  line: number | null;
+  /** That line as it was then. */
+  code: string;
+  text: string;
+  serious: boolean;
+  /** The task's agent was asked to fix it. */
+  asked: boolean;
+}
+
+/** `reviews::Pass`: one review of a round. */
+export interface Pass extends Review {
+  state: "waiting" | "reading" | "fixing" | "done" | "skipped" | "failed";
+  session?: string;
+  findings: Finding[];
+}
+
+/** `reviews::Round`. */
+export interface Round {
+  atMs: number;
+  phase: "checking" | "reviewing" | "held" | "ready";
+  /** Why it is held. Nothing if the person stopped it. */
+  why?: string;
+  passes: Pass[];
 }
 
 export interface Planned {
@@ -277,6 +318,8 @@ export interface Session {
   spent: number;
   /** The messages of other sessions that wait for it, by their ids. */
   unread?: string[];
+  /** It reviews the changes of the task its parent works on. */
+  review?: boolean;
 }
 
 /** How a process ended outranks what it was doing: the last word of an agent that
@@ -494,6 +537,7 @@ export function sessionsOf(known: Known): Session[] {
       parentOn: c.parentOn,
       spent: c.spent ?? 0,
       unread: c.unread,
+      review: c.review,
     };
   });
   const planned = (known.tasks ?? []).filter((t) => t.planned).map((t): Session => ({
@@ -514,13 +558,18 @@ export function sessionsOf(known: Known): Session[] {
   return [...terminals, ...chats, ...planned].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
 }
 
+/** Its pull request is being prepared. */
+export const going = (task: Task) => task.round?.phase === "checking" || task.round?.phase === "reviewing";
+
 /** What a task's conversation is, given what its last turn was. What its pull request
  *  waits for counts for more than how a turn went, and a turn at work for more than both. */
 function taskStatus(task: Task | null, status: Status): Status {
   if (!task || status === "working") return status;
+  if (going(task)) return status === "needsYou" ? status : "working";
   if (task.waiting) return "needsYou";
   // How its last turn went is of no interest any more.
   if (task.doneMs) return status === "needsYou" ? status : "done";
+  if (task.round?.phase === "held" && task.round.why) return "needsYou";
   if (task.pull?.state === "OPEN" && status !== "needsYou" && status !== "failed") return "inReview";
   return status;
 }
