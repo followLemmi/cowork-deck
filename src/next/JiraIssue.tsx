@@ -1,4 +1,4 @@
-/** One issue of Jira, beside the board it was opened from. */
+/** One issue of Jira, as a page over the one it was opened from. */
 import { Face } from "./Face";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Thumb } from "./Attachments";
@@ -8,15 +8,19 @@ import { messageOf } from "./host";
 import { timeOf, type JiraCard, type OpenedIssue, type JiraPerson } from "./jira-board";
 import { Link, Markdown } from "./Markdown";
 import { ago } from "./model";
+import { Outline } from "./Outline";
 import { Button, Icon } from "./parts";
 
-export function JiraIssue({ deck, account, id, now, show, changed, work }: {
+export function JiraIssue({ deck, account, id, now, show, back, turn, changed, work }: {
   deck: Deck;
   account: string;
   id: string;
   now: number;
-  /** Open another, or none. */
-  show: (key: string | null) => void;
+  /** Open another from this one. */
+  show: (key: string) => void;
+  /** Where it was opened from. */
+  back: { to: string; go: () => void };
+  turn: number;
   /** Something of it is not as it was. */
   changed: () => void;
   /** Begin the work of it, or go to what was begun. */
@@ -25,6 +29,7 @@ export function JiraIssue({ deck, account, id, now, show, changed, work }: {
   const [issue, set] = useState<OpenedIssue | null>(null);
   const [problem, say] = useState<string | null>(null);
   const [text, write] = useState("");
+  const [parts, setParts] = useState<JiraCard[]>([]);
   const [busy, setBusy] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const gone = useRef(false);
@@ -39,6 +44,12 @@ export function JiraIssue({ deck, account, id, now, show, changed, work }: {
   }, [deck, account, id]);
   useEffect(() => { void read(); }, [read]);
   useEffect(() => { pane.current?.focus(); }, []);
+  useEffect(() => {
+    let left = false;
+    // It can be read without them, and they are often in a project this account may not see.
+    deck.jiraParts(account, id).then((all) => { if (!left) setParts(all.cards); }, () => {});
+    return () => { left = true; };
+  }, [deck, account, id, turn]);
 
   const does = async (f: () => Promise<unknown>) => {
     setBusy(true);
@@ -61,18 +72,13 @@ export function JiraIssue({ deck, account, id, now, show, changed, work }: {
     const said = since === "just now" ? since : `${since} ago`;
     return Number.isNaN(ms) ? "" : <time dateTime={at} title={new Date(ms).toLocaleString()}>{said}</time>;
   };
-  const row = (c: JiraCard) => (
-    <li key={c.key}>
-      <button type="button" className="jira-row" onClick={() => show(c.key)}><span className="mono dim">{c.key}</span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span></button>
-    </li>
-  );
   const card = issue?.card;
   const begin = card && work?.(card);
   return (
-    <aside className="jira-issue scroll" aria-label={id} tabIndex={-1} ref={pane} onKeyDown={(e) => { if (e.key === "Escape") show(null); }}>
+    <section className="jira-issue scroll" aria-label={id} tabIndex={-1} ref={pane} onKeyDown={(e) => { if (e.key === "Escape" && !text) back.go(); }}>
       <header>
+        <Button className="back" onClick={back.go}><Icon name="chevron" />{back.to}</Button>
         <span className="mono dim">{card ? <Link to={card.url}>{id}</Link> : id}</span>
-        <Button className="square" aria-label="Close" onClick={() => show(null)}><Icon name="close" /></Button>
       </header>
       {!card && !problem && <p className="dim" role="status">Reading it.</p>}
       {card && (
@@ -96,7 +102,24 @@ export function JiraIssue({ deck, account, id, now, show, changed, work }: {
             <div><dt>Reported</dt><dd>{issue.by || "Unknown"}, {when(issue.created)}</dd></div>
           </dl>
           {issue.body ? <div className="md"><Markdown text={issue.body} /></div> : <p className="dim">It has no description.</p>}
-          {issue.subtasks.length > 0 && <section><h3>Subtasks</h3><ul className="sheet">{issue.subtasks.map(row)}</ul></section>}
+          {parts.length > 0 && (
+            <section>
+              <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span></h3>
+              <Outline deck={deck} account={account} cards={parts.map((p) => ({ ...p, parent: undefined }))} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
+            </section>
+          )}
+          {issue.links.length > 0 && (
+            <section>
+              <h3>Linked</h3>
+              <ul className="sheet">
+                {issue.links.map(({ how, card: c }) => (
+                  <li key={how + c.key}>
+                    <button type="button" className="jira-row" onClick={() => show(c.key)}><span className="dim">{how} <span className="mono">{c.key}</span></span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span></button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {issue.attachments.length > 0 && (
             <section>
               <h3>Attachments</h3>
@@ -121,7 +144,7 @@ export function JiraIssue({ deck, account, id, now, show, changed, work }: {
         </>
       )}
       {problem && <p className="bad" role="alert">{problem}</p>}
-    </aside>
+    </section>
   );
 }
 
@@ -205,10 +228,10 @@ export function JiraNew({ deck, account, project, sprint, close, made }: {
     }
   };
   return (
-    <aside className="jira-issue scroll" aria-label="New issue" onKeyDown={(e) => { if (e.key === "Escape" && !title && !body) close(); }}>
+    <section className="jira-issue scroll" aria-label="New issue" onKeyDown={(e) => { if (e.key === "Escape" && !title && !body) close(); }}>
       <header>
+        <Button className="back" onClick={close}><Icon name="chevron" />Back</Button>
         <span className="dim">{project}{sprint && `, ${sprint.name}`}</span>
-        <Button className="square" aria-label="Close" onClick={close}><Icon name="close" /></Button>
       </header>
       <h2 className="title">New issue</h2>
       <form className="jira-new" onSubmit={(e) => { e.preventDefault(); if (title.trim() && kind && !busy) void make(); }}>
@@ -221,6 +244,6 @@ export function JiraNew({ deck, account, project, sprint, close, made }: {
         {problem && <p className="bad" role="alert">{problem}</p>}
         <Button look="filled" type="submit" disabled={busy || !title.trim() || !kind}>{busy ? "Creating" : "Create"}</Button>
       </form>
-    </aside>
+    </section>
   );
 }
