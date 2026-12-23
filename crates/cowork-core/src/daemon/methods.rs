@@ -61,7 +61,7 @@ pub const OWN: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
-    "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
+    "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
@@ -258,7 +258,7 @@ pub const HERE: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
-    "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
+    "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
@@ -853,6 +853,24 @@ impl Attached {
                 struct P { account: String, board: u64, #[serde(flatten)] which: crate::jira::board::Which }
                 let p: P = read(params)?;
                 work(move || daemon.core.jira.board_cards(&p.account, p.board, &p.which))
+            }
+            "list_jira_issues" => {
+                #[derive(Deserialize)]
+                struct P { account: String, project: String, #[serde(flatten)] which: crate::jira::board::Narrow }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.issues(&p.account, &p.project, &p.which))
+            }
+            "list_jira_parts" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.parts(&p.account, &p.key))
+            }
+            "count_jira_parts" => {
+                #[derive(Deserialize)]
+                struct P { account: String, keys: Vec<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.count_parts(&p.account, &p.keys))
             }
             "find_jira_issues" => {
                 #[derive(Deserialize)]

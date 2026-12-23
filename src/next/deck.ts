@@ -6,7 +6,7 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
-import type { Board, Cards, JiraComment, JiraMove, JiraPerson, Laid, MadeIssue, OpenedIssue, Which } from "./jira-board";
+import type { Board, Cards, JiraComment, JiraMove, JiraPerson, Laid, MadeIssue, Narrow, OpenedIssue, Parts, Which } from "./jira-board";
 import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
@@ -187,6 +187,12 @@ export class Deck {
   readonly jiraBoards = (account: string, project: string): Promise<Board[]> => this.host.call("list_jira_boards", { account, project });
   readonly openJiraBoard = (account: string, board: number): Promise<Laid> => this.host.call("open_jira_board", { account, board });
   readonly jiraCards = (account: string, board: number, which: Which): Promise<Cards> => this.host.call("list_jira_cards", { account, board, ...which });
+  /** The issues of a project, which needs no board. */
+  readonly jiraIssues = (account: string, project: string, which: Narrow): Promise<Cards> => this.host.call("list_jira_issues", { account, project, ...which });
+  /** The issues that name this one as their parent, in any project. */
+  readonly jiraParts = (account: string, key: string): Promise<Cards> => this.host.call("list_jira_parts", { account, key });
+  /** For up to a hundred issues, the parts of those that have any. */
+  readonly countJiraParts = (account: string, keys: string[]): Promise<Record<string, Parts>> => this.host.call("count_jira_parts", { account, keys });
   /** Issues with these words, or the one with this key. In every project if none is named. */
   readonly findJira = (account: string, query: string, project?: string): Promise<Cards> => this.host.call("find_jira_issues", { account, query, project });
   readonly openJiraIssue = (account: string, key: string): Promise<OpenedIssue> => this.host.call("open_jira_issue", { account, key });
