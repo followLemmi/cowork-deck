@@ -26,7 +26,8 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// How many projects are offered at once. Past that a person types what they look for.
-const OFFERED: &str = "50";
+/// Past that a project is looked for by name.
+const OFFERED: usize = 1000;
 
 /// An account as it is on record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -278,13 +279,12 @@ impl Accounts {
     /// The projects an account can open whose name or key has `query` in it.
     pub fn projects(&self, id: &str, query: &str) -> Result<Vec<Project>, String> {
         let query = query.trim();
-        let mut ask = vec![("maxResults", OFFERED), ("orderBy", "name")];
+        let mut ask = vec![("orderBy", "name")];
         if !query.is_empty() {
             ask.push(("query", query));
         }
-        let said = self.ask(id, |http| http.get("/rest/api/3/project/search", &ask))?;
-        let all = said["values"].as_array().into_iter().flatten();
-        Ok(all.filter_map(|p| Some(Project { key: p["key"].as_str()?.into(), name: p["name"].as_str()?.into() })).collect())
+        let (all, _) = self.ask(id, |http| board::pages(http, "/rest/api/3/project/search", &ask, "values", OFFERED))?;
+        Ok(all.iter().filter_map(|p| Some(Project { key: p["key"].as_str()?.into(), name: p["name"].as_str()?.into() })).collect())
     }
 
     /// Whether a workspace can have this for its tracker, and what the account may not

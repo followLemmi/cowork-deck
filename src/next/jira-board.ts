@@ -5,6 +5,8 @@ export interface JiraColumn { name: string; states: string[]; max?: number }
 export interface Sprint { id: number; name: string; active: boolean; goal?: string; end?: string }
 export interface Laid { columns: JiraColumn[]; sprints: Sprint[]; filters: { id: number; name: string }[]; ranked: boolean }
 export interface JiraState { id: string; name: string; done: boolean }
+/** `picture` is where it is, for the core to fetch. */
+export interface JiraPerson { id: string; name: string; picture?: string }
 export interface JiraCard {
   key: string;
   title: string;
@@ -14,14 +16,14 @@ export interface JiraCard {
   kind: string;
   labels: string[];
   updated: string;
-  assignee?: { id: string; name: string };
+  assignee?: JiraPerson;
   priority?: string;
   /** The epic it is part of, or the issue it is a subtask of. */
   parent?: { key: string; title: string };
 }
 export interface Cards { cards: JiraCard[]; more: boolean }
 export interface JiraMove { id: string; to: JiraState }
-export interface JiraComment { id: string; by: string; at: string; body: string }
+export interface JiraComment { id: string; by: string; picture?: string; at: string; body: string }
 export interface OpenedIssue {
   card: JiraCard;
   body: string;
@@ -36,7 +38,8 @@ export interface OpenedIssue {
 }
 /** An issue that is made, and why it is not in its sprint, if it is not. */
 export interface MadeIssue { key: string; astray?: string }
-export interface Which { sprint?: number; backlog?: boolean; filters: number[] }
+/** A board can hold the work of several projects, and `project` is the one that is looked at. */
+export interface Which { project?: string; sprint?: number; backlog?: boolean; filters: number[] }
 
 /** Whom, what kind and which label is in sight. Empty is everything. */
 export interface Sieve { who: string; kind: string; label: string }

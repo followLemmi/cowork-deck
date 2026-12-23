@@ -119,6 +119,38 @@ impl Http {
     }
 }
 
+/// Where Atlassian keeps the pictures of people. An address of one comes from Jira, and
+/// what is somewhere else is not asked for.
+const FACES: [&str; 5] = [".atl-paas.net", ".atlassian.com", ".atlassian.net", ".gravatar.com", ".wp.com"];
+
+fn face_address(url: &str) -> bool {
+    let host = |rest: &str| rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    match url.split_once("://") {
+        Some(("https", rest)) => FACES.iter().any(|f| host(rest).ends_with(f)),
+        Some(("http", rest)) => super::stands_in(&host(rest)),
+        _ => false,
+    }
+}
+
+/// Somebody's picture. It is there for everybody, so no token is sent.
+pub fn face(url: &str, most: u64) -> Result<Vec<u8>, String> {
+    let none = || "There is no picture there.".to_string();
+    let mut url = url.to_string();
+    // One without a picture of their own is sent on to one that is drawn for them.
+    for _ in 0..4 {
+        if !face_address(&url) {
+            return Err(none());
+        }
+        let mut answer = agent().get(&url).call().map_err(|_| none())?;
+        match answer.status().as_u16() {
+            200 => return answer.body_mut().with_config().limit(most).read_to_vec().map_err(|_| none()),
+            300..=399 => url = answer.headers().get("location").and_then(|v| v.to_str().ok()).ok_or_else(none)?.to_string(),
+            _ => return Err(none()),
+        }
+    }
+    Err(none())
+}
+
 /// The id of a site, which anybody may ask for.
 pub fn cloud_id(site: &str) -> Option<String> {
     let said = read(agent().get(format!("{}/_edge/tenant_info", address(site))).call()).ok()?;

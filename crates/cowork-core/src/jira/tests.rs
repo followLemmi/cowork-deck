@@ -133,6 +133,13 @@ fn serve(stream: std::net::TcpStream, like: &Mutex<Site>, asked: &Mutex<Vec<(Str
 fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u16, &'static str, Value) {
     let ok = |v: Value| (200, "", v);
     let none = |why: &str| (404, "", json!({ "errorMessages": [why], "errors": {} }));
+    if let Some(face) = path.strip_prefix("/face/") {
+        assert!(who.is_empty(), "a picture anybody can see is asked for with no token");
+        return match face {
+            "ann" => (302, "location: https://elsewhere.test/ann.png\r\n", Value::Null),
+            _ => ok(json!("GIF89a")),
+        };
+    }
     if path == "/_edge/tenant_info" {
         return ok(json!({ "cloudId": "c1-0u" }));
     }
@@ -152,7 +159,11 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
     let parts: Vec<&str> = rest.split('/').skip(1).collect();
     match (method, &parts[..]) {
         ("GET", ["myself"]) => ok(json!({ "accountId": "5b", "displayName": "Ann" })),
-        ("GET", ["project", "search"]) => ok(json!({ "values": [{ "key": "SHOP", "name": "Shop" }, { "key": "BANK", "name": "Bank" }], "isLast": true })),
+        ("GET", ["project", "search"]) => {
+            // One to a page, whatever was asked for.
+            let last = query.contains("startAt=1");
+            ok(json!({ "values": [if last { json!({ "key": "BANK", "name": "Bank" }) } else { json!({ "key": "SHOP", "name": "Shop" }) }], "isLast": last }))
+        }
         ("GET", ["mypermissions"]) if !query.contains("projectKey=SHOP") => none("No project could be found with key."),
         ("GET", ["mypermissions"]) => {
             let all = ["BROWSE_PROJECTS", "CREATE_ISSUES", "TRANSITION_ISSUES"];
@@ -195,7 +206,7 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         ("POST", ["issue"]) if like.lacks.contains(&"CREATE_ISSUES") => (403, "", json!({ "errorMessages": ["You do not have permission to create issues in this project."] })),
         ("POST", ["issue"]) => (201, "", json!({ "id": "9", "key": "SHOP-9" })),
         ("GET", ["issue", _, "comment"]) => ok(json!({ "total": 7, "comments": [
-            { "id": "2", "author": { "displayName": "Bo" }, "created": "2026-12-03T10:00:00.000+0100", "body": adf::from_markdown("Newer") },
+            { "id": "2", "author": { "displayName": "Bo", "avatarUrls": { "48x48": "https://secure.gravatar.com/avatar/bo" } }, "created": "2026-12-03T10:00:00.000+0100", "body": adf::from_markdown("Newer") },
             { "id": "1", "author": { "displayName": "Ann" }, "created": "2026-12-02T10:00:00.000+0100", "body": adf::from_markdown("Older") },
         ] })),
         ("GET", ["user", "assignable", "search"]) => ok(json!([{ "accountId": "5b", "displayName": "Ann" }, { "accountId": "6c", "displayName": "Bo" }])),
@@ -314,7 +325,7 @@ fn a_token_with_scopes_goes_through_the_gateway() {
     let account = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap();
     assert_eq!(account.cloud.as_deref(), Some("c1-0u"));
     assert_eq!(all.projects(&account.id, "sh").unwrap()[0], Project { key: "SHOP".into(), name: "Shop".into() });
-    assert!(jira.asked("project/search")[0].1.starts_with("/ex/jira/c1-0u/") && jira.asked("query=sh").len() == 1);
+    assert!(jira.asked("project/search")[0].1.starts_with("/ex/jira/c1-0u/") && jira.asked("query=sh").len() == 2);
 }
 
 #[test]
@@ -484,6 +495,31 @@ fn the_cards_of_a_board_are_read_to_the_last_page_and_are_of_every_project_on_it
     let asked = &jira.asked("/sprint/7/issue")[0].1;
     assert!(asked.contains("Bug") && !asked.contains("updated%20"), "{asked}");
     assert_eq!(keys(all.board_cards(&id, 1, &board::Which { backlog: true, ..Default::default() }).unwrap()), ["BANK-1"]);
+}
+
+#[test]
+fn a_board_of_several_projects_shows_the_one_that_is_looked_at() {
+    let (jira, _dir, all, id) = connected();
+    let only = |project: &str, sprint| board::Which { project: Some(project.into()), sprint, ..Default::default() };
+    all.board_cards(&id, 2, &only("bank", None)).unwrap();
+    all.board_cards(&id, 1, &only("SHOP", Some(7))).unwrap();
+    for (at, key) in [("/board/2/issue", "BANK"), ("/sprint/7/issue", "SHOP")] {
+        let asked = &jira.asked(at)[0].1;
+        assert!(asked.contains("project") && asked.contains(key), "{asked}");
+    }
+    assert!(all.board_cards(&id, 1, &only("SHOP\" OR 1", None)).is_err());
+}
+
+#[test]
+fn a_face_is_fetched_without_the_token_and_only_from_where_faces_are_kept() {
+    let (jira, _dir, all, id) = connected();
+    let at = |path: &str| format!("http://{}/face/{path}", jira.site);
+    assert_eq!(board::face(&at("bo")).unwrap(), "data:image/gif;base64,R0lGODlh");
+    for bad in [at("ann"), "https://elsewhere.test/a.png".into(), "https://evil-atl-paas.net/a".into(), "https://a.test/?x=.atl-paas.net".into(),
+        "https://a.test#.atl-paas.net".into(), "http://a.atl-paas.net/a".into(), "file:///etc/passwd".into()] {
+        assert!(board::face(&bad).is_err(), "{bad}");
+    }
+    assert_eq!(all.open_issue(&id, "SHOP-1").unwrap().comments[1].picture.as_deref(), Some("https://secure.gravatar.com/avatar/bo"));
 }
 
 #[test]

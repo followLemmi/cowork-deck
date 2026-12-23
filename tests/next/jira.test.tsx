@@ -194,14 +194,26 @@ it("reads the board again while it is looked at, but not under a held card", asy
   expect(reads()).toBe(was + 1);
 });
 
+it("shows of a board that several projects share only the one that is chosen", async () => {
+  await pick("Board", "2");
+  expect(page.querySelectorAll("[data-key]").length).toBeGreaterThan(0);
+  await pick("Project", "OPS");
+  expect(page.querySelectorAll("[data-key]")).toHaveLength(0);
+  expect(calls.filter(([m]) => m === "list_jira_cards").pop()![1]).toMatchObject({ project: "OPS", board: 2 });
+  // Each person's picture is fetched once, however many cards they have.
+  expect(calls.filter(([m]) => m === "read_jira_face")).toHaveLength(1);
+});
+
 it("gives an issue to somebody, and shows its pictures", async () => {
   await click(at("15"));
   await wait(50);
   await pick("Assignee", "u1");
   expect(did("assign_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-15", person: "u1" }]);
-  expect(at("15").querySelector(".who")!.textContent).toBe("AL");
+  const face = () => at("15").querySelector<HTMLElement>(".face")!;
+  expect(face().getAttribute("aria-label")).toBe("Assigned to Ann Lee");
+  expect(face().querySelector("img")!.src).toMatch(/^data:image/);
   await pick("Assignee", "");
-  expect(at("15").querySelector(".who")).toBeNull();
+  expect(at("15").querySelector(".face")).toBeNull();
   // The video is a link and nothing else.
   expect(did("read_jira_picture").map((p) => p.id)).toEqual(["2"]);
   expect(page.querySelector(".jira-thumbs img")).not.toBeNull();
