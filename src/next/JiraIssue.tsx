@@ -50,6 +50,8 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
   const [parts, setParts] = useState<JiraCard[]>([]);
   /** How many, once that is known. */
   const [total, count] = useState<number>();
+  /** There are parts that were not read. */
+  const [more, cut] = useState(false);
   const [busy, setBusy] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const gone = useRef(false);
@@ -71,7 +73,7 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
   useEffect(() => {
     let left = false;
     // It can be read without them, and they are often in a project this account may not see.
-    deck.jiraParts(at, id).then((all) => { if (!left) { setParts(all.cards); count(all.cards.length); } }, () => {});
+    deck.jiraParts(at, id).then((all) => { if (!left) { setParts(all.cards); count(all.cards.length); cut(all.more); } }, () => {});
     return () => { left = true; };
   }, [deck, at, id, turn]);
 
@@ -117,6 +119,9 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
   const tracker = trackerOf(at);
   const has = (what: string) => !issue?.lacks?.includes(what);
   const all_ = field("assignees");
+  // Said and never done by itself: that all of it is there is for a person to say.
+  const complete = !!card && !card.state.done && !!total && !more && parts.every((p) => p.state.done);
+  const move = (to: JiraMove) => { if (to.needs?.length) take(to); else void does(() => deck.moveJira(at, id, to.id)); };
   const facts = (fields ?? []).filter((f) => !own.includes(f.id) && f.kind !== "other" && (f.kind !== "text" || !f.rough || !isEmpty(f.value)));
   const [full, empty] = [facts.filter((f) => !isEmpty(f.value)), facts.filter((f) => isEmpty(f.value))];
   const up = field("parent");
@@ -142,10 +147,7 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
             : <h2 className="title">{card.title}</h2>}
           <div className="jira-state">
             <span className="jira-pick" data-set>
-              <select aria-label="State" value="" disabled={busy || !issue.moves.length} onChange={(e) => {
-                const to = issue.moves.find((m) => m.id === e.target.value)!;
-                if (to.needs?.length) take(to); else void does(() => deck.moveJira(at, id, to.id));
-              }}>
+              <select aria-label="State" value="" disabled={busy || !issue.moves.length} onChange={(e) => move(issue.moves.find((m) => m.id === e.target.value)!)}>
                 <option value="">{card.state.name}</option>
                 {issue.moves.filter((m) => m.to.id !== card.state.id).map((m) => <option key={m.id} value={m.id}>{m.to.name}</option>)}
               </select>
@@ -160,6 +162,12 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
             <Button onClick={() => add(card)}>Add a part</Button>
             {begin && <Button look="filled" onClick={begin.go}>{begin.word}</Button>}
           </div>
+          {complete && !way && (
+            <p className="jira-through" role="note">
+              <Icon name="tick" /><span>{parts.length === 1 ? "Its one part is done." : `All ${parts.length} parts are done.`}</span>
+              {issue.moves.filter((m) => m.to.done).map((m) => <Button key={m.id} look="edged" disabled={busy} onClick={() => move(m)}>Move to {m.to.name}</Button>)}
+            </p>
+          )}
           {way && <MoveForm key={way.id} whose={whose} way={way} busy={busy} leave={() => take(null)} go={(given) => void does(() => deck.moveJira(at, id, way.id, given)).then((ok) => { if (ok) take(null); })} />}
           {/* Said here, since what was pressed is here and the end of the page is not. */}
           {problem && <p className="bad" role="alert">{problem}</p>}

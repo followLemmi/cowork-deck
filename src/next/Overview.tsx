@@ -40,11 +40,11 @@ function Favourites({ items, now, go }: { items: Item[]; now: number; go: (to: P
   );
 }
 
-/** The goals with something left to do, and how far each has got. */
+/** The goals with something left to do, be it only to close them, and how far each has got. */
 function Goals({ goals, sessions, openGoal }: { goals: Goal[]; sessions: Session[]; openGoal: (goal: Goal) => void }) {
   const of = (id: string) => sessions.find((s) => s.task?.id === id && !s.agent);
   const open = goals.map((g) => ({ g, tasks: g.tasks.map(of).filter((s): s is Session => !!s) }))
-    .filter(({ tasks }) => tasks.some((t) => !through(t)));
+    .filter(({ g, tasks }) => g.closable || tasks.some((t) => !through(t)));
   if (open.length === 0) return null;
   return (
     <section className="group goals" aria-label="Goals">
@@ -52,13 +52,13 @@ function Goals({ goals, sessions, openGoal }: { goals: Goal[]; sessions: Session
       <ul className="sheet">
         {open.map(({ g, tasks }) => {
           const far = g.far?.total ? g.far : { done: tasks.filter(through).length, total: tasks.length };
-          const next = tasks.find((t) => !through(t))!;
+          const next = tasks.find((t) => !through(t));
           return (
             <li key={g.id}>
-              <button type="button" className="line" onClick={() => openGoal(g)} title={g.item ? g.title : `Next: ${next.title}`}>
+              <button type="button" className="line" onClick={() => openGoal(g)} title={g.item || !next ? g.title : `Next: ${next.title}`}>
                 <Icon name="goal" />
                 <span className="name cut">{g.title}</span>
-                <span className="place cut">{g.held ? "Paused" : next.workspace?.name}</span>
+                <span className="place cut">{g.closable ? "Can be closed" : g.held ? "Paused" : next?.workspace?.name}</span>
                 <span className="progress" aria-hidden="true"><span style={{ width: `${(100 * far.done) / far.total}%` }} /></span>
                 <span className="count">{far.done} of {far.total}</span>
               </button>

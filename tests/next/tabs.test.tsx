@@ -163,6 +163,22 @@ describe("what is open", () => {
     expect(page.querySelector(".kept:not([data-away]) .jira-issue")!.getAttribute("aria-label")).toBe("SHOP-1");
   });
 
+  it("offers to close a goal whose parts are all done, and closes nothing by itself", async () => {
+    await start("jira&goal=done");
+    expect(goal().querySelector(".tally")!.textContent).toBe("3/3");
+    const line = () => [...page.querySelectorAll<HTMLElement>('.page [aria-label="Goals"] .line')].find((l) => l.textContent!.includes("Pay by card"));
+    expect(line()!.textContent).toContain("Can be closed");
+    await click(line()!);
+    const offer = () => page.querySelector<HTMLElement>(".kept:not([data-away]) .jira-through");
+    expect(offer()!.textContent).toBe("All 3 parts are done.Move to Done");
+    await click(offer()!.querySelector("button")!);
+    await wait(500);
+    expect(offer()).toBeNull();
+    expect(page.querySelector<HTMLOptionElement>('.kept:not([data-away]) [aria-label="State"] option')!.textContent).toBe("Done");
+    await click(row("Overview"));
+    expect(line()!.textContent, "its sessions are still at work").not.toContain("Can be closed");
+  });
+
   it("makes a goal of an item when a part of it is started", async () => {
     await start("github");
     await click(row("Work"));
