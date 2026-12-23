@@ -431,8 +431,7 @@ impl Core {
         let given = |id: &str, kind, value| Given { id: id.into(), kind, value: serde_json::json!(value) };
         let all = [given("summary", Kind::Line, title), given("description", Kind::Text, body), given("parent", Kind::Issue, up)];
         if hub::is_hub(account) {
-            let hub::Which::Issue(repo, _) = hub::Which::read(own)? else { return Err("A milestone has no such parts.".into()) };
-            return self.hub(account)?.make_issue(&repo, hub::PLAIN, &all);
+            return self.hub(account)?.add_part(own, &all);
         }
         let project = own.rsplit_once('-').map_or("", |(p, _)| p);
         let kind = self.jira.these(account, &[own.to_string()])?.into_values().next().ok_or_else(|| format!("{own} is not there any more."))?.kind;

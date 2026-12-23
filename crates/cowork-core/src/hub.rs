@@ -29,7 +29,7 @@ const AT_ONCE: usize = 50;
 /// The type of an issue that has none, and of a repository that knows none.
 const ISSUE: &str = "Issue";
 const MILESTONE: &str = "Milestone";
-pub const PLAIN: &str = "-";
+const PLAIN: &str = "-";
 
 const CARD: &str = "number title url state stateReason updatedAt repository{nameWithOwner} issueType{name} labels(first:20){nodes{name}} \
     assignees(first:5){nodes{login avatarUrl(size:64)}} parent{number title repository{nameWithOwner}} subIssuesSummary{total completed} milestone{number title}";
@@ -810,6 +810,12 @@ impl Hub<'_> {
 
     pub fn assign(&self, raw: &str, person: Option<&str>) -> Result<(), String> {
         self.edit_issue(raw, &[Given { id: "assignees".into(), kind: Kind::People, value: json!(person.into_iter().collect::<Vec<_>>()) }])
+    }
+
+    /// A new issue in the repository of `own`, of no type: not every repository has them.
+    pub fn add_part(&self, own: &str, given: &[Given]) -> Result<Made, String> {
+        let Which::Issue(of, _) = Which::read(own)? else { return Err("A milestone has no such parts.".into()) };
+        self.make_issue(&of, PLAIN, given)
     }
 
     pub fn make_issue(&self, of: &str, kind: &str, given: &[Given]) -> Result<Made, String> {
