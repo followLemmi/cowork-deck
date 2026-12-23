@@ -5,6 +5,7 @@ import { Others } from "./Started";
 import { FilesOf } from "./attach";
 import { useNoStrayDrops } from "./drop-files";
 import type { Deck, DeckState } from "./deck";
+import type { JiraCard } from "./jira-board";
 import { Elsewhere, usePages } from "./elsewhere";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
@@ -18,6 +19,8 @@ import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
 import { JiraPage } from "./JiraPage";
+import { Lists, ListsIn } from "./lists";
+import { FinishedPlans, ListPage } from "./ListPage";
 import { PlanIn, type Planning } from "./Plan";
 import { PlannedPage } from "./PlannedPage";
 import { SessionPage } from "./SessionPage";
@@ -53,7 +56,10 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "agents" }
-  | { at: "jira"; issue?: string; site?: string }
+  /** `from`: the list it was opened from. */
+  | { at: "jira"; issue?: string; site?: string; from?: string }
+  | { at: "list"; id: string; fresh?: boolean }
+  | { at: "finished" }
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked }
   | { at: "recipe"; workspace: string }
@@ -106,6 +112,12 @@ export function App({ deck, looking, wanted, seen }: {
     return () => { left = true; };
   }, [deck, connected, place]);
 
+  const lists = useMemo(() => new Lists(deck), [deck]);
+  const gathered = useSyncExternalStore(lists.watch, lists.read);
+  const sites = JSON.stringify(jira.map((a) => [a.id, a.site]));
+  useEffect(() => (connected && jira.length ? lists.begin(jira) : undefined), [lists, connected, sites]);
+  useEffect(() => { if (connected && jira.length) void lists.begun(sessions); }, [lists, connected, sites, sessions]);
+
   if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
   if (!known) {
     return state.problem
@@ -115,7 +127,8 @@ export function App({ deck, looking, wanted, seen }: {
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
   const recipeOf = place.at === "recipe" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
-  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf) || (place.at === "jira" && !jira.length) ? OVERVIEW : place;
+  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf) || (place.at === "jira" && !jira.length)
+    || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
   const goals = known.goals ?? [];
@@ -134,7 +147,15 @@ export function App({ deck, looking, wanted, seen }: {
     goal: (current.task ? goals.find((g) => g.id === current.task!.goal) : [...goals].reverse().find((g) => g.chat === current.id)) ?? null,
     openTask: goTask,
   } : null;
+  const work = canTask ? (account: string, card: JiraCard) => {
+    const begun = sessions.find((s) => s.task?.issue?.url === card.url && !s.agent);
+    return begun
+      ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
+      : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
+  } : undefined;
+  const from = here.at === "jira" ? gathered.lists?.find((l) => l.id === here.from) : undefined;
   return (
+    <ListsIn value={lists}>
     <Elsewhere value={elsewhere}>
     <OpenLink value={pages.open}>
     <FilesOf value={deck.host}>
@@ -161,13 +182,10 @@ export function App({ deck, looking, wanted, seen }: {
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "jira" ? (
-            <JiraPage deck={deck} accounts={jira} now={now} asked={here} work={canTask ? (account, card) => {
-              const begun = sessions.find((s) => s.task?.issue?.url === card.url && !s.agent);
-              return begun
-                ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
-                : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
-            } : undefined} />
+            <JiraPage deck={deck} accounts={jira} now={now} asked={here} work={work} from={from && { to: from.name, go: () => go({ at: "list", id: from.id }) }} />
           )
+          : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} />
+          : here.at === "finished" ? <FinishedPlans go={go} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>
@@ -182,6 +200,10 @@ export function App({ deck, looking, wanted, seen }: {
           : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} goTask={goTask} />}
         {pages.problem ? (
           <p className="notice glass" role="alert"><Mark status="failed" label={false} />{pages.problem}<Button look="edged" onClick={pages.close}>Close</Button></p>
+        ) : gathered.done ? (
+          <p className="notice glass" role="status">{gathered.done.said}<Button look="edged" onClick={gathered.done.undo}>Undo</Button></p>
+        ) : gathered.problem && here.at !== "list" ? (
+          <p className="notice glass" role="alert"><Mark status="failed" label={false} />{gathered.problem}<Button look="edged" onClick={lists.calm}>Close</Button></p>
         ) : <Notice state={state} retry={() => void deck.refresh()} />}
       </main>
     </div>
@@ -189,5 +211,6 @@ export function App({ deck, looking, wanted, seen }: {
     </FilesOf>
     </OpenLink>
     </Elsewhere>
+    </ListsIn>
   );
 }

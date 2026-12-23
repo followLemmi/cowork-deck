@@ -330,9 +330,20 @@ The person's page shows every project and board the account can open. The worksp
   carried over, and `detach_jira_file{file}`. `rewrite_jira_comment{key, comment, body}`, `remove_jira_comment`,
   `watch_jira_issue{key, on}`, `list_jira_changes{key}` for the last hundred, `list_jira_time{key}` and
   `log_jira_time{key, time, note?}`.
+- `read_jira_issues{account, keys}`: issues by the keys they were asked for by. One that was moved answers to the key it
+  had, one that is gone is left out. `read_jira_news{account, key, since}`: how many comments and changes others made
+  after `since`, and the state they put it in. What the account did itself is not counted.
 - `read_jira_picture{account, id}`: an attached picture of up to 5 MB, told by its first bytes. SVG is none.
 - `read_jira_face{url}`: somebody's picture, by the address an answer gave as `picture`. It is public, so the token
   is not sent, and only the hosts where Atlassian keeps such pictures are asked.
+
+Plans and Favourites (ADR-0031) are lists of issues, kept in `plans.json`. An issue in them is `{site, key}`, by its site
+because an account that is connected again is another. `read_lists` gives all, Favourites (`favourites`) first, and every
+change answers with all of them as they are then: `make_list{name}`, `save_list{id, name, by, finished}`,
+`remove_list{id}`, `put_in_list{list, items, before?}`, `take_from_list{list, item}`, `place_in_list{list, item,
+before?}`, `note_in_list{list, item, note, remind}` and `saw_issues{issues: [{site, key, updated, parts}]}`, which says
+what the person has seen. On the day of `remind`, from nine in the morning, the daemon tells of it on its own desktop,
+once, unless notices are off or the issue is done.
 
 `start_task{workspaceId, issue, jira}` begins the work of an issue of any project, read by the account `jira`. Which
 workspace it was is kept by site and project, in `jira-code.json`, and `read_jira_code{account, project}` answers

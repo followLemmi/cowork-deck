@@ -26,6 +26,16 @@ pub struct Change {
     pub to: String,
 }
 
+/// What others did to an issue since it was looked at.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct News {
+    pub comments: usize,
+    pub changes: usize,
+    /// The state it was put in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
 /// Time that somebody spent.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Spent {
@@ -33,6 +43,11 @@ pub struct Spent {
     pub at: String,
     pub time: String,
     pub note: String,
+}
+
+/// Jira writes a time zone without the colon that others want.
+fn moment(at: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_str(at, "%Y-%m-%dT%H:%M:%S%.f%z").ok()
 }
 
 /// As many changes as are shown.
@@ -122,9 +137,42 @@ impl Accounts {
         Ok(())
     }
 
+    /// What others did to an issue after `since`. What this account did is no news to its
+    /// person, and neither is what an agent did by it.
+    pub fn news(&self, account: &str, raw: &str, since: &str) -> Result<News, String> {
+        let (key, me) = (board::key(raw)?, self.own(account)?);
+        let since = moment(since).ok_or("This is not a time.")?;
+        let new = |one: &Value| one["author"]["accountId"].as_str() != Some(me.as_str()) && one["created"].as_str().and_then(moment).is_some_and(|at| at > since);
+        let mut news = News::default();
+        for change in self.history(account, &key)?.iter().filter(|c| new(c)) {
+            // Its place among the others is not about the issue.
+            for item in list(&change["items"]).filter(|i| i["field"] != "Rank") {
+                news.changes += 1;
+                if item["field"] == "status" {
+                    news.state = text(&item["toString"]);
+                }
+            }
+        }
+        let said = self.ask(account, |http| http.get(&format!("/rest/api/3/issue/{key}/comment"), &[("orderBy", "-created"), ("maxResults", "50")]))?;
+        news.comments = list(&said["comments"]).filter(|c| new(c)).count();
+        Ok(news)
+    }
+
     /// The last changes of an issue, the newest first.
     pub fn changes(&self, account: &str, raw: &str) -> Result<Vec<Change>, String> {
-        let key = board::key(raw)?;
+        let mut all: Vec<Change> = self.history(account, &board::key(raw)?)?.iter().flat_map(|one| list(&one["items"]).map(|i| Change {
+            by: text(&one["author"]["displayName"]).unwrap_or_default(),
+            at: text(&one["created"]).unwrap_or_default(),
+            what: text(&i["field"]).unwrap_or_default(),
+            from: short(&i["fromString"]),
+            to: short(&i["toString"]),
+        })).collect();
+        all.reverse();
+        Ok(all)
+    }
+
+    /// The last changes of an issue as Jira has them, the newest last.
+    fn history(&self, account: &str, key: &str) -> Result<Vec<Value>, String> {
         let at = format!("/rest/api/3/issue/{key}/changelog");
         let size = CHANGES.to_string();
         let said = self.ask(account, |http| {
@@ -135,15 +183,7 @@ impl Accounts {
                 _ => Ok(first),
             }
         })?;
-        let mut all: Vec<Change> = list(&said["values"]).flat_map(|one| list(&one["items"]).map(|i| Change {
-            by: text(&one["author"]["displayName"]).unwrap_or_default(),
-            at: text(&one["created"]).unwrap_or_default(),
-            what: text(&i["field"]).unwrap_or_default(),
-            from: short(&i["fromString"]),
-            to: short(&i["toString"]),
-        })).collect();
-        all.reverse();
-        Ok(all)
+        Ok(list(&said["values"]).cloned().collect())
     }
 
     pub fn spent(&self, account: &str, raw: &str) -> Result<Vec<Spent>, String> {

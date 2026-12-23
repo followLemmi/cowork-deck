@@ -64,7 +64,8 @@ pub const OWN: &[&str] = &[
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
     "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
-    "read_jira_code",
+    "read_jira_code", "read_jira_issues", "read_jira_news",
+    "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -262,7 +263,8 @@ pub const HERE: &[&str] = &[
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
     "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
-    "read_jira_code",
+    "read_jira_code", "read_jira_issues", "read_jira_news",
+    "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -815,6 +817,73 @@ impl Attached {
                 struct P { workspace_id: String, tracker: Option<crate::model::TrackerProvider> }
                 let p: P = read(params)?;
                 work(move || daemon.core.save_tracker(&p.workspace_id, p.tracker).inspect(|_| daemon.ear.workspaces_changed()))
+            }
+            "read_jira_issues" => {
+                #[derive(Deserialize)]
+                struct P { account: String, keys: Vec<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.these(&p.account, &p.keys))
+            }
+            "read_jira_news" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, since: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.news(&p.account, &p.key, &p.since))
+            }
+            "read_lists" => {
+                read::<Nothing>(params)?;
+                work(move || daemon.core.lists.read())
+            }
+            "make_list" => {
+                #[derive(Deserialize)]
+                struct P { name: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.lists.make(&p.name))
+            }
+            "save_list" => {
+                #[derive(Deserialize)]
+                struct P { id: String, name: String, #[serde(default)] by: Option<chrono::NaiveDate>, #[serde(default)] finished: bool }
+                let p: P = read(params)?;
+                work(move || daemon.core.lists.save(&p.id, &p.name, p.by, p.finished))
+            }
+            "remove_list" => {
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.lists.remove(&p.id))
+            }
+            "put_in_list" => {
+                #[derive(Deserialize)]
+                struct P { list: String, items: Vec<crate::lists::Item>, #[serde(default)] before: Option<crate::lists::Which> }
+                let p: P = read(params)?;
+                work(move || daemon.core.lists.put(&p.list, p.items, p.before.as_ref()))
+            }
+            "take_from_list" => {
+                #[derive(Deserialize)]
+                struct P { list: String, item: crate::lists::Which }
+                let p: P = read(params)?;
+                work(move || daemon.core.lists.take(&p.list, &p.item))
+            }
+            "place_in_list" => {
+                #[derive(Deserialize)]
+                struct P { list: String, item: crate::lists::Which, #[serde(default)] before: Option<crate::lists::Which> }
+                let p: P = read(params)?;
+                work(move || daemon.core.lists.place(&p.list, &p.item, p.before.as_ref()))
+            }
+            "note_in_list" => {
+                #[derive(Deserialize)]
+                struct P { list: String, item: crate::lists::Which, note: String, #[serde(default)] remind: Option<chrono::NaiveDate> }
+                let p: P = read(params)?;
+                work(move || daemon.core.lists.note(&p.list, &p.item, &p.note, p.remind))
+            }
+            "saw_issues" => {
+                #[derive(Deserialize)]
+                struct Saw { #[serde(flatten)] which: crate::lists::Which, #[serde(flatten)] seen: crate::lists::Seen }
+                #[derive(Deserialize)]
+                struct P { issues: Vec<Saw> }
+                let p: P = read(params)?;
+                let all: Vec<_> = p.issues.into_iter().map(|s| (s.which, s.seen)).collect();
+                work(move || daemon.core.lists.saw(&all))
             }
             "list_jira_accounts" => {
                 read::<Nothing>(params)?;

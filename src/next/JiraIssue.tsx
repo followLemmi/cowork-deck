@@ -3,6 +3,8 @@ import { Face } from "./Face";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Comment, Files, History, Links, Time, useFiles } from "./Around";
 import type { Deck } from "./deck";
+import { Star, ToPlan } from "./Listed";
+import { useLists } from "./lists";
 import { messageOf } from "./host";
 import { FieldInput, type Whose } from "./FieldInput";
 import { timeOf, type JiraCard, type JiraMove, type OpenedIssue } from "./jira-board";
@@ -41,6 +43,8 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
   const [problem, say] = useState<string | null>(null);
   const [text, write] = useState("");
   const [parts, setParts] = useState<JiraCard[]>([]);
+  /** How many, once that is known. */
+  const [total, count] = useState<number>();
   const [busy, setBusy] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const gone = useRef(false);
@@ -62,9 +66,14 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
   useEffect(() => {
     let left = false;
     // It can be read without them, and they are often in a project this account may not see.
-    deck.jiraParts(at, id).then((all) => { if (!left) setParts(all.cards); }, () => {});
+    deck.jiraParts(at, id).then((all) => { if (!left) { setParts(all.cards); count(all.cards.length); } }, () => {});
     return () => { left = true; };
   }, [deck, at, id, turn]);
+
+  // What is looked at is no news in the lists it is in.
+  const lists = useLists()?.all;
+  const shown = issue?.card;
+  useEffect(() => { if (shown) lists?.saw(account.site, shown, total); }, [lists, account.site, shown, total]);
 
   const does = async (f: () => Promise<unknown>) => {
     setBusy(true);
@@ -135,6 +144,8 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
             <span className="grow" />
             {title && !draft && <Button onClick={() => redraft({ title: card.title, body: issue.body })}>Edit</Button>}
             <Button aria-pressed={issue.watched} title={issue.watched ? "Jira tells you of what happens to it" : "Be told by Jira of what happens to it"} disabled={busy} onClick={() => void does(() => deck.watchJira(at, id, !issue.watched))}>{issue.watched ? "Watching" : "Watch"}</Button>
+            <Star site={account.site} card={card} />
+            <ToPlan site={account.site} cards={[card]} />
             <Button onClick={() => add(card)}>Add a part</Button>
             {begin && <Button look="filled" onClick={begin.go}>{begin.word}</Button>}
           </div>
@@ -169,7 +180,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
           {parts.length > 0 && (
             <section>
               <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span></h3>
-              <Outline deck={deck} account={at} cards={parts.map((p) => ({ ...p, parent: undefined }))} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
+              <Outline deck={deck} account={at} site={account.site} cards={parts.map((p) => ({ ...p, parent: undefined }))} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
             </section>
           )}
           <Links {...beside!} whose={whose} show={show} />

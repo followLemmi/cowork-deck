@@ -220,6 +220,23 @@ impl Daemon {
         std::thread::spawn(move || notices::tell(heard, notices::PAUSE, ask, say));
     }
 
+    /// Have `say` remind a person, by a title and a text, of the issues they asked to be
+    /// reminded of. Their lists are of this machine, so it is told here and once.
+    pub fn remind(self: &Arc<Self>, say: impl Fn(&str, &str) + Send + 'static) {
+        let daemon = self.clone();
+        std::thread::spawn(move || loop {
+            if notices::read(&daemon.core.store().dir).level != notices::Level::None {
+                for i in daemon.core.lists.due(chrono::Local::now().naive_local()).unwrap_or_default() {
+                    if daemon.core.jira.is_done(&i.which.site, &i.which.key) {
+                        continue;
+                    }
+                    say(&i.title, &i.note.map_or_else(|| format!("You asked to be reminded · {}", i.which.key), |n| format!("{n} · {}", i.which.key)));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        });
+    }
+
     /// Let the devices of `peers` in. Where none is paired yet nothing is opened
     /// until a code is asked for.
     pub fn open_to(self: &Arc<Self>, peers: Arc<Peers>) {

@@ -4,6 +4,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import type { Place } from "./App";
 import { Look } from "./Look";
 import { waitingFor, type Session, type Workspace } from "./model";
+import { FAVOURITES, idOf, useLists } from "./lists";
 import { Button, Icon, Mark } from "./parts";
 
 interface Props {
@@ -37,6 +38,7 @@ export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask,
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
+  const lists = useLists();
   const sessions = all.filter((s) => !over(s) || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
   // One on another machine counts with those it started there.
@@ -94,6 +96,31 @@ export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask,
             <Icon name="plus" />
             <span className="cut">New</span>
           </button>
+        )}
+        {jira && lists && (
+          <section aria-label="Plans">
+            <h2><span className="cut">Plans</span></h2>
+            {[lists.all.list(FAVOURITES)!, ...lists.all.plans()].map((l) => {
+              const far = lists.all.far(l);
+              const left = l.items.filter((i) => !lists.all.isDone(i)).length;
+              return (
+                <button key={l.id} type="button" className="row" aria-current={(place.at === "list" && place.id === l.id) || undefined} onClick={() => go({ at: "list", id: l.id })}>
+                  <Icon name={l.id === FAVOURITES ? "star" : "checks"} />
+                  <span className="cut" title={l.name}>{l.name}</span>
+                  {l.items.some((i) => lists.told[idOf(i)]) && <span className="listed-new-in" role="img" aria-label="Something is new" title="Something is new" />}
+                  {l.id === FAVOURITES ? left > 0 && <span className="tally">{left}</span> : far.total > 0 && <span className="tally" title={`${far.done} of ${far.total} done`}>{far.done}/{far.total}</span>}
+                </button>
+              );
+            })}
+            <button type="button" className="row dim" onClick={() => void lists.all.make("New plan").then((id) => { if (id) go({ at: "list", id, fresh: true }); })}>
+              <Icon name="plus" /><span className="cut">New plan</span>
+            </button>
+            {lists.lists.some((l) => l.finishedMs) && (
+              <button type="button" className="row dim" aria-current={place.at === "finished" || undefined} onClick={() => go({ at: "finished" })}>
+                <Icon name="tick" /><span className="cut">Finished plans</span>
+              </button>
+            )}
+          </section>
         )}
         {workspaces.map((w) => {
           const here = sessions.filter((s) => s.workspace?.id === w.id);
