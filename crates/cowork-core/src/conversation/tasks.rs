@@ -283,14 +283,14 @@ impl Conversations {
     /// A workspace's rules, the strict ones if none were saved.
     pub fn rules(&self, workspace_id: &str) -> Result<crate::work::rules::Read, WireError> {
         self.folder(workspace_id)?;
-        Ok(self.shared.rules.read(workspace_id))
+        Ok(self.shared.rules.read(workspace_id, &self.shared.profiles.book().profiles))
     }
 
     /// Save a workspace's rules. They hold from the next thing an agent does.
     pub fn save_rules(&self, workspace_id: &str, rules: crate::work::rules::Rules) -> Result<crate::work::rules::Read, WireError> {
         self.folder(workspace_id)?;
         self.shared.rules.save(workspace_id, rules).map_err(failed)?;
-        Ok(self.shared.rules.read(workspace_id))
+        Ok(self.shared.rules.read(workspace_id, &self.shared.profiles.book().profiles))
     }
 
     /// Save a workspace's recipe as the person has it, or forget it with `None`.

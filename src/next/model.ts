@@ -420,6 +420,8 @@ export interface Rules {
   /** Its agents may use the tabs of its browser. An older daemon has no such rule. */
   browser?: boolean;
   runtimes: string[];
+  /** Where its code may go besides those runtimes' own servers. An older daemon has no such rule. */
+  endpoints?: string[];
 }
 
 /** `rules::Read`: `saved` is false for a project with none, which is strict. */
@@ -428,6 +430,8 @@ export interface ReadRules {
   saved: boolean;
   /** Every runtime there is, as `[id, name]`. */
   runtimes: [string, string][];
+  /** Every model server that a profile sends code to, with the profiles' names. */
+  endpoints?: [string, string[]][];
 }
 
 /** `profiles::Source`: where a key is read from. */
