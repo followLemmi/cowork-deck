@@ -5,6 +5,7 @@
 //! They are kept apart from the recipe because they answer another question. The
 //! recipe says how the work is done, the rules say what a person must see first.
 
+use super::profiles::Profile;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -50,6 +51,9 @@ pub struct Rules {
     pub browser: bool,
     /// The runtimes that may work on the project, and so see its code.
     pub runtimes: Vec<String>,
+    /// The model servers its code may be sent to besides those runtimes' own, as
+    /// [`Profile::sends_to`] names them.
+    pub endpoints: Vec<String>,
 }
 
 impl Default for Rules {
@@ -63,6 +67,7 @@ impl Default for Rules {
             sessions: false,
             browser: false,
             runtimes: vec!["claude".into()],
+            endpoints: Vec::new(),
         }
     }
 }
@@ -79,10 +84,13 @@ impl Rules {
         say == Say::Allow
     }
 
-    /// Why a runtime may not start on the project, naming the rule, if it may not.
-    pub fn refuses(&self, runtime: &str) -> Option<String> {
+    /// Why a runtime may not start on the project with this profile, naming the rule, if
+    /// it may not.
+    pub fn refuses(&self, runtime: &str, profile: Option<&Profile>) -> Option<String> {
         if self.runtimes.iter().any(|r| r == runtime) {
-            return None;
+            let profile = profile?;
+            let to = profile.sends_to().into_iter().find(|to| !self.endpoints.contains(to))?;
+            return Some(format!("The rules of this project do not let its code go to {to}, which the profile {} uses. They are on the project's page.", profile.name));
         }
         let name = RUNTIMES.iter().find(|(id, _)| *id == runtime).map_or(runtime, |(_, name)| name);
         Some(format!("The rules of this project do not let {name} work on it. They are on the project's page."))
@@ -106,6 +114,8 @@ impl Rules {
         self.runtimes.retain(|r| RUNTIMES.iter().any(|(id, _)| id == r));
         let mut seen = Vec::new();
         self.runtimes.retain(|r| if seen.contains(r) { false } else { seen.push(r.clone()); true });
+        self.endpoints.sort();
+        self.endpoints.dedup();
         self
     }
 }
@@ -118,6 +128,8 @@ pub struct Read {
     pub saved: bool,
     /// Every runtime there is, as `[id, name]`, for the person to choose from.
     pub runtimes: Vec<(String, String)>,
+    /// Every model server that a profile here sends code to, with the profiles' names.
+    pub endpoints: Vec<(String, Vec<String>)>,
 }
 
 pub struct AllRules {
@@ -150,12 +162,17 @@ impl AllRules {
         self.saved(workspace_id).unwrap_or_default()
     }
 
-    pub fn read(&self, workspace_id: &str) -> Read {
+    pub fn read(&self, workspace_id: &str, profiles: &[Profile]) -> Read {
+        let mut endpoints = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for p in profiles {
+            p.sends_to().into_iter().for_each(|to| endpoints.entry(to).or_default().push(p.name.clone()));
+        }
         let saved = self.saved(workspace_id);
         Read {
             saved: saved.is_some(),
             rules: saved.unwrap_or_default(),
             runtimes: RUNTIMES.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect(),
+            endpoints: endpoints.into_iter().collect(),
         }
     }
 
@@ -181,8 +198,8 @@ mod tests {
         for a in [Approval::Push, Approval::PullRequest, Approval::Merge, Approval::Database, Approval::Containers] {
             assert!(!rules.allows(a));
         }
-        assert_eq!(rules.refuses("claude"), None);
-        assert!(!all.read("w").saved);
+        assert_eq!(rules.refuses("claude", None), None);
+        assert!(!all.read("w", &[]).saved);
     }
 
     #[test]
@@ -194,8 +211,15 @@ mod tests {
         assert!(all.get("w").allows(Approval::Push));
         assert!(!all.get("w").allows(Approval::Merge));
         all.save("w", Rules { runtimes: vec![], ..Rules::default() }).unwrap();
-        let why = all.get("w").refuses("claude").unwrap();
+        let why = all.get("w").refuses("claude", None).unwrap();
         assert!(why.contains("do not let Claude Code work on it"), "{why}");
+        let far = Profile { name: "Router".into(), endpoint: Some("https://openrouter.ai/api".into()), ..Profile::default() };
+        let why = Rules::default().refuses("claude", Some(&far)).unwrap();
+        assert!(why.contains("do not let its code go to openrouter.ai, which the profile Router uses"), "{why}");
+        let open = Rules { endpoints: vec!["openrouter.ai".into()], ..Rules::default() };
+        assert_eq!(open.refuses("claude", Some(&far)), None);
+        assert!(open.refuses("codex", Some(&far)).unwrap().contains("Codex"));
+        assert_eq!(all.read("w", &[far]).endpoints, [("openrouter.ai".to_string(), vec!["Router".to_string()])]);
         assert!(all.save("../x", Rules::default()).is_err());
     }
 
