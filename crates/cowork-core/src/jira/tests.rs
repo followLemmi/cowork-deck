@@ -244,6 +244,20 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         ("DELETE", ["issueLink" | "attachment", _] | ["issue", _, "comment", _] | ["issue", _, "watchers"]) => (204, "", Value::Null),
         ("POST", ["issue", _, "watchers"]) => (204, "", Value::Null),
         ("POST", ["issue", _, "attachments"]) => ok(json!([{ "id": "20" }])),
+        // What there is none of is left out without a word.
+        ("POST", ["issue", "bulkfetch"]) => {
+            let wanted = body["issueIdsOrKeys"].as_array().unwrap();
+            ok(json!({ "issues": like.issues.iter().filter(|i| wanted.contains(&i["key"])).collect::<Vec<_>>(), "issueErrors": [] }))
+        }
+        ("GET", ["issue", "SHOP-2", "changelog"]) => {
+            let by = |who: &str, at: &str, items: Value| json!({ "author": { "accountId": who, "displayName": who }, "created": at, "items": items });
+            ok(json!({ "total": 4, "values": [
+                by("6c", "2026-12-01T10:00:00.000+0100", json!([{ "field": "status", "toString": "Long ago" }])),
+                by("6c", "2026-12-03T10:00:00.000+0100", json!([{ "field": "status", "toString": "In Review" }, { "field": "Rank", "toString": "higher" }])),
+                by("5b", "2026-12-03T11:00:00.000+0100", json!([{ "field": "status", "toString": "Mine" }])),
+                by("6c", "2026-12-03T09:30:00.000+0000", json!([{ "field": "labels", "toString": "web" }])),
+            ] }))
+        }
         ("GET", ["issue", _, "changelog"]) => ok(json!({ "total": 101, "values": if query.contains("startAt=1&") { json!([
             { "author": { "displayName": "Bo" }, "created": "2026-12-01", "items": [{ "field": "status", "fromString": "To Do", "toString": "Done" }] },
             { "author": { "displayName": "Ann" }, "created": "2026-12-02", "items": [{ "field": "description", "fromString": null, "toString": "я".repeat(300) }] },
@@ -823,4 +837,25 @@ fn where_the_code_of_a_project_is_is_remembered_by_site_and_outlives_the_account
     let all = Accounts::open(dir.path(), Box::new(Pocket::default()));
     let id = all.connect(&jira.site, "ann@acme.dev", &good()).unwrap().id;
     assert_eq!((all.code_of(&id, "bank").unwrap().as_deref(), all.code_of(&id, "SHOP").unwrap()), (Some("w1"), None));
+}
+
+#[test]
+fn issues_are_read_by_the_keys_they_were_asked_for_by() {
+    let (_jira, _dir, all, id) = connected();
+    let found = all.these(&id, &["shop-1".into(), "SHOP-404".into(), "SHOP-2".into()]).unwrap();
+    assert_eq!(found.iter().map(|(k, c)| (k.as_str(), c.state.done)).collect::<Vec<_>>(), [("SHOP-1", false), ("SHOP-2", true)]);
+    assert!(all.these(&id, &["x".into()]).is_err());
+    // It was moved to another project since.
+    assert_eq!(all.these(&id, &["SHOP-7".into()]).unwrap()["SHOP-7"].key, "BANK-1");
+    let site = &all.list().unwrap()[0].site;
+    assert!(all.is_done(site, "SHOP-2") && !all.is_done(site, "SHOP-1") && !all.is_done("other.atlassian.net", "SHOP-2"));
+}
+
+#[test]
+fn what_others_did_is_news_and_what_the_person_did_is_not() {
+    let (_jira, _dir, all, id) = connected();
+    let news = all.news(&id, "SHOP-2", "2026-12-02T10:00:00.000+0100").unwrap();
+    assert_eq!(news, around::News { comments: 1, changes: 2, state: Some("In Review".into()) });
+    assert_eq!(all.news(&id, "SHOP-2", "2026-12-03T10:30:00.000+0100").unwrap(), around::News::default());
+    assert!(all.news(&id, "SHOP-2", "yesterday").is_err());
 }

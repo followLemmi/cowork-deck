@@ -1,5 +1,6 @@
 /** A made-up Jira behind the made-up host: a board with sprints, one without, and a project that has none. */
 import type { JiraCard, JiraChange, JiraComment, JiraMove, JiraSpent, JiraState } from "./jira-board";
+import type { Item, List } from "./lists";
 import type { FieldKind, Given, JiraField } from "./jira-fields";
 
 const STATES: JiraState[] = [
@@ -49,7 +50,8 @@ const formOf = (type: string): JiraField[] => [
   field("timetracking", "Estimate", "estimate"), field("customfield_4", "How to try it", "text"), field("customfield_5", "Rank", "other"),
 ];
 
-export function fakeJira(): Record<string, (p: Record<string, unknown>) => unknown> {
+/** `gathered`: the person has lists already. */
+export function fakeJira(gathered = false): Record<string, (p: Record<string, unknown>) => unknown> {
   const made = ([n, title, state, more]: Made): JiraCard => ({
     key: `SHOP-${n}`, title, url: `https://acme.atlassian.net/browse/SHOP-${n}`, project: "SHOP", state: STATES[state], kind: "Task",
     labels: [], updated: "2026-12-20T10:00:00.000+0100", priority: "Medium", ...more,
@@ -107,7 +109,40 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
     { of: "SHOP-15", id: "2", name: "button.png", size: 48_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/2", picture: true },
   ];
   const codes = new Map<unknown, unknown>();
+  const SITE = "acme.atlassian.net";
+  const DAY = 86_400_000;
+  const day = (n: number) => { const d = new Date(Date.now() + n * DAY); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const put = (key: string, more: Partial<Item> = {}): Item => ({ site: SITE, key, title: one(key).title, addedMs: Date.now() - DAY, seen: { updated: one(key).updated, parts: all().filter((c) => c.parent?.key === key).length }, ...more });
+  let lists: List[] = [
+    { id: "favourites", name: "Favourites", items: gathered ? [put("SHOP-22", { addedMs: Date.now() - 9 * DAY }), put("SHOP-17", { note: "Support asks about it every day", remind: day(0) }), put("SHOP-8")] : [] },
+    ...(gathered ? [{ id: "p1", name: "My MVP", by: day(17), items: [
+      put("BILL-1", { seen: { updated: one("BILL-1").updated, parts: 1 } }), put("BILL-2"), put("SHOP-15", { seen: { updated: "2026-12-19T10:00:00.000+0100", parts: 0 } }), put("SHOP-8"),
+    ] }] : []),
+  ];
+  const same = (a: { site: string; key: string }, b: { site: string; key: string } | null) => a.site === b?.site && a.key === b.key;
+  const within = (id: unknown, f: (l: List) => List) => {
+    if (!lists.some((l) => l.id === id)) throw failed("This plan is not there any more.");
+    return (lists = lists.map((l) => (l.id === id ? f(l) : l)));
+  };
+  const before = (items: Item[], some: Item[], next: unknown) => {
+    const at = items.findIndex((i) => same(i, next as Item | null));
+    return at < 0 ? [...items, ...some] : [...items.slice(0, at), ...some, ...items.slice(at)];
+  };
   return {
+    read_jira_issues: ({ keys }) => Object.fromEntries((keys as string[]).flatMap((k) => { const c = all().find((c) => c.key === k); return c ? [[k, { ...c }]] : []; })),
+    read_jira_news: () => ({ comments: 1, changes: 0 }),
+    read_lists: () => lists,
+    make_list: ({ name }) => (lists = [...lists, { id: `p${Date.now()}`, name: String(name), items: [] }]),
+    save_list: ({ id, name, by, finished }) => within(id, (l) => ({ ...l, name: String(name), by: (by as string | null) ?? undefined, finishedMs: finished ? l.finishedMs ?? Date.now() : undefined })),
+    remove_list: ({ id }) => (lists = lists.filter((l) => l.id !== id)),
+    put_in_list: ({ list, items, before: next }) => within(list, (l) => ({ ...l, items: before(l.items, (items as Item[]).filter((n) => !l.items.some((i) => same(i, n))).map((i) => ({ ...i, addedMs: i.addedMs || Date.now() })), next) })),
+    take_from_list: ({ list, item }) => within(list, (l) => ({ ...l, items: l.items.filter((i) => !same(i, item as Item)) })),
+    place_in_list: ({ list, item, before: next }) => within(list, (l) => ({ ...l, items: before(l.items.filter((i) => !same(i, item as Item)), l.items.filter((i) => same(i, item as Item)), next) })),
+    note_in_list: ({ list, item, note, remind }) => within(list, (l) => ({ ...l, items: l.items.map((i) => (same(i, item as Item) ? { ...i, note: String(note) || undefined, remind: (remind as string | null) ?? undefined } : i)) })),
+    saw_issues: ({ issues }) => (lists = lists.map((l) => ({ ...l, items: l.items.map((i) => {
+      const saw = (issues as (Item & { updated: string; parts: number })[]).find((s) => same(s, i));
+      return saw ? { ...i, seen: { updated: saw.updated, parts: saw.parts } } : i;
+    }) }))),
     read_jira_picture: () => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#d9e4f5"/><rect x="40" y="60" width="80" height="22" rx="6" fill="#3a6fd8"/></svg>`),
     read_jira_face: () => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#8d6bd1"/><circle cx="24" cy="19" r="9" fill="#f3d9c4"/><path d="M6 48c2-14 34-14 36 0z" fill="#f3d9c4"/></svg>`),
     list_jira_people: ({ query }) => [DEV, ANN].filter((p) => p.name.toLowerCase().includes(String(query).toLowerCase())),

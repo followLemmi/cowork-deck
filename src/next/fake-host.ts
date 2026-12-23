@@ -112,7 +112,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   };
   let tell = (_: Heard) => {};
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"));
-  Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira());
+  Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira(ask.has("lists")));
   Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
   let losing = ask.has("lose");
   return {
