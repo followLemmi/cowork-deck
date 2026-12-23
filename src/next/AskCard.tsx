@@ -1,6 +1,6 @@
 /** Something the agent may not go on without, answered where it is asked. */
 import { useState, type FormEvent } from "react";
-import { CREATE, MOVE, subject, toolName } from "./blocks";
+import { COMMENT, CREATE, MOVE, PART, subject, toolName } from "./blocks";
 import type { Ask, Question, Reply } from "./chat";
 import { messageOf } from "./host";
 import { Markdown } from "./Markdown";
@@ -105,10 +105,11 @@ function IssueChange({ ask, answer }: Props) {
   const [why, setWhy] = useState("");
   const { sending, problem, reply } = useReply(answer);
   const { id, title, body, state } = ask.input as { id?: string; title?: string; body?: string; state?: string };
-  const files = ask.tool === CREATE;
+  const [question, yes, no] = ask.tool === COMMENT ? ["Write this comment?", "Write it", "Don't write"]
+    : ask.tool === MOVE ? [`Move this issue to ${state}?`, "Move it", "Don't move"] : ["File this issue?", "File it", "Don't file"];
   return (
     <form className="ask sheet" onSubmit={(e) => { e.preventDefault(); if (why.trim()) reply({ allow: false, message: why }); }}>
-      <h3><Mark status="needsYou" label={false} />{files ? "File this issue?" : `Move this issue to ${state}?`}</h3>
+      <h3><Mark status="needsYou" label={false} />{question}</h3>
       <By ask={ask} />
       <div className="issue-text" tabIndex={0}>
         <p className="name">{title || id}</p>
@@ -119,8 +120,8 @@ function IssueChange({ ask, answer }: Props) {
         value={why} onChange={(e) => setWhy(e.target.value)} />
       {problem}
       <div className="go">
-        <Button look="filled" disabled={sending} onClick={() => reply({ allow: true })}>{files ? "File it" : "Move it"}</Button>
-        <Button disabled={sending} onClick={() => reply({ allow: false, message: why })}>{files ? "Don't file" : "Don't move"}</Button>
+        <Button look="filled" disabled={sending} onClick={() => reply({ allow: true })}>{yes}</Button>
+        <Button disabled={sending} onClick={() => reply({ allow: false, message: why })}>{no}</Button>
       </div>
     </form>
   );
@@ -133,6 +134,6 @@ function About({ ask, answer }: Props) {
 
 export function AskCard(props: Props) {
   if (props.ask.about) return <About {...props} />;
-  if (props.ask.tool === CREATE || props.ask.tool === MOVE) return <IssueChange {...props} />;
+  if ([CREATE, MOVE, COMMENT, PART].includes(props.ask.tool)) return <IssueChange {...props} />;
   return props.ask.tool === "AskUserQuestion" ? <Questions {...props} /> : <Permission {...props} />;
 }

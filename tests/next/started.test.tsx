@@ -84,6 +84,19 @@ it("an issue to be moved is called what it is called, and a no is one", async ()
   expect(answer).toHaveBeenCalledWith({ allow: false, message: "" });
 });
 
+it("a comment is shown with what it is on, and a part with what it goes under", async () => {
+  const answer = vi.fn(async () => {});
+  act(() => root.render(<AskCard ask={{ ...plan, about: undefined, tool: "mcp__cowork__comment_on_issue", input: { id: "SHOP-1", title: "The pill blinks", body: "It is the **timer**." }, reason: "On SHOP-1 at acme.atlassian.net, under your name." }} cwd="/" answer={answer} />));
+  for (const part of ["Write this comment?", "The pill blinks", "It is the timer.", "under your name"]) expect(at.textContent).toContain(part);
+  await press("Write it");
+  expect(answer).toHaveBeenCalledWith({ allow: true });
+  act(() => root.render(<AskCard ask={{ ...plan, about: undefined, tool: "mcp__cowork__add_part", input: { title: "Tooltips overlap", body: "" }, reason: "As a part of SHOP-1 “The pill blinks” at acme.atlassian.net." }} cwd="/" answer={answer} />));
+  for (const part of ["File this issue?", "As a part of SHOP-1"]) expect(at.textContent).toContain(part);
+  const issue = { id: "SHOP-9", title: "Tooltips overlap", url: "https://acme.atlassian.net/browse/SHOP-9" };
+  expect(blocksOf([tool(1, "add_part", "done", JSON.stringify({ created: issue })), tool(2, "comment_on_issue", "done", JSON.stringify({ commented: issue }))]))
+    .toMatchObject([{ tracked: { issue } }, { tracked: { issue, said: true } }]);
+});
+
 it("an issue that was filed or moved is a line of its own, and one that was not is a step", () => {
   const issue = { id: "57", title: "Tooltips overlap", url: "https://github.com/acme/shop/issues/57" };
   const blocks = blocksOf([

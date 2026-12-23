@@ -112,10 +112,12 @@ const FOOTER = { title: "The footer of an empty invoice covers its total", body:
 const issues: Ask[] = [
   { id: "i1", item: null, tool: "mcp__cowork__create_issue", input: FOOTER, reason: "In the GitHub issues of this repository.", by: null, canAlways: false },
   { id: "i2", item: null, tool: "mcp__cowork__move_issue", input: { id: "212", title: "Say what is wrong with an empty invoice", state: "Closed" }, reason: "In the GitHub issues of this repository.", by: null, canAlways: false },
+  { id: "i0", item: null, tool: "mcp__cowork__comment_on_issue", input: { id: "SHOP-15", title: "The pay button can be pressed twice", body: "The second press comes from the **timer** that brings the button back, not from the person.\n\nThe same timer is used on the refund page." }, reason: "On SHOP-15 at acme.atlassian.net, under your name.", by: null, canAlways: false },
 ];
 /** What the tracker answers once it is allowed. */
 const tracked = (tool: string, input: Record<string, unknown>) => {
   const at = (id: string) => ({ id, title: input.title, url: `https://github.com/harbor/shop/issues/${id}` });
+  if (tool === issues[2].tool) return { commented: { id: input.id, title: input.title, url: `https://acme.atlassian.net/browse/${input.id}` } };
   return tool === issues[0].tool ? { created: at("231") } : { moved: at("212"), state: "closed" };
 };
 

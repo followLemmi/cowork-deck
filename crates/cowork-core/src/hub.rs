@@ -29,7 +29,7 @@ const AT_ONCE: usize = 50;
 /// The type of an issue that has none, and of a repository that knows none.
 const ISSUE: &str = "Issue";
 const MILESTONE: &str = "Milestone";
-const PLAIN: &str = "-";
+pub const PLAIN: &str = "-";
 
 const CARD: &str = "number title url state stateReason updatedAt repository{nameWithOwner} issueType{name} labels(first:20){nodes{name}} \
     assignees(first:5){nodes{login avatarUrl(size:64)}} parent{number title repository{nameWithOwner}} subIssuesSummary{total completed} milestone{number title}";

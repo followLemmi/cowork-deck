@@ -17,6 +17,8 @@ export interface TrackedOne {
   issue: Issue;
   /** Where it was moved to. A new one is nowhere else yet. */
   state?: string;
+  /** It was commented on. */
+  said?: boolean;
 }
 
 export interface StartedOne {
@@ -45,6 +47,8 @@ const WAIT = "mcp__cowork__wait_for_sessions";
 const SEND = "mcp__cowork__send_message";
 export const CREATE = "mcp__cowork__create_issue";
 export const MOVE = "mcp__cowork__move_issue";
+export const COMMENT = "mcp__cowork__comment_on_issue";
+export const PART = "mcp__cowork__add_part";
 
 /** What a call of `name` came back with, if that was what it does. */
 function cameOf<T>({ tool, output, progress }: Of<"tool">, name: string): Partial<T> | null {
@@ -70,8 +74,10 @@ function sentBy(item: Of<"tool">): SentOne | null {
 
 /** The issue a call filed or moved, if it did. */
 function trackedBy(item: Of<"tool">): TrackedOne | null {
-  const created = cameOf<{ created: Partial<Issue> }>(item, CREATE)?.created;
+  const created = cameOf<{ created: Partial<Issue> }>(item, item.tool === PART ? PART : CREATE)?.created;
   if (created?.title) return { issue: { id: "", ...created, title: created.title } };
+  const commented = cameOf<{ commented: Issue }>(item, COMMENT)?.commented;
+  if (commented) return { issue: commented, said: true };
   const { moved, state } = cameOf<{ moved: Issue; state: string }>(item, MOVE) ?? {};
   return moved && state ? { issue: moved, state } : null;
 }
@@ -91,7 +97,7 @@ export function blocksOf(items: Item[], parent?: number): Block[] {
     } else if (item.tool === "AskUserQuestion") {
       // While it is open, it is asked below the conversation.
       if (item.progress !== "running") blocks.push({ kind: "answered", id, item });
-    } else if ([START, WAIT, SEND, CREATE, MOVE].includes(item.tool) && item.progress === "running") {
+    } else if ([START, WAIT, SEND, CREATE, MOVE, COMMENT, PART].includes(item.tool) && item.progress === "running") {
       // Asked about below the conversation, or said there as what goes on.
     } else if (startedBy(item)) {
       blocks.push({ kind: "started", id, started: startedBy(item)! });
@@ -118,6 +124,8 @@ const OURS: Record<string, string> = {
   mcp__cowork__read_issue: "Read an issue",
   [CREATE]: "File an issue",
   [MOVE]: "Move an issue",
+  [COMMENT]: "Comment on the issue",
+  [PART]: "File a part of the issue",
 };
 
 /** A tool's name without what connects it. */
@@ -161,6 +169,8 @@ const DID: Record<string, (n: number) => string> = {
   mcp__cowork__list_issues: () => "looked through the issues",
   mcp__cowork__read_issue: (n) => `read ${n === 1 ? "an issue" : `${n} issues`}`,
   [CREATE]: (n) => `filed ${n === 1 ? "an issue" : `${n} issues`}`,
+  [COMMENT]: (n) => `wrote ${n === 1 ? "a comment" : `${n} comments`}`,
+  [PART]: (n) => `filed ${n === 1 ? "an issue" : `${n} issues`}`,
   [MOVE]: (n) => `moved ${n === 1 ? "an issue" : `${n} issues`}`,
   Skill: (n) => `used ${n === 1 ? "a skill" : `${n} skills`}`,
 };

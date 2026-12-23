@@ -51,7 +51,7 @@ while read -r line; do
         [ -n "$wait" ] && call wait_for_sessions '{}' > /dev/null
         say started; over
       elif [ "$tool" = mcp__cowork__send_message ]; then call send_message "$input" > /dev/null; say sent; over
-      elif [[ "$tool" == mcp__cowork__*_issue ]]; then call "${tool#mcp__cowork__}" "$input" > /dev/null; say changed; over
+      elif [[ "$tool" == mcp__cowork__*_issue || "$tool" == mcp__cowork__add_part ]]; then call "${tool#mcp__cowork__}" "$input" > /dev/null; say changed; over
       else say allowed; over; fi ;;
     *'"behavior":"deny"'*|*'"permissionDecision":"deny"'*) printf '%s\n' "$line" >> "$0.denied"; say refused; over ;;
     *'"permissionDecision":"allow"'*|*'"response":{}'*)

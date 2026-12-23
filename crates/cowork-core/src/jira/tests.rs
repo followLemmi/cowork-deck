@@ -129,6 +129,11 @@ impl FakeJira {
         f(&mut lock(&self.like));
     }
 
+    /// What was made or said in it, each with where.
+    pub fn wrote(&self) -> Vec<(String, Value)> {
+        lock(&self.asked).iter().filter(|(method, path, _)| method == "POST" && (path.ends_with("/comment") || path.ends_with("/issue"))).map(|(_, path, body)| (path.clone(), body.clone())).collect()
+    }
+
     fn asked(&self, what: &str) -> Vec<(String, String, Value)> {
         lock(&self.asked).iter().filter(|(_, path, _)| path.contains(what)).cloned().collect()
     }
