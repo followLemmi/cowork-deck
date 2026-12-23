@@ -179,6 +179,10 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
                 let found: Vec<&Value> = like.issues.iter().filter(|i| jql == format!("key = \"{}\"", i["key"].as_str().unwrap())).collect();
                 return if found.is_empty() { (400, "", json!({ "errorMessages": ["An issue with that key does not exist for field 'key'."] })) } else { ok(json!({ "issues": found })) };
             }
+            if jql.starts_with("parent ") {
+                let of = |i: &&Value| i["fields"]["parent"]["key"].as_str().is_some_and(|p| jql.contains(&format!("\"{p}\"")));
+                return ok(json!({ "issues": like.issues.iter().filter(of).collect::<Vec<_>>() }));
+            }
             if jql.contains("nonsense") {
                 return (400, "", json!({ "errorMessages": ["Field 'nonsense' does not exist."], "errors": {} }));
             }
@@ -520,6 +524,44 @@ fn a_face_is_fetched_without_the_token_and_only_from_where_faces_are_kept() {
         assert!(board::face(&bad).is_err(), "{bad}");
     }
     assert_eq!(all.open_issue(&id, "SHOP-1").unwrap().comments[1].picture.as_deref(), Some("https://secure.gravatar.com/avatar/bo"));
+}
+
+#[test]
+fn a_project_is_listed_without_a_board_and_its_parts_are_found_in_any_project() {
+    let (jira, _dir, all, id) = connected();
+    jira.change(|like| {
+        for (key, title, done) in [("BANK-2", "A door", true), ("BANK-3", "A lock", false)] {
+            let mut part = issue(key, title, if done { "Done" } else { "To Do" }, done);
+            part["fields"]["parent"] = json!({ "key": "SHOP-1", "fields": { "summary": "The pill blinks" } });
+            like.issues.push(part);
+        }
+    });
+    let keys = |c: board::Cards| (c.cards.into_iter().map(|c| c.key).collect::<Vec<_>>(), c.more);
+    assert_eq!(keys(all.issues(&id, "shop", &board::Narrow::default()).unwrap()), (vec!["SHOP-1".to_string()], false));
+    // The stand-in gives one to a page.
+    assert_eq!(keys(all.issues(&id, "SHOP", &board::Narrow { done: true, ..Default::default() }).unwrap()).0, ["SHOP-1", "SHOP-2"]);
+    let narrow = board::Narrow { who: Some("nobody".into()), kind: Some("Say \"no\" OR 1".into()), label: Some("a\\".into()), ..Default::default() };
+    all.issues(&id, "SHOP", &narrow).unwrap();
+    assert_eq!(jira.asked("/search/jql").pop().unwrap().2["jql"],
+        r#"project = "SHOP" AND statusCategory != Done AND assignee IS EMPTY AND issuetype = "Say \"no\" OR 1" AND labels = "a\\" ORDER BY updated DESC"#);
+
+    assert_eq!(keys(all.parts(&id, "SHOP-1").unwrap()).0, ["BANK-2", "BANK-3"]);
+    let count = all.count_parts(&id, &["SHOP-1".into(), "SHOP-2".into()]).unwrap();
+    assert_eq!(count.into_iter().collect::<Vec<_>>(), [("SHOP-1".to_string(), board::Parts { done: 1, total: 2 })]);
+    let before = jira.asked("").len();
+    assert!(all.count_parts(&id, &[]).unwrap().is_empty() && all.count_parts(&id, &["\") OR (1".into()]).is_err());
+    assert_eq!(jira.asked("").len(), before);
+}
+
+#[test]
+fn an_issue_says_what_it_is_linked_to_in_jiras_words() {
+    let (jira, _dir, all, id) = connected();
+    jira.change(|like| like.issues[0]["fields"]["issuelinks"] = json!([
+        { "type": { "inward": "is blocked by", "outward": "blocks" }, "inwardIssue": issue("BANK-1", "The vault is open", "To Do", false) },
+        { "type": { "inward": "is blocked by", "outward": "blocks" }, "outwardIssue": issue("SHOP-2", "Old", "Done", true) },
+    ]));
+    let links = all.open_issue(&id, "SHOP-1").unwrap().links;
+    assert_eq!(links.iter().map(|l| (l.how.as_str(), l.card.key.as_str())).collect::<Vec<_>>(), [("is blocked by", "BANK-1"), ("blocks", "SHOP-2")]);
 }
 
 #[test]

@@ -17,6 +17,12 @@ const CARD: &str = "summary,status,labels,updated,issuetype,project,assignee,pri
 /// As many as a board shows. Past that it is said that there are more.
 const CARDS: usize = 500;
 const FOUND: usize = 50;
+/// As many issues as a list shows.
+const LISTED: usize = 500;
+/// As many parts as are counted for one page of issues.
+const COUNTED: usize = 2000;
+/// In the place of an account's id: nobody has it.
+const NOBODY: &str = "nobody";
 const PAGE: usize = 50;
 const COMMENTS: usize = 100;
 const PICTURE: u64 = 5 * 1024 * 1024;
@@ -170,13 +176,43 @@ pub struct Made {
     pub astray: Option<String>,
 }
 
+/// Which of a project's issues. Empty is all that are not done.
+#[derive(Debug, Default, Deserialize)]
+pub struct Narrow {
+    /// Those that are done too.
+    #[serde(default)]
+    pub done: bool,
+    /// An account's id, or [`NOBODY`].
+    #[serde(default)]
+    pub who: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// How many issues name one as their parent, and how many of those are done.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize)]
+pub struct Parts {
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Linked {
+    /// As Jira says it: "blocks", "is blocked by".
+    pub how: String,
+    pub card: Card,
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Opened {
     pub card: Card,
     pub body: String,
     pub by: String,
     pub created: String,
-    pub subtasks: Vec<Card>,
+    /// What it is linked to, and how.
+    pub links: Vec<Linked>,
     pub attachments: Vec<Attachment>,
     /// The newest last.
     pub comments: Vec<Comment>,
@@ -279,6 +315,31 @@ pub fn face(url: &str) -> Result<String, String> {
     shown(&super::http::face(url, FACE)?)
 }
 
+/// All that a search finds, up to `limit`, and whether there is more.
+fn searched(http: &Http, jql: &str, fields: &str, limit: usize) -> Result<(Vec<Value>, bool), Refusal> {
+    let fields: Vec<&str> = fields.split(',').collect();
+    let (mut all, mut token) = (Vec::new(), None::<String>);
+    loop {
+        let mut ask = json!({ "jql": jql, "maxResults": 100, "fields": fields });
+        if let Some(token) = &token {
+            ask["nextPageToken"] = json!(token);
+        }
+        let said = http.post("/rest/api/3/search/jql", &ask)?;
+        all.extend(list(&said["issues"]).cloned());
+        token = text(&said["nextPageToken"]);
+        if token.is_none() || all.len() >= limit {
+            let more = token.is_some() || all.len() > limit;
+            all.truncate(limit);
+            return Ok((all, more));
+        }
+    }
+}
+
+/// A name as JQL has it, so that nothing in it is read as anything else.
+fn quoted(raw: &str) -> String {
+    format!("\"{}\"", raw.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
 fn person(v: &Value) -> Option<Person> {
     Some(Person { id: text(&v["accountId"])?, name: text(&v["displayName"]).unwrap_or_default(), picture: text(&v["avatarUrls"]["48x48"]) })
 }
@@ -368,6 +429,57 @@ impl Accounts {
         })
     }
 
+    /// The issues of a project, the last changed first. It needs no board.
+    pub fn issues(&self, account: &str, project: &str, which: &Narrow) -> Result<Cards, String> {
+        let site = self.account(account)?.site;
+        let mut only = vec![format!("project = \"{}\"", super::project(project)?)];
+        if !which.done {
+            only.push("statusCategory != Done".into());
+        }
+        match which.who.as_deref().filter(|w| !w.is_empty()) {
+            Some(NOBODY) => only.push("assignee IS EMPTY".into()),
+            Some(who) => only.push(format!("assignee = {}", quoted(who))),
+            None => {}
+        }
+        for (field, value) in [("issuetype", &which.kind), ("labels", &which.label)] {
+            if let Some(value) = value.as_deref().filter(|v| !v.is_empty()) {
+                only.push(format!("{field} = {}", quoted(value)));
+            }
+        }
+        let jql = format!("{} ORDER BY updated DESC", only.join(" AND "));
+        let (all, more) = self.ask(account, |http| searched(http, &jql, CARD, LISTED))?;
+        Ok(Cards { cards: all.iter().filter_map(|i| card(&site, i)).collect(), more })
+    }
+
+    /// The issues that name this one as their parent, whatever project they are in and
+    /// whatever the two are called.
+    pub fn parts(&self, account: &str, raw: &str) -> Result<Cards, String> {
+        let (site, key) = (self.account(account)?.site, key(raw)?);
+        let (all, more) = self.ask(account, |http| searched(http, &format!("parent = \"{key}\" ORDER BY created ASC"), CARD, LISTED))?;
+        Ok(Cards { cards: all.iter().filter_map(|i| card(&site, i)).collect(), more })
+    }
+
+    /// How many parts each of these issues has. One that has none is not in the answer.
+    pub fn count_parts(&self, account: &str, raw: &[String]) -> Result<BTreeMap<String, Parts>, String> {
+        let keys: Vec<String> = raw.iter().map(|k| key(k).map(|k| format!("\"{k}\""))).collect::<Result<_, _>>()?;
+        if keys.len() > 100 {
+            return Err("Ask for a hundred at a time.".into());
+        }
+        let mut count = BTreeMap::<String, Parts>::new();
+        if keys.is_empty() {
+            return Ok(count);
+        }
+        let (all, _) = self.ask(account, |http| searched(http, &format!("parent IN ({})", keys.join(", ")), "parent,status", COUNTED))?;
+        for f in all.iter().map(|i| &i["fields"]) {
+            if let Some(parent) = text(&f["parent"]["key"]) {
+                let of = count.entry(parent).or_default();
+                of.total += 1;
+                of.done += usize::from(state(&f["status"]).done);
+            }
+        }
+        Ok(count)
+    }
+
     /// Issues with these words in them, the last changed first, or the one with this key.
     /// Of one project, or of all the account can see.
     pub fn find(&self, account: &str, query: &str, project: Option<&str>) -> Result<Cards, String> {
@@ -394,7 +506,7 @@ impl Accounts {
 
     pub fn open_issue(&self, account: &str, raw: &str) -> Result<Opened, String> {
         let (site, key) = (self.account(account)?.site, key(raw)?);
-        let fields = format!("{CARD},description,reporter,created,subtasks,attachment");
+        let fields = format!("{CARD},description,reporter,created,issuelinks,attachment");
         self.ask(account, |http| {
             let at = format!("/rest/api/3/issue/{key}");
             let issue = http.get(&at, &[("fields", &fields)])?;
@@ -410,7 +522,10 @@ impl Accounts {
                 body: adf::to_markdown(&f["description"]),
                 by: text(&f["reporter"]["displayName"]).unwrap_or_default(),
                 created: text(&f["created"]).unwrap_or_default(),
-                subtasks: list(&f["subtasks"]).filter_map(|i| card(&site, i)).collect(),
+                links: list(&f["issuelinks"]).filter_map(|l| {
+                    let (how, to) = if l["outwardIssue"].is_null() { ("inward", "inwardIssue") } else { ("outward", "outwardIssue") };
+                    Some(Linked { how: text(&l["type"][how]).unwrap_or_default(), card: card(&site, &l[to])? })
+                }).collect(),
                 attachments: list(&f["attachment"]).filter_map(|a| {
                     let id = id(&a["id"])?;
                     Some(Attachment { url: format!("https://{site}/rest/api/3/attachment/content/{id}"), name: text(&a["filename"])?, size: a["size"].as_u64().unwrap_or(0),

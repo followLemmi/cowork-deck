@@ -58,6 +58,7 @@ beforeEach(async () => {
   await wait(50);
   act(() => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Jira")!.click());
   await pick("Project", "SHOP");
+  await click(button("Board"));
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -232,6 +233,61 @@ it("makes an issue in the sprint that is looked at, and says when it did not get
   await type(page.querySelector<HTMLInputElement>('.jira-new [aria-label="Title"]')!, "Later");
   await click(button("Create"));
   expect(said()).toContain("could not be put in the sprint");
+});
+
+const rows = () => [...page.querySelectorAll<HTMLElement>(".jira-list [data-issue]")].map((r) => r.dataset.issue);
+const open = (key: string) => click(page.querySelector<HTMLElement>(`.jira-list [data-issue="${key}"]`)!);
+
+it("lists a project that has no board, with parts from any project under what they are parts of", async () => {
+  await pick("Project", "BILL");
+  await wait(50);
+  expect([...page.querySelectorAll('[aria-label="View"]')]).toEqual([]);
+  expect(rows()).toEqual(["BILL-1", "BILL-2"]);
+  expect(page.querySelector(".outline .share")!.textContent).toBe("1 of 3");
+  expect(page.querySelector('[aria-label="Parts of BILL-2"]')).toBeNull();
+  await click(page.querySelector<HTMLElement>('[aria-label="Parts of BILL-1"]')!);
+  expect(rows()).toEqual(["BILL-1", "BILL-3", "SHOP-31", "SHOP-32", "BILL-2"]);
+  await click(page.querySelector<HTMLElement>('[aria-label="Parts of BILL-3"]')!);
+  expect(rows()).toEqual(["BILL-1", "BILL-3", "SHOP-33", "SHOP-31", "SHOP-32", "BILL-2"]);
+
+  // What is chosen is found wherever in the tree it is, and says what it is a part of.
+  await pick("Type", "Feature");
+  expect(rows()).toEqual(["BILL-3"]);
+  expect(page.querySelector(".outline .parent")!.textContent).toBe("Pay in instalments");
+  await pick("Assigned to", "nobody");
+  expect(rows()).toEqual([]);
+  expect(page.querySelector(".jira-list")!.textContent).toContain("Nothing passes these filters.");
+});
+
+it("opens an issue as a page, its parts from there, and comes back the way it went", async () => {
+  await pick("Project", "BILL");
+  await wait(50);
+  page.querySelector<HTMLElement>('[data-issue="BILL-1"]')!.focus();
+  await open("BILL-1");
+  await wait(50);
+  const issue = () => page.querySelector<HTMLElement>(".jira-issue");
+  expect(issue()!.textContent).toContain("Parts 1 of 3 done");
+  await click(issue()!.querySelector<HTMLElement>('[data-issue="SHOP-31"]')!);
+  await wait(50);
+  expect(issue()!.getAttribute("aria-label")).toBe("SHOP-31");
+  await click(button("BILL-1"));
+  expect(issue()!.getAttribute("aria-label")).toBe("BILL-1");
+  await click(button("Billing"));
+  expect(issue()).toBeNull();
+  expect((document.activeElement as HTMLElement).dataset.issue).toBe("BILL-1");
+  await click(page.querySelector<HTMLElement>('[aria-label="Start work: BILL-2"]')!);
+  expect(page.textContent).toContain("Which project has the code of BILL?");
+});
+
+it("lets Jira look through a project that is larger than a list", async () => {
+  const issues = deck.jiraIssues;
+  Object.assign(deck, { jiraIssues: async (...p: Parameters<typeof issues>) => ({ ...await issues(...p), more: true }) });
+  await pick("Project", "BILL");
+  await wait(50);
+  await pick("Type", "Feature");
+  await wait(50);
+  expect(did("list_jira_issues").pop()).toEqual({ account: "jira0", project: "BILL", done: false, who: "", kind: "Feature", label: "" });
+  expect([...page.querySelector<HTMLSelectElement>('[aria-label="Type"]')!.options].map((o) => o.textContent)).toEqual(["Any type", "Capability", "Feature"]);
 });
 
 const start = async (key: string) => {
