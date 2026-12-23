@@ -240,7 +240,7 @@ export function App({ deck, looking, wanted, seen }: {
             talk={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
         ) : here.at === "new" ? (
           <New key={here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
-            joining={here.joining} canTask={canTask}
+            joining={here.joining} deck={deck} canTask={canTask}
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
             join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue, site) => go({ at: "work", issue, site })}
             settle={(workspace) => go({ at: "recipe", workspace })} />

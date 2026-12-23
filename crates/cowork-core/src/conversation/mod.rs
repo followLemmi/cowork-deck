@@ -43,6 +43,7 @@ pub mod plan;
 mod reviews;
 mod process;
 pub mod queue;
+mod stages;
 pub mod runtime;
 mod spawn;
 mod task;
@@ -120,6 +121,8 @@ struct Shared {
     queues: crate::work::queues::Queues,
     /// Held while it is decided which of the queues goes on.
     advancing: Mutex<()>,
+    /// Held while issues are moved for their tasks.
+    moving: Mutex<()>,
     /// Tests, builds and containers, one at a time on this machine.
     heavy: heavy::Queue,
     /// What the agents may take of this machine, and who is at work.
@@ -288,6 +291,7 @@ impl Conversations {
             goals: crate::work::goals::Goals::open(dir.join("goals")),
             queues: crate::work::queues::Queues::open(dir.join("queues.json")),
             advancing: Mutex::new(()),
+            moving: Mutex::new(()),
             heavy: heavy::Queue::default(),
             limits: machine::Settings::open(dir.join("limits.json")),
             places: machine::Places::default(),

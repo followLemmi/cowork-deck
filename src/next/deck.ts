@@ -42,6 +42,9 @@ export type Start =
   | { kind: "task"; workspaceId: string; issue?: string; jira?: string }
   | { kind: "task"; chat: string };
 
+/** `ways::Ways` in the core: the state an issue goes to at each stage, `null` to leave it. */
+export interface Ways { started: string | null; review: string | null; done: string | null }
+
 export class Deck {
   private state: DeckState = { link: { at: "connecting" }, known: null, problem: null, way: null };
   private watchers = new Set<() => void>();
@@ -257,6 +260,9 @@ export class Deck {
   readonly reachGithub = (): Promise<Reach> => this.host.call("reach_github");
   /** The workspace that work from a Jira project was last begun in. */
   readonly jiraCode = (account: string, project: string): Promise<string | null> => this.host.call("read_jira_code", { account, project });
+  /** The states of a project, and where its issues go by themselves if that was said. */
+  readonly jiraStates = (account: string, project: string): Promise<{ states: string[]; ways: Ways | null }> => this.host.call("read_jira_states", { account, project });
+  readonly saveJiraStates = (account: string, project: string, ways: Ways | null): Promise<void> => this.host.call("save_jira_states", { account, project, ways });
   /** Set the one tracker of a workspace, or none. Moves nothing. */
   readonly saveTracker = async (workspaceId: string, tracker: Tracker | null): Promise<void> => {
     await this.host.call("save_tracker", { workspaceId, tracker });

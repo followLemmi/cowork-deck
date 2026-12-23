@@ -109,6 +109,7 @@ export function fakeJira(gathered = false): Record<string, (p: Record<string, un
     { of: "SHOP-15", id: "a1", name: "twice.mp4", size: 2_400_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/a1", picture: false },
     { of: "SHOP-15", id: "2", name: "button.png", size: 48_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/2", picture: true },
   ];
+  const ways = new Map<unknown, unknown>();
   const codes = new Map<unknown, unknown>();
   const SITE = "acme.atlassian.net";
   const DAY = 86_400_000;
@@ -174,6 +175,8 @@ export function fakeJira(gathered = false): Record<string, (p: Record<string, un
     },
     read_jira_code: ({ project }) => codes.get(project) ?? null,
     /** What the made-up conversations need of it. */
+    read_jira_states: ({ project }) => ({ states: STATES.map((s) => s.name), ways: ways.get(project) ?? null }),
+    save_jira_states: ({ project, ways: to }) => { if (to) ways.set(project, to); else ways.delete(project); return null; },
     jira_work: ({ key, workspaceId }) => { const card = one(key); codes.set(card.project, workspaceId); return card; },
     list_jira_boards: ({ project }) => (project === "OPS" ? [{ id: 2, name: "Support", sprints: false }] : project === "SHOP" ? [{ id: 1, name: "Shop sprints", sprints: true }, { id: 2, name: "Support", sprints: false }] : []),
     open_jira_board: ({ board }) => ({
