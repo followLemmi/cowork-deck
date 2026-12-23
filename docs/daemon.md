@@ -325,6 +325,11 @@ The person's page shows every project and board the account can open. The worksp
   value}` and a value that is chosen is its id. `astray` in the answer to the last says why the issue, which is made
   by then, is not in the sprint. A move of `list_jira_moves` says in `needs` what has to be given with it, and
   `move_jira_issue` takes `fields` too.
+- `list_jira_relations{account}` and `link_jira_issues{relation, from, to}`, where `from` stands to `to` in the outward
+  words of the relation; `unlink_jira_issues{link}`. `attach_jira_file{key, file}` for a file that `attach_file` has
+  carried over, and `detach_jira_file{file}`. `rewrite_jira_comment{key, comment, body}`, `remove_jira_comment`,
+  `watch_jira_issue{key, on}`, `list_jira_changes{key}` for the last hundred, `list_jira_time{key}` and
+  `log_jira_time{key, time, note?}`.
 - `read_jira_picture{account, id}`: an attached picture of up to 5 MB, told by its first bytes. SVG is none.
 - `read_jira_face{url}`: somebody's picture, by the address an answer gave as `picture`. It is public, so the token
   is not sent, and only the hosts where Atlassian keeps such pictures are asked.

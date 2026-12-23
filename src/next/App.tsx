@@ -3,7 +3,7 @@ import { AddProject } from "./AddProject";
 import { AgentsPage } from "./Agents";
 import { Others } from "./Started";
 import { FilesOf } from "./attach";
-import { useNoStrayDrops } from "./Composer";
+import { useNoStrayDrops } from "./drop-files";
 import type { Deck, DeckState } from "./deck";
 import { Elsewhere, usePages } from "./elsewhere";
 import { ChatPage } from "./ChatPage";
