@@ -403,13 +403,27 @@ impl Core {
         self.jira.remember_at(self.hub(account)?.place(&hub::repo(project)?), workspace)
     }
 
-    /// An issue by its site and key, asked by whichever account there is of that site.
-    fn card_at(&self, site: &str, key: &str) -> Option<crate::jira::board::Card> {
+    /// The account of a site that an issue there can be asked for by.
+    pub fn account_at(&self, site: &str, key: &str) -> Option<String> {
         if !key.contains('/') {
-            return self.jira.card_at(site, key);
+            return self.jira.list().ok()?.into_iter().find(|a| a.site == site).map(|a| a.id);
         }
-        let who = gh::status().accounts.into_iter().find(|a| a.host == site && a.state == "success")?;
-        self.hub(&hub::account_id(&who.host, &who.login)).ok()?.these(&[key.to_string()]).ok()?.into_values().next()
+        gh::status().accounts.into_iter().find(|a| a.host == site && a.state == "success").map(|a| hub::account_id(&a.host, &a.login))
+    }
+
+    /// An issue with its text and its links, by an account of whichever tracker.
+    pub fn opened(&self, account: &str, key: &str) -> Result<crate::jira::board::Opened, String> {
+        if hub::is_hub(account) { self.hub(account)?.open_issue(key) } else { self.jira.open_issue(account, key) }
+    }
+
+    pub fn parts_of(&self, account: &str, key: &str) -> Result<crate::jira::board::Cards, String> {
+        if hub::is_hub(account) { self.hub(account)?.parts(key) } else { self.jira.parts(account, key) }
+    }
+
+    fn card_at(&self, site: &str, key: &str) -> Option<crate::jira::board::Card> {
+        let (account, one) = (self.account_at(site, key)?, [key.to_string()]);
+        let found = if hub::is_hub(&account) { self.hub(&account).ok()?.these(&one) } else { self.jira.these(&account, &one) };
+        found.ok()?.into_values().next()
     }
 
     /// Whether an issue is done, as far as that can be told.

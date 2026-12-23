@@ -182,6 +182,8 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
         goals: crate::work::goals::Goals::open(dir.join("goals")),
+        queues: crate::work::queues::Queues::open(dir.join("queues.json")),
+        advancing: Mutex::new(()),
         heavy: super::heavy::Queue::default(),
         limits: super::machine::Settings::open(dir.join("limits.json")),
         places: super::machine::Places::default(),
@@ -752,6 +754,90 @@ async fn parts_of_one_item_are_gathered_under_it_once_they_are_begun() {
     for one in begun {
         rest(&deck.all.get(&one.session).unwrap()).await;
     }
+}
+
+/// ADR-0030: several parts with one action, no more at once than was asked for, and
+/// none before what blocks it is merged.
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_started_together_begin_one_after_another() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let ws = serde_json::from_value(serde_json::json!({ "id": "w", "name": "Shop", "path": shop, "color": "#fff" })).unwrap();
+    deck.all.shared.core.save_workspace(ws).unwrap();
+    let site = crate::jira::tests::FakeJira::start();
+    let keys = ["SHOP-11", "SHOP-12", "SHOP-13", "SHOP-14", "SHOP-15"];
+    for key in keys {
+        site.has(key, &format!("Part {key}"));
+        site.part_of(key, "SHOP-1", "The pill blinks");
+    }
+    site.blocked("SHOP-12", &["SHOP-11"]);
+    let connect = { let (all, at) = (deck.all.clone(), site.site.clone()); move || all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id };
+    let account = tokio::task::spawn_blocking(connect).await.unwrap();
+    let start = |keys: &[&str], at_once: usize| {
+        let (all, account) = (deck.all.clone(), account.clone());
+        let parts = keys.iter().map(|k| super::queue::Part { account: account.clone(), issue: k.to_string(), workspace_id: "w".into() }).collect();
+        tokio::task::spawn_blocking(move || all.start_parts(parts, at_once, None))
+    };
+    let advance = || { let all = deck.all.clone(); tokio::task::spawn_blocking(move || all.advance_goals()) };
+    let waiting = || deck.all.tasks().iter().filter(|t| t.planned.is_some()).map(|t| t.issue.as_ref().unwrap().id.clone()).collect::<Vec<_>>();
+    let pull = |state: &str| serde_json::from_value::<crate::work::watch::Pull>(serde_json::json!({
+        "number": 1, "url": "u", "state": state, "checks": { "kind": "passed", "total": 1 }, "head": "h", "conflicts": false, "heard": 0,
+    })).unwrap();
+
+    assert!(start(&["SHOP-11", "SHOP-404"], 1).await.unwrap().is_err());
+    assert!(start(&["SHOP-11"], 4).await.unwrap().is_err());
+    assert!(deck.all.tasks().is_empty() && deck.all.queues().is_empty(), "all of them or none");
+
+    let made = start(&keys, 2).await.unwrap().unwrap();
+    let ids: Vec<String> = made.tasks.iter().map(|t| t.id.clone()).collect();
+    assert_eq!(waiting(), ["SHOP-12", "SHOP-14", "SHOP-15"], "two at once, and the blocked one is passed over");
+    assert_eq!(deck.all.goals()[0].tasks.len(), 5);
+    assert!(start(&["SHOP-14"], 1).await.unwrap().is_err(), "it is planned already");
+    advance().await.unwrap();
+    assert_eq!(waiting().len(), 3, "nor does its goal start more");
+
+    let begun = deck.all.list().into_iter().find(|l| l.task.as_ref() == Some(&ids[0])).unwrap();
+    rest(&deck.all.get(&begun.session).unwrap()).await;
+    let told = deck.told();
+    assert!(told.contains("<goal>") && told.contains("It says **why**.") && told.contains("- [To Do] SHOP-14 Part SHOP-14"), "{told}");
+
+    deck.all.shared.tasks.seen(&ids[0], pull("OPEN"), None).unwrap();
+    advance().await.unwrap();
+    assert_eq!(waiting(), ["SHOP-12", "SHOP-15"], "what blocks it is only in review");
+    // Written down, so that the next daemon goes on with it.
+    let again = crate::work::queues::Queues::open(deck.dir.path().join("queues.json")).list();
+    assert_eq!((again.len(), again[0].at_once, again[0].tasks.len()), (1, 2, 5));
+
+    let all = deck.all.clone();
+    let out = ids[4].clone();
+    tokio::task::spawn_blocking(move || all.remove_task(&out, false)).await.unwrap().unwrap();
+    assert_eq!(deck.all.queues()[0].tasks.len(), 4, "one can be taken out");
+
+    let change = |held: Option<bool>| { let (all, id) = (deck.all.clone(), made.queue.clone()); tokio::task::spawn_blocking(move || all.change_queue(&id, held, None)) };
+    change(Some(true)).await.unwrap().unwrap();
+    deck.all.shared.tasks.seen(&ids[0], pull("MERGED"), None).unwrap();
+    deck.all.shared.tasks.seen(&ids[2], pull("OPEN"), None).unwrap();
+    advance().await.unwrap();
+    assert_eq!(waiting(), ["SHOP-12"], "a paused queue waits for the person");
+    change(Some(false)).await.unwrap().unwrap();
+    assert!(waiting().is_empty());
+    advance().await.unwrap();
+    assert!(deck.all.queues().is_empty(), "nothing is left to begin");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn issues_can_be_talked_about_before_any_work() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let site = crate::jira::tests::FakeJira::start();
+    let all = deck.all.clone();
+    let listed = tokio::task::spawn_blocking(move || {
+        let account = all.shared.core.jira.connect(&site.site, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
+        let about = ["SHOP-1", "BANK-1"].map(|issue| super::queue::About { account: account.clone(), issue: issue.into() });
+        all.start_about(Some("w".into()), about.into(), "Which first?".into()).unwrap()
+    }).await.unwrap();
+    assert_eq!((listed.title.as_str(), listed.task.is_none(), deck.all.tasks().len()), ("The pill blinks and 1 more", true, 0));
+    rest(&deck.all.get(&listed.session).unwrap()).await;
+    let told = deck.told();
+    assert!(told.contains("wants to talk about an issue") && told.contains("The vault is open") && told.contains("Which first?"), "{told}");
 }
 
 /// What was said to an agent that did not start is not lost on the next one.

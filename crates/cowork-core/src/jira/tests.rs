@@ -92,6 +92,18 @@ impl FakeJira {
         });
     }
 
+    pub fn has(&self, key: &str, title: &str) {
+        self.change(|like| like.issues.push(issue(key, title, "To Do", false)));
+    }
+
+    /// `key` is blocked by the others.
+    pub fn blocked(&self, key: &str, by: &[&str]) {
+        self.change(|like| {
+            let links = by.iter().map(|b| json!({ "type": { "inward": "is blocked by", "outward": "blocks" }, "inwardIssue": like.issues.iter().find(|i| i["key"] == *b).unwrap() })).collect();
+            like.issues.iter_mut().find(|i| i["key"] == key).unwrap()["fields"]["issuelinks"] = Value::Array(links);
+        });
+    }
+
     fn change(&self, f: impl FnOnce(&mut Site)) {
         f(&mut lock(&self.like));
     }
@@ -855,9 +867,6 @@ fn issues_are_read_by_the_keys_they_were_asked_for_by() {
     assert!(all.these(&id, &["x".into()]).is_err());
     // It was moved to another project since.
     assert_eq!(all.these(&id, &["SHOP-7".into()]).unwrap()["SHOP-7"].key, "BANK-1");
-    let site = &all.list().unwrap()[0].site;
-    let done = |site: &str, key: &str| all.card_at(site, key).map(|c| c.state.done);
-    assert_eq!((done(site, "SHOP-2"), done(site, "SHOP-1"), done("other.atlassian.net", "SHOP-2")), (Some(true), Some(false), None));
 }
 
 #[test]

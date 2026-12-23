@@ -13,7 +13,8 @@ import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
 import { farOf, sessionsOf, type Goal, type JiraAccount, type Session } from "./model";
-import { New, type Picked } from "./New";
+import { New } from "./New";
+import { StartSeveral, type Picked, type Several } from "./StartSeveral";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { Button, Icon, Mark } from "./parts";
@@ -64,11 +65,14 @@ export type Place =
   | { at: "list"; id: string; fresh?: boolean }
   | { at: "finished" }
   | { at: "session"; id: string }
-  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked }
+  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked; several?: Several }
   | { at: "recipe"; workspace: string }
   /** `workspace`: one that has no folder on this machine yet. */
   | { at: "add"; workspace?: string }
   | { at: "machines" };
+
+/** Choose among some issues which to start together. None if there are not two to start. */
+export type SeveralOf = (cards: { account: string; card: JiraCard }[], chosen: boolean, of?: string) => (() => void) | null;
 
 const OVERVIEW: Place = { at: "overview" };
 
@@ -178,6 +182,11 @@ export function App({ deck, looking, wanted, seen }: {
       ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
       : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
   } : undefined;
+  const several: SeveralOf | undefined = canTask && known.queues ? (cards, chosen, of) => {
+    const picks = cards.filter(({ card }) => !card.state.done && !sessions.some((s) => s.task?.issue?.url === card.url && s.status !== "done"))
+      .map(({ account, card }) => ({ account, card, site: jira.find((a) => a.id === account)!.site }));
+    return picks.length > 1 ? () => go({ at: "new", workspace: null, several: { picks, chosen, of } }) : null;
+  } : undefined;
   const signOf = ({ place: p, seen: now }: Tab): { name: string; sign: ReactNode } => {
     const project = (id?: string | null) => known.workspaces.find((w) => w.id === id)?.name;
     switch (p.at) {
@@ -189,7 +198,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "list": return { name: gathered.lists?.find((l) => l.id === p.id)?.name ?? "Overview", sign: <Icon name={p.id === FAVOURITES ? "star" : "checks"} /> };
       case "agents": return { name: "Agents", sign: <Icon name="tree" /> };
       case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
-      case "new": return { name: p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
+      case "new": return { name: p.several ? "Start several" : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
       case "add": return { name: "Add a project", sign: <Icon name="folder" /> };
       case "machines": return { name: "Machines", sign: <Icon name="machine" /> };
@@ -220,12 +229,16 @@ export function App({ deck, looking, wanted, seen }: {
           return (
             <div key={t.id} className="kept" data-away={away || undefined}>
               <Away value={away}>
-                <WorkPage deck={deck} accounts={jira} reach={reach} look={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} now={now} asked={t.work} seen={(s) => tell(t.id, s)} work={work} from={from && { to: from.name, go: () => go({ at: "list", id: from.id }) }} />
+                <WorkPage deck={deck} accounts={jira} reach={reach} look={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} now={now} asked={t.work} seen={(s) => tell(t.id, s)} work={work} several={several} from={from && { to: from.name, go: () => go({ at: "list", id: from.id }) }} />
               </Away>
             </div>
           );
         })}
-        {here.at === "new" ? (
+        {here.at === "new" && here.several ? (
+          <StartSeveral key={here.several.picks.map((p) => p.card.url).join(" ")} several={here.several} workspaces={known.workspaces.filter((w) => w.path)} deck={deck} codeOf={deck.jiraCode}
+            started={(task) => { const s = sessionsOf(deck.read().known!).find((s) => s.task?.id === task && !s.agent); go(s ? { at: "session", id: s.id } : OVERVIEW); }}
+            talk={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
+        ) : here.at === "new" ? (
           <New key={here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} canTask={canTask}
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
@@ -239,7 +252,7 @@ export function App({ deck, looking, wanted, seen }: {
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "work" ? null
-          : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} />
+          : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} several={several} />
           : here.at === "finished" ? <FinishedPlans go={go} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
@@ -249,7 +262,7 @@ export function App({ deck, looking, wanted, seen }: {
           )
           : current?.kind === "planned" ? (
             <PlannedPage key={current.id} deck={deck} session={current} sessions={sessions}
-              goal={goals.find((g) => g.id === current.task?.goal) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
+              goal={goals.find((g) => g.id === current.task?.goal) ?? null} queue={known.queues?.find((q) => q.tasks.includes(current.task!.id)) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
           : current ? <SessionPage key={current.id} deck={deck} session={current} />
           : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}

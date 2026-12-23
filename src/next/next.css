@@ -58,7 +58,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .stage { position: relative; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 0.75px var(--line), var(--shadow); overflow: hidden; min-width: 0; }
 [data-glass="off"] .stage { background: var(--solid); }
 .on-stage { position: relative; height: 100%; min-height: 0; }
-.stage.tabbed { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.stage.tabbed { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 .kept { position: absolute; inset: 0; }
 .kept[data-away], .kept[data-away] * { visibility: hidden !important; }
 .tab-strip { display: flex; gap: 2px; padding: 6px 8px 0; }
@@ -1075,3 +1075,29 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
   .outline.gathered .share { width: auto; }
   .listed-told { display: none; }
 }
+
+/* --- several issues started together --- */
+.page.batch { padding-bottom: 0; }
+.batch form { display: flex; flex-direction: column; gap: 14px; min-height: 100%; }
+.batch header { display: grid; gap: 6px; }
+.batch header p { max-width: 74ch; color: var(--mid); text-wrap: pretty; }
+.batch-how .grow { flex: 1; }
+.batch-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.batch .sheet.about { display: block; padding: 0; color: var(--fg); font-size: inherit; }
+.batch li { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 10px 0 14px; }
+.batch li label { flex: 1; min-width: 0; align-self: stretch; gap: 11px; }
+.batch li .key { flex: none; min-width: 64px; }
+.batch li .name { flex: 1; font-weight: 500; }
+.batch li .state { flex: none; max-width: 120px; font-size: 12.5px; }
+.batch li select { width: 150px; }
+.batch li[data-off] .name { color: var(--mid); font-weight: 400; }
+.batch li[data-off] .pick { opacity: 0.45; }
+.batch .dock { margin-top: auto; padding-bottom: 16px; }
+.batch .dock .composer { width: 100%; }
+.steps-of li { display: flex; align-items: center; }
+.steps-of li .line { flex: 1; min-width: 0; }
+.steps-of li > .square { flex: none; margin-right: 8px; }
+.steps-of h3 .choice { margin: -6px 0 -6px auto; font-weight: 400; }
+.steps-of h3 .choice + .button { margin-left: 0; }
+.batch .choice, .steps-of h3 .choice { display: flex; align-items: center; gap: 8px; }
+.steps-of h3 .segments button { height: 22px; }

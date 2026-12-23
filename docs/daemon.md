@@ -353,6 +353,20 @@ What the issue is a part of becomes a goal then (ADR-0030): `list_goals` gives i
 one goal whatever workspaces its tasks are in. Work that was begun on the whole of it before joins it. The tracker says
 what it is called and how many of its parts are done, so neither is kept as the goal's own.
 
+`start_parts{parts: [{account, issue, workspaceId}], atOnce, text?}` starts several, up to twenty, with one to three at
+work at once. All are read first, and nothing is made if one cannot be. Each becomes a planned task under its goal, and
+as many begin as there is room for. The next begins when one that was begun has a pull request. What the tracker says is
+blocked by another issue is passed over until that is merged, or is done where no task here is the work of it; that is
+asked again each time there is room, and where it cannot be asked the part waits. A task that was marked done with nothing
+merged frees nothing until its issue is done too. `list_queues` gives what is not all begun, as `{id, atOnce, held,
+tasks, why?}`, kept in `queues.json`, and it is looked at after every look at the pull requests, so a restart loses
+nothing. `change_queue{queue, held?, atOnce?}` pauses one, lets it go on or changes how many; `remove_task` takes a part
+out. The person may begin any of them before its turn with `start_planned`.
+
+The agent of a part is told its own issue in full, the text of what it is a part of, and of the other parts only their
+names and states. `start_conversation{workspaceId, issues: [{account, issue}], text}` is the start that does no work: a
+chat that is told what the issues say.
+
 The same methods answer for GitHub where `account` is `github:login@host`, in the same shapes. A project is a
 repository, `owner/name`; an issue is `owner/name#12`; a milestone is an item with parts, `owner/name/milestone/3`; and
 `jql` is GitHub's own search. `reach_github` says which accounts `gh` is signed in with, as `{found, accounts, code}`,

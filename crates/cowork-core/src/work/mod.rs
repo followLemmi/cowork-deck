@@ -15,6 +15,7 @@ pub mod copy;
 pub mod files;
 pub mod goals;
 pub mod profiles;
+pub mod queues;
 pub mod recipe;
 pub mod reviews;
 pub mod rules;
@@ -102,6 +103,20 @@ pub struct Planned {
     /// The tasks whose pull requests are to be merged before it starts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<String>,
+    /// The account its issue is read by, where a person chose it on the Work page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// What its issue waits for, as the tracker said last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blockers: Vec<Blocker>,
+}
+
+/// An issue that has to be done before another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Blocker {
+    pub site: String,
+    pub key: String,
+    pub title: String,
 }
 
 /// An issue in a project's tracker, as a task names it.

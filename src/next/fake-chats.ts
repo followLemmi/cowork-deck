@@ -6,7 +6,7 @@ import { subject } from "./blocks";
 import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { Changed } from "./changes";
-import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Profile, Pull, Recipe, Review, Rules, Standing, Task } from "./model";
+import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Planned, Profile, Pull, Queue, Recipe, Review, Rules, Standing, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -321,6 +321,24 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     tasks.set(id, { id, title, workspaceId, startedMs: Date.now() - minutes * MIN, doneMs: null, chat: null, copy, standing, ...more });
     return id;
   };
+  const queues: Queue[] = [];
+  type Whole = { key: string; title: string; url: string } | undefined;
+  const gather = (id: string, ws: string, item: Whole) => {
+    if (!item) return;
+    const { key, title, url } = item;
+    const had = [...goals.values()].find((g) => g.item?.url === url);
+    if (had) { had.tasks.push(id); tasks.get(id)!.goal = had.id; }
+    else addGoal(title, ws, null, [id]).item = { site: new URL(url).host, key, url };
+  };
+  /** Begin what there is room for, and what nothing blocks. */
+  const advance = () => {
+    for (const q of queues.filter((q) => !q.held)) {
+      const all = q.tasks.map((t) => tasks.get(t)!);
+      let room = q.atOnce - all.filter((t) => !t.planned && !t.doneMs && !t.pull).length;
+      for (const t of all) if (t.planned && !t.planned.blockers?.length && room-- > 0) methods.start_planned({ task: t.id, text: null });
+    }
+    tell("sessions://changed", null);
+  };
   const add = (title: string, workspaceId: string | null, minutes: number, items: New[], more: Partial<Head> = {}): Fake => {
     const session = more.session ?? `chat${all.size}`;
     const fake: Fake = {
@@ -527,6 +545,25 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     list_tasks: () => [...tasks.values()].map(({ standing: _, ...task }) => task),
     list_issues: ({ workspaceId }) => ISSUES[String(workspaceId)] ?? [],
     list_goals: () => [...goals.values()],
+    list_queues: () => queues,
+    // `cards` and `items` are what the made-up tracker says of them.
+    start_parts({ parts, atOnce, text, cards, items, blockers }) {
+      const ids = (parts as { account: string; workspaceId: string }[]).map((p, n) => {
+        const card = (cards as Issue[])[n];
+        const id = addTask(card.title, p.workspaceId, 0, card.title.toLowerCase().replace(/\W+/g, "-"), 0, 0, { issue: card, planned: { brief: (text as string) || "Do what the issue asks.", blockers: (blockers as Planned["blockers"][])[n] } });
+        gather(id, p.workspaceId, (items as Whole[])[n]);
+        return id;
+      });
+      queues.push({ id: `queue${queues.length}`, atOnce: Number(atOnce), held: false, tasks: ids });
+      advance();
+      return { queue: queues[queues.length - 1].id, tasks: ids.map((id) => tasks.get(id)) };
+    },
+    change_queue({ queue, held, atOnce }) {
+      const q = queues.find((q) => q.id === queue)!;
+      if (held !== undefined) q.held = Boolean(held);
+      if (atOnce !== undefined) q.atOnce = Number(atOnce);
+      advance();
+    },
     list_heavy: () => {
       const on = (title: string) => [...all.values()].find((f) => f.head.title === title)?.head.session ?? "";
       return empty ? [] : [
@@ -578,7 +615,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       const goal = goals.get(t.goal ?? "");
       t.planned = null;
       t.startedMs = Date.now();
-      const f = add(t.title, t.workspaceId, 0, [{ kind: "note", text: `The work of issue #${t.issue?.id}, planned in the goal “${goal?.title}”.` }], { task: t.id });
+      const f = add(t.title, t.workspaceId, 0, [{ kind: "note", text: goal?.item ? `Started in its turn. The work of issue ${t.issue?.id}, a part of “${goal.title}”.` : goal ? `The work of issue #${t.issue?.id}, planned in the goal “${goal.title}”.` : `Started in its turn. The work of issue ${t.issue?.id}.` }], { task: t.id });
       begin(f, (text as string | null) || brief, "copying");
       tell("sessions://changed", null);
       return f.head;
@@ -589,12 +626,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       const title = card?.title ?? from?.title ?? String(text).split("\n")[0];
       const ws = (from?.workspaceId ?? workspaceId) as string;
       const id = addTask(title, ws, 0, "a-new-branch", 0, 0, { chat: (chat as string) ?? null, issue: card ?? null });
-      if (item) {
-        const { key, title, url } = item as { key: string; title: string; url: string };
-        const had = [...goals.values()].find((g) => g.item?.url === url);
-        if (had) { had.tasks.push(id); tasks.get(id)!.goal = had.id; }
-        else addGoal(title, ws, null, [id]).item = { site: new URL(url).host, key, url };
-      }
+      gather(id, ws, item as Whole);
       const note = card ? `The work of issue ${picked ? "" : "#"}${card.id}.` : from ? `Goes on from the chat “${title}”.` : null;
       const f = add(title, ws, 0, note ? [{ kind: "note", text: note }] : [], { task: id });
       begin(f, String(text), "copying", named(files));
@@ -761,7 +793,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     remove_task({ task }) {
       tasks.delete(String(task));
-      for (const g of goals.values()) g.tasks = g.tasks.filter((t) => t !== task);
+      for (const g of [...goals.values(), ...queues]) g.tasks = g.tasks.filter((t) => t !== task);
       for (const f of all.values()) if (f.head.task === task) methods.remove_conversation({ session: f.head.session });
     },
     start_conversation({ workspaceId, text, files }) {
