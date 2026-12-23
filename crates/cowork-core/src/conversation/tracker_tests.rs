@@ -158,6 +158,45 @@ async fn a_task_begun_from_a_card_leaves_the_card_open() {
     assert_eq!(c.change_refused(&lock(&c.state), tracker::MOVE, &json!({ "id": s.ours, "state": "done" })), None);
 }
 
+/// The issue a task was begun from can be of a tracker its project does not have.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_proposes_a_comment_and_a_part_for_the_issue_its_task_is_the_work_of() {
+    let (deck, _kept) = two();
+    let site = Arc::new(crate::jira::tests::FakeJira::start());
+    site.part_of("SHOP-1", "BANK-1", "The vault is open");
+    next(&deck, tracker::COMMENT, json!({ "text": "It is the **timer**.", "id": "BANK-1" }));
+    let (all, at) = (deck.all.clone(), site.site.clone());
+    let begun = tokio::task::spawn_blocking(move || {
+        let account = all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
+        all.start_task_from(Some("a".into()), None, Some("SHOP-1".into()), Some(account), "touch the board".into()).unwrap()
+    }).await.unwrap();
+    let c = deck.all.get(&begun.session).unwrap();
+    let own = names(&c);
+    assert!(own.ends_with(&["comment_on_issue".into(), "add_part".into()]), "{own:?}");
+    let ask = asked(&c).await;
+    // Which issue it is does not come from the agent.
+    assert_eq!(ask.input, json!({ "id": "SHOP-1", "title": "The pill blinks", "body": "It is the **timer**." }));
+    assert!(ask.reason.as_deref().unwrap().starts_with("On SHOP-1 at ") && !ask.can_always);
+    assert!(site.wrote().is_empty());
+    c.answer(&ask.id, yes()).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "changed");
+    assert_eq!(site.wrote().iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["/rest/api/3/issue/SHOP-1/comment"]);
+
+    // A part of its goal is on its own level, and a part of it a level below.
+    for (under, up, of) in [("goal", "BANK-1", "4"), ("issue", "SHOP-1", "2")] {
+        next(&deck, tracker::PART, json!({ "title": "Tooltips overlap", "body": "On hover.", "under": under }));
+        c.send("touch the board".into(), false).unwrap();
+        let ask = asked(&c).await;
+        assert!(ask.reason.as_deref().unwrap().starts_with(&format!("As a part of {up} “")), "{:?}", ask.reason);
+        c.answer(&ask.id, yes()).unwrap();
+        assert_eq!(rest(&c).await.last().unwrap(), "changed");
+        let made = site.wrote().pop().unwrap().1;
+        assert_eq!((&made["fields"]["parent"]["key"], &made["fields"]["issuetype"]["id"], &made["fields"]["project"]["key"]), (&json!(up), &json!(of), &json!("SHOP")));
+    }
+    let said = tokio::task::spawn_blocking(move || call(&c, "comment_on_issue", json!({ "text": "Again" }))).await.unwrap();
+    assert!(!said.0 && said.1.contains("has not allowed this"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_tools_are_there_where_there_is_a_tracker() {
     let s = shared();

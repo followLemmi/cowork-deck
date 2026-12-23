@@ -350,7 +350,8 @@ impl Conversation {
     /// any, and those for the tracker, where its project has one. `None` without either.
     pub(super) fn told_of_tools(&self) -> Option<String> {
         let sessions = if self.starts_others() { Some(TOLD) } else { self.has_others().then_some(TALKS) };
-        let told: Vec<String> = sessions.map(String::from).into_iter().chain(self.tracker().map(|t| tracker::told(&t))).collect();
+        let told: Vec<String> = sessions.map(String::from).into_iter().chain(self.tracker().map(|t| tracker::told(&t)))
+            .chain(self.has_own().then(|| tracker::TOLD_OWN.to_string())).collect();
         (!told.is_empty()).then(|| told.join("\n\n"))
     }
 
@@ -361,6 +362,9 @@ impl Conversation {
         all.retain(|t| starts || (others && talking(t)));
         if self.tracker().is_some() {
             all.extend(tracker::tools().as_array().cloned().unwrap_or_default());
+        }
+        if self.has_own() {
+            all.extend(tracker::own_tools().as_array().cloned().unwrap_or_default());
         }
         all
     }
@@ -450,6 +454,8 @@ impl Conversation {
                     "read_issue" => self.read_issue(input),
                     "create_issue" => self.create_issue(input),
                     "move_issue" => self.move_issue(input),
+                    "comment_on_issue" => self.comment_on_issue(input),
+                    "add_part" => self.add_part(input),
                     name => Err(format!("There is no tool {name}.")),
                 };
                 let bad = did.is_err();

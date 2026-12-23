@@ -420,6 +420,37 @@ impl Core {
         if hub::is_hub(account) { self.hub(account)?.parts(key) } else { self.jira.parts(account, key) }
     }
 
+    pub fn comment(&self, account: &str, key: &str, text: &str) -> Result<(), String> {
+        if hub::is_hub(account) { self.hub(account)?.comment(key, text) } else { self.jira.comment(account, key, text) }.map(|_| ())
+    }
+
+    /// A new issue in the project of `own`, as a part of `up`, which is that one or what
+    /// it is a part of. What type it is follows from the level it is to be on.
+    pub fn add_part(&self, account: &str, own: &str, up: &str, title: &str, body: &str) -> Result<crate::jira::board::Made, String> {
+        use crate::jira::fields::{Given, Kind};
+        let given = |id: &str, kind, value| Given { id: id.into(), kind, value: serde_json::json!(value) };
+        let all = [given("summary", Kind::Line, title), given("description", Kind::Text, body), given("parent", Kind::Issue, up)];
+        if hub::is_hub(account) {
+            return self.hub(account)?.add_part(own, &all);
+        }
+        let project = own.rsplit_once('-').map_or("", |(p, _)| p);
+        let kind = self.jira.these(account, &[own.to_string()])?.into_values().next().ok_or_else(|| format!("{own} is not there any more."))?.kind;
+        let types = self.jira.types(account, project)?;
+        let level = types.iter().find(|t| t.name == kind).map_or(0, |t| t.level) - i64::from(own == up);
+        // A task says the least about what it is, and a bug often has to say more.
+        let rank = |name: &str| ["Task", "Story"].iter().position(|n| *n == name).unwrap_or(if name == "Bug" { 9 } else { 5 });
+        let of = types.iter().filter(|t| t.level == level).min_by_key(|t| rank(&t.name)).ok_or_else(|| format!("In {project} nothing can be a part of a {kind}."))?;
+        self.jira.make_issue(account, project, &of.id, &all, None)
+    }
+
+    /// The address of an issue.
+    pub fn page_of(site: &str, key: &str) -> String {
+        match hub::Which::read(key) {
+            Ok(which) => which.page(site),
+            Err(_) => format!("https://{site}/browse/{key}"),
+        }
+    }
+
     fn card_at(&self, site: &str, key: &str) -> Option<crate::jira::board::Card> {
         let (account, one) = (self.account_at(site, key)?, [key.to_string()]);
         let found = if hub::is_hub(&account) { self.hub(&account).ok()?.these(&one) } else { self.jira.these(&account, &one) };
@@ -444,10 +475,7 @@ impl Core {
     pub fn larger(&self, url: &str) -> Option<crate::work::goals::Item> {
         let (site, key) = Self::issue_at(url)?;
         let up = self.card_at(&site, &key)?.parent?;
-        let url = match hub::Which::read(&up.key) {
-            Ok(which) => which.page(&site),
-            Err(_) => format!("https://{site}/browse/{}", up.key),
-        };
+        let url = Self::page_of(&site, &up.key);
         Some(crate::work::goals::Item { site, key: up.key, title: up.title, url })
     }
 }

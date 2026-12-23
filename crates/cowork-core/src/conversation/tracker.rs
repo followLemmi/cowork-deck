@@ -19,6 +19,10 @@ pub const CREATE: &str = "mcp__cowork__create_issue";
 pub const MOVE: &str = "mcp__cowork__move_issue";
 pub const READS: &[&str] = &["mcp__cowork__list_issues", "mcp__cowork__read_issue"];
 
+/// On the issue its task is the work of, whatever tracker its project has.
+pub const COMMENT: &str = "mcp__cowork__comment_on_issue";
+pub const PART: &str = "mcp__cowork__add_part";
+
 /// Why a person is asked. What they are shown says where as well.
 pub const CHANGE: &str = "This changes the project's tracker.";
 
@@ -30,6 +34,8 @@ const PAGE: usize = 50;
 pub enum Change {
     Create(New),
     Move(To),
+    Comment(String),
+    Part(Part),
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -45,6 +51,31 @@ pub struct To {
     state: String,
 }
 
+/// A new issue, under the task's own or beside it under the goal they are in.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Part {
+    title: String,
+    #[serde(default)]
+    body: String,
+    under: Under,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Under {
+    Issue,
+    Goal,
+}
+
+/// The issue a task is the work of, as it is asked for.
+struct Own {
+    site: String,
+    key: String,
+    title: String,
+    /// The key and the name of what it is a part of.
+    goal: Option<(String, String)>,
+}
+
 /// What a call of `tool` is to do, or what is wrong with it.
 fn change(tool: &str, input: &Value) -> Result<Change, String> {
     let bad = |e: serde_json::Error| format!("This is not how it is called: {e}.");
@@ -52,6 +83,14 @@ fn change(tool: &str, input: &Value) -> Result<Change, String> {
         let mut to: To = serde_json::from_value(input.clone()).map_err(bad)?;
         to.id = plain(&to.id);
         return Ok(Change::Move(to));
+    }
+    if tool == COMMENT {
+        let text = input["text"].as_str().unwrap_or_default().trim();
+        return if text.is_empty() { Err("There is nothing in the comment.".into()) } else { Ok(Change::Comment(text.into())) };
+    }
+    if tool == PART {
+        let part: Part = serde_json::from_value(input.clone()).map_err(bad)?;
+        return if part.title.trim().is_empty() { Err("An issue needs a title.".into()) } else { Ok(Change::Part(part)) };
     }
     let new: New = serde_json::from_value(input.clone()).map_err(bad)?;
     if new.title.trim().is_empty() {
@@ -77,6 +116,51 @@ impl Conversation {
         self.shared.core.tracker_name(&ws)
     }
 
+    /// The issue its task is the work of, where that is in a tracker on the web. A
+    /// review is not given it.
+    fn own(&self, st: &State) -> Option<Own> {
+        let work = st.meta.work.as_ref().filter(|_| !st.meta.review)?;
+        let task = self.shared.tasks.get(&work.task).ok()?;
+        let issue = task.issue?;
+        let (site, key) = crate::core::Core::issue_at(issue.url.as_deref()?)?;
+        let goal = task.goal.and_then(|g| self.shared.goals.get(&g)).and_then(|g| Some((g.item?.key, g.title))).filter(|(up, _)| *up != key);
+        Some(Own { site, key, title: issue.title, goal })
+    }
+
+    pub(super) fn has_own(&self) -> bool {
+        self.own(&lock(&self.state)).is_some()
+    }
+
+    /// Its own issue, and an account to change it by.
+    fn own_by(&self) -> Result<(Own, String), String> {
+        let own = self.own(&lock(&self.state)).ok_or("This is not the work of an issue in a tracker.")?;
+        let account = self.shared.core.account_at(&own.site, &own.key).ok_or_else(|| format!("{} is not connected on this machine any more.", own.site))?;
+        Ok((own, account))
+    }
+
+    pub(super) fn comment_on_issue(&self, input: &Value) -> Result<Value, String> {
+        let wanted = change(COMMENT, input)?;
+        self.agreed(&wanted)?;
+        let Change::Comment(text) = wanted else { return Err("This is not a comment.".into()) };
+        let (own, account) = self.own_by()?;
+        self.shared.core.comment(&account, &own.key, &text)?;
+        Ok(json!({ "commented": { "id": own.key, "title": own.title, "url": crate::core::Core::page_of(&own.site, &own.key) } }))
+    }
+
+    pub(super) fn add_part(&self, input: &Value) -> Result<Value, String> {
+        let wanted = change(PART, input)?;
+        self.agreed(&wanted)?;
+        let Change::Part(part) = wanted else { return Err("This is not an issue.".into()) };
+        let (own, account) = self.own_by()?;
+        let (up, _) = own.under(part.under)?;
+        let made = self.shared.core.add_part(&account, &own.key, &up, part.title.trim(), &part.body)?;
+        let mut said = json!({ "created": { "id": made.key, "title": part.title.trim(), "url": crate::core::Core::page_of(&own.site, &made.key) } });
+        if let Some(why) = made.astray {
+            said["note"] = json!(why);
+        }
+        Ok(said)
+    }
+
     fn tracked(&self) -> Result<String, String> {
         lock(&self.state).meta.workspace_id.clone().ok_or_else(|| "This chat belongs to no project, so it has no tracker.".into())
     }
@@ -85,8 +169,16 @@ impl Conversation {
     /// first: then it is known to be of this tracker, and what it is called.
     pub(super) fn change_refused(&self, st: &State, tool: &str, input: &Value) -> Option<String> {
         let check = || -> Result<(), String> {
+            let wanted = change(tool, input)?;
+            if matches!(wanted, Change::Comment(_) | Change::Part(_)) {
+                let own = self.own(st).ok_or("This is not the work of an issue in a tracker.")?;
+                if let Change::Part(part) = wanted {
+                    own.under(part.under)?;
+                }
+                return Ok(());
+            }
             let ws = st.meta.workspace_id.as_deref().ok_or("This chat belongs to no project, so it has no tracker.")?;
-            if let Change::Move(m) = change(tool, input)? {
+            if let Change::Move(m) = wanted {
                 self.shared.core.tasks_step(ws, &m.state)?;
                 if self.title(st, &m.id).is_none() {
                     return Err(format!("Read issue {} with `read_issue` first. Only issues of this project's own tracker can be moved.", m.id));
@@ -109,6 +201,19 @@ impl Conversation {
     /// Have the question say what a person needs to know. It is asked every time.
     pub(super) fn explain_change(&self, st: &State, ask: &mut Ask) {
         ask.can_always = false;
+        match (change(&ask.tool, &ask.whole), self.own(st)) {
+            (Ok(Change::Comment(text)), Some(own)) => {
+                ask.reason = Some(format!("On {} at {}, under your name.", own.key, own.site));
+                ask.input = json!({ "id": own.key, "title": own.title, "body": cut(&text) });
+                return;
+            }
+            (Ok(Change::Part(part)), Some(own)) => {
+                let up = own.under(part.under).map(|(key, title)| format!("As a part of {key} “{title}” at {}.", own.site));
+                (ask.reason, ask.input) = (up.ok(), json!({ "title": part.title, "body": cut(&part.body) }));
+                return;
+            }
+            _ => {}
+        }
         let Some(ws) = st.meta.workspace_id.as_deref() else { return };
         ask.reason = self.shared.core.tracker_name(ws).map(|name| format!("In {name}."));
         match change(&ask.tool, &ask.whole) {
@@ -117,7 +222,7 @@ impl Conversation {
                 let step = self.shared.core.tasks_step(ws, &m.state).map_or(m.state, |s| s.label);
                 ask.input = json!({ "id": m.id, "title": self.title(st, &m.id), "state": step });
             }
-            Err(_) => {}
+            _ => {}
         }
     }
 
@@ -192,6 +297,39 @@ impl Conversation {
         let card = self.shared.core.tasks_move(&self.tracked()?, &m.id, &m.state)?;
         Ok(json!({ "moved": super::tasks::issue_of(&card), "state": card.status }))
     }
+}
+
+impl Own {
+    fn under(&self, which: Under) -> Result<(String, String), String> {
+        match which {
+            Under::Issue => Ok((self.key.clone(), self.title.clone())),
+            Under::Goal => self.goal.clone().ok_or_else(|| "This issue is not a part of a goal. Put it under the issue, or leave it.".into()),
+        }
+    }
+}
+
+/// What an agent is told whose task is the work of an issue.
+pub(super) const TOLD_OWN: &str = "The issue this task is the work of can be commented on with `comment_on_issue` of the `cowork` server, \
+    and `add_part` files what should be done separately as a part of it or of the goal it is in. The person sees each first and may \
+    refuse, so propose one only when it is worth their attention: a decision others need to know of, or work that is out of this task's scope.";
+
+pub(super) fn own_tools() -> Value {
+    json!([
+        {
+            "name": "comment_on_issue",
+            "description": "Write a comment on the issue this task is the work of. The person sees it first and allows it or not; it is written under their name.",
+            "inputSchema": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string", "description": "Markdown." } } },
+        },
+        {
+            "name": "add_part",
+            "description": "File a new issue as a part of the one this task is the work of, or beside it under the same goal. The person sees it first and allows it or not.",
+            "inputSchema": { "type": "object", "required": ["title", "body", "under"], "properties": {
+                "title": { "type": "string" },
+                "body": { "type": "string", "description": "Markdown. What is wrong or wanted, and how to tell it is done." },
+                "under": { "type": "string", "enum": ["issue", "goal"], "description": "`issue` for a piece of this work, `goal` for other work the goal needs." },
+            } },
+        },
+    ])
 }
 
 /// What an agent is told that has these.

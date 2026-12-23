@@ -107,13 +107,13 @@ function Merge({ item }: { item: Of<"merge"> }) {
   );
 }
 
-/** An issue that was filed or moved, which a person may want to go to. */
-function Tracked({ issue, state }: TrackedOne) {
+/** An issue that was filed, moved or commented on, which a person may want to go to. */
+function Tracked({ issue, state, said }: TrackedOne) {
   const name = [issue.id && issueName(issue), issue.title].filter(Boolean).join(" ");
   return (
     <p className="merge line">
       <Icon name="issue" />
-      <span className="cut" title={issue.title}>{state ? "Moved" : "Filed"} {issue.url ? <Link to={issue.url}>{name}</Link> : issue.title}{state && ` to ${state}`}</span>
+      <span className="cut" title={issue.title}>{said ? "Commented on" : state ? "Moved" : "Filed"} {issue.url ? <Link to={issue.url}>{name}</Link> : issue.title}{state && ` to ${state}`}</span>
     </p>
   );
 }
