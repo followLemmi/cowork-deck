@@ -28,8 +28,8 @@ export interface JiraAccount {
   site: string;
   email: string;
   name: string;
-  /** Where its token is: a file is for a machine that has no keychain. */
-  held: "keychain" | "file";
+  /** Where its token is: a file is for a machine that has no keychain. One of GitHub has it with `gh`. */
+  held?: "keychain" | "file";
 }
 
 export interface JiraProject {

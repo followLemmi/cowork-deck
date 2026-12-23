@@ -78,6 +78,11 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// A key as its tracker writes it: `SHOP-12`, or `owner/name#12`.
+fn named_issue(raw: &str) -> Result<String, String> {
+    if raw.contains('/') { crate::hub::Which::read(raw).map(|w| w.key()) } else { crate::jira::board::key(raw) }
+}
+
 fn gone() -> String {
     "This plan is not there any more.".into()
 }
@@ -157,7 +162,7 @@ impl Lists {
                 if l.items.len() >= HOLDS {
                     return Err(format!("A list holds {HOLDS} issues at most."));
                 }
-                item.which.key = crate::jira::board::key(&item.which.key)?;
+                item.which.key = named_issue(&item.which.key)?;
                 if item.added_ms <= 0 {
                     item.added_ms = now();
                 }

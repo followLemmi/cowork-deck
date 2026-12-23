@@ -1,5 +1,5 @@
-/** Jira: every project the account can open, as a list or by its boards. The person's own page, so no
- *  project's tracker narrows it (ADR-0025). */
+/** Work: every project of Jira and every repository of GitHub the person can open, as a list
+ *  or by its boards (ADR-0030). It is their own page, so no project's tracker narrows it. */
 import { Face } from "./Face";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
 import type { Deck } from "./deck";
@@ -8,12 +8,16 @@ import {
   ALL, besideOf, columnOf, NOBODY, passes, put, type Board, type Cards, type JiraCard, type JiraMove, type Laid, type Sieve, type Spot, type Which,
 } from "./jira-board";
 import { Filters } from "./Filters";
-import { acts, EVERY_PROJECT, namedIn, NOTHING, toJql, type Query } from "./jira-filter";
+import { isHub, isMilestone, issueIn, longKey, shortKey, tongueOf, type Reach } from "./github";
+import { acts, EVERY_PROJECT, NOTHING, type Choice, type Query } from "./jira-filter";
 import { JiraIssue } from "./JiraIssue";
 import { JiraNew, type Seed } from "./JiraNew";
 import { MoveForm } from "./MoveForm";
 import type { Given } from "./jira-fields";
-import type { JiraAccount, JiraProject } from "./model";
+import type { JiraAccount } from "./model";
+import { SourcePick } from "./SourcePick";
+import { everyOf, keptSources, pin, wentTo, type Source } from "./sources";
+import { Trackers } from "./Trackers";
 import { Star, ToPlan } from "./Listed";
 import { useLists } from "./lists";
 import { Outline } from "./Outline";
@@ -24,8 +28,6 @@ const LAST = "cowork.jira";
 const EVERY = 60_000;
 /** A list is longer than a board, and what it takes to read it is too. */
 const LIST_EVERY = 5 * EVERY;
-/** As many projects as the core gives at once. */
-const OFFERED = 50;
 /** In the place of an open issue: one that is being made. */
 const NEW = "+";
 /** How far a press has to go before it is a drag. */
@@ -33,7 +35,7 @@ const SLIP = 5;
 /** How near the edge a drag turns the board. */
 const EDGE = 48;
 
-interface Last { account?: string; project?: string; board?: number; view?: "list" | "board" }
+interface Last { account?: string; project?: string; name?: string; board?: number; view?: "list" | "board" }
 
 function lastOf(): Last {
   try {
@@ -52,9 +54,15 @@ function Pick({ label, value, change, children }: { label: string; value: string
   );
 }
 
-export function JiraPage({ deck, accounts, now, asked, work, from }: {
+interface Page {
   deck: Deck;
   accounts: JiraAccount[];
+  /** What there is of GitHub. `null` until that is known. */
+  reach: Reach | null;
+  /** Ask that again. */
+  look: () => Promise<unknown>;
+  /** An account of Jira was connected or taken away. */
+  changed: () => void;
   now: number;
   /** An issue to have open, each time anew, and the site it is on if that is known. */
   asked?: { issue?: string; site?: string };
@@ -62,38 +70,44 @@ export function JiraPage({ deck, accounts, now, asked, work, from }: {
   from?: { to: string; go: () => void };
   /** Begin the work of an issue, or go to what was begun. */
   work?: (account: string, card: JiraCard) => { word: string; go: () => void };
-}) {
+}
+
+export function WorkPage(p: Page) {
+  const [managing, manage] = useState(false);
+  if (!p.accounts.length || managing) return <div className="jira-page"><Trackers deck={p.deck} reach={p.reach} look={p.look} changed={p.changed} leave={p.accounts.length ? () => manage(false) : undefined} /></div>;
+  return <Sourced {...p} trackers={() => manage(true)} />;
+}
+
+/** An issue that is open, or {@link NEW}, and the account it is looked at by. */
+interface Stop { at: string; key: string }
+
+function Sourced({ deck, accounts, reach, now, asked, work, from, trackers }: Page & { trackers: () => void }) {
   const [last, setLast] = useState(lastOf);
-  const [projects, setProjects] = useState<JiraProject[] | null>(null);
-  const [named, name] = useState("");
+  const [kept, keep] = useState(keptSources);
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [problem, say] = useState<string | null>(null);
   const [query, look] = useState("");
   /** What was opened, one from another, with the last in sight. */
-  const [trail, tread] = useState<string[]>([]);
+  const [trail, tread] = useState<Stop[]>([]);
   const open = trail[trail.length - 1] ?? null;
   const opener = useRef<HTMLElement | null>(null);
-  const show = (key: string) => {
+  const known = accounts.find((a) => a.id === last.account);
+  const account = known ?? accounts[0];
+  const project = (known && last.project) ?? "";
+  const show = (key: string, at = open?.at ?? account.id) => {
     if (!open) opener.current = document.activeElement as HTMLElement | null;
-    tread((was) => [...was, key]);
+    tread((was) => [...was, { at, key }]);
   };
   const [seed, plant] = useState<Seed>({});
   const add = (from: Seed) => { plant(from); show(NEW); };
-  const back = () => (from && trail.length === 1 && trail[0] === asked?.issue ? from.go() : tread((was) => was.slice(0, -1)));
+  const first = trail.length === 1 && trail[0].key === asked?.issue;
+  const back = () => (from && first ? from.go() : tread((was) => was.slice(0, -1)));
   useEffect(() => { if (!open) opener.current?.focus(); }, [open]);
   const [sprint, setSprint] = useState<{ id: number; name: string } | null>(null);
   const [turn, setTurn] = useState(0);
-  const account = accounts.find((a) => a.id === last.account) ?? accounts[0];
-  const project = last.project ?? "";
-  const many = useRef(false);
   const every = project === EVERY_PROJECT;
-  useEffect(() => {
-    if (!asked?.issue) return;
-    const on = accounts.find((a) => a.site === asked.site);
-    if (on && on.id !== account.id) go({ account: on.id, project: undefined, board: undefined });
-    show(asked.issue);
-    // Only when it is asked for, whatever else changes.
-  }, [asked]);
+  const hub = isHub(account.id);
+  const now_: Source = { account: account.id, project, name: every ? everyOf(account).name : last.name || project || "Reading them" };
 
   const go = (to: Last) => {
     const next = { ...last, account: account.id, ...to };
@@ -102,24 +116,30 @@ export function JiraPage({ deck, accounts, now, asked, work, from }: {
     say(null);
     tread([]);
   };
+  const choose = (to: Source) => { look(""); keep((k) => wentTo(k, to)); go({ ...to, board: undefined }); };
 
+  /** Who is asked for an issue that is named. One of Jira does not say whose it is. */
+  const holder = ({ site, key }: { key: string; site?: string }) =>
+    site ? (site === account.site ? account : accounts.find((a) => a.site === site)) : key.includes("/") === hub ? account : accounts.find((a) => key.includes("/") === isHub(a.id));
   useEffect(() => {
+    if (asked?.issue) show(asked.issue, holder({ key: asked.issue, site: asked.site })?.id);
+    // Only when it is asked for, whatever else changes.
+  }, [asked]);
+
+  // The first time there is nothing to go on with, so it is what is at hand.
+  useEffect(() => {
+    if (project || !reach) return;
+    const here = reach.code.find((c) => accounts.some((a) => a.id === c.account));
+    const begin = (to: Source) => setLast((was) => ({ ...was, ...to }));
+    if (here) return begin({ account: here.account, project: here.project, name: here.project });
     let left = false;
-    const ask = setTimeout(() => {
-      deck.jiraProjects(account.id, named).then((all) => {
-        if (left) return;
-        if (!named) many.current = all.length >= OFFERED;
-        setProjects(all);
-        // The first time there is nothing to go on with, so the first one it is.
-        setLast((was) => (was.project || !all.length ? was : { ...was, account: account.id, project: all[0].key }));
-      }, (why) => { if (!left) say(messageOf(why)); });
-    }, named ? 300 : 0);
-    return () => { left = true; clearTimeout(ask); };
-  }, [deck, account.id, named]);
+    deck.jiraProjects(account.id, "").then((all) => { if (!left && all.length) begin({ account: account.id, project: all[0].key, name: all[0].name }); }, (why) => { if (!left) say(messageOf(why)); });
+    return () => { left = true; };
+  }, [deck, account.id, project, reach]);
 
   useEffect(() => {
     setBoards(null);
-    if (!project || every) return;
+    if (!project || every || hub) return;
     let left = false;
     deck.jiraBoards(account.id, project).then((all) => { if (!left) setBoards(all); }, (why) => { if (!left) say(messageOf(why)); });
     return () => { left = true; };
@@ -127,29 +147,19 @@ export function JiraPage({ deck, accounts, now, asked, work, from }: {
 
   const board = last.view === "board" ? boards?.find((b) => b.id === last.board) ?? boards?.[0] : undefined;
   const searching = query.trim() !== "";
-  const reach = ({ key, site }: { key: string; site?: string }) => {
-    const on = site && accounts.find((a) => a.site === site);
-    if (site && !on) return say(`${key} is on ${site}, which is not connected here.`);
-    if (on && on.id !== account.id) go({ account: on.id, project: undefined, board: undefined });
+  const reachFor = (named: { key: string; site?: string }) => {
+    const on = holder(named);
+    if (!on) return say(`${named.key} is on ${named.site ?? "a tracker"}, which is not connected here.`);
     look("");
-    show(key);
+    show(named.key, on.id);
   };
   const start = work && ((card: JiraCard) => work(account.id, card));
+  const by = accounts.find((a) => a.id === open?.at) ?? account;
   return (
     <div className={`jira-page${open ? " covered" : ""}`}>
       <header>
-        <h2 className="title">Jira</h2>
-        {accounts.length > 1 && (
-          <Pick label="Account" value={account.id} change={(id) => { setProjects(null); setBoards(null); name(""); go({ account: id, project: undefined, board: undefined }); }}>
-            {accounts.map((a) => <option key={a.id} value={a.id}>{a.site} · {a.email}</option>)}
-          </Pick>
-        )}
-        {many.current && <input className="field jira-named" aria-label="Find a project" placeholder="Find a project" value={named} onChange={(e) => name(e.target.value)} />}
-        <Pick label="Project" value={project} change={(to) => go({ project: to, board: undefined })}>
-          <option value={EVERY_PROJECT}>Every project</option>
-          {!every && !projects?.some((p) => p.key === project) && <option value={project}>{project || (projects ? "None that you may see" : "Reading them")}</option>}
-          {projects?.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
-        </Pick>
+        <h2 className="title">Work</h2>
+        <SourcePick deck={deck} accounts={accounts} code={reach?.code ?? []} now={now_} kept={kept} choose={choose} pin={(s) => keep((k) => pin(k, s))} trackers={trackers} />
         {board && boards!.length > 1 && (
           <Pick label="Board" value={String(board.id)} change={(id) => go({ board: Number(id) })}>
             {boards!.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
@@ -161,37 +171,37 @@ export function JiraPage({ deck, accounts, now, asked, work, from }: {
             <button type="button" aria-pressed={!!board} onClick={() => go({ view: "board" })}>Board</button>
           </div>
         )}
-        <input className="field jira-query" type="search" aria-label="Search Jira" placeholder="Words, a key or a link" value={query} onChange={(e) => look(e.target.value)}
+        <input className="field jira-query" type="search" aria-label="Search the work" placeholder={hub ? "Words, a number or a link" : "Words, a key or a link"} value={query} onChange={(e) => look(e.target.value)}
           onPaste={(e) => {
-            const named = namedIn(e.clipboardData.getData("text/plain"));
+            const named = issueIn(e.clipboardData.getData("text/plain"));
             if (!named || query.trim()) return;
             e.preventDefault();
-            reach(named);
+            reachFor(named);
           }}
           onKeyDown={(e) => {
-            const named = e.key === "Enter" && namedIn(query);
+            const named = e.key === "Enter" && issueIn(query);
             if (e.key === "Escape") look("");
-            else if (named) reach(named);
+            else if (named) reachFor(named);
           }} />
-        {project && <Button look="edged" onClick={() => add(every ? {} : { project, sprint: board ? sprint : null })}><Icon name="plus" />New issue</Button>}
+        {project && <Button look="edged" onClick={() => add(every ? {} : { project, name: now_.name, sprint: board ? sprint : null })}><Icon name="plus" />New issue</Button>}
       </header>
       {problem && <p className="bad jira-said" role="alert">{problem}</p>}
       <div className="jira-main">
-        {searching ? <Found key={account.id} deck={deck} account={account.id} site={account.site} project={project} query={query.trim()} open={open} show={show} />
-          : board ? <BoardView key={`${account.id} ${project} ${board.id}`} deck={deck} account={account} project={project} board={board} open={open} show={show} turn={turn} within={setSprint} />
+        {searching ? <Found key={account.id} deck={deck} account={account.id} site={account.site} project={project} query={query.trim()} open={open?.key ?? null} show={show} />
+          : board ? <BoardView key={`${account.id} ${project} ${board.id}`} deck={deck} account={account} project={project} board={board} open={open?.key ?? null} show={show} turn={turn} within={setSprint} />
           : project && <ListView key={`${account.id} ${project}`} deck={deck} account={account} project={project} show={show} turn={turn} work={start} />}
       </div>
-      {open === NEW && (
-        <JiraNew key={`${account.id} ${trail.length}`} deck={deck} account={account} projects={projects ?? []} find={many.current ? (named) => deck.jiraProjects(account.id, named) : undefined} seed={seed} close={back}
+      {open?.key === NEW && (
+        <JiraNew key={`${by.id} ${trail.length}`} deck={deck} account={by} seed={seed} close={back}
           made={(key, astray) => {
-            tread((was) => [...was.slice(0, -1), key]);
+            tread((was) => [...was.slice(0, -1), { at: by.id, key }]);
             setTurn((n) => n + 1);
-            if (astray) say(`${key} is made, and is in the backlog: it could not be put in the sprint. ${astray}`);
+            if (astray) say(isHub(by.id) ? `${shortKey(key)} is made. ${astray}` : `${key} is made, and is in the backlog: it could not be put in the sprint. ${astray}`);
           }} />
       )}
-      {open && open !== NEW && (
-        <JiraIssue key={trail.length + open} deck={deck} account={account} id={open} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
-          back={{ to: trail.length > 1 ? trail[trail.length - 2] : from && open === asked?.issue ? from.to : every ? "Every project" : projects?.find((p) => p.key === project)?.name ?? "Jira", go: back }} changed={() => setTurn((n) => n + 1)} work={start} />
+      {open && open.key !== NEW && (
+        <JiraIssue key={trail.length + open.key} deck={deck} account={by} id={open.key} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
+          back={{ to: trail.length > 1 ? shortKey(trail[trail.length - 2].key) || "Milestone" : from && first ? from.to : now_.name, go: back }} changed={() => setTurn((n) => n + 1)} work={work && ((card) => work(by.id, card))} />
       )}
     </div>
   );
@@ -246,7 +256,8 @@ function ListView({ deck, account, project, show, turn, work }: {
   const [problem, say] = useState<string | null>(null);
   /** What was in sight before anything was held back, to choose from. */
   const [whole, setWhole] = useState<JiraCard[]>([]);
-  const jql = toJql(project, query);
+  const tongue = useMemo(() => tongueOf(account.id, project), [account.id, project]);
+  const jql = tongue.say(project, query);
   const sifted = query.jql !== undefined || query.conds.some(acts);
   useEffect(() => { set(null); }, [jql]);
   useEffect(() => {
@@ -261,13 +272,15 @@ function ListView({ deck, account, project, show, turn, work }: {
     const timer = setInterval(() => { if (!document.hidden) void read(); }, LIST_EVERY);
     return () => { left = true; clearInterval(timer); };
   }, [deck, account.id, jql, sifted, turn]);
-  const seen = useMemo(() => {
+  const seen = useMemo((): Record<string, Choice[]> => {
     const names = (of: (c: JiraCard) => (string | undefined)[]) => [...new Set(whole.flatMap(of))].filter((n) => n !== undefined).sort().map((n) => ({ value: n, name: n }));
+    const people = [...new Map(whole.flatMap((c) => (c.assignee ? [[c.assignee.id, { value: c.assignee.id, name: c.assignee.name }] as const] : []))).values()].sort((a, b) => a.name.localeCompare(b.name));
+    if (isHub(account.id)) return { assignee: people, label: names((c) => c.labels), milestone: names((c) => [isMilestone(c.key) ? c.title : undefined]), type: [] };
     return {
       status: names((c) => [c.state.name]), issuetype: names((c) => [c.kind]), priority: names((c) => [c.priority]), labels: names((c) => c.labels),
-      assignee: [...new Map(whole.flatMap((c) => (c.assignee ? [[c.assignee.id, { value: c.assignee.id, name: c.assignee.name }] as const] : []))).values()].sort((a, b) => a.name.localeCompare(b.name)),
+      assignee: people,
     };
-  }, [whole]);
+  }, [whole, account.id]);
   const change = (to: Query) => {
     look(to);
     const all = (() => { try { return JSON.parse(localStorage.getItem(KEPT) ?? "{}") as object; } catch { return {}; } })();
@@ -281,11 +294,12 @@ function ListView({ deck, account, project, show, turn, work }: {
     return now;
   });
   const drop = () => setChosen(new Map());
-  const cards = got?.cards ?? [];
+  // A milestone passes no filter of its issues, and is there for those under it.
+  const cards = (got?.cards ?? []).filter((c) => !sifted || !isMilestone(c.key));
   const label = project === EVERY_PROJECT ? "Issues of every project" : `Issues of ${project}`;
   return (
     <section className="jira-view" aria-label={label}>
-      <Filters deck={deck} account={account.id} project={project} query={query} set={change} seen={seen} />
+      <Filters tongue={tongue} deck={deck} account={account.id} project={project} query={query} set={change} seen={seen} />
       {problem && <p className="bad jira-said" role="alert">{problem}</p>}
       <div className="jira-list scroll">
         {cards.length > 0 && <Outline deck={deck} account={account.id} site={account.site} chosen={chosen} choose={lists ? pick : undefined} cards={cards} project={project} flat={sifted} turn={turn} show={show} work={work} label={label} />}
@@ -326,18 +340,18 @@ function Found({ deck, account, site, project, query, open, show }: {
   return (
     <section className="jira-found scroll" aria-label="Found">
       {project !== EVERY_PROJECT && <div className="segments" role="group" aria-label="Where to look">
-        <button type="button" aria-pressed={!everywhere} onClick={() => widen(false)}>In {project}</button>
+        <button type="button" aria-pressed={!everywhere} onClick={() => widen(false)}>In {isHub(account) ? "this repository" : project}</button>
         <button type="button" aria-pressed={everywhere} onClick={() => widen(true)}>Everywhere</button>
       </div>}
       {problem ? <p className="bad" role="alert">{problem}</p>
         : !found ? <p className="dim">Looking.</p>
-        : !found.cards.length ? <p className="dim">Nothing with these words{everywhere ? "" : ` in ${project}`}.</p>
+        : !found.cards.length ? <p className="dim">Nothing with these words{everywhere ? "" : ` in ${isHub(account) ? "this repository" : project}`}.</p>
         : (
           <ul className="sheet">
             {found.cards.map((c) => (
               <li key={c.key} className="jira-linked">
                 <button type="button" className="jira-row" aria-current={open === c.key || undefined} onClick={() => show(c.key)}>
-                  <span className="mono dim">{c.key}</span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span>
+                  <span className="mono dim">{everywhere ? longKey(c.key) : shortKey(c.key)}</span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span>
                 </button>
                 <Star site={site} card={c} />
               </li>
