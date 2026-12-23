@@ -9,6 +9,8 @@ use serde_json::Value;
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_secs(30);
+/// A large file over a slow line.
+const UPLOAD: Duration = Duration::from_secs(600);
 /// A page of issues with long descriptions stays well below this.
 const LARGEST: u64 = 32 * 1024 * 1024;
 const GATEWAY: &str = "https://api.atlassian.com/ex/jira";
@@ -98,6 +100,27 @@ impl Http {
 
     pub fn put(&self, path: &str, body: &Value) -> Result<Value, Refusal> {
         self.send(self.agent.put(format!("{}{path}", self.base)), body)
+    }
+
+    pub fn delete(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Refusal> {
+        let mut request = self.agent.delete(format!("{}{path}", self.base));
+        for (k, v) in query {
+            request = request.query(*k, *v);
+        }
+        read(request.header("Authorization", &self.header).header("Accept", "application/json").call())
+    }
+
+    /// Send a file, as a form with nothing else in it.
+    pub fn upload(&self, path: &str, name: &str, data: &[u8]) -> Result<Value, Refusal> {
+        let edge = format!("cowork-{}", ulid::Ulid::generate());
+        // It stands between quotes on a line of its own.
+        let name: String = name.chars().map(|c| if c.is_control() || matches!(c, '"' | '\\') { '_' } else { c }).collect();
+        let mut body = format!("--{edge}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(format!("\r\n--{edge}--\r\n").as_bytes());
+        let request = self.agent.post(format!("{}{path}", self.base)).config().timeout_global(Some(UPLOAD)).build();
+        let request = request.header("Authorization", &self.header).header("Accept", "application/json").header("X-Atlassian-Token", "no-check");
+        read(request.header("Content-Type", format!("multipart/form-data; boundary={edge}")).send(&body[..]))
     }
 
     /// A file, if it is no larger than `most`.

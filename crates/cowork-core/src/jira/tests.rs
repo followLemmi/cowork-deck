@@ -116,7 +116,8 @@ fn serve(stream: std::net::TcpStream, like: &Mutex<Site>, asked: &Mutex<Vec<(Str
         }
         let mut body = vec![0; length];
         reader.read_exact(&mut body).unwrap();
-        let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        // What is no JSON is a file on its way, and is kept as it came.
+        let body = serde_json::from_slice(&body).unwrap_or_else(|_| if body.is_empty() { Value::Null } else { json!(String::from_utf8_lossy(&body)) });
         let who = String::from_utf8(base64::Engine::decode(&base64::prelude::BASE64_STANDARD, auth).unwrap()).unwrap();
         lock(asked).push((method.clone(), path.clone(), body.clone()));
         let (status, more, answer) = answer(&lock(like), &method, &path, &body, &who);
@@ -229,13 +230,26 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         ("POST", ["issue"]) => (201, "", json!({ "id": "9", "key": "SHOP-9" })),
         ("GET", ["issue", _, "comment"]) => ok(json!({ "total": 7, "comments": [
             { "id": "2", "author": { "displayName": "Bo", "avatarUrls": { "48x48": "https://secure.gravatar.com/avatar/bo" } }, "created": "2026-12-03T10:00:00.000+0100", "body": adf::from_markdown("Newer") },
-            { "id": "1", "author": { "displayName": "Ann" }, "created": "2026-12-02T10:00:00.000+0100", "body": adf::from_markdown("Older") },
+            { "id": "1", "author": { "accountId": "5b", "displayName": "Ann" }, "created": "2026-12-02T10:00:00.000+0100", "body": adf::from_markdown("Older") },
         ] })),
         ("GET", ["user", "assignable", "search"]) => ok(json!([{ "accountId": "5b", "displayName": "Ann" }, { "accountId": "6c", "displayName": "Bo" }])),
         ("PUT", ["issue", _, "assignee"]) => (204, "", Value::Null),
         ("GET", ["attachment", "content", "4"]) => ok(json!("GIF89a")),
         ("GET", ["attachment", "content", "6"]) => ok(json!("<svg onload=alert(1)>")),
         ("GET", ["attachment", "content", _]) => (303, "location: http://elsewhere.test/\r\n", Value::Null),
+        ("GET", ["issue", _, "comment", _]) => ok(json!({ "visibility": { "type": "role", "value": "Administrators" } })),
+        ("PUT", ["issue", _, "comment", _]) => ok(json!({ "id": "1" })),
+        ("GET", ["issueLinkType"]) => ok(json!({ "issueLinkTypes": [{ "id": "10000", "name": "Blocks", "inward": "is blocked by", "outward": "blocks" }] })),
+        ("POST", ["issueLink"]) => (201, "", Value::Null),
+        ("DELETE", ["issueLink" | "attachment", _] | ["issue", _, "comment", _] | ["issue", _, "watchers"]) => (204, "", Value::Null),
+        ("POST", ["issue", _, "watchers"]) => (204, "", Value::Null),
+        ("POST", ["issue", _, "attachments"]) => ok(json!([{ "id": "20" }])),
+        ("GET", ["issue", _, "changelog"]) => ok(json!({ "total": 101, "values": if query.contains("startAt=1&") { json!([
+            { "author": { "displayName": "Bo" }, "created": "2026-12-01", "items": [{ "field": "status", "fromString": "To Do", "toString": "Done" }] },
+            { "author": { "displayName": "Ann" }, "created": "2026-12-02", "items": [{ "field": "description", "fromString": null, "toString": "я".repeat(300) }] },
+        ]) } else { json!([]) } })),
+        ("GET", ["issue", _, "worklog"]) => ok(json!({ "worklogs": [{ "author": { "displayName": "Ann" }, "started": "2026-12-02", "timeSpent": "2h", "comment": adf::from_markdown("The *hard* half") }] })),
+        ("POST", ["issue", _, "worklog"]) => (201, "", json!({ "id": "1" })),
         ("POST", ["issue", _, "comment"]) => (201, "", json!({ "id": "3", "author": { "displayName": "Ann" }, "created": "2026-12-04T10:00:00.000+0100", "body": body["body"] })),
         ("GET", ["issue", _, "transitions"]) => ok(json!({ "transitions": [
             { "id": "11", "name": "Start", "to": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "fields": { "resolution": { "required": false, "name": "Resolution", "schema": { "type": "resolution" } } } },
@@ -725,6 +739,45 @@ fn a_card_is_moved_ordered_and_commented_on_and_an_order_jira_did_not_take_is_sa
     let said = all.comment(&id, "SHOP-1", "Done in **main**.").unwrap();
     assert_eq!((said.by.as_str(), said.body.as_str()), ("Ann", "Done in **main**."));
     assert!(all.comment(&id, "SHOP-1", "  ").is_err());
+}
+
+#[test]
+fn what_is_beside_an_issue_is_added_changed_and_taken_away() {
+    let (jira, _dir, all, id) = connected();
+    assert_eq!(all.open_issue(&id, "SHOP-1").unwrap().comments.iter().map(|c| (c.mine, c.rough)).collect::<Vec<_>>(), [(true, false), (false, false)]);
+    assert_eq!(all.relations(&id).unwrap()[0].inward, "is blocked by");
+    all.link(&id, "10000", "shop-1", "BANK-1").unwrap();
+    // SHOP-1 blocks BANK-1.
+    assert_eq!(jira.asked("/issueLink").pop().unwrap().2, json!({ "type": { "id": "10000" }, "inwardIssue": { "key": "SHOP-1" }, "outwardIssue": { "key": "BANK-1" } }));
+    assert!(all.link(&id, "10000", "SHOP-1", "shop-1").is_err());
+
+    all.attach(&id, "SHOP-1", "a \"b\"\r\nX: y.txt", b"in it").unwrap();
+    let sent = jira.asked("/attachments").pop().unwrap().2;
+    assert!(sent.as_str().unwrap().contains("name=\"file\"; filename=\"a _b___X: y.txt\"\r\nContent-Type: application/octet-stream\r\n\r\nin it\r\n--"), "{sent}");
+
+    // Whom it is shown to is not lost.
+    all.rewrite(&id, "SHOP-1", "1", "Better").unwrap();
+    assert_eq!(jira.asked("/comment/1").pop().unwrap().2, json!({ "body": adf::from_markdown("Better"), "visibility": { "type": "role", "value": "Administrators" } }));
+    all.watch(&id, "SHOP-1", true).unwrap();
+    assert_eq!(jira.asked("/watchers").pop().unwrap().2, json!("5b"));
+    all.watch(&id, "SHOP-1", false).unwrap();
+    assert!(jira.asked("/watchers").pop().unwrap().1.ends_with("?accountId=5b"));
+    all.unlink(&id, "7").unwrap();
+    all.detach(&id, "4").unwrap();
+    all.uncomment(&id, "SHOP-1", "1").unwrap();
+    assert_eq!(jira.asked("").iter().filter(|(m, ..)| m == "DELETE").count(), 4);
+    let before = jira.asked("").len();
+    assert!(all.unlink(&id, "../issue/SHOP-1").is_err() && all.detach(&id, "").is_err() && all.uncomment(&id, "SHOP-1", "1/x").is_err());
+    assert_eq!(jira.asked("").len(), before);
+
+    // The last ones, though Jira begins with the first.
+    let changes = all.changes(&id, "SHOP-1").unwrap();
+    assert_eq!((changes[1].what.as_str(), changes[1].to.as_str()), ("status", "Done"));
+    assert_eq!(changes[0].to.chars().count(), 121);
+    assert_eq!(all.spent(&id, "SHOP-1").unwrap()[0].note, "The *hard* half");
+    all.spend(&id, "SHOP-1", " 1h 30m ", "").unwrap();
+    assert_eq!(jira.asked("/worklog").pop().unwrap().2, json!({ "timeSpent": "1h 30m" }));
+    assert!(all.spend(&id, "SHOP-1", " ", "x").is_err());
 }
 
 #[test]

@@ -8,6 +8,7 @@ import { fakeHost } from "../../src/next/fake-host";
 import { namedIn, NOTHING, toJql, type Sieve } from "../../src/next/jira-filter";
 import { besideOf, passes, put, timeOf, type JiraCard } from "../../src/next/jira-board";
 
+const realTimeout = setTimeout;
 const card = (key: string, state = "1", more: Partial<JiraCard> = {}): JiraCard =>
   ({ key, title: key, url: "", project: "S", state: { id: state, name: state, done: false }, kind: "Task", labels: [], updated: "", ...more });
 
@@ -391,6 +392,79 @@ it("asks for what a move needs, in the issue and on the board", async () => {
   await click(button("Move"));
   expect(did("move_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", transition: "t6", fields: [{ id: "resolution", kind: "one", value: "Fixed" }] }]);
   expect(column("Done")).toContain("14");
+});
+
+it("links issues either way, and takes a link away", async () => {
+  await click(at("15"));
+  await wait(50);
+  await click(button("Link an issue"));
+  await wait(50);
+  await pick("How it is linked", "1 in");
+  await click(page.querySelector<HTMLElement>('[aria-label="Issue to link"]')!);
+  await type(page.querySelector<HTMLInputElement>('[aria-label="Find in Issue to link"]')!, "https://acme.atlassian.net/browse/BILL-2");
+  await choose("Issue to link", "Invoices people understand");
+  await click(button("Link"));
+  // BILL-2 blocks this one.
+  expect(did("link_jira_issues")).toEqual([{ account: "jira0", relation: "1", from: "BILL-2", to: "SHOP-15" }]);
+  expect(page.querySelectorAll(".jira-linked")).toHaveLength(2);
+  await click(button("Remove the link to SHOP-9"));
+  expect(did("unlink_jira_issues")).toEqual([{ account: "jira0", link: "1" }]);
+  expect(page.querySelector(".jira-linked")!.textContent).toContain("is blocked by BILL-2");
+});
+
+it("sends files that are chosen or dropped, and takes one away after a second press", async () => {
+  await click(at("15"));
+  await wait(50);
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  Object.assign(drop, { dataTransfer: { types: ["Files"], items: [], files: [new File(["in it"], "log.txt")] } });
+  act(() => { window.dispatchEvent(drop); });
+  // A file is read in its own time, whatever the clock here says.
+  for (let n = 0; n < 50 && page.querySelectorAll(".jira-files li").length < 3; n++) {
+    await act(() => new Promise((done) => { realTimeout(done, 10); }));
+    await wait(50);
+  }
+  expect(did("attach_jira_file")).toHaveLength(1);
+  expect(page.querySelectorAll(".jira-files li")).toHaveLength(3);
+  expect(did("attach_file")).toMatchObject([{ name: "log.txt", at: 0 }]);
+  await click(button("Remove twice.mp4"));
+  expect(did("detach_jira_file")).toEqual([]);
+  await click(button("Remove for good"));
+  expect(did("detach_jira_file")).toEqual([{ account: "jira0", file: "a1" }]);
+});
+
+it("changes and deletes one's own comments only", async () => {
+  await click(at("15"));
+  await wait(50);
+  expect(button("Edit the comment")).toBeUndefined();
+  await type(input("Comment"), "Fixt.");
+  await click(button("Comment"));
+  await click(button("Edit the comment"));
+  await type(input("Comment again"), "Fixed.");
+  await click(button("Save"));
+  expect(did("rewrite_jira_comment")).toEqual([{ account: "jira0", key: "SHOP-15", comment: "c2", body: "Fixed." }]);
+  expect(page.querySelectorAll("article")[1].textContent).toContain("Fixed.");
+  await click(button("Delete the comment"));
+  await click(button("Delete for good"));
+  expect(page.querySelectorAll("article")).toHaveLength(1);
+});
+
+it("is watched, has time logged on it, and tells what became of it", async () => {
+  await click(at("15"));
+  await wait(50);
+  expect(did("list_jira_changes"), "read only when it is asked for").toEqual([]);
+  await click(button("Watch"));
+  expect(button("Watching").getAttribute("aria-pressed")).toBe("true");
+  await click(button("History"));
+  expect(page.querySelector(".jira-told")!.textContent).toContain("Ann Lee changed priority from Medium to High");
+  await click(button("History"));
+  await click(button("Time spent"));
+  await type(input("Time spent"), "1 hour");
+  await click(button("Log time"));
+  expect(page.querySelector('.jira-issue [role="alert"]')!.textContent).toContain("Invalid time duration");
+  await type(input("Time spent"), "1h");
+  await click(button("Log time"));
+  expect(page.querySelector(".jira-told")!.textContent).toMatch(/^1h Dev/);
+  expect(input("Time spent").value).toBe("");
 });
 
 const rows = () => [...page.querySelectorAll<HTMLElement>(".jira-list [data-issue]")].map((r) => r.dataset.issue);

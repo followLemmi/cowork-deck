@@ -25,19 +25,25 @@ export interface JiraCard {
 export interface Cards { cards: JiraCard[]; more: boolean }
 /** `needs` is what Jira wants to be told with it. */
 export interface JiraMove { id: string; to: JiraState; needs?: JiraField[] }
-export interface JiraComment { id: string; by: string; picture?: string; at: string; body: string }
+/** How one issue can stand to another: `outward` is said of the first. */
+export interface JiraRelation { id: string; outward: string; inward: string }
+export interface JiraChange { by: string; at: string; what: string; from: string; to: string }
+export interface JiraSpent { by: string; at: string; time: string; note: string }
+/** `mine` can be changed, unless it is `rough` and would lose something. */
+export interface JiraComment { id: string; mine: boolean; rough: boolean; by: string; picture?: string; at: string; body: string }
 export interface OpenedIssue {
   card: JiraCard;
   body: string;
   by: string;
   created: string;
   /** What it is linked to, in the words Jira has for it. */
-  links: { how: string; card: JiraCard }[];
+  links: { id: string; how: string; card: JiraCard }[];
   attachments: { id: string; name: string; size: number; url: string; picture: boolean }[];
   comments: JiraComment[];
   /** How many older comments were not read. */
   earlier: number;
   moves: JiraMove[];
+  watched: boolean;
 }
 /** An issue that is made, and why it is not in its sprint, if it is not. */
 export interface MadeIssue { key: string; astray?: string }
