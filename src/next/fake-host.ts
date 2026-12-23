@@ -135,7 +135,10 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       if (goal) {
         goal = false;
         // Parts of one item, in three projects.
-        for (const [issue, workspaceId] of [["SHOP-12", "relay"], ["SHOP-15", "harbor"], ["SHOP-9", "atlas"]]) await this.call("start_task", { issue, workspaceId, jira: "jira0", text: "Do it." });
+        for (const [issue, workspaceId] of [["SHOP-12", "relay"], ["SHOP-15", "harbor"], ["SHOP-9", "atlas"]]) {
+          await this.call("start_task", { issue, workspaceId, jira: "jira0", text: "Do it." });
+          if (ask.get("goal") === "done") for (const transition of ["t3", "t6"]) await this.call("move_jira_issue", { account: "jira0", key: issue, transition }).catch(() => {});
+        }
       }
       if (method === "start_task" && params.jira) {
         const work = params.jira === HUB ? (hub.asked.read_jira_issues({ keys: [params.issue] }) as Record<string, unknown>)[String(params.issue)] : machines.jira_work({ key: params.issue, workspaceId: params.workspaceId });

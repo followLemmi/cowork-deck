@@ -237,7 +237,7 @@ export function fakeJira(gathered = false): Record<string, (p: Record<string, un
     open_jira_issue: ({ key }) => {
       const card = one(key);
       return {
-        card, body: bodies.get(card.key) ?? "The total appears only on the last page, after the card's number.\n\n- Show it **beside the form**\n- Update it when a code is entered",
+        card: { ...card }, body: bodies.get(card.key) ?? "The total appears only on the last page, after the card's number.\n\n- Show it **beside the form**\n- Update it when a code is entered",
         by: "Ann Lee", created: "2026-12-18T10:00:00.000+0100", links: links.filter((l) => l.of === key).map(({ id, how, to }) => ({ id, how, card: one(to) })), earlier: 0, comments: [...said], moves: moves(card), watched: watched.has(card.key),
         attachments: files.filter((f) => f.of === key),
       };

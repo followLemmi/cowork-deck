@@ -136,8 +136,12 @@ export function App({ deck, looking, wanted, seen }: {
   useEffect(() => (connected && jira.length ? lists.begin(jira) : undefined), [lists, connected, sites]);
   useEffect(() => { if (connected && jira.length) void lists.begun(sessions); }, [lists, connected, sites, sessions]);
 
-  // How far a goal of a tracker is, is asked while somebody is at work on it.
-  const followed = JSON.stringify((known?.goals ?? []).filter((g) => g.item && sessions.some((s) => s.task?.goal === g.id && s.status !== "done")).map((g) => ({ site: g.item!.site, key: g.item!.key })));
+  // How far a goal of a tracker is, is asked until it is done there.
+  const followed = JSON.stringify((known?.goals ?? []).filter((g) => {
+    if (!g.item) return false;
+    const card = gathered.cards[idOf(g.item)];
+    return (card !== null && !card?.state.done) || sessions.some((s) => s.task?.goal === g.id && s.status !== "done");
+  }).map((g) => ({ site: g.item!.site, key: g.item!.key })));
   useEffect(() => { if (connected && jira.length) lists.follow(JSON.parse(followed) as { site: string; key: string }[]); }, [lists, connected, sites, followed]);
 
   if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
@@ -153,7 +157,11 @@ export function App({ deck, looking, wanted, seen }: {
     || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
-  const goals = (known.goals ?? []).map((g): Goal => (g.item ? { ...g, title: gathered.cards[idOf(g.item)]?.title ?? g.title, far: gathered.parts[idOf(g.item)] } : g));
+  const goals = (known.goals ?? []).map((g): Goal => {
+    if (!g.item) return g;
+    const [card, far] = [gathered.cards[idOf(g.item)], gathered.parts[idOf(g.item)]];
+    return { ...g, title: card?.title ?? g.title, far, closable: !!card && !card.state.done && !!far?.total && far.done === far.total };
+  });
   // A task is shown as its first agent's conversation, or as planned.
   const goTask = (task: string) => {
     const to = sessions.find((s) => s.task?.id === task && !s.agent);
