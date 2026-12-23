@@ -199,6 +199,16 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
             }
             ok(said)
         }
+        ("GET", ["jql", "autocompletedata"]) => ok(json!({ "visibleFieldNames": [
+            { "value": "summary", "displayName": "summary", "searchable": "true", "operators": ["~", "!~"], "types": ["java.lang.String"] },
+            { "value": "reporter", "displayName": "reporter", "searchable": "true", "auto": "true", "operators": ["=", "in"], "types": ["com.atlassian.jira.user.ApplicationUser"] },
+            { "value": "Points", "displayName": "Points - cf[10016]", "cfid": "cf[10016]", "searchable": "true", "operators": ["=", ">"], "types": ["java.lang.Number"] },
+            { "value": "created", "displayName": "created", "searchable": "true", "operators": ["=", ">"], "types": ["java.util.Date"] },
+            { "value": "hidden", "displayName": "hidden", "searchable": "false" },
+        ] })),
+        ("GET", ["jql", "autocompletedata", "suggestions"]) => ok(json!({ "results": [{ "value": "5b", "displayName": "<b>An</b>n &amp; Bo" }, { "value": "\"In Progress\"" }] })),
+        ("GET", ["filter", "favourite"]) => ok(json!([{ "id": "1", "name": "Starred", "jql": "project = SHOP" }])),
+        ("GET", ["filter", "my"]) => ok(json!([{ "id": "1", "name": "Starred", "jql": "project = SHOP" }, { "id": "2", "name": "Mine", "jql": "assignee = currentUser()" }])),
         ("POST", ["jql", "match"]) => {
             let matched = if body["jqls"][0] == "labels = web" { body["issueIds"].clone() } else { json!([]) };
             ok(json!({ "matches": [{ "matchedIssues": matched, "errors": [] }] }))
@@ -207,6 +217,14 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
             { "id": "1", "name": "Epic", "subtask": false, "hierarchyLevel": 1 }, { "id": "2", "name": "Sub-task", "subtask": true, "hierarchyLevel": -1 },
             { "id": "3", "name": "Bug", "subtask": false, "hierarchyLevel": 0 }, { "id": "4", "name": "Task", "subtask": false, "hierarchyLevel": 0 },
         ] })),
+        ("GET", ["issue", "createmeta", "SHOP", "issuetypes", "3"]) => {
+            let all = form();
+            // Four to a page, whatever was asked for.
+            let from = if query.contains("startAt=0") { 0 } else { 4 };
+            ok(json!({ "total": all.len(), "fields": all.into_iter().skip(from).take(4).collect::<Vec<_>>() }))
+        }
+        ("GET", ["issue", _, "editmeta"]) => ok(json!({ "fields": form().into_iter().map(|f| (f["fieldId"].as_str().unwrap().to_string(), f)).collect::<serde_json::Map<_, _>>() })),
+        ("PUT", ["issue", _]) => (204, "", Value::Null),
         ("POST", ["issue"]) if like.lacks.contains(&"CREATE_ISSUES") => (403, "", json!({ "errorMessages": ["You do not have permission to create issues in this project."] })),
         ("POST", ["issue"]) => (201, "", json!({ "id": "9", "key": "SHOP-9" })),
         ("GET", ["issue", _, "comment"]) => ok(json!({ "total": 7, "comments": [
@@ -220,7 +238,10 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         ("GET", ["attachment", "content", _]) => (303, "location: http://elsewhere.test/\r\n", Value::Null),
         ("POST", ["issue", _, "comment"]) => (201, "", json!({ "id": "3", "author": { "displayName": "Ann" }, "created": "2026-12-04T10:00:00.000+0100", "body": body["body"] })),
         ("GET", ["issue", _, "transitions"]) => ok(json!({ "transitions": [
-            { "id": "11", "name": "Start", "to": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } } },
+            { "id": "11", "name": "Start", "to": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "fields": { "resolution": { "required": false, "name": "Resolution", "schema": { "type": "resolution" } } } },
+            { "id": "12", "name": "Close", "to": { "id": "6", "name": "Closed", "statusCategory": { "key": "done" } }, "fields": {
+                "resolution": { "required": true, "name": "Resolution", "schema": { "type": "resolution" }, "allowedValues": [{ "id": "1", "name": "Fixed" }] },
+            } },
         ] })),
         ("POST", ["issue", _, "transitions"]) => (204, "", Value::Null),
         ("GET", ["issue", key]) => {
@@ -230,6 +251,29 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         }
         _ => panic!("nobody asks {method} {path}"),
     }
+}
+
+/// The fields of an issue in SHOP, among them some that the site made up.
+fn form() -> Vec<Value> {
+    let f = |id: &str, name: &str, schema: Value, more: Value| {
+        let mut f = json!({ "fieldId": id, "key": id, "name": name, "required": id == "summary", "schema": schema });
+        f.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+        f
+    };
+    vec![
+        f("summary", "Summary", json!({ "type": "string", "system": "summary" }), Value::Null),
+        f("description", "Description", json!({ "type": "string", "system": "description" }), Value::Null),
+        f("project", "Project", json!({ "type": "project" }), Value::Null),
+        f("priority", "Priority", json!({ "type": "priority", "system": "priority" }), json!({
+            "hasDefaultValue": true, "defaultValue": { "id": "2", "name": "Low" }, "allowedValues": [{ "id": "1", "name": "High" }, { "id": "2", "name": "Low" }],
+        })),
+        f("components", "Components", json!({ "type": "array", "items": "component" }), json!({ "allowedValues": [{ "id": "9", "name": "web" }, { "id": "8", "name": "old", "archived": true }] })),
+        f("customfield_1", "Where", json!({ "type": "option-with-child", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:cascadingselect" }), json!({
+            "allowedValues": [{ "id": "5", "value": "Norway", "children": [{ "id": "6", "value": "Oslo" }] }],
+        })),
+        f("customfield_2", "Sprint", json!({ "type": "array", "items": "json", "custom": "com.pyxis.greenhopper.jira:gh-sprint" }), Value::Null),
+        f("customfield_3", "Rank", json!({ "type": "any", "custom": "com.pyxis.greenhopper.jira:gh-lexo-rank" }), Value::Null),
+    ]
 }
 
 /// The part of Jira that knows of boards. Board 1 has sprints and 2 has none.
@@ -390,7 +434,7 @@ fn issues_are_read_filed_and_moved_within_the_scope_and_not_beyond_it() {
     let to = |s: &str| crate::tasks::provider::TaskPatch { status: Some(crate::tasks::board::StepId(s.into())), ..Default::default() };
     assert_eq!(p.update("SHOP-1", to("in progress")).unwrap().status.as_str(), "In Progress");
     assert_eq!(jira.asked("/transitions").last().unwrap().2, json!({ "transition": { "id": "11" } }));
-    assert_eq!(p.update("SHOP-1", to("Done")).unwrap_err().to_string(), "Jira says: SHOP-1 cannot go from To Do to Done. This account can move it to: In Progress.");
+    assert_eq!(p.update("SHOP-1", to("Done")).unwrap_err().to_string(), "Jira says: SHOP-1 cannot go from To Do to Done. This account can move it to: In Progress, Closed.");
 
     let new = crate::tasks::model::TaskDraft {
         title: "Tooltips\noverlap".into(), kind: crate::tasks::board::KindId("issue".into()), body: "On hover.".into(), project: "Shop".into(), origin: crate::tasks::model::TaskOrigin::Session, session: None,
@@ -537,13 +581,10 @@ fn a_project_is_listed_without_a_board_and_its_parts_are_found_in_any_project() 
         }
     });
     let keys = |c: board::Cards| (c.cards.into_iter().map(|c| c.key).collect::<Vec<_>>(), c.more);
-    assert_eq!(keys(all.issues(&id, "shop", &board::Narrow::default()).unwrap()), (vec!["SHOP-1".to_string()], false));
+    assert_eq!(keys(all.issues(&id, "project = SHOP AND statusCategory != Done").unwrap()), (vec!["SHOP-1".to_string()], false));
     // The stand-in gives one to a page.
-    assert_eq!(keys(all.issues(&id, "SHOP", &board::Narrow { done: true, ..Default::default() }).unwrap()).0, ["SHOP-1", "SHOP-2"]);
-    let narrow = board::Narrow { who: Some("nobody".into()), kind: Some("Say \"no\" OR 1".into()), label: Some("a\\".into()), ..Default::default() };
-    all.issues(&id, "SHOP", &narrow).unwrap();
-    assert_eq!(jira.asked("/search/jql").pop().unwrap().2["jql"],
-        r#"project = "SHOP" AND statusCategory != Done AND assignee IS EMPTY AND issuetype = "Say \"no\" OR 1" AND labels = "a\\" ORDER BY updated DESC"#);
+    assert_eq!(keys(all.issues(&id, "project = SHOP").unwrap()).0, ["SHOP-1", "SHOP-2"]);
+    assert!(all.issues(&id, "nonsense = 1").unwrap_err().contains("Field 'nonsense' does not exist"));
 
     assert_eq!(keys(all.parts(&id, "SHOP-1").unwrap()).0, ["BANK-2", "BANK-3"]);
     let count = all.count_parts(&id, &["SHOP-1".into(), "SHOP-2".into()]).unwrap();
@@ -551,6 +592,86 @@ fn a_project_is_listed_without_a_board_and_its_parts_are_found_in_any_project() 
     let before = jira.asked("").len();
     assert!(all.count_parts(&id, &[]).unwrap().is_empty() && all.count_parts(&id, &["\") OR (1".into()]).is_err());
     assert_eq!(jira.asked("").len(), before);
+}
+
+fn given(id: &str, kind: &str, value: Value) -> fields::Given {
+    serde_json::from_value(json!({ "id": id, "kind": kind, "value": value })).unwrap()
+}
+
+#[test]
+fn the_fields_a_site_made_up_are_drawn_in_the_shapes_there_are() {
+    let (_jira, _dir, all, id) = connected();
+    let form = all.fields_for(&id, "shop", "3").unwrap();
+    let said: Vec<_> = form.iter().map(|f| (f.id.as_str(), json!(f.kind).as_str().unwrap().to_string(), f.required, f.options.len())).collect();
+    let is = |id, kind: &str, required, options| (id, kind.to_string(), required, options);
+    assert_eq!(said, [
+        is("summary", "line", true, 0), is("description", "text", false, 0), is("priority", "one", false, 2), is("components", "many", false, 1),
+        is("customfield_1", "cascade", false, 1), is("customfield_2", "sprint", false, 0), is("customfield_3", "other", false, 0),
+    ]);
+    assert_eq!((form[2].preset, &form[2].value), (true, &json!({ "id": "2", "name": "Low" })));
+    assert_eq!(form[4].options[0].under[0].name, "Oslo");
+    assert!(all.fields_for(&id, "SHOP", "3/../4").is_err());
+    assert_eq!(all.sprints(&id, "SHOP").unwrap().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Sprint 7", "Sprint 8"]);
+}
+
+#[test]
+fn an_issue_is_changed_field_by_field_and_a_text_that_would_lose_something_says_so() {
+    let (jira, _dir, all, id) = connected();
+    jira.change(|like| {
+        let f = &mut like.issues[0]["fields"];
+        f["priority"] = json!({ "id": "1", "name": "High" });
+        f["components"] = json!([{ "id": "9", "name": "web" }]);
+        f["customfield_1"] = json!({ "id": "5", "value": "Norway", "child": { "id": "6", "value": "Oslo" } });
+        f["customfield_2"] = json!([{ "id": 6, "name": "Sprint 6", "state": "closed" }, { "id": 7, "name": "Sprint 7", "state": "active" }]);
+        f["description"] = json!({ "type": "doc", "version": 1, "content": [{ "type": "panel", "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Mind" }] }] }] });
+    });
+    let there = all.issue_fields(&id, "SHOP-1").unwrap();
+    let of = |id: &str| there.iter().find(|f| f.id == id).unwrap();
+    assert_eq!(of("priority").value, json!({ "id": "1", "name": "High" }));
+    assert_eq!(of("components").value, json!([{ "id": "9", "name": "web" }]));
+    assert_eq!(of("customfield_1").value, json!({ "id": "5", "name": "Norway", "child": { "id": "6", "name": "Oslo" } }));
+    assert_eq!(of("customfield_2").value, json!({ "id": "7", "name": "Sprint 7" }));
+    assert!(of("description").rough && !of("summary").rough);
+
+    all.edit_issue(&id, "SHOP-1", &[
+        given("description", "text", json!("New")), given("priority", "one", json!("2")), given("components", "many", json!(["9"])), given("customfield_1", "cascade", json!({ "id": "5", "child": "6" })),
+        given("customfield_2", "sprint", json!("8")), given("reporter", "person", json!("6c")), given("duedate", "date", Value::Null), given("labels", "labels", json!(["web"])),
+        given("customfield_4", "number", json!(1.5)), given("parent", "issue", json!("bank-1")), given("customfield_5", "epic", json!("BANK-1")), given("timetracking", "estimate", json!("2h")),
+    ]).unwrap();
+    assert_eq!(jira.asked("/issue/SHOP-1").pop().unwrap().2, json!({ "fields": {
+        "description": adf::from_markdown("New"), "priority": { "id": "2" }, "components": [{ "id": "9" }], "customfield_1": { "id": "5", "child": { "id": "6" } }, "customfield_2": 8,
+        "reporter": { "accountId": "6c" }, "duedate": null, "labels": ["web"], "customfield_4": 1.5, "parent": { "key": "BANK-1" }, "customfield_5": "BANK-1", "timetracking": { "originalEstimate": "2h" },
+    } }));
+    let before = jira.asked("").len();
+    for bad in [given("a", "number", json!("many")), given("a", "issue", json!("../x")), given("a", "many", json!("9")), given("a", "other", json!("x")), given("a", "sprint", json!("soon"))] {
+        assert!(all.edit_issue(&id, "SHOP-1", &[bad]).is_err());
+    }
+    assert_eq!(jira.asked("").len(), before);
+}
+
+#[test]
+fn a_move_that_asks_for_something_says_what() {
+    let (jira, _dir, all, id) = connected();
+    let moves = all.issue_moves(&id, "SHOP-1").unwrap();
+    assert!(moves[0].needs.is_empty());
+    assert_eq!(moves[1].needs.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Resolution"]);
+    all.move_issue(&id, "SHOP-1", "12", &[given("resolution", "one", json!("1"))]).unwrap();
+    assert_eq!(jira.asked("/transitions").pop().unwrap().2, json!({ "transition": { "id": "12" }, "fields": { "resolution": { "id": "1" } } }));
+}
+
+#[test]
+fn what_issues_can_be_looked_for_by_comes_from_the_site() {
+    let (jira, _dir, all, id) = connected();
+    let sieves = all.sieves(&id).unwrap();
+    let said: Vec<_> = sieves.iter().map(|s| (s.name.as_str(), s.jql.as_str(), s.ask.as_str(), s.kind, s.people)).collect();
+    assert_eq!(said, [
+        ("created", "created", "created", "date", false), ("Points", "Points", "cf[10016]", "number", false),
+        ("reporter", "reporter", "reporter", "pick", true), ("summary", "summary", "summary", "text", false),
+    ]);
+    let choices = all.choices(&id, "reporter", " an ").unwrap();
+    assert_eq!(choices, [board::Choice { value: "5b".into(), name: "Ann & Bo".into() }, board::Choice { value: "In Progress".into(), name: "In Progress".into() }]);
+    assert!(jira.asked("suggestions")[0].1.ends_with("fieldName=reporter&fieldValue=an"));
+    assert_eq!(all.saved_filters(&id).unwrap().iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Starred", "Mine"]);
 }
 
 #[test]
@@ -595,7 +716,7 @@ fn an_opened_issue_has_its_text_its_discussion_and_where_it_can_go() {
 #[test]
 fn a_card_is_moved_ordered_and_commented_on_and_an_order_jira_did_not_take_is_said() {
     let (jira, _dir, all, id) = connected();
-    all.move_issue(&id, "SHOP-1", "11").unwrap();
+    all.move_issue(&id, "SHOP-1", "11", &[]).unwrap();
     assert_eq!(jira.asked("/transitions")[0].2, json!({ "transition": { "id": "11" } }));
     all.rank_issue(&id, "SHOP-1", Some("SHOP-2"), None).unwrap();
     assert_eq!(jira.asked("/rank")[0].2, json!({ "issues": ["SHOP-1"], "rankBeforeIssue": "SHOP-2" }));
@@ -609,14 +730,20 @@ fn a_card_is_moved_ordered_and_commented_on_and_an_order_jira_did_not_take_is_sa
 #[test]
 fn an_issue_is_made_given_away_and_put_in_the_sprint_and_one_that_missed_it_is_made_all_the_same() {
     let (jira, _dir, all, id) = connected();
-    assert_eq!(all.kinds(&id, "SHOP").unwrap(), ["Bug", "Task"]);
-    assert_eq!(all.make_issue(&id, "SHOP", "Bug", "It blinks", "", Some(7)).unwrap(), board::Made { key: "SHOP-9".into(), astray: None });
+    let types: Vec<_> = all.types(&id, "SHOP").unwrap().into_iter().map(|t| (t.id, t.name, t.subtask)).collect();
+    assert_eq!(types[1..3], [("2".to_string(), "Sub-task".to_string(), true), ("3".to_string(), "Bug".to_string(), false)]);
+    let called = |title: &str| vec![given("summary", "line", json!(title)), given("labels", "labels", json!([]))];
+    assert_eq!(all.make_issue(&id, "SHOP", "3", &called(" It\nblinks "), Some(7)).unwrap(), board::Made { key: "SHOP-9".into(), astray: None });
     assert_eq!(jira.asked("/sprint/7/issue")[0].2, json!({ "issues": ["SHOP-9"] }));
-    let made = all.make_issue(&id, "SHOP", "Bug", "It blinks", "", Some(6)).unwrap();
+    let asked = jira.asked("/rest/api/3/issue").pop().unwrap().2;
+    assert_eq!(asked, json!({ "fields": { "project": { "key": "SHOP" }, "issuetype": { "id": "3" }, "summary": "It blinks" } }));
+    let made = all.make_issue(&id, "SHOP", "3", &called(" It\nblinks "), Some(6)).unwrap();
     assert!(made.key == "SHOP-9" && made.astray.unwrap().contains("The sprint is over"));
-    assert!(all.make_issue(&id, "SHOP", "Bug", " ", "", None).is_err());
+    assert!(all.make_issue(&id, "SHOP", "3", &called(" "), None).is_err());
 
     assert_eq!(all.people(&id, "SHOP-1", "").unwrap().len(), 2);
+    all.people(&id, "shop", "an").unwrap();
+    assert!(jira.asked("project=SHOP&query=an").len() == 1);
     all.assign(&id, "SHOP-1", Some("6c")).unwrap();
     all.assign(&id, "SHOP-1", None).unwrap();
     assert_eq!(jira.asked("/assignee").into_iter().map(|a| a.2["accountId"].clone()).collect::<Vec<_>>(), [json!("6c"), Value::Null]);

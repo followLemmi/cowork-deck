@@ -1,4 +1,5 @@
 /** What a Jira board is made of, and what moving a card on it comes to. */
+import type { JiraField } from "./jira-fields";
 
 export interface Board { id: number; name: string; sprints: boolean }
 export interface JiraColumn { name: string; states: string[]; max?: number }
@@ -22,7 +23,8 @@ export interface JiraCard {
   parent?: { key: string; title: string };
 }
 export interface Cards { cards: JiraCard[]; more: boolean }
-export interface JiraMove { id: string; to: JiraState }
+/** `needs` is what Jira wants to be told with it. */
+export interface JiraMove { id: string; to: JiraState; needs?: JiraField[] }
 export interface JiraComment { id: string; by: string; picture?: string; at: string; body: string }
 export interface OpenedIssue {
   card: JiraCard;
@@ -42,8 +44,6 @@ export interface MadeIssue { key: string; astray?: string }
 /** A board can hold the work of several projects, and `project` is the one that is looked at. */
 export interface Which { project?: string; sprint?: number; backlog?: boolean; filters: number[] }
 
-/** Which issues of a project. Those that are done only if asked for. */
-export interface Narrow { done?: boolean; who?: string; kind?: string; label?: string }
 /** How many issues name one as their parent. */
 export interface Parts { done: number; total: number }
 

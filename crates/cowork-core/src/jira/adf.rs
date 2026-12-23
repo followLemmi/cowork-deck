@@ -123,8 +123,8 @@ fn inline(node: &Value) -> String {
     out
 }
 
-/// Markdown as a document: headings, lists one level deep, code, quotes, and in a line
-/// bold, code and links. Anything else goes in as it was written.
+/// Markdown as a document: headings, lists, code, quotes, and in a line bold, italics,
+/// what is struck out, code and links. Anything else goes in as it was written.
 pub fn from_markdown(text: &str) -> Value {
     let mut out: Vec<Value> = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
@@ -145,20 +145,8 @@ pub fn from_markdown(text: &str) -> Value {
         } else if let Some((level, words)) = heading(line) {
             out.push(json!({ "type": "heading", "attrs": { "level": level }, "content": spans(words) }));
             at += 1;
-        } else if let Some((ordered, _)) = item(line) {
-            let mut items = Vec::new();
-            while let Some((_, words)) = lines.get(at).and_then(|l| item(l)).filter(|(o, _)| *o == ordered) {
-                let mut words = words.to_string();
-                at += 1;
-                // The rest of an item that goes on in the next line.
-                while let Some(more) = lines.get(at).filter(|l| l.starts_with(' ') && !l.trim().is_empty() && item(l).is_none()) {
-                    words.push(' ');
-                    words.push_str(more.trim());
-                    at += 1;
-                }
-                items.push(json!({ "type": "listItem", "content": [paragraph(&words)] }));
-            }
-            out.push(json!({ "type": if ordered { "orderedList" } else { "bulletList" }, "content": items }));
+        } else if item(line).is_some() {
+            out.push(list(&lines, &mut at));
         } else if line.starts_with('>') {
             let mut words = Vec::new();
             while let Some(l) = lines.get(at).and_then(|l| l.strip_prefix('>')) {
@@ -179,6 +167,71 @@ pub fn from_markdown(text: &str) -> Value {
         }
     }
     json!({ "type": "doc", "version": 1, "content": out })
+}
+
+/// Whether a document is the same after it was Markdown, so that it can be edited here
+/// and nothing in it is lost.
+pub fn comes_back(doc: &Value) -> bool {
+    bare(doc) == bare(&from_markdown(&to_markdown(doc)))
+}
+
+/// A document without what makes no difference to who reads it.
+fn bare(node: &Value) -> Value {
+    let mut content: Vec<Value> = Vec::new();
+    for part in children(node).map(bare) {
+        // An empty line between two others is what Markdown has there anyway.
+        if part["type"] == "paragraph" && part["content"].as_array().is_none_or(Vec::is_empty) {
+            continue;
+        }
+        match content.last_mut().filter(|l| l["type"] == "text" && part["type"] == "text" && l["marks"] == part["marks"]) {
+            Some(last) => last["text"] = json!(format!("{}{}", last["text"].as_str().unwrap_or_default(), part["text"].as_str().unwrap_or_default())),
+            None => content.push(part),
+        }
+    }
+    let mut said = json!({ "type": node["type"], "content": content });
+    if node["type"] == "text" {
+        let marks: Vec<Value> = node["marks"].as_array().into_iter().flatten().map(|m| json!([m["type"], m["attrs"]["href"]])).collect();
+        said["text"] = node["text"].clone();
+        said["marks"] = json!(marks);
+    } else if !matches!(node["type"].as_str(), Some("doc" | "paragraph" | "listItem" | "bulletList" | "hardBreak" | "blockquote")) {
+        let mut attrs = node["attrs"].clone();
+        if let Some(attrs) = attrs.as_object_mut() {
+            attrs.retain(|k, v| k != "localId" && !v.is_null() && !(k == "order" && *v == 1));
+        }
+        said["attrs"] = if attrs.as_object().is_some_and(|a| a.is_empty()) { Value::Null } else { attrs };
+    }
+    said
+}
+
+/// The list that begins here, with those inside it.
+fn list(lines: &[&str], at: &mut usize) -> Value {
+    let depth = |l: &str| l.len() - l.trim_start().len();
+    let base = depth(lines[*at]);
+    let ordered = item(lines[*at]).is_some_and(|(o, _)| o);
+    let mut items: Vec<Value> = Vec::new();
+    while let Some((o, words)) = lines.get(*at).and_then(|l| item(l)) {
+        let deep = depth(lines[*at]);
+        if deep > base + 1 {
+            let inner = list(lines, at);
+            if let Some(content) = items.last_mut().and_then(|i| i["content"].as_array_mut()) {
+                content.push(inner);
+            }
+            continue;
+        }
+        if deep + 1 < base || o != ordered {
+            break;
+        }
+        let mut words = words.to_string();
+        *at += 1;
+        // The rest of an item that goes on in the next line.
+        while let Some(more) = lines.get(*at).filter(|l| l.starts_with(' ') && !l.trim().is_empty() && item(l).is_none()) {
+            words.push(' ');
+            words.push_str(more.trim());
+            *at += 1;
+        }
+        items.push(json!({ "type": "listItem", "content": [paragraph(&words)] }));
+    }
+    json!({ "type": if ordered { "orderedList" } else { "bulletList" }, "content": items })
 }
 
 fn heading(line: &str) -> Option<(usize, &str)> {
@@ -221,7 +274,14 @@ fn next(text: &str) -> Option<(usize, &str, Value, usize)> {
             (at, words, json!({ "type": "link", "attrs": { "href": href } }), words.len() + href.len() + 4)
         })
     };
-    let all = [pair("`", json!({ "type": "code" })), pair("**", json!({ "type": "strong" })), link()];
+    // One star is also a times sign and the mark of a list, so it has to stand at words.
+    let leans = || {
+        let (at, words, kind, length) = pair("*", json!({ "type": "em" }))?;
+        let after = text[at + length..].chars().next();
+        let apart = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '*');
+        (words.trim() == words && apart(text[..at].chars().last()) && apart(after)).then_some((at, words, kind, length))
+    };
+    let all = [pair("`", json!({ "type": "code" })), pair("**", json!({ "type": "strong" })), pair("~~", json!({ "type": "strike" })), link(), leans()];
     all.into_iter().flatten().min_by_key(|(at, ..)| *at)
 }
 
@@ -259,6 +319,8 @@ mod tests {
             "1. first\n2. second",
             "```rust\nlet a = 1;\n\nlet b = \"**\";\n```",
             "> as they wrote it",
+            "- outer\n  - inner\n    1. deep\n  - inner still\n- outer again",
+            "It is *not* so, ~~never~~ was.",
             // A tracker is written in whatever language its people think in, and an
             // index into it must not fall inside a letter.
             "Итог **перекрыт** подвалом `счёт.ts`",
@@ -269,10 +331,29 @@ mod tests {
 
     #[test]
     fn marks_that_do_not_close_stay_as_they_were_written() {
-        for text in ["2 ** 3", "a ` b", "[x](javascript:alert(1))", "**", "#hash", "-dash", "[a](b)"] {
+        for text in ["2 ** 3", "2*3*4", "a * b * c", "a ` b", "[x](javascript:alert(1))", "**", "#hash", "-dash", "[a](b)"] {
             assert_eq!(to_markdown(&from_markdown(text)), text);
         }
         assert_eq!(from_markdown(""), json!({ "type": "doc", "version": 1, "content": [] }));
+    }
+
+    #[test]
+    fn a_text_is_known_to_lose_something_before_it_is_lost() {
+        let text = |t: &str, marks: Value| json!({ "type": "text", "text": t, "marks": marks });
+        let doc = |content: Value| json!({ "type": "doc", "version": 1, "content": content });
+        let par = |content: Value| json!({ "type": "paragraph", "attrs": { "localId": "x" }, "content": content });
+        assert!(comes_back(&doc(json!([par(json!([text("One ", json!([])), text("line", json!([])), text("bold", json!([{ "type": "strong" }]))])), par(json!([])), par(json!([text("Two", json!([]))]))]))));
+        for lost in [
+            json!({ "type": "panel", "attrs": { "panelType": "info" }, "content": [par(json!([text("a", json!([]))]))] }),
+            json!({ "type": "mediaSingle", "content": [{ "type": "media", "attrs": { "id": "1" } }] }),
+            json!({ "type": "table", "content": [{ "type": "tableRow", "content": [{ "type": "tableCell", "content": [par(json!([text("a", json!([]))]))] }] }] }),
+            par(json!([{ "type": "mention", "attrs": { "id": "5b", "text": "@Ann" } }])),
+            par(json!([text("red", json!([{ "type": "textColor", "attrs": { "color": "#f00" } }]))])),
+            par(json!([text("# no heading", json!([]))])),
+            json!({ "type": "orderedList", "attrs": { "order": 3 }, "content": [{ "type": "listItem", "content": [par(json!([text("c", json!([]))]))] }] }),
+        ] {
+            assert!(!comes_back(&doc(json!([lost]))), "{lost}");
+        }
     }
 
     #[test]

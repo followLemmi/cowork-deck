@@ -79,7 +79,7 @@ impl<'a> JiraProvider<'a> {
 
 /// The kinds of issue that can be made in a project: neither an epic nor a part of
 /// another issue.
-pub(super) fn plain_kinds(http: &Http, project: &str) -> Result<Vec<Value>, Refusal> {
+fn plain_kinds(http: &Http, project: &str) -> Result<Vec<Value>, Refusal> {
     let said = http.get(&format!("/rest/api/3/issue/createmeta/{project}/issuetypes"), &[])?;
     let plain = |k: &&Value| k["subtask"] != true && k["hierarchyLevel"].as_i64().unwrap_or(0) == 0;
     Ok(["issueTypes", "values"].iter().filter_map(|n| said[*n].as_array()).flatten().filter(plain).cloned().collect())

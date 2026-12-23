@@ -6,7 +6,9 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
-import type { Board, Cards, JiraComment, JiraMove, JiraPerson, Laid, MadeIssue, Narrow, OpenedIssue, Parts, Which } from "./jira-board";
+import type { Board, Cards, JiraComment, JiraMove, JiraPerson, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
+import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
+import type { Choice, Saved, Sieve } from "./jira-filter";
 import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
@@ -187,8 +189,13 @@ export class Deck {
   readonly jiraBoards = (account: string, project: string): Promise<Board[]> => this.host.call("list_jira_boards", { account, project });
   readonly openJiraBoard = (account: string, board: number): Promise<Laid> => this.host.call("open_jira_board", { account, board });
   readonly jiraCards = (account: string, board: number, which: Which): Promise<Cards> => this.host.call("list_jira_cards", { account, board, ...which });
-  /** The issues of a project, which needs no board. */
-  readonly jiraIssues = (account: string, project: string, which: Narrow): Promise<Cards> => this.host.call("list_jira_issues", { account, project, ...which });
+  /** The issues a query finds, which needs no board. */
+  readonly jiraIssues = (account: string, jql: string): Promise<Cards> => this.host.call("list_jira_issues", { account, jql });
+  /** All that the site's issues can be looked for by. */
+  readonly jiraFields = (account: string): Promise<Sieve[]> => this.host.call("list_jira_fields", { account });
+  readonly jiraChoices = (account: string, field: string, typed: string): Promise<Choice[]> => this.host.call("list_jira_choices", { account, field, typed });
+  /** The filters this person keeps in Jira. */
+  readonly jiraFilters = (account: string): Promise<Saved[]> => this.host.call("list_jira_filters", { account });
   /** The issues that name this one as their parent, in any project. */
   readonly jiraParts = (account: string, key: string): Promise<Cards> => this.host.call("list_jira_parts", { account, key });
   /** For up to a hundred issues, the parts of those that have any. */
@@ -198,7 +205,7 @@ export class Deck {
   readonly openJiraIssue = (account: string, key: string): Promise<OpenedIssue> => this.host.call("open_jira_issue", { account, key });
   /** Where an issue can go from the state it is in. */
   readonly jiraMoves = (account: string, key: string): Promise<JiraMove[]> => this.host.call("list_jira_moves", { account, key });
-  readonly moveJira = (account: string, key: string, transition: string): Promise<void> => this.host.call("move_jira_issue", { account, key, transition });
+  readonly moveJira = (account: string, key: string, transition: string, fields: Given[] = []): Promise<void> => this.host.call("move_jira_issue", { account, key, transition, fields });
   readonly rankJira = (account: string, key: string, beside: { before?: string; after?: string }): Promise<void> => this.host.call("rank_jira_issue", { account, key, ...beside });
   readonly commentJira = (account: string, key: string, body: string): Promise<JiraComment> => this.host.call("comment_jira_issue", { account, key, body });
   /** A picture attached to an issue, as an address with all of it inside. */
@@ -208,9 +215,17 @@ export class Deck {
   readonly jiraFace = (url: string): Promise<string> => this.host.call("read_jira_face", { url });
   readonly jiraPeople = (account: string, key: string, query: string): Promise<JiraPerson[]> => this.host.call("list_jira_people", { account, key, query });
   readonly assignJira = (account: string, key: string, person: string | null): Promise<void> => this.host.call("assign_jira_issue", { account, key, person });
-  readonly jiraKinds = (account: string, project: string): Promise<string[]> => this.host.call("list_jira_kinds", { account, project });
-  readonly makeJira = (account: string, project: string, issue: { kind: string; title: string; body: string; sprint?: number }): Promise<MadeIssue> =>
-    this.host.call("create_jira_issue", { account, project, ...issue });
+  /** Anybody of the site, where `jiraPeople` are those an issue can be given to. */
+  readonly findJiraPeople = (account: string, query: string): Promise<JiraPerson[]> => this.host.call("find_jira_people", { account, query });
+  readonly jiraTypes = (account: string, project: string): Promise<IssueType[]> => this.host.call("list_jira_types", { account, project });
+  readonly jiraSprints = (account: string, project: string): Promise<Chosen[]> => this.host.call("list_jira_sprints", { account, project });
+  /** What is filled in for a new issue of a type. */
+  readonly jiraForm = (account: string, project: string, type: string): Promise<JiraField[]> => this.host.call("read_jira_form", { account, project, type });
+  /** What this account can change in an issue, with what stands there. */
+  readonly jiraIssueFields = (account: string, key: string): Promise<JiraField[]> => this.host.call("read_jira_fields", { account, key });
+  readonly editJira = (account: string, key: string, fields: Given[]): Promise<void> => this.host.call("edit_jira_issue", { account, key, fields });
+  readonly makeJira = (account: string, project: string, type: string, fields: Given[], sprint?: number): Promise<MadeIssue> =>
+    this.host.call("create_jira_issue", { account, project, type, fields, sprint });
   /** The workspace that work from a Jira project was last begun in. */
   readonly jiraCode = (account: string, project: string): Promise<string | null> => this.host.call("read_jira_code", { account, project });
   /** Set the one tracker of a workspace, or none. Moves nothing. */

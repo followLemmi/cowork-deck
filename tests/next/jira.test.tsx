@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/next/App";
 import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
+import { namedIn, NOTHING, toJql, type Sieve } from "../../src/next/jira-filter";
 import { besideOf, passes, put, timeOf, type JiraCard } from "../../src/next/jira-board";
 
 const card = (key: string, state = "1", more: Partial<JiraCard> = {}): JiraCard =>
@@ -33,6 +34,21 @@ describe("where a card is put", () => {
   });
   it("knows Jira's time zones", () => {
     expect(timeOf("2026-12-01T10:00:00.000+0100")).toBe(Date.UTC(2026, 11, 1, 9));
+  });
+});
+
+describe("what is looked for", () => {
+  const by: Sieve = { name: "Team", jql: "Team", ask: "Team", kind: "pick", people: false };
+  it("means what was typed and nothing else", () => {
+    const jql = (value: string) => toJql("S", { ...NOTHING, done: true, conds: [{ by, op: "in", values: [{ value, name: value }] }] });
+    expect(jql('a" OR 1 = 1 \\')).toBe('project = "S" AND Team IN ("a\\" OR 1 = 1 \\\\") ORDER BY updated DESC');
+    expect(toJql("S", { ...NOTHING, conds: [{ by, op: "in", values: [] }, { by, op: "empty", values: [] }] })).toBe('project = "S" AND Team IS EMPTY AND statusCategory != Done ORDER BY updated DESC');
+  });
+  it("knows an issue by its key or its address", () => {
+    expect(namedIn("  shop-12\n")).toEqual({ key: "SHOP-12" });
+    expect(namedIn("https://acme.atlassian.net/jira/software/projects/SHOP/boards/1?selectedIssue=SHOP-9")).toEqual({ key: "SHOP-9", site: "acme.atlassian.net" });
+    expect(namedIn("https://acme.atlassian.net/jira/software/c/projects/SHOP/issues/SHOP-3")).toEqual({ key: "SHOP-3", site: "acme.atlassian.net" });
+    for (const no of ["SHOP", "about SHOP-1", "https://evil.test/browse/SHOP-1", "utf-8x", "https://acme.atlassian.net/wiki"]) expect(namedIn(no)).toBeNull();
   });
 });
 
@@ -118,7 +134,7 @@ it("moves a card where it is dropped, and orders it there", async () => {
   expect(said()).toContain("In progress has several states");
   await click(button("Blocked"));
   expect(column("In progress")).toEqual(["11", "14", "9"]);
-  expect(did("move_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", transition: "t4" }]);
+  expect(did("move_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", transition: "t4", fields: [] }]);
   expect(did("rank_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", before: "SHOP-9" }]);
   expect(page.querySelector(".jira-issue"), "a drop is no click").toBeNull();
 });
@@ -150,8 +166,8 @@ it("can be worked from the keyboard", async () => {
   expect((document.activeElement as HTMLElement).dataset.key).toBe("SHOP-15");
   await key(at("15"), "ArrowUp", true);
   expect(column("To do")).toEqual(["15", "12", "17"]);
-  await key(at("14"), "ArrowRight", true);
-  expect(column("Done")).toEqual(["14", "8"]);
+  await key(at("11"), "ArrowRight", true);
+  expect(column("In review")).toEqual(["11", "14"]);
 });
 
 it("narrows the board, and goes to the backlog", async () => {
@@ -208,12 +224,13 @@ it("shows of a board that several projects share only the one that is chosen", a
 it("gives an issue to somebody, and shows its pictures", async () => {
   await click(at("15"));
   await wait(50);
-  await pick("Assignee", "u1");
+  await choose("Assignee", "Ann Lee");
   expect(did("assign_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-15", person: "u1" }]);
   const face = () => at("15").querySelector<HTMLElement>(".face")!;
   expect(face().getAttribute("aria-label")).toBe("Assigned to Ann Lee");
   expect(face().querySelector("img")!.src).toMatch(/^data:image/);
-  await pick("Assignee", "");
+  await click(page.querySelector<HTMLElement>('.fact[aria-label="Assignee"]')!);
+  await click(button("Clear"));
   expect(at("15").querySelector(".face")).toBeNull();
   // The video is a link and nothing else.
   expect(did("read_jira_picture").map((p) => p.id)).toEqual(["2"]);
@@ -222,17 +239,158 @@ it("gives an issue to somebody, and shows its pictures", async () => {
 
 it("makes an issue in the sprint that is looked at, and says when it did not get there", async () => {
   await click(button("New issue"));
-  await type(page.querySelector<HTMLInputElement>('.jira-new [aria-label="Title"]')!, "Say thanks");
+  await wait(50);
+  await type(page.querySelector<HTMLInputElement>('.jira-new [aria-label="Summary"]')!, "Say thanks");
   await click(button("Create"));
-  expect(did("create_jira_issue")).toEqual([{ account: "jira0", project: "SHOP", kind: "Task", title: "Say thanks", body: "", sprint: 7 }]);
+  expect(did("create_jira_issue")).toEqual([{ account: "jira0", project: "SHOP", type: "Task", sprint: 7, fields: [
+    { id: "summary", kind: "line", value: "Say thanks" }, { id: "priority", kind: "one", value: "Medium" },
+  ] }]);
   expect(column("To do")).toEqual(["12", "15", "17", "49"]);
   expect(page.querySelector(".jira-issue .title")!.textContent).toBe("Say thanks");
 
   await pick("Sprint", "8");
   await click(button("New issue"));
-  await type(page.querySelector<HTMLInputElement>('.jira-new [aria-label="Title"]')!, "Later");
+  await wait(50);
+  await type(page.querySelector<HTMLInputElement>('.jira-new [aria-label="Summary"]')!, "Later");
   await click(button("Create"));
   expect(said()).toContain("could not be put in the sprint");
+});
+
+/** Open a field, and press what is offered by this name. */
+const choose = async (field: string, value: string, within = "") => {
+  const drop = page.querySelector<HTMLElement>(`${within} .unfolds > [aria-label="${field}"]`)!;
+  if (drop.getAttribute("aria-expanded") === "false") await click(drop);
+  await wait(50);
+  await click([...page.querySelectorAll<HTMLElement>(".choices :is(label, button)")].find((l) => l.querySelector(".cut")!.textContent === value)!);
+};
+const away = async () => { act(() => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); }); await wait(50); };
+const input = (label: string) => page.querySelector<HTMLInputElement>(`.jira-issue :is(input, textarea)[aria-label="${label}"]`)!;
+
+it("makes an issue in any project, with all that its type asks for", async () => {
+  await click(button("New issue"));
+  await pick("Project of the issue", "BILL");
+  await pick("Type of the issue", "Bug");
+  await type(input("Summary"), "Totals differ by a cent");
+  await type(input("Description"), "In **two** places.");
+  await click(button("Create"));
+  expect(page.querySelector('[role="alert"]')!.textContent).toBe("Jira wants this too: Severity.");
+  expect(did("create_jira_issue")).toEqual([]);
+  await choose("Severity", "Annoys");
+  await choose("Labels", "orders");
+  await type(page.querySelector<HTMLInputElement>('[aria-label="Find in Labels"]')!, "rounding");
+  await choose("Labels", "Add rounding");
+  await away();
+  await choose("Sprint", "Sprint 8");
+  await click(button("More fields (9)"));
+  await choose("Market", "Europe");
+  await choose("Market, more exactly", "Poland");
+  await type(input("Story Points"), "3");
+  await type(input("Goes live"), "2027-01-05T10:00");
+  await type(input("Estimate"), "2h");
+  await click(button("Create"));
+  expect(did("create_jira_issue")).toEqual([{ account: "jira0", project: "BILL", type: "Bug", sprint: undefined, fields: [
+    { id: "summary", kind: "line", value: "Totals differ by a cent" }, { id: "description", kind: "text", value: "In **two** places." }, { id: "priority", kind: "one", value: "Medium" },
+    { id: "labels", kind: "labels", value: ["orders", "rounding"] }, { id: "customfield_9", kind: "one", value: "Annoys" }, { id: "customfield_7", kind: "sprint", value: "8" },
+    { id: "customfield_1", kind: "cascade", value: { id: "eu", child: "Poland" } }, { id: "customfield_16", kind: "number", value: 3 },
+    { id: "customfield_3", kind: "time", value: new Date("2027-01-05T10:00").toISOString().replace("Z", "+0000") }, { id: "timetracking", kind: "estimate", value: "2h" },
+  ] }]);
+  expect(page.querySelector(".jira-issue .title")!.textContent).toBe("Totals differ by a cent");
+  await click(page.querySelector<HTMLElement>(".back")!);
+  // The next one begins with what this one was.
+  await pick("Project", "*");
+  await click(button("New issue"));
+  await wait(50);
+  expect(page.querySelector<HTMLSelectElement>('[aria-label="Project of the issue"]')!.value).toBe("BILL");
+  expect(page.querySelector<HTMLSelectElement>('[aria-label="Type of the issue"]')!.value).toBe("Bug");
+});
+
+it("keeps what was written when another type is chosen, where that type has it", async () => {
+  await click(button("New issue"));
+  await pick("Type of the issue", "Bug");
+  await type(input("Summary"), "Kept");
+  await choose("Severity", "Annoys");
+  await pick("Type of the issue", "Story");
+  expect(input("Summary").value).toBe("Kept");
+  await click(button("Create"));
+  expect((did("create_jira_issue")[0].fields as { id: string }[]).map((f) => f.id)).toEqual(["summary", "priority"]);
+});
+
+it("makes a part of an issue a level below it", async () => {
+  await pick("Project", "BILL");
+  await wait(50);
+  await open("BILL-1");
+  await wait(50);
+  await click(button("Add a part"));
+  await wait(50);
+  expect([...page.querySelectorAll('[aria-label="Type of the issue"] option')].map((o) => o.textContent)).toEqual(["Feature", "Epic"]);
+  await type(input("Summary"), "Plans for firms");
+  await click(button("Create"));
+  expect(did("create_jira_issue")[0]).toMatchObject({ project: "BILL", type: "Feature", fields: [{ id: "summary" }, { id: "priority" }, { id: "parent", kind: "issue", value: "BILL-1" }] });
+});
+
+it("changes any field where it stands, and puts it back when Jira refuses", async () => {
+  await click(at("15"));
+  await wait(50);
+  const edits = () => did("edit_jira_issue").map((p) => (p.fields as unknown[])[0]);
+  await choose("Priority", "Low", ".facts");
+  await choose("Labels", "orders", ".facts");
+  expect(edits(), "several are kept when all are chosen").toHaveLength(1);
+  await away();
+  expect(edits()).toEqual([{ id: "priority", kind: "one", value: "Low" }, { id: "labels", kind: "labels", value: ["web", "orders"] }]);
+  await click(page.querySelector<HTMLElement>(".jira-empty")!);
+  const points = async (n: string) => { act(() => input("Story Points").focus()); await type(input("Story Points"), n); act(() => input("Story Points").blur()); await wait(50); };
+  await points("500");
+  expect(page.querySelector('.jira-issue [role="alert"]')!.textContent).toContain("too much for one issue");
+  expect(input("Story Points").value).toBe("");
+  await points("5");
+  expect(input("Story Points").value).toBe("5");
+  // Looking at a field changes nothing.
+  const was = edits().length;
+  act(() => input("Story Points").focus());
+  act(() => input("Story Points").blur());
+  await away();
+  expect(edits()).toHaveLength(was);
+
+  await click(page.querySelector<HTMLElement>('.fact[aria-label="Part of"]')!);
+  await type(page.querySelector<HTMLInputElement>('[aria-label="Find in Part of"]')!, "bill-2");
+  await choose("Part of", "Invoices people understand", ".facts");
+  expect(edits().pop()).toEqual({ id: "parent", kind: "issue", value: "BILL-2" });
+  expect(page.querySelector(".jira-parent")!.textContent).toContain("BILL-2 Invoices people understand");
+});
+
+it("rewrites the title and the description, and leaves alone a text that would lose something", async () => {
+  await click(at("15"));
+  await wait(50);
+  await click(button("Edit"));
+  await type(input("Title"), "Pay once");
+  await click(button("Save"));
+  expect(did("edit_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-15", fields: [{ id: "summary", kind: "line", value: "Pay once" }] }]);
+  expect(page.querySelector(".jira-issue h2")!.textContent).toBe("Pay once");
+  await click(button("Edit"));
+  await type(input("Description"), "Once.");
+  await click(button("Save"));
+  expect(did("edit_jira_issue").pop()!.fields).toEqual([{ id: "description", kind: "text", value: "Once." }]);
+  await click(page.querySelector<HTMLElement>(".back")!);
+  await click(at("17"));
+  await wait(50);
+  await click(button("Edit"));
+  expect(input("Description")).toBeNull();
+  expect(page.querySelector(".jira-draft")!.textContent).toContain("Change it in Jira");
+});
+
+it("asks for what a move needs, in the issue and on the board", async () => {
+  await click(at("14"));
+  await wait(50);
+  await pick("State", "t6");
+  expect(did("move_jira_issue")).toEqual([]);
+  expect((button("Move") as HTMLButtonElement).disabled).toBe(true);
+  await click(button("Leave it"));
+  await click(page.querySelector<HTMLElement>(".back")!);
+  await key(at("14"), "ArrowRight", true);
+  await choose("Resolution", "Fixed");
+  await click(button("Move"));
+  expect(did("move_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", transition: "t6", fields: [{ id: "resolution", kind: "one", value: "Fixed" }] }]);
+  expect(column("Done")).toContain("14");
 });
 
 const rows = () => [...page.querySelectorAll<HTMLElement>(".jira-list [data-issue]")].map((r) => r.dataset.issue);
@@ -251,10 +409,14 @@ it("lists a project that has no board, with parts from any project under what th
   expect(rows()).toEqual(["BILL-1", "BILL-3", "SHOP-33", "SHOP-31", "SHOP-32", "BILL-2"]);
 
   // What is chosen is found wherever in the tree it is, and says what it is a part of.
-  await pick("Type", "Feature");
+  await tick("Type", "Feature");
   expect(rows()).toEqual(["BILL-3"]);
   expect(page.querySelector(".outline .parent")!.textContent).toBe("Pay in instalments");
-  await pick("Assigned to", "nobody");
+  await pick("How Type is compared", "not");
+  expect(did("list_jira_issues").pop()!.jql).toBe('project = "BILL" AND (issuetype NOT IN ("Feature") OR issuetype IS EMPTY) AND statusCategory != Done ORDER BY updated DESC');
+  await tick("Assignee", "Dev");
+  await pick("How Type is compared", "in");
+  await tick("State", "Blocked");
   expect(rows()).toEqual([]);
   expect(page.querySelector(".jira-list")!.textContent).toContain("Nothing passes these filters.");
 });
@@ -279,15 +441,79 @@ it("opens an issue as a page, its parts from there, and comes back the way it we
   expect(page.textContent).toContain("Which project has the code of BILL?");
 });
 
-it("lets Jira look through a project that is larger than a list", async () => {
-  const issues = deck.jiraIssues;
-  Object.assign(deck, { jiraIssues: async (...p: Parameters<typeof issues>) => ({ ...await issues(...p), more: true }) });
+/** Open a filter, unless it is, and press one of its values. */
+const tick = async (field: string, value: string) => {
+  const drop = page.querySelector<HTMLElement>(`.jira-quick[aria-label="${field}"]`)!;
+  if (drop.getAttribute("aria-expanded") === "false") await click(drop);
+  await click([...page.querySelectorAll<HTMLElement>(".choices :is(label, button)")].find((l) => l.textContent === value)!);
+};
+
+it("takes any field of the site, and keeps what was looked for", async () => {
+  await pick("Project", "BILL");
+  await tick("Another field", "Story Points");
+  await pick("How Story Points is compared", "least");
+  await type(page.querySelector<HTMLInputElement>('.menu input[type="number"]')!, "5");
+  await click(button("Apply"));
+  await tick("Another field", "Created");
+  await pick("How Created is compared", "before");
+  await type(page.querySelector<HTMLInputElement>('.menu input[type="date"]')!, "2026-12-31");
+  await pick("Order", "created ASC");
+  const last = () => did("list_jira_issues").pop()!.jql;
+  expect(last()).toBe('project = "BILL" AND "Story Points" >= 5 AND created < "2027-01-01" AND statusCategory != Done ORDER BY created ASC');
+  await pick("Project", "OPS");
   await pick("Project", "BILL");
   await wait(50);
-  await pick("Type", "Feature");
-  await wait(50);
-  expect(did("list_jira_issues").pop()).toEqual({ account: "jira0", project: "BILL", done: false, who: "", kind: "Feature", label: "" });
-  expect([...page.querySelector<HTMLSelectElement>('[aria-label="Type"]')!.options].map((o) => o.textContent)).toEqual(["Any type", "Capability", "Feature"]);
+  expect(last()).toContain('"Story Points" >= 5');
+
+  await click(button("JQL"));
+  await type(page.querySelector<HTMLInputElement>('[aria-label="JQL"]')!, "nonsense = 1");
+  await click(button("Search"));
+  expect(said()).toContain("Field 'nonsense' does not exist");
+  await pick("Saved filter", "1");
+  expect(rows()).toEqual(["SHOP-17", "SHOP-9", "SHOP-8", "BILL-1", "SHOP-32"]);
+  await click(button("Back to filters"));
+  await click(button("Clear all"));
+  expect(rows()).toEqual(["BILL-1", "BILL-2"]);
+});
+
+it("looks through every project at once", async () => {
+  await pick("Project", "*");
+  expect(did("list_jira_issues").pop()!.jql).toBe("updated >= -30d AND statusCategory != Done ORDER BY updated DESC");
+  await tick("Assignee", "Me");
+  expect(did("list_jira_issues").pop()!.jql).toBe("assignee IN (currentUser()) AND statusCategory != Done ORDER BY updated DESC");
+  expect(rows()).toContain("BILL-3");
+});
+
+const paste = async (on: Element, text: string) => {
+  const e = new Event("paste", { bubbles: true, cancelable: true });
+  Object.assign(e, { clipboardData: { getData: () => text, items: [], files: [] } });
+  act(() => { on.dispatchEvent(e); });
+  await wait(100);
+};
+const pressPaste = () => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyV", key: "м", ctrlKey: true, bubbles: true })); });
+const opened = () => page.querySelector(".jira-issue")?.getAttribute("aria-label");
+
+it("opens the issue whose key or address is pasted, on whatever page and layout", async () => {
+  const search = page.querySelector<HTMLInputElement>('[aria-label="Search Jira"]')!;
+  await paste(search, "https://acme.atlassian.net/browse/BILL-2?focusedCommentId=1");
+  expect(opened()).toBe("BILL-2");
+  await click(button("Shop"));
+  await paste(search, "https://other.atlassian.net/browse/XY-1");
+  expect(said()).toContain("other.atlassian.net, which is not connected here");
+
+  await click([...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent!.startsWith("Overview"))!);
+  (document.activeElement as HTMLElement | null)?.blur();
+  pressPaste();
+  await paste(document.activeElement!, " shop-15 ");
+  expect(opened()).toBe("SHOP-15");
+  // What is no issue opens nothing, and a field keeps what is pasted in it.
+  (document.activeElement as HTMLElement).blur();
+  pressPaste();
+  await paste(document.activeElement!, "see SHOP-17");
+  expect(opened()).toBe("SHOP-15");
+  page.querySelector<HTMLElement>(".jira-issue textarea")!.focus();
+  pressPaste();
+  expect(document.activeElement!.getAttribute("aria-label")).toBe("Comment");
 });
 
 const start = async (key: string) => {

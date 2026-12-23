@@ -744,6 +744,24 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .jira-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 20px 12px 24px; }
 .jira-bar .goal { flex: 1 1 120px; text-align: right; }
 .jira-quick { height: 30px; padding: 0 11px; border-radius: 8px; font-weight: 500; color: var(--mid); box-shadow: inset 0 0 0 1px var(--line-2); }
+.jira-quick { display: inline-flex; align-items: center; gap: 7px; max-width: 260px; }
+.jira-quick .icon { flex: none; width: 12px; transform: rotate(90deg); }
+.jira-quick[data-set] { color: var(--fg); background: var(--on); }
+.jira-bar .tail { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.unfolds .jira-pick, .unfolds .jira-pick select { width: 100%; max-width: none; }
+.facts input[data-empty] { color: var(--mid); }
+.jira-bar .jql { flex: 1; min-width: 240px; }
+.unfolds { position: relative; }
+.unfolds .menu { left: 0; right: auto; width: 260px; gap: 8px; }
+.unfolds .field { width: 100%; min-width: 0; }
+.unfolds .ends { display: flex; justify-content: flex-end; gap: 4px; }
+.unfolds .ends:empty { display: none; }
+.choices { max-height: 260px; margin: 0 -6px; }
+.choices :is(label, button) { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }
+.choices :is(label, button):hover { background: var(--hover); }
+.choices > .dim { padding: 6px 8px; }
+.choices input { flex: none; margin: 0; accent-color: var(--accent-fill); }
+.catch { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; resize: none; }
 .jira-quick:hover { background: var(--hover); }
 .jira-quick[aria-pressed="true"] { color: var(--on-accent); background: var(--accent-fill); box-shadow: none; }
 
@@ -773,7 +791,7 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .jira-found { padding: 0 20px 24px 24px; }
 .jira-found > * { max-width: 860px; }
 .jira-found .segments { width: max-content; margin-bottom: 12px; }
-.jira-found li + li, .jira-issue .sheet li + li { border-top: 1px solid var(--line); }
+.jira-found li + li, .jira-issue .sheet:not(.facts) li + li { border-top: 1px solid var(--line); }
 .jira-found > .dim { margin-top: 10px; }
 
 .jira-issue { position: absolute; inset: 0; padding: 14px clamp(20px, 5vw, 64px) 72px; overflow-wrap: anywhere; outline-offset: -2px; }
@@ -826,16 +844,48 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .jira-issue form { display: grid; justify-items: end; gap: 8px; margin-top: 10px; }
 .jira-issue textarea { width: 100%; padding: 9px 11px; border: 0; border-radius: 9px; font: inherit; color: inherit; resize: vertical; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
 .jira-page > header > .button { flex: none; }
-.jira-state > .button { margin-left: auto; }
-.jira-assignee { display: flex; flex-wrap: wrap; gap: 6px; }
-.jira-assignee .jira-pick { margin: -5px 0 -5px -11px; }
-.jira-assignee .jira-pick select { background: none; }
-.jira-assignee .jira-pick select:hover { background: var(--hover); }
-.jira-assignee .field { width: 160px; }
+.unfolds .menu[data-up] { top: auto; bottom: calc(100% + 6px); }
+.unfolds .menu .face { flex: none; }
+.choices button[aria-pressed="true"] { background: var(--on); font-weight: 550; }
+/* It says what is there, and is a button under the pointer. */
+.fact { display: inline-flex; align-items: center; gap: 7px; max-width: calc(100% + 9px); min-height: 28px; margin: -4px 0 -4px -9px; padding: 0 9px; border-radius: 7px; }
+.fact .icon { flex: none; width: 11px; color: var(--mid); transform: rotate(90deg); opacity: 0; }
+.fact:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--hover); }
+.fact:is(:hover, :focus-visible, [aria-expanded="true"]) .icon { opacity: 1; }
+.facts .unfolds { display: inline-block; max-width: 100%; }
+.facts dd > :is(.field, textarea) { margin: -5px 0 -5px -9px; padding: 4px 9px; background: none; box-shadow: none; }
+.facts dd > .field { height: 28px; width: 100%; max-width: 320px; }
+.facts dd > :is(.field, textarea):hover { background: var(--hover); }
+.facts dd > :is(.field, textarea):focus { background: var(--hover); box-shadow: inset 0 0 0 1px var(--accent); outline: 0; }
+.facts .row-of { gap: 14px; }
+.jira-parent { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
+.jira-parent .fact { color: var(--mid); }
+.jira-parent > .button { height: 28px; margin: -4px 0; }
+.jira-link { text-align: left; }
+.jira-empty { width: 100%; padding: 9px 14px; text-align: left; }
+.jira-empty:hover { background: var(--hover); }
+/* A menu in it reaches over its edge. */
+.jira-issue .facts.sheet { overflow: visible; }
+.jira-issue input.title { height: 40px; }
+.jira-state .grow { flex: 1; }
+.jira-fields-of { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 16px; width: 100%; }
+.jira-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.jira-field[data-wide] { grid-column: 1 / -1; }
+.jira-field > :first-child { font-weight: 500; font-size: 13px; }
+.jira-field .unfolds, .jira-field .unfolds > button { width: 100%; max-width: none; }
+.jira-field .unfolds > button { height: 32px; justify-content: space-between; border-radius: 9px; background: var(--hover); color: var(--fg); }
+.jira-field .unfolds > button .cut { flex: 1; text-align: left; }
+.jira-where { display: flex; flex-wrap: wrap; gap: 8px; }
+.jira-where .field { width: 160px; height: 30px; }
+.jira-needs { display: grid; gap: 12px; padding: 14px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.jira-said .jira-needs { width: min(640px, 100%); }
+.jira-issue .jira-needs { justify-items: stretch; margin-top: 14px; }
+.jira-issue .ends, .jira-needs .ends { display: flex; justify-content: flex-end; gap: 6px; }
 .jira-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
 .jira-thumbs:not(:empty) { margin-bottom: 8px; }
-.jira-issue .jira-new { justify-items: start; }
-.jira-issue .jira-new .button { justify-self: end; }
+.jira-issue .jira-new { justify-items: start; gap: 16px; }
+.jira-issue .jira-new > .button { justify-self: end; }
+.jira-issue .jira-new > .button.start { justify-self: start; margin-left: -10px; }
 .blank.new > .about { margin-top: 14px; }
 @media (max-width: 1080px) {
   /* What an issue is opened from stays as it was, to come back to the same place. */

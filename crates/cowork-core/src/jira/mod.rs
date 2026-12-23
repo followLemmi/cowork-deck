@@ -8,6 +8,7 @@
 
 mod adf;
 pub mod board;
+pub mod fields;
 mod http;
 pub mod keep;
 mod provider;
