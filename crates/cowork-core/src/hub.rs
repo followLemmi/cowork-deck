@@ -124,9 +124,30 @@ impl Which {
         }
     }
 
+    /// Its page there.
+    pub fn page(&self, host: &str) -> String {
+        match self {
+            Which::Issue(repo, n) => format!("https://{host}/{repo}/issues/{n}"),
+            Which::Milestone(repo, n) => format!("https://{host}/{repo}/milestone/{n}"),
+        }
+    }
+
     fn repo(&self) -> &str {
         match self { Which::Issue(repo, _) | Which::Milestone(repo, _) => repo }
     }
+}
+
+/// The issue or milestone a page of GitHub is of, and the host it is on.
+pub fn page_of(url: &str) -> Option<(String, Which)> {
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    let mut parts = path.split('/');
+    let of = format!("{}/{}", parts.next()?, parts.next()?);
+    let key = match parts.next()? {
+        "issues" => format!("{of}#{}", parts.next()?),
+        "milestone" => format!("{of}/milestone/{}", parts.next()?),
+        _ => return None,
+    };
+    Some((host.to_string(), Which::read(&key).ok()?))
 }
 
 /// Which repository an address of git is of: its host, and `owner/name`.

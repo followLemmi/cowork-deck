@@ -523,10 +523,10 @@ impl Accounts {
         })
     }
 
-    /// Whether an issue is known to be done. Where it cannot be asked it is not.
-    pub fn is_done(&self, site: &str, raw: &str) -> bool {
-        let account = self.list().ok().and_then(|all| all.into_iter().find(|a| a.site == site));
-        account.and_then(|a| self.these(&a.id, &[raw.to_string()]).ok()).is_some_and(|found| found.values().any(|c| c.state.done))
+    /// An issue by its site, asked by whichever account there is of it.
+    pub fn card_at(&self, site: &str, raw: &str) -> Option<Card> {
+        let account = self.list().ok()?.into_iter().find(|a| a.site == site)?;
+        self.these(&account.id, &[raw.to_string()]).ok()?.into_values().next()
     }
 
     /// All that the issues of the site can be looked for by, its own fields included.

@@ -349,6 +349,10 @@ once, unless notices are off or the issue is done.
 workspace it was is kept by site and project, in `jira-code.json`, and `read_jira_code{account, project}` answers
 with it. The window asks only where no one workspace is bound to the project and nothing is remembered.
 
+What the issue is a part of becomes a goal then (ADR-0030): `list_goals` gives it an `item`, `{site, key, url}`, and it is
+one goal whatever workspaces its tasks are in. Work that was begun on the whole of it before joins it. The tracker says
+what it is called and how many of its parts are done, so neither is kept as the goal's own.
+
 The same methods answer for GitHub where `account` is `github:login@host`, in the same shapes. A project is a
 repository, `owner/name`; an issue is `owner/name#12`; a milestone is an item with parts, `owner/name/milestone/3`; and
 `jql` is GitHub's own search. `reach_github` says which accounts `gh` is signed in with, as `{found, accounts, code}`,

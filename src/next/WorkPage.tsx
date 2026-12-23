@@ -1,7 +1,7 @@
 /** Work: every project of Jira and every repository of GitHub the person can open, as a list
  *  or by its boards (ADR-0030). It is their own page, so no project's tracker narrows it. */
 import { Face } from "./Face";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import {
@@ -18,6 +18,7 @@ import type { JiraAccount } from "./model";
 import { SourcePick } from "./SourcePick";
 import { everyOf, keptSources, pin, wentTo, type Source } from "./sources";
 import { Trackers } from "./Trackers";
+import { Aside, Away, type Seen, type WorkPlace } from "./tabs";
 import { Star, ToPlan } from "./Listed";
 import { useLists } from "./lists";
 import { Outline } from "./Outline";
@@ -64,8 +65,10 @@ interface Page {
   /** An account of Jira was connected or taken away. */
   changed: () => void;
   now: number;
-  /** An issue to have open, each time anew, and the site it is on if that is known. */
-  asked?: { issue?: string; site?: string };
+  /** An issue to have open, or none, each time anew. And where to look, the first time. */
+  asked?: WorkPlace;
+  /** Told what is looked at. */
+  seen?: (now: Seen) => void;
   /** What that issue was opened from, if not from here. */
   from?: { to: string; go: () => void };
   /** Begin the work of an issue, or go to what was begun. */
@@ -81,12 +84,13 @@ export function WorkPage(p: Page) {
 /** An issue that is open, or {@link NEW}, and the account it is looked at by. */
 interface Stop { at: string; key: string }
 
-function Sourced({ deck, accounts, reach, now, asked, work, from, trackers }: Page & { trackers: () => void }) {
-  const [last, setLast] = useState(lastOf);
+function Sourced({ deck, accounts, reach, now, asked, seen, work, from, trackers }: Page & { trackers: () => void }) {
+  const [last, setLast] = useState((): Last => (asked?.source ? { ...asked.source } : lastOf()));
   const [kept, keep] = useState(keptSources);
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [problem, say] = useState<string | null>(null);
   const [query, look] = useState("");
+  const aside = useContext(Aside);
   /** What was opened, one from another, with the last in sight. */
   const [trail, tread] = useState<Stop[]>([]);
   const open = trail[trail.length - 1] ?? null;
@@ -95,11 +99,12 @@ function Sourced({ deck, accounts, reach, now, asked, work, from, trackers }: Pa
   const account = known ?? accounts[0];
   const project = (known && last.project) ?? "";
   const show = (key: string, at = open?.at ?? account.id) => {
+    if (aside({ at: "work", issue: key, site: accounts.find((a) => a.id === at)?.site, ...(project ? { source: { account: account.id, project, name: now_.name } } : {}) })) return;
     if (!open) opener.current = document.activeElement as HTMLElement | null;
     tread((was) => [...was, { at, key }]);
   };
   const [seed, plant] = useState<Seed>({});
-  const add = (from: Seed) => { plant(from); show(NEW); };
+  const add = (from: Seed) => { plant(from); tread((was) => [...was, { at: open?.at ?? account.id, key: NEW }]); };
   const first = trail.length === 1 && trail[0].key === asked?.issue;
   const back = () => (from && first ? from.go() : tread((was) => was.slice(0, -1)));
   useEffect(() => { if (!open) opener.current?.focus(); }, [open]);
@@ -121,8 +126,13 @@ function Sourced({ deck, accounts, reach, now, asked, work, from, trackers }: Pa
   /** Who is asked for an issue that is named. One of Jira does not say whose it is. */
   const holder = ({ site, key }: { key: string; site?: string }) =>
     site ? (site === account.site ? account : accounts.find((a) => a.site === site)) : key.includes("/") === hub ? account : accounts.find((a) => key.includes("/") === isHub(a.id));
+  const begun = useRef(false);
   useEffect(() => {
-    if (asked?.issue) show(asked.issue, holder({ key: asked.issue, site: asked.site })?.id);
+    if (asked?.issue) tread([{ at: holder({ key: asked.issue, site: asked.site })?.id ?? account.id, key: asked.issue }]);
+    // To Work from Work is to its list.
+    else if (begun.current) tread([]);
+    if (begun.current) look("");
+    begun.current = true;
     // Only when it is asked for, whatever else changes.
   }, [asked]);
 
@@ -144,6 +154,15 @@ function Sourced({ deck, accounts, reach, now, asked, work, from, trackers }: Pa
     deck.jiraBoards(account.id, project).then((all) => { if (!left) setBoards(all); }, (why) => { if (!left) say(messageOf(why)); });
     return () => { left = true; };
   }, [deck, account.id, project]);
+
+  /** What the open issue is called, once it is read. */
+  const [called, call] = useState<{ key: string; title: string } | null>(null);
+  const [key, site] = [open && open.key !== NEW ? open.key : undefined, accounts.find((a) => a.id === open?.at)?.site];
+  const name = open?.key === NEW ? "New issue" : key ? [shortKey(key), called?.key === key && called.title].filter(Boolean).join(" ") || "Milestone" : project ? now_.name : "Work";
+  useEffect(() => {
+    seen?.({ name, source: project ? { account: account.id, project, name: now_.name } : null, ...(key ? { issue: key, site } : {}) });
+    // The way to tell is made anew each time and says the same.
+  }, [name, account.id, project, now_.name, key, site]);
 
   const board = last.view === "board" ? boards?.find((b) => b.id === last.board) ?? boards?.[0] : undefined;
   const searching = query.trim() !== "";
@@ -200,7 +219,7 @@ function Sourced({ deck, accounts, reach, now, asked, work, from, trackers }: Pa
           }} />
       )}
       {open && open.key !== NEW && (
-        <JiraIssue key={trail.length + open.key} deck={deck} account={by} id={open.key} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
+        <JiraIssue key={trail.length + open.key} called={(title) => call({ key: open.key, title })} deck={deck} account={by} id={open.key} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
           back={{ to: trail.length > 1 ? shortKey(trail[trail.length - 2].key) || "Milestone" : from && first ? from.to : now_.name, go: back }} changed={() => setTurn((n) => n + 1)} work={work && ((card) => work(by.id, card))} />
       )}
     </div>
@@ -250,6 +269,7 @@ function keptOf(at: string): Query {
 function ListView({ deck, account, project, show, turn, work }: {
   deck: Deck; account: JiraAccount; project: string; show: (key: string) => void; turn: number; work?: (card: JiraCard) => { word: string; go: () => void };
 }) {
+  const away = useContext(Away);
   const at = `${account.id} ${project}`;
   const [query, look] = useState(() => keptOf(at));
   const [got, set] = useState<Cards | null>(null);
@@ -261,6 +281,7 @@ function ListView({ deck, account, project, show, turn, work }: {
   const sifted = query.jql !== undefined || query.conds.some(acts);
   useEffect(() => { set(null); }, [jql]);
   useEffect(() => {
+    if (away) return;
     let left = false;
     const read = () => deck.jiraIssues(account.id, jql).then((all) => {
       if (left) return;
@@ -271,7 +292,7 @@ function ListView({ deck, account, project, show, turn, work }: {
     void read();
     const timer = setInterval(() => { if (!document.hidden) void read(); }, LIST_EVERY);
     return () => { left = true; clearInterval(timer); };
-  }, [deck, account.id, jql, sifted, turn]);
+  }, [deck, account.id, jql, sifted, turn, away]);
   const seen = useMemo((): Record<string, Choice[]> => {
     const names = (of: (c: JiraCard) => (string | undefined)[]) => [...new Set(whole.flatMap(of))].filter((n) => n !== undefined).sort().map((n) => ({ value: n, name: n }));
     const people = [...new Map(whole.flatMap((c) => (c.assignee ? [[c.assignee.id, { value: c.assignee.id, name: c.assignee.name }] as const] : []))).values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -397,13 +418,15 @@ function useCards(deck: Deck, account: string, board: number, which: Which | nul
       if (!left()) say(messageOf(why));
     }
   }, [deck, account, board, asked, still]);
+  const away = useContext(Away);
   useEffect(() => { set(null); }, [asked]);
   useEffect(() => {
+    if (away) return;
     let gone = false;
     void read(() => gone);
     const timer = setInterval(() => { if (!document.hidden && !still.current) void read(() => gone); }, EVERY);
     return () => { gone = true; clearInterval(timer); };
-  }, [read, turn, still]);
+  }, [read, turn, still, away]);
   const change = (f: (cards: JiraCard[]) => JiraCard[]) => {
     done.current++;
     set((was) => was && { ...was, cards: f(was.cards) });

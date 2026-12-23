@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AddProject } from "./AddProject";
 import { AgentsPage } from "./Agents";
 import { Others } from "./Started";
@@ -12,20 +12,22 @@ import { Connecting, Failed } from "./Link";
 import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
-import { farOf, sessionsOf, type JiraAccount, type Session } from "./model";
+import { farOf, sessionsOf, type Goal, type JiraAccount, type Session } from "./model";
 import { New, type Picked } from "./New";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
-import { Button, Mark } from "./parts";
+import { Button, Icon, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
 import { NO_REACH, type Reach } from "./github";
 import { WorkPage } from "./WorkPage";
-import { Lists, ListsIn } from "./lists";
+import { FAVOURITES, idOf, Lists, ListsIn } from "./lists";
 import { FinishedPlans, ListPage } from "./ListPage";
 import { PlanIn, type Planning } from "./Plan";
 import { PlannedPage } from "./PlannedPage";
 import { SessionPage } from "./SessionPage";
 import { Sidebar } from "./Sidebar";
+import { TabStrip } from "./TabStrip";
+import { Aside, Away, useTabs, type Tab } from "./tabs";
 
 /** The time, to the minute. */
 function useNow(): number {
@@ -57,8 +59,8 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "agents" }
-  /** `from`: the list it was opened from. */
-  | { at: "work"; issue?: string; site?: string; from?: string }
+  /** `from`: the list it was opened from. `source`: where to look, if not where one was last. */
+  | { at: "work"; issue?: string; site?: string; from?: string; source?: { account: string; project: string; name: string } }
   | { at: "list"; id: string; fresh?: boolean }
   | { at: "finished" }
   | { at: "session"; id: string }
@@ -80,8 +82,13 @@ export function App({ deck, looking, wanted, seen }: {
   seen?: (session: string | null) => void;
 }) {
   const state = useSyncExternalStore(deck.watch, deck.read);
-  const [place, go] = useState<Place>(wanted ? { at: "session", id: wanted.session } : OVERVIEW);
-  useEffect(() => { if (wanted) go({ at: "session", id: wanted.session }); }, [wanted]);
+  const { tabs, on: tabOn, tab, go, aside, turn, close, tell } = useTabs(`cowork.tabs.${looking?.current ?? "here"}`, wanted ? { at: "session", id: wanted.session } : null);
+  const place = tab.place;
+  useEffect(() => {
+    if (!wanted) return;
+    const there = tabs.find((t) => t.place.at === "session" && t.place.id === wanted.session);
+    if (there) turn(there.id); else go({ at: "session", id: wanted.session });
+  }, [wanted]);
   const on = place.at === "session" ? place.id : null;
   useEffect(() => { seen?.(on); }, [seen, on]);
   const now = useNow();
@@ -101,7 +108,7 @@ export function App({ deck, looking, wanted, seen }: {
       const to = looking && wayTo(looking.machines.read(), on.id);
       return to === undefined ? null : () => looking!.visit(to, id);
     },
-  }), [sessions, known, looking]);
+  }), [sessions, known, looking, go]);
 
   // Asked again at every step, because one is connected in a project's settings.
   const [sites_, setJira] = useState<JiraAccount[]>([]);
@@ -125,6 +132,10 @@ export function App({ deck, looking, wanted, seen }: {
   useEffect(() => (connected && jira.length ? lists.begin(jira) : undefined), [lists, connected, sites]);
   useEffect(() => { if (connected && jira.length) void lists.begun(sessions); }, [lists, connected, sites, sessions]);
 
+  // How far a goal of a tracker is, is asked while somebody is at work on it.
+  const followed = JSON.stringify((known?.goals ?? []).filter((g) => g.item && sessions.some((s) => s.task?.goal === g.id && s.status !== "done")).map((g) => ({ site: g.item!.site, key: g.item!.key })));
+  useEffect(() => { if (connected && jira.length) lists.follow(JSON.parse(followed) as { site: string; key: string }[]); }, [lists, connected, sites, followed]);
+
   if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
   if (!known) {
     return state.problem
@@ -138,11 +149,18 @@ export function App({ deck, looking, wanted, seen }: {
     || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
-  const goals = known.goals ?? [];
+  const goals = (known.goals ?? []).map((g): Goal => (g.item ? { ...g, title: gathered.cards[idOf(g.item)]?.title ?? g.title, far: gathered.parts[idOf(g.item)] } : g));
   // A task is shown as its first agent's conversation, or as planned.
   const goTask = (task: string) => {
     const to = sessions.find((s) => s.task?.id === task && !s.agent);
     if (to) go({ at: "session", id: to.id });
+  };
+  /** A tracker's is shown there. One of a chat's plan is shown by what is next in it. */
+  const openGoal = (g: Goal) => {
+    if (g.item && jira.some((a) => a.site === g.item!.site)) return go({ at: "work", issue: g.item.key, site: g.item.site });
+    const of = g.tasks.map((t) => sessions.find((s) => s.task?.id === t && !s.agent)).filter((s): s is Session => !!s);
+    const next = of.find((s) => s.status !== "done") ?? of[0];
+    if (next) go({ at: "session", id: next.id });
   };
   // Any conversation in a workspace makes tasks; only a chat about nothing yet makes a plan.
   const planning: Planning | null = current?.kind === "chat" && current.workspace && known.goals !== null ? {
@@ -160,21 +178,53 @@ export function App({ deck, looking, wanted, seen }: {
       ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
       : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
   } : undefined;
-  const from = here.at === "work" ? gathered.lists?.find((l) => l.id === here.from) : undefined;
+  const signOf = ({ place: p, seen: now }: Tab): { name: string; sign: ReactNode } => {
+    const project = (id?: string | null) => known.workspaces.find((w) => w.id === id)?.name;
+    switch (p.at) {
+      case "session": {
+        const s = sessions.find((s) => s.id === p.id);
+        return s ? { name: s.title, sign: <Mark status={s.status} /> } : { name: "Overview", sign: <Icon name="overview" /> };
+      }
+      case "work": return { name: now?.name ?? p.source?.name ?? "Work", sign: <Icon name={now?.issue ? "issue" : "board"} /> };
+      case "list": return { name: gathered.lists?.find((l) => l.id === p.id)?.name ?? "Overview", sign: <Icon name={p.id === FAVOURITES ? "star" : "checks"} /> };
+      case "agents": return { name: "Agents", sign: <Icon name="tree" /> };
+      case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
+      case "new": return { name: p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
+      case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
+      case "add": return { name: "Add a project", sign: <Icon name="folder" /> };
+      case "machines": return { name: "Machines", sign: <Icon name="machine" /> };
+      default: return { name: "Overview", sign: <Icon name="overview" /> };
+    }
+  };
   return (
     <ListsIn value={lists}>
+    <Aside value={aside}>
     <Elsewhere value={elsewhere}>
     <OpenLink value={pages.open}>
     <FilesOf value={deck.host}>
     <Others value={others}>
     <div className="shell">
       {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} place={here} go={go}
+      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} place={here} go={go}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
         </>} />
-      <main className="stage">
+      <main className={`stage${tabs.length > 1 ? " tabbed" : ""}`}>
+        {tabs.length > 1 && <TabStrip tabs={tabs} on={tabOn} look={signOf} turn={turn} close={close} />}
+        <div className="on-stage">
+        {/* Work is kept as it was left, to come back to the same place. */}
+        {tabs.filter((t) => t.work).map((t) => {
+          const from = gathered.lists?.find((l) => l.id === t.work!.from);
+          const away = t.id !== tabOn || here.at !== "work";
+          return (
+            <div key={t.id} className="kept" data-away={away || undefined}>
+              <Away value={away}>
+                <WorkPage deck={deck} accounts={jira} reach={reach} look={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} now={now} asked={t.work} seen={(s) => tell(t.id, s)} work={work} from={from && { to: from.name, go: () => go({ at: "list", id: from.id }) }} />
+              </Away>
+            </div>
+          );
+        })}
         {here.at === "new" ? (
           <New key={here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} canTask={canTask}
@@ -188,9 +238,7 @@ export function App({ deck, looking, wanted, seen }: {
               added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
-          : here.at === "work" ? (
-            <WorkPage deck={deck} accounts={jira} reach={reach} look={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} now={now} asked={here} work={work} from={from && { to: from.name, go: () => go({ at: "list", id: from.id }) }} />
-          )
+          : here.at === "work" ? null
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} />
           : here.at === "finished" ? <FinishedPlans go={go} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
@@ -204,7 +252,8 @@ export function App({ deck, looking, wanted, seen }: {
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
           : current ? <SessionPage key={current.id} deck={deck} session={current} />
-          : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} goTask={goTask} />}
+          : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
+        </div>
         {pages.problem ? (
           <p className="notice glass" role="alert"><Mark status="failed" label={false} />{pages.problem}<Button look="edged" onClick={pages.close}>Close</Button></p>
         ) : gathered.done ? (
@@ -218,6 +267,7 @@ export function App({ deck, looking, wanted, seen }: {
     </FilesOf>
     </OpenLink>
     </Elsewhere>
+    </Aside>
     </ListsIn>
   );
 }

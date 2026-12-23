@@ -61,6 +61,7 @@ const SUMMARY: &str = "You condense a discussion between a person and an agent i
     Write plain prose or a short list, at most 250 words, in the language the discussion was in. No preamble.";
 
 const OF_GOAL: &str = "This task is one of those of a goal the person planned in a chat with an agent.";
+const OF_ITEM: &str = "This task is one of those of a goal, which is an item in the person's tracker.";
 
 impl Conversations {
     pub fn goals(&self) -> Vec<Goal> {
@@ -259,7 +260,7 @@ impl Conversations {
                 let title = &all.iter().find(|a| &a.id == t)?.title;
                 Some(if t == id { format!("{}. {title} (this one)", n + 1) } else { format!("{}. {title}", n + 1) })
             });
-            told.push(format!("{OF_GOAL} The goal: {}. Its tasks, in order:\n{}", goal.title, steps.collect::<Vec<_>>().join("\n")));
+            told.push(format!("{} The goal: {}. Its tasks, in order:\n{}", if goal.item.is_some() { OF_ITEM } else { OF_GOAL }, goal.title, steps.collect::<Vec<_>>().join("\n")));
             if let Some(summary) = &goal.summary {
                 told.push(format!("What the discussion settled:\n\n<summary>\n{summary}\n</summary>"));
             }
