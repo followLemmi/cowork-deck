@@ -82,9 +82,11 @@ function Permission({ ask, cwd, answer }: Props) {
   const [why, setWhy] = useState("");
   const { sending, problem, reply } = useReply(answer);
   const { command } = ask.input;
+  // What is allowed there holds for the site and not for one step.
+  const browser = ask.tool.startsWith("mcp__cowork__browser_");
   return (
     <form className="ask sheet" onSubmit={(e) => { e.preventDefault(); if (why.trim()) reply({ allow: false, message: why }); }}>
-      <h3><Mark status="needsYou" label={false} />{command ? "Run this command?" : `Use ${toolName(ask.tool)}?`}</h3>
+      <h3><Mark status="needsYou" label={false} />{browser ? "Let it use the browser?" : command ? "Run this command?" : `Use ${toolName(ask.tool)}?`}</h3>
       <By ask={ask} />
       {ask.reason && <p className="dim">{ask.reason}</p>}
       <pre tabIndex={0}>{command ? String(command) : subject(ask.input, cwd) || JSON.stringify(ask.input, null, 2)}</pre>
@@ -92,7 +94,7 @@ function Permission({ ask, cwd, answer }: Props) {
         value={why} onChange={(e) => setWhy(e.target.value)} />
       {problem}
       <div className="go">
-        <Button look="filled" disabled={sending} onClick={() => reply({ allow: true })}>Allow once</Button>
+        <Button look="filled" disabled={sending} onClick={() => reply({ allow: true })}>{browser ? "Let it" : "Allow once"}</Button>
         {ask.canAlways && <Button look="edged" disabled={sending} onClick={() => reply({ allow: true, always: true })}>Allow in this chat</Button>}
         <Button disabled={sending} onClick={() => reply({ allow: false, message: why })}>Don't allow</Button>
       </div>

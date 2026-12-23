@@ -826,6 +826,20 @@ there. Its sandbox is always on; where the system forbids that, the browser does
 go to the page, by their place on the keyboard where they are commands, so `Ctrl+C` works with any layout.
 From a page, `Ctrl+L` is the way back to the window for the keyboard.
 
+**Agents** use the same browser and the same tabs, once a project's rule "Use the project's browser" is on.
+It is off to begin with, and turning it on reaches an agent when its process next starts. The agent opens an address, reads
+the page as lines of text with a number at everything that can be used, clicks, types, chooses, presses
+keys, and takes a picture; it is told the page's errors too. A chat only opens and reads. A reviewer
+gets none of it.
+
+- **Pages of the machine's own `localhost`** need no leave. Any other site is asked about once for each
+  conversation, and so is a tab a person opened: the agent sees that site signed in as the person is. The
+  site is looked at again before anything of a page is told, so a redirect does not lead around the question.
+- **It is seen.** A tab an agent is at says so and names the session. `Stop it` takes the agent off at once,
+  in the middle of what it does, and with that goes everything it was allowed; it has to ask anew.
+- **What is in a password field is never told**, and a file field cannot be used. Text on a page is
+  somebody else's words, and the agent is told to treat it so.
+
 What does not come over yet: sound, the browser's own pickers for dates and colours, its context menu and
 search in a page, pasting pictures, and sites that ask for a password in the browser's own prompt.
 

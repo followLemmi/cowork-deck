@@ -1159,3 +1159,8 @@ div.goes-to .ends .grow { flex: 1; }
 .web progress { width: 160px; height: 4px; flex: none; accent-color: var(--accent); }
 .web .blank { flex: 1; min-height: 0; }
 .web .blank .ports { justify-content: center; margin-top: 8px; }
+.web-agent { border-top: 0; margin: 6px 8px 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, transparent); --state: var(--work); }
+.web-whose { display: flex; gap: 8px; }
+.web-whose > span { flex: none; }
+.web-who { font-weight: 500; color: var(--fg); }
+.web-who:hover { text-decoration: underline; }

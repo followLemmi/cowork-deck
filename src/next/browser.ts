@@ -3,7 +3,13 @@
  *  and what is done to it goes back the same way (`crates/cowork-core/src/browser/view.rs`). */
 import { messageOf, type Host } from "./host";
 
-export interface WebTab { id: string; url: string; title: string }
+export interface WebTab {
+  id: string;
+  url: string;
+  title: string;
+  /** The session whose agent is at it now. */
+  agent?: string;
+}
 /** Whether there is a Chromium to run on that machine. */
 export type Program = { is: "ready" } | { is: "missing" } | { is: "downloading"; done: number; total: number } | { is: "failed"; why: string };
 interface Known { program: Program; tabs: WebTab[]; running: boolean }
@@ -77,6 +83,8 @@ export class Browser {
     this.set({ on: tab.id, ...(known && !known.tabs.some((t) => t.id === tab.id) ? { known: { ...known, tabs: [...known.tabs, tab] } } : {}) });
   });
   readonly close = (tab: string) => this.after(() => this.call("close_tab", { tab }));
+  /** Take the agent that is at a tab off it, and out of the browser. */
+  readonly stopAgent = (tab: string) => this.after(() => this.call("stop_agent_at_tab", { tab }));
   /** Have a Chromium downloaded to that machine. */
   readonly get = () => this.after(() => this.host.call("get_browser"));
   readonly look = (tab: string) => this.call<{ port: number; key: string }>("look_at_tab", { tab, density: devicePixelRatio || 1 });

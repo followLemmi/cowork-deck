@@ -48,6 +48,8 @@ pub fn may(tool: &str, input: &Value) -> Verdict {
         super::spawn::SEND => Verdict::Yes,
         _ if super::spawn::OTHERS.contains(&tool) || super::tracker::READS.contains(&tool) => Verdict::Yes,
         super::tracker::CREATE | super::tracker::MOVE | super::tracker::COMMENT | super::tracker::PART => Verdict::Ask(super::tracker::CHANGE),
+        // Whose [`super::browse`] is, and never this.
+        _ if super::browse::is(tool) => Verdict::No(super::browse::NOT),
         "Skill" => Verdict::Ask("A skill may run commands of its own."),
         _ if READING.contains(&tool) => Verdict::Fine,
         _ if tool.starts_with("mcp__") => Verdict::Ask("This uses a connected service."),
