@@ -133,6 +133,25 @@ fn some(value: Option<String>) -> Option<String> {
 const KEPT: &str = "It looks like a key, and a profile does not keep keys. Give it as the profile's key instead, which says where the key is read from.";
 
 impl Profile {
+    /// Where it sends a project's code to besides its runtime's own servers, in the words
+    /// of a project's rules.
+    pub fn sends_to(&self) -> Vec<String> {
+        const CLOUDS: &[(&str, &str)] = &[("CLAUDE_CODE_USE_BEDROCK", "Amazon Bedrock"), ("CLAUDE_CODE_USE_VERTEX", "Google Vertex AI"), ("CLAUDE_CODE_USE_FOUNDRY", "Microsoft Foundry")];
+        let host = |address: &str| {
+            let rest = address.trim().split_once("://").map_or(address.trim(), |(_, rest)| rest);
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            host.rsplit('@').next().unwrap_or_default().to_ascii_lowercase()
+        };
+        let set = |v: &&Var| !matches!(v.value.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off");
+        let vars = self.env.iter().filter(set).filter_map(|v| {
+            CLOUDS.iter().find(|(name, _)| *name == v.name).map(|(_, cloud)| cloud.to_string()).or_else(|| v.name.ends_with("_BASE_URL").then(|| host(&v.value)))
+        });
+        let mut all: Vec<String> = self.endpoint.iter().map(|e| host(e)).chain(vars).filter(|a| !a.is_empty()).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     /// Tidied, or why it cannot be kept.
     fn checked(mut self, runtimes: &[&str]) -> Result<Profile, String> {
         self.name = self.name.trim().to_string();
@@ -339,6 +358,16 @@ pub fn path(dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_says_where_it_sends_the_code_however_it_is_told_to() {
+        let var = |name: &str, value: &str| Var { name: name.into(), value: value.into() };
+        let own = Profile { env: vec![var("CLAUDE_CODE_USE_BEDROCK", "0"), var("HTTP_TIMEOUT", "5")], ..Profile::default() };
+        assert!(own.sends_to().is_empty());
+        let env = vec![var("ANTHROPIC_BASE_URL", "http://me@LAN:8080/v1"), var("CLAUDE_CODE_USE_VERTEX", "1")];
+        let far = Profile { endpoint: Some("https://OpenRouter.ai/api".into()), env, ..Profile::default() };
+        assert_eq!(far.sends_to(), ["Google Vertex AI", "lan:8080", "openrouter.ai"]);
+    }
 
     const KEY: &str = "sk-ant-api03-Zx8vQ2mN7pL4kR9tY6wE1uI3oP5aS0dF";
 

@@ -63,7 +63,7 @@ function profileOf(d: Draft): Profile {
   return { ...d.profile, endpoint: d.profile.endpoint || null, model: d.profile.model || null, env, credential };
 }
 
-export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
+export function AgentPart({ deck, workspace, changed }: { deck: Deck; workspace: Workspace; changed: () => void }) {
   const machine = useMachine();
   const [read, setRead] = useState<ReadProfiles | null>(null);
   const [draft, edit] = useState<Draft | null>(null);
@@ -87,10 +87,12 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
 
   /** What is chosen, and what the project's rules make of it. */
   const chose = async (name: string, by: string, saved = "") => {
-    const { rules, runtimes } = await deck.readRules(id);
-    const text = rules.runtimes.includes(by) ? `This project's next agents start with ${name}.`
+    const { rules, runtimes, endpoints } = await deck.readRules(id);
+    const to = endpoints?.find(([to, all]) => all.includes(name) && !rules.endpoints?.includes(to))?.[0];
+    const text = rules.runtimes.includes(by) && to ? `${name} is chosen, but this project's rules do not let its code go to ${to}. Allow it above, under Where its code may go.`
+      : rules.runtimes.includes(by) ? `This project's next agents start with ${name}.`
       : `${name} is chosen, but this project's rules do not let ${runtimes.find(([r]) => r === by)?.[1] ?? by} work on it. Allow it above, under Who may work on it.`;
-    say({ text: saved + text, bad: !rules.runtimes.includes(by) });
+    say({ text: saved + text, bad: !rules.runtimes.includes(by) || !!to });
   };
   const choose = async (to: string | null) => {
     try {
@@ -122,6 +124,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
       // One made from a project that had none is what that project was after.
       const mine = !draft!.profile.id && !chosen;
       setRead(mine ? await deck.chooseProfile(id, saved.id) : await deck.readProfiles());
+      changed();
       edit(null);
       if (mine || chosen?.id === saved.id) await chose(saved.name, saved.runtime, "Saved. ");
       else say({ text: "Saved. It holds from the next agent that starts.", bad: false });
@@ -130,6 +133,7 @@ export function AgentPart({ deck, workspace }: { deck: Deck; workspace: Workspac
     }
   };
   const remove = (p: Profile) => deck.removeProfile(p.id).then((read) => {
+    changed();
     setRead(read);
     edit(null);
     say({ text: `${p.name} is removed. Projects that used it go back to ${runtime.name}'s own settings.`, bad: false });

@@ -424,6 +424,25 @@ it("makes a profile for Codex, and says when the project's rules keep it out", a
   expect(agent().querySelector(".profile:last-child .dim")!.textContent).toBe("Codex · its own model · its own login");
 });
 
+it("sends a project's code to another server only once its rules name that", async () => {
+  await click("Settings of relay");
+  const [agent, rules] = [".agent-part", ".rules"].map((s) => () => page.querySelector<HTMLElement>(s)!);
+  const field = (name: string) => [...agent().querySelectorAll(".entry")].find((f) => f.querySelector(".name")?.textContent === name)!.querySelector("input")!;
+  expect(rules().textContent).not.toContain("Where its code may go");
+  await click("New profile", agent());
+  type(field("Name"), "Router");
+  type(field("Endpoint"), "https://openrouter.ai/api");
+  await click("Save the profile", agent());
+  expect(agent().querySelector("[role=alert]")!.textContent).toContain("rules do not let its code go to openrouter.ai");
+  const box = [...rules().querySelectorAll<HTMLInputElement>(".check input")].pop()!;
+  expect(box.closest("label")!.textContent).toBe("openrouter.ai Router");
+  expect(box.checked).toBe(false);
+  await act(async () => { box.click(); });
+  await click("Save the rules", rules());
+  await click("Remove it", (await click("Change Router", agent()), agent()));
+  expect(rules().textContent).toContain("no profile uses it now");
+});
+
 it("shows what each profile has left only where that is the login it uses", async () => {
   await click("Settings of relay");
   const agent = () => page.querySelector<HTMLElement>(".agent-part")!;

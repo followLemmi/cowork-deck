@@ -22,6 +22,7 @@ const text = (recipe: Recipe) => Object.fromEntries(PARTS.map(([key]) => [key, r
 
 export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
   const [read, setRead] = useState<{ draft: Record<keyof Recipe, string>; saved: boolean } | null>(null);
+  const [profiles, anew] = useState(0);
   const [draft, edit] = useState<Record<keyof Recipe, string> | null>(null);
   const [said, say] = useState<{ text: string; bad: boolean } | null>(null);
   const id = workspace.id;
@@ -84,8 +85,8 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
       {!draft && said && <p className="bad" role="alert">{said.text}</p>}
       <TrackerPart deck={deck} workspace={workspace} />
       <ReviewsPart deck={deck} id={id} />
-      <RulesPart deck={deck} id={id} />
-      <AgentPart deck={deck} workspace={workspace} />
+      <RulesPart deck={deck} id={id} profiles={profiles} />
+      <AgentPart deck={deck} workspace={workspace} changed={() => anew((n) => n + 1)} />
       <RemovePart deck={deck} workspace={workspace} />
     </div>
   );
@@ -111,7 +112,7 @@ function RemovePart({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
   );
 }
 
-const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "sessions" | "browser">, string, string])[] = [
+const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "endpoints" | "sessions" | "browser">, string, string])[] = [
   ["push", "Push commits", "git push, from the task's copy"],
   ["pullRequest", "Open a pull request", "gh pr create, and changing one"],
   ["merge", "Merge a pull request", "gh pr merge"],
@@ -122,7 +123,8 @@ const STARTS = [["no", "Off"], ["ask", "Ask me"]] as const;
 const BROWSES = [["no", "Off"], ["on", "On"]] as const;
 const SAYS = [["ask", "Ask me"], ["allow", "Go ahead"]] as const;
 
-function RulesPart({ deck, id }: { deck: Deck; id: string }) {
+/** `profiles` is another number once they changed, and with them where code may be sent. */
+function RulesPart({ deck, id, profiles }: { deck: Deck; id: string; profiles: number }) {
   const [read, setRead] = useState<ReadRules | null>(null);
   const [draft, edit] = useState<Rules | null>(null);
   const [said, say] = useState<{ text: string; bad: boolean } | null>(null);
@@ -136,7 +138,13 @@ function RulesPart({ deck, id }: { deck: Deck; id: string }) {
     return () => { left = true; };
   }, [deck, id]);
 
+  useEffect(() => {
+    if (profiles) void deck.readRules(id).then(({ endpoints }) => setRead((was) => was && { ...was, endpoints }), () => {});
+  }, [deck, id, profiles]);
+
   const changed = !!read && !!draft && JSON.stringify(draft) !== JSON.stringify(read.rules);
+  const known = read?.endpoints ?? [];
+  const servers: [string, string[]][] = [...known, ...(read?.rules.endpoints ?? []).filter((to) => !known.some(([k]) => k === to)).map((to): [string, string[]] => [to, []])];
   const change = (to: Partial<Rules>) => { say(null); edit({ ...draft!, ...to }); };
   const save = () => deck.saveRules(id, draft!).then((read) => {
     setRead(read);
@@ -185,6 +193,19 @@ function RulesPart({ deck, id }: { deck: Deck; id: string }) {
               </label>
             ))}
           </fieldset>
+          {draft.endpoints && servers.length > 0 && (
+            <fieldset className="runtimes">
+              <legend className="name">Where its code may go</legend>
+              <span className="dim">Model servers that your agent profiles use instead of the runtime's own. A session with one that is not ticked is refused before it starts.</span>
+              {servers.map(([to, by]) => (
+                <label key={to} className="check">
+                  <input type="checkbox" checked={draft.endpoints!.includes(to)}
+                    onChange={(e) => change({ endpoints: e.target.checked ? [...draft.endpoints!, to].sort() : draft.endpoints!.filter((r) => r !== to) })} />
+                  {to} <span className="dim">{by.length ? by.join(", ") : "no profile uses it now"}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className="actions">
             <Button look="filled" type="submit" disabled={read.saved && !changed}>{read.saved ? "Save" : "Save the rules"}</Button>
             {said && <span className={said.bad ? "bad" : "dim"} role={said.bad ? "alert" : "status"}>{said.text}</span>}

@@ -1111,6 +1111,7 @@ async fn a_project_s_profile_starts_its_agents_with_its_model_endpoint_and_key()
         ..Profile::default()
     }).unwrap();
     deck.all.choose_profile("w", Some(&profile.id)).unwrap();
+    deck.all.save_rules("w", crate::work::rules::Rules { endpoints: vec!["llm.example.com".into()], ..Default::default() }).unwrap();
     let listed = deck.all.start(Some("w".into()), "hello".into()).unwrap();
     rest(&deck.all.get(&listed.session).unwrap()).await;
     let started = deck.starts().pop().unwrap();
@@ -1149,6 +1150,18 @@ async fn a_project_s_rules_let_a_push_go_ahead_and_keep_a_runtime_out_before_it_
     assert!(deck.all.start_task(Some("w".into()), None, None, "x".into()).is_err());
     assert!(c.send("and again".into(), false).is_err(), "nor goes on");
     assert_eq!(deck.all.tasks().len(), 1, "nothing was made for the refused task");
+
+    // Nor to a server that the rules do not name, though the runtime may.
+    deck.all.save_rules("w", Rules::default()).unwrap();
+    let far = crate::work::profiles::Profile { name: "Router".into(), endpoint: Some("https://openrouter.ai/api".into()), ..Default::default() };
+    let far = deck.all.save_profile(far).unwrap();
+    deck.all.choose_profile("w", Some(&far.id)).unwrap();
+    for why in [deck.all.start(Some("w".into()), "hello".into()).unwrap_err().to_string(), c.send("and again".into(), false).unwrap_err().to_string()] {
+        assert!(why.contains("do not let its code go to openrouter.ai"), "{why}");
+    }
+    let read = deck.all.save_rules("w", Rules { endpoints: vec!["openrouter.ai".into()], ..Rules::default() }).unwrap();
+    assert_eq!(read.endpoints[0].1, ["Router"]);
+    assert!(deck.all.start(Some("w".into()), "hello".into()).is_ok());
     assert!(deck.all.start(None, "about nothing".into()).is_ok(), "a chat about nothing has no project");
 }
 

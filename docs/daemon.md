@@ -640,6 +640,10 @@ are read with `read_rules{workspaceId}` and saved with `save_rules{workspaceId, 
   project allows it, and holds from the agent's next step after a save.
 - **Runtimes.** The ones that may work on the project. A session with any other is refused before
   anything is made for it, with the rule named, and so is the next message to one already running.
+- **Model servers.** Where the project's code may go besides those runtimes' own servers. An agent profile
+  sends it elsewhere by its endpoint, by a variable that ends in `_BASE_URL`, or by one that turns on
+  Bedrock, Vertex AI or Foundry, and each of these is refused until it is ticked, in the same way. What a
+  runtime's own settings files say is not seen here.
 - **Other sessions.** Whether the project's agents may start sessions, which is off until a person turns
   it on. See [Sessions that start sessions](#sessions-that-start-sessions).
 
