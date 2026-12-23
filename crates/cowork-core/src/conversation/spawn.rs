@@ -272,7 +272,7 @@ impl Shared {
                     }
                 },
             };
-            if let (Some(why), Some(p)) = (self.rules(workspace).refuses(runtime.id()), project) {
+            if let (Some(why), Some(p)) = (self.rules(workspace).refuses(runtime.id(), profile.as_ref()), project) {
                 return Err(format!("“{}” cannot be started in {}: {why}", w.title, p.name));
             }
             if w.kind == Kind::Task && project.is_none() {
@@ -288,8 +288,8 @@ impl Shared {
         let all = self.core.workspaces()?;
         Ok(all.iter().filter(|w| !w.path.trim().is_empty()).map(|w| {
             let rules = self.rules(Some(&w.id));
-            let runtimes = self.runtimes.iter().filter(|r| rules.refuses(r.id()).is_none());
-            let profiles = book.profiles.iter().filter(|p| rules.refuses(&p.runtime).is_none());
+            let runtimes = self.runtimes.iter().filter(|r| rules.refuses(r.id(), None).is_none());
+            let profiles = book.profiles.iter().filter(|p| rules.refuses(&p.runtime, Some(p)).is_none());
             let name = |id: &str| self.runtimes.iter().find(|r| r.id() == id).map_or(id.to_string(), |r| r.name().into());
             let usual = book.defaults.get(&w.id).and_then(|id| book.profiles.iter().find(|p| p.id == *id));
             far::Project {

@@ -726,13 +726,17 @@ impl Shared {
             .unwrap_or_else(|| tree::Held { rules: Default::default(), asks: true })
     }
 
-    /// Whether the project's rules let its runtime work on it, before anything begins.
+    /// Whether the project's rules let its agents work on it, before anything begins.
     fn may_run(&self, workspace_id: Option<&str>) -> Result<(), WireError> {
-        self.let_in(workspace_id, &*self.runtime_for(workspace_id)?)
+        self.let_in(workspace_id, &*self.runtime_for(workspace_id)?, None)
     }
 
-    fn let_in(&self, workspace_id: Option<&str>, runtime: &dyn Runtime) -> Result<(), WireError> {
-        self.rules(workspace_id).refuses(runtime.id()).map_or(Ok(()), |why| Err(failed(why)))
+    /// `chosen` is the profile it runs with, if that is not its project's.
+    fn let_in(&self, workspace_id: Option<&str>, runtime: &dyn Runtime, chosen: Option<&str>) -> Result<(), WireError> {
+        // Where there is no project there is no code to send, and one that is gone is
+        // said when it is to start.
+        let profile = workspace_id.and_then(|_| self.profile(workspace_id, runtime.id(), chosen).ok().flatten());
+        self.rules(workspace_id).refuses(runtime.id(), profile.as_ref()).map_or(Ok(()), |why| Err(failed(why)))
     }
 
     /// What an agent started with a profile has in its environment beside the rest:
@@ -1115,7 +1119,7 @@ impl Conversation {
             return Err(gone());
         }
         self.shared.open_for_work()?;
-        self.shared.let_in(st.meta.workspace_id.as_deref(), &*self.runtime)
+        self.shared.let_in(st.meta.workspace_id.as_deref(), &*self.runtime, st.meta.profile.as_deref())
     }
 
     /// Give the agent a message that waited, or need not. It must have nothing to do.
