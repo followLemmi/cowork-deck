@@ -215,6 +215,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             peers.leave().await;
         }
         let _ = std::fs::remove_file(&path);
+        daemon.close_browsers().await;
         let _ = tokio::task::spawn_blocking(move || daemon.stop()).await;
         // Not by returning: that would wait for whatever is still blocked on a
         // network or a process.

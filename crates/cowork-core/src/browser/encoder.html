@@ -1,0 +1,60 @@
+<!doctype html><title>encoder</title><script>
+// A page of the deck's own in the same Chromium: it captures a tab and turns it into
+// video with the browser's encoder, so nothing is shipped or built for each platform.
+// It makes a picture only when it is granted one. Until then a newer one replaces the
+// older, so nothing out of date is ever sent.
+let track, reader, encoder, made, conf = "", held, last, grants = 0, wantKey = true, rate = 3e6, again = 0, run = 0, timer, stamp = 0;
+const going = new Map();
+const say = (o) => deckEncoder(JSON.stringify(o));
+
+async function start(w, h) {
+  const mine = ++run;
+  track?.stop(); held?.close(); last?.close(); held = last = null; wantKey = true; grants = 0; going.clear();
+  const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60, width: { max: w }, height: { max: h } } });
+  if (mine !== run) return stream.getTracks().forEach((t) => t.stop());
+  track = stream.getVideoTracks()[0];
+  reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  (async () => {
+    for (;;) {
+      const { value: f, done } = await reader.read();
+      if (done) return;
+      if (mine !== run) return f.close();
+      held?.close(); held = f; again = 0; make();
+      // Once the page rests, the same picture again: each pass sharpens it.
+      clearInterval(timer);
+      timer = setInterval(() => { if (++again > 4) clearInterval(timer); else make(true); }, 120);
+    }
+  })();
+}
+
+function grant(bits, key) { grants = Math.min(2, grants + 1); rate = bits; if (key) wantKey = true; make(wantKey); }
+function refresh() { wantKey = true; again = 0; make(true); }
+
+function make(same) {
+  if (!grants || (!held && !(same && last))) return;
+  const f = held ?? last.clone();
+  if (held) { last?.close(); last = held.clone(); held = null; }
+  const w = f.displayWidth & ~1, h = f.displayHeight & ~1, r = Math.round(rate / 5e5) * 5e5 || 3e5, want = `${w}x${h}@${r}`;
+  if (!encoder || encoder.state === "closed") { encoder = new VideoEncoder({ output: out, error: (e) => { going.clear(); say({ error: String(e) }); } }); conf = ""; }
+  if (want !== conf) {
+    if (want.split("@")[0] !== conf.split("@")[0]) wantKey = true;
+    encoder.configure({ codec: "vp09.00.40.08", width: w, height: h, bitrate: r, latencyMode: "realtime", framerate: 60, contentHint: "text" });
+    conf = want; made = [w, h];
+  }
+  grants--;
+  const at = ++stamp * 1000, v = new VideoFrame(f, { timestamp: at });
+  going.set(at, [w, h]);
+  encoder.encode(v, { keyFrame: wantKey }); wantKey = false; v.close(); f.close();
+  // It may drop one without a word. Its turn must come back, or the picture stops for
+  // good; and the newest picture must still get through.
+  setTimeout(() => { if (going.delete(at)) { grants++; make(true); } }, 150);
+}
+
+function out(c) {
+  const b = new Uint8Array(c.byteLength); c.copyTo(b);
+  let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
+  const [w, h] = going.get(c.timestamp) ?? made;
+  if (!going.delete(c.timestamp)) grants = Math.max(0, grants - 1);
+  say({ data: btoa(s), key: c.type === "key", w, h });
+}
+</script>
