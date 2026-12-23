@@ -15,15 +15,18 @@
 //! | [`cdp`] | speaking with it |
 //! | [`view`] | one client looking at one tab, over a connection of its own |
 //! | [`flow`] | how many pictures that connection takes |
+//! | [`hands`] | an agent at a tab, and what it may do there |
 //! | [`address`] | what a person types for an address |
 
 pub mod address;
 mod cdp;
 mod flow;
+mod hands;
 pub mod program;
 mod view;
 
 use cdp::Cdp;
+pub use hands::{tools as agent_tools, Did, May, TOLD as TOLD_AGENT};
 use program::Program;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -52,8 +55,17 @@ pub struct Tab {
 #[derive(Debug, Serialize)]
 pub struct State {
     pub program: Program,
-    pub tabs: Vec<Tab>,
+    pub tabs: Vec<Shown>,
     pub running: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    pub tab: Tab,
+    /// The session whose agent is at it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// Where to look at a tab: a port of this machine's `localhost`, and what is said there
@@ -84,6 +96,8 @@ struct Run {
     /// Chromium's name for each tab that is open in it. The rest are only remembered.
     targets: Mutex<HashMap<String, String>>,
     capturing: tokio::sync::Mutex<()>,
+    /// The tabs an agent has had hold of.
+    pages: Mutex<HashMap<String, Arc<hands::Page>>>,
     aside: broadcast::Sender<Aside>,
     /// Who looks at each tab. Letting go of one is what ends it.
     lookers: Mutex<HashMap<String, (u64, oneshot::Sender<()>)>>,
@@ -126,6 +140,12 @@ pub struct Browsers {
     port: tokio::sync::OnceCell<u16>,
     /// Who is let in by which key: when it was given, and to what tab.
     expected: Mutex<HashMap<String, Expected>>,
+    /// What each conversation's agent may do, and where it is.
+    hands: Mutex<HashMap<String, hands::Hand>>,
+    /// How dense the screen is that was last looked at a tab on.
+    density: Mutex<f64>,
+    /// For an agent, who comes on a thread of its own.
+    runtime: Option<tokio::runtime::Handle>,
     /// Another program to run, for the tests.
     program: Option<PathBuf>,
 }
@@ -150,6 +170,7 @@ impl Browsers {
     fn with(dir: PathBuf, changed: impl Fn(&str) + Send + Sync + 'static, program: Option<PathBuf>) -> Arc<Browsers> {
         Arc::new(Browsers {
             dir, changed: Box::new(changed), all: Mutex::default(), getting: Mutex::default(), port: Default::default(), expected: Mutex::default(), program,
+            hands: Mutex::default(), density: Mutex::new(1.0), runtime: tokio::runtime::Handle::try_current().ok(),
         })
     }
 
@@ -179,8 +200,10 @@ impl Browsers {
             Some(failed) => failed,
             None => Program::Missing,
         };
+        let users = self.users(workspace);
         let now = lock(&own.now);
-        Ok(State { program, tabs: now.tabs.clone(), running: now.run.is_some() })
+        let tabs = now.tabs.iter().map(|t| Shown { tab: t.clone(), agent: users.iter().find(|(at, _)| *at == t.id).map(|(_, s)| s.clone()) }).collect();
+        Ok(State { program, tabs, running: now.run.is_some() })
     }
 
     /// Download a Chromium, because a person said so. Goes on by itself.
@@ -247,6 +270,7 @@ impl Browsers {
         if !lock(&own.now).tabs.iter().any(|t| t.id == tab) {
             return Err("That tab is closed.".into());
         }
+        *lock(&self.density) = density;
         let run = self.run(&own, density).await?;
         own.target(&run, tab).await?;
         let port = *self.port.get_or_try_init(|| self.clone().listen()).await?;
@@ -283,7 +307,7 @@ impl Browsers {
         let coming = own.dir.join("downloads");
         let _ = cdp.ask("", "Browser.setDownloadBehavior", json!({ "behavior": "allowAndName", "downloadPath": coming, "eventsEnabled": true })).await;
         let run = Arc::new(Run {
-            cdp, capture, density, targets: Mutex::default(), capturing: Default::default(), aside: broadcast::channel(64).0,
+            cdp, capture, density, targets: Mutex::default(), capturing: Default::default(), pages: Mutex::default(), aside: broadcast::channel(64).0,
             lookers: Mutex::default(), child: Mutex::new(Some(started.child)),
         });
         lock(&own.now).run = Some(run.clone());
@@ -409,6 +433,7 @@ impl Own {
         self.save(&now);
         let run = now.run.clone()?;
         lock(&run.lookers).remove(tab);
+        lock(&run.pages).remove(tab);
         let target = lock(&run.targets).remove(tab)?;
         Some((run, target))
     }

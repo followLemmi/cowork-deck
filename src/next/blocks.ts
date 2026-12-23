@@ -40,7 +40,7 @@ export interface SentOne {
 }
 
 /** The agent's own notes and lookups, which say nothing to a person. */
-const UNSEEN = /^(ToolSearch|TodoWrite|Task(Create|Get|List|Update|Output)|mcp__cowork__list_(projects|sessions))$/;
+const UNSEEN = /^(ToolSearch|TodoWrite|Task(Create|Get|List|Update|Output)|mcp__cowork__(list_(projects|sessions)|browser_tabs))$/;
 
 const START = "mcp__cowork__start_sessions";
 const WAIT = "mcp__cowork__wait_for_sessions";
@@ -122,6 +122,10 @@ const OURS: Record<string, string> = {
   mcp__cowork__stop_session: "Stop a session",
   mcp__cowork__list_issues: "List the issues",
   mcp__cowork__read_issue: "Read an issue",
+  mcp__cowork__browser_open: "Open a page",
+  mcp__cowork__browser_read: "Read a page",
+  mcp__cowork__browser_act: "Use a page",
+  mcp__cowork__browser_screenshot: "Look at a page",
   [CREATE]: "File an issue",
   [MOVE]: "Move an issue",
   [COMMENT]: "Comment on the issue",
@@ -168,6 +172,10 @@ const DID: Record<string, (n: number) => string> = {
   mcp__cowork__stop_session: (n) => `stopped ${n === 1 ? "a session" : `${n} sessions`}`,
   mcp__cowork__list_issues: () => "looked through the issues",
   mcp__cowork__read_issue: (n) => `read ${n === 1 ? "an issue" : `${n} issues`}`,
+  mcp__cowork__browser_open: (n) => `opened ${n === 1 ? "a page" : `${n} pages`}`,
+  mcp__cowork__browser_read: () => "read a page in the browser",
+  mcp__cowork__browser_act: (n) => (n === 1 ? "used a page" : `used a page ${n} times`),
+  mcp__cowork__browser_screenshot: () => "looked at a page",
   [CREATE]: (n) => `filed ${n === 1 ? "an issue" : `${n} issues`}`,
   [COMMENT]: (n) => `wrote ${n === 1 ? "a comment" : `${n} comments`}`,
   [PART]: (n) => `filed ${n === 1 ? "an issue" : `${n} issues`}`,

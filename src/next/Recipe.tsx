@@ -111,7 +111,7 @@ function RemovePart({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
   );
 }
 
-const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "sessions">, string, string])[] = [
+const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "sessions" | "browser">, string, string])[] = [
   ["push", "Push commits", "git push, from the task's copy"],
   ["pullRequest", "Open a pull request", "gh pr create, and changing one"],
   ["merge", "Merge a pull request", "gh pr merge"],
@@ -119,6 +119,7 @@ const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "sessions
   ["containers", "Start containers", "docker run, docker compose up"],
 ];
 const STARTS = [["no", "Off"], ["ask", "Ask me"]] as const;
+const BROWSES = [["no", "Off"], ["on", "On"]] as const;
 const SAYS = [["ask", "Ask me"], ["allow", "Go ahead"]] as const;
 
 function RulesPart({ deck, id }: { deck: Deck; id: string }) {
@@ -160,6 +161,12 @@ function RulesPart({ deck, id }: { deck: Deck; id: string }) {
                 <Choice label={name} hidden value={draft[key]} options={SAYS} onChange={(to) => change({ [key]: to })} />
               </li>
             ))}
+            {draft.browser !== undefined && (
+              <li className="rule">
+                <span className="what"><span className="name">Use the project's browser</span><span className="dim">Pages of its machine's localhost freely. Any other site, and a tab you opened, once you say so</span></span>
+                <Choice label="Use the project's browser" hidden value={draft.browser ? "on" : "no"} options={BROWSES} onChange={(to) => change({ browser: to === "on" })} />
+              </li>
+            )}
             {draft.sessions !== undefined && (
               <li className="rule">
                 <span className="what"><span className="name">Start other sessions</span><span className="dim">In any project. You see who does what, and approve each plan</span></span>

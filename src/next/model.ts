@@ -417,6 +417,8 @@ export interface Rules {
   containers: "ask" | "allow";
   /** Its agents may propose to start other sessions. An older daemon has no such rule. */
   sessions?: boolean;
+  /** Its agents may use the tabs of its browser. An older daemon has no such rule. */
+  browser?: boolean;
   runtimes: string[];
 }
 
