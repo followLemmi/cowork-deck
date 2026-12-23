@@ -19,6 +19,7 @@ import { Button, Icon, Mark } from "./parts";
 import { RoundCard } from "./Round";
 import { atWorkBelow, Others, StopWhich } from "./Started";
 import { ShellPanel, ShellToggle } from "./ShellPanel";
+import { ToBrowser } from "./BrowserPage";
 
 /** How near the end counts as being at it. */
 const NEAR = 80;
@@ -234,6 +235,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         {several && !changes && (
           <Button className="square" aria-label="Agents of this run" title="Agents of this run" aria-pressed={beside} onClick={() => setBeside(!beside)}><Icon name="tree" /></Button>
         )}
+        {s.workspace && !s.agent && <ToBrowser of={s.workspace} go={go} />}
         {inShell && <ShellToggle deck={deck} beside={inShell} />}
         {!task && !s.review && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
         {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}

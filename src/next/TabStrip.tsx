@@ -2,15 +2,15 @@
 import type { KeyboardEvent } from "react";
 import type { ReactNode } from "react";
 import { Icon } from "./parts";
-import type { Tab } from "./tabs";
 
-export function TabStrip({ tabs, on, look, turn, close }: {
-  tabs: Tab[];
-  on: number;
+export function TabStrip<Id extends string | number, T extends { id: Id }>({ label = "Open", tabs, on, look, turn, close }: {
+  label?: string;
+  tabs: T[];
+  on: Id;
   /** What a tab is called, and its sign. */
-  look: (tab: Tab) => { name: string; sign: ReactNode };
-  turn: (id: number) => void;
-  close: (id: number) => void;
+  look: (tab: T) => { name: string; sign: ReactNode };
+  turn: (id: Id) => void;
+  close: (id: Id) => void;
 }) {
   const walk = (e: KeyboardEvent<HTMLElement>, at: number) => {
     const all = e.currentTarget.closest("[role=tablist]")!;
@@ -22,7 +22,7 @@ export function TabStrip({ tabs, on, look, turn, close }: {
     requestAnimationFrame(() => all.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   };
   return (
-    <div className="tab-strip" role="tablist" aria-label="Open">
+    <div className="tab-strip" role="tablist" aria-label={label}>
       {tabs.map((t, at) => {
         const { name, sign } = look(t);
         return (

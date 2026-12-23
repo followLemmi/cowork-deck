@@ -43,6 +43,12 @@ base64 = "0.22"
 iroh = "1.7"
 getrandom = "0.3"
 
+# The browser (ADR-0022): a client looks at a tab over a WebSocket, which `iroh`
+# brings along already, and the archive Chromium is downloaded in.
+tokio-websockets = { version = "0.13", default-features = false, features = ["server", "sha1_smol"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
 # Jira Cloud, whose token is kept in the system's keychain (ADR-0001). The Secret
 # Service is spoken to in Rust, without libdbus.
 ureq = "3"
@@ -56,5 +62,6 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "fastrand"] }
 # `start_paused`, so a test of a ten-second timeout does not take ten seconds.
 tokio = { version = "1", features = ["test-util"] }

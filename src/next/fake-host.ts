@@ -7,6 +7,7 @@
  *  first and then directly. */
 import { fakeChats, HERE, SERVER } from "./fake-chats";
 import { fakeShells } from "./fake-shell";
+import type { Program, WebTab } from "./browser";
 import type { Heard, Host, NotAttached } from "./host";
 import { fakeGithub, HUB } from "./fake-github";
 import { fakeJira } from "./fake-jira";
@@ -118,6 +119,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;
   Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
+  Object.assign(machines, fakeBrowser(ask.get("browser"), (event, data) => tell({ kind: "event", event, data })));
   let losing = ask.has("lose");
   return {
     async attach(heard: (heard: Heard) => void) {
@@ -173,6 +175,34 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     },
     open(url) {
       window.open(url, "_blank", "noreferrer");
+    },
+  };
+}
+
+/** The tabs of a browser. There is no page behind one, so none is ever shown.
+ *  `?browser=missing` is a machine without a Chrome. */
+function fakeBrowser(is: string | null, tell: (event: string, data: unknown) => void): Record<string, (p: Record<string, unknown>) => unknown> {
+  let program: Program = is === "missing" ? { is: "missing" } : { is: "ready" };
+  const tabs = new Map<unknown, WebTab[]>();
+  let made = 0;
+  return {
+    read_browser: ({ workspaceId }) => ({ program, tabs: tabs.get(workspaceId) ?? [], running: false }),
+    add_tab: ({ workspaceId, url }) => {
+      const tab = { id: `tab${++made}`, url: `http://${url}`, title: "" };
+      tabs.set(workspaceId, [...(tabs.get(workspaceId) ?? []), tab]);
+      return tab;
+    },
+    close_tab: ({ workspaceId, tab }) => { tabs.set(workspaceId, tabs.get(workspaceId)!.filter((t) => t.id !== tab)); return null; },
+    look_at_tab: () => { throw { code: "failed", message: "An invented machine shows no pages." }; },
+    list_ports: () => [{ port: 5432, program: "postgres", dir: null }, { port: 5173, program: "node", dir: "/home/dev/work/relay" }],
+    get_browser: () => {
+      const total = 180 * 1024 * 1024;
+      [0.2, 0.6, 1].forEach((far, i) => setTimeout(() => {
+        program = far < 1 ? { is: "downloading", done: total * far, total } : { is: "ready" };
+        tell("browser://changed", { workspaceId: "" });
+      }, 400 * (i + 1)));
+      program = { is: "downloading", done: 0, total: 0 };
+      return null;
     },
   };
 }

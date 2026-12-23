@@ -7,6 +7,7 @@ import { useNoStrayDrops } from "./drop-files";
 import type { Deck, DeckState } from "./deck";
 import type { JiraCard } from "./jira-board";
 import { Elsewhere, usePages } from "./elsewhere";
+import { BrowserPage } from "./BrowserPage";
 import { ChatPage } from "./ChatPage";
 import { Connecting, Failed } from "./Link";
 import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
@@ -67,6 +68,7 @@ export type Place =
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked; several?: Several }
   | { at: "recipe"; workspace: string }
+  | { at: "browser"; workspace: string }
   /** `workspace`: one that has no folder on this machine yet. */
   | { at: "add"; workspace?: string }
   | { at: "machines" };
@@ -152,8 +154,8 @@ export function App({ deck, looking, wanted, seen }: {
   }
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
-  const recipeOf = place.at === "recipe" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
-  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf)
+  const projectOf = place.at === "recipe" || place.at === "browser" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
+  const here = (place.at === "session" && !current) || ((place.at === "recipe" || place.at === "browser") && !projectOf)
     || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
@@ -208,6 +210,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
       case "new": return { name: p.several ? "Start several" : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
+      case "browser": return { name: `Browser of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="globe" /> };
       case "add": return { name: "Add a project", sign: <Icon name="folder" /> };
       case "machines": return { name: "Machines", sign: <Icon name="machine" /> };
       default: return { name: "Overview", sign: <Icon name="overview" /> };
@@ -252,7 +255,8 @@ export function App({ deck, looking, wanted, seen }: {
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
             join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue, site) => go({ at: "work", issue, site })}
             settle={(workspace) => go({ at: "recipe", workspace })} />
-        ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
+        ) : here.at === "recipe" && projectOf ? <RecipePage key={projectOf.id} deck={deck} workspace={projectOf} />
+          : here.at === "browser" && projectOf ? <BrowserPage key={projectOf.id} deck={deck} workspace={projectOf} />
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
               machine={elsewhere ?? undefined}
@@ -272,7 +276,7 @@ export function App({ deck, looking, wanted, seen }: {
             <PlannedPage key={current.id} deck={deck} session={current} sessions={sessions}
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} queue={known.queues?.find((q) => q.tasks.includes(current.task!.id)) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
-          : current ? <SessionPage key={current.id} deck={deck} session={current} />
+          : current ? <SessionPage key={current.id} deck={deck} session={current} go={go} />
           : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
         </div>
         {pages.problem ? (

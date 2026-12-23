@@ -12,6 +12,8 @@
 pub mod activity;
 pub mod boot;
 #[cfg(unix)]
+pub mod browser;
+#[cfg(unix)]
 pub mod conversation;
 pub mod core;
 #[cfg(unix)]
