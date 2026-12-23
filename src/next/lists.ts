@@ -198,8 +198,12 @@ export class Lists {
   readonly saw = (site: string, card: JiraCard, parts?: number) => {
     const w = whereOf(site, card);
     const item = this.state.lists?.flatMap((l) => l.items).find((i) => i.key === w.key && i.site === w.site);
-    if (!item) return;
     const id = idOf(w);
+    if (!item) {
+      // A goal is in no list, and what it is like is known by the same card.
+      if (this.goals.some((g) => idOf(g) === id)) this.set({ cards: { ...this.state.cards, [id]: card } });
+      return;
+    }
     const { [id]: _, ...told } = this.state.told;
     const seen = { updated: card.updated, parts: parts ?? this.state.parts[id]?.total ?? item.seen?.parts ?? 0 };
     this.set({ told, cards: { ...this.state.cards, [id]: card } });
