@@ -290,6 +290,8 @@ export class Deck {
   /** Say something to one, on whichever machine it is. */
   readonly tellAgent = ({ session, machine }: Agent, text: string) =>
     machine ? this.host.call("say_far", { session, text }) : this.host.call("send_message", { session, text, files: [], now: false });
+  /** Send a person's words and files to a session. Its agent gets to them when it is done. */
+  readonly say = (session: string, text: string, files: string[]) => this.host.call("send_message", { session, text, files, now: false });
   /** Stop one, and all it started if they are meant too. */
   readonly stopAgent = ({ session, machine }: Agent, below: boolean) => this.host.call(machine ? "stop_far" : "stop_conversation", { session, below });
   readonly saveProfile = (profile: Profile) => this.host.call<Profile>("save_profile", { profile });

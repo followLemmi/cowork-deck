@@ -1152,6 +1152,24 @@ div.goes-to .ends .grow { flex: 1; }
 .web-ask p { color: var(--mid); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .web-ask > div { display: flex; justify-content: flex-end; gap: 8px; }
 .web-ask[data-over] { box-shadow: inset 0 0 0 2px var(--accent), var(--shadow); }
+.web-bar .button.square[aria-pressed="true"] { color: var(--accent); }
+.web-point, .web-aim { position: absolute; inset: 0; z-index: 2; outline: none; }
+.web-aim { z-index: 0; cursor: crosshair; touch-action: none; }
+.web-point[data-taken] .web-aim { cursor: default; }
+.web-mark { position: absolute; border-radius: 3px; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 1.5px var(--accent); pointer-events: none; }
+.web-point[data-taken] .web-mark { background: none; box-shadow: 0 0 0 2px var(--accent), 0 0 0 9999px rgb(0 0 0 / 0.28); }
+.web-mark span { position: absolute; bottom: 100%; left: -1.5px; max-width: 320px; margin-bottom: 4px; padding: 2px 7px; border-radius: 6px; background: var(--accent-fill); color: var(--on-accent); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.web-mark span[data-in] { top: 100%; bottom: auto; margin: 4px 0 0; }
+.web-hint { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 9px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2), var(--shadow); font-size: 13px; pointer-events: none; }
+.web-about[data-low] { top: auto; bottom: 16px; }
+.web-about textarea { height: auto; padding: 8px 11px; resize: none; }
+.web-part { justify-content: start !important; align-items: center; gap: 10px !important; min-width: 0; }
+.web-part img { flex: none; width: 88px; height: 56px; object-fit: contain; border-radius: 7px; background: var(--hover); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.web-part .what { display: grid; min-width: 0; font-size: 13px; }
+.web-part .name { font-weight: 500; }
+.web-to { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.web-to select { width: 100%; height: 30px; padding: 0 24px 0 10px; border-radius: 9px; background: var(--hover); font-size: 13px; text-overflow: ellipsis; appearance: none; }
+.web-to .icon { position: absolute; right: 8px; width: 12px; transform: rotate(90deg); pointer-events: none; }
 .web-line { flex: none; display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 4px 8px 4px 14px; border-top: 0.75px solid var(--line); font-size: 13px; }
 .web-line > span:not(.mark) { flex: 1; min-width: 0; color: var(--mid); }
 .web-line strong { max-width: 40%; font-weight: 500; }
