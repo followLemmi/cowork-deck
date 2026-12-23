@@ -227,7 +227,7 @@ impl Daemon {
         std::thread::spawn(move || loop {
             if notices::read(&daemon.core.store().dir).level != notices::Level::None {
                 for i in daemon.core.lists.due(chrono::Local::now().naive_local()).unwrap_or_default() {
-                    if daemon.core.jira.is_done(&i.which.site, &i.which.key) {
+                    if daemon.core.is_done(&i.which.site, &i.which.key) {
                         continue;
                     }
                     say(&i.title, &i.note.map_or_else(|| format!("You asked to be reminded · {}", i.which.key), |n| format!("{n} · {}", i.which.key)));

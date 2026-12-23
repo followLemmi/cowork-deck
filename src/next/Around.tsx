@@ -5,6 +5,7 @@ import { filesIn, sizeOf, upload } from "./attach";
 import type { Deck } from "./deck";
 import { Face } from "./Face";
 import { FieldInput, type Whose } from "./FieldInput";
+import { shortKey } from "./github";
 import { messageOf } from "./host";
 import type { JiraChange, JiraComment, JiraRelation, JiraSpent, OpenedIssue } from "./jira-board";
 import type { Chosen, JiraField } from "./jira-fields";
@@ -58,7 +59,7 @@ export function Links({ whose, issue, busy, does, show }: Beside & { whose: Whos
         <ul className="sheet">
           {issue.links.map(({ id, how, card: c }) => (
             <li key={id} className="jira-linked">
-              <button type="button" className="jira-row" onClick={() => show(c.key)}><span className="dim">{how} <span className="mono">{c.key}</span></span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span></button>
+              <button type="button" className="jira-row" onClick={() => show(c.key)}><span className="dim">{how} <span className="mono">{c.key.startsWith(`${issue.card.project}#`) ? shortKey(c.key) : c.key}</span></span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span></button>
               <Button className="square quiet" aria-label={`Remove the link to ${c.key}`} title="Remove the link" disabled={busy} onClick={() => void does(() => deck.unlinkJira(account.id, id))}><Icon name="close" /></Button>
             </li>
           ))}

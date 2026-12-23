@@ -9,6 +9,7 @@ import type { Changes, Patch, Written } from "./changes";
 import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraRelation, JiraSpent, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
+import type { Reach } from "./github";
 import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
@@ -239,6 +240,8 @@ export class Deck {
   readonly jiraChanges = (account: string, key: string): Promise<JiraChange[]> => this.host.call("list_jira_changes", { account, key });
   readonly jiraTime = (account: string, key: string): Promise<JiraSpent[]> => this.host.call("list_jira_time", { account, key });
   readonly logJiraTime = (account: string, key: string, time: string, note: string): Promise<void> => this.host.call("log_jira_time", { account, key, time, note });
+  /** The accounts of GitHub, and which projects here are copies of what. */
+  readonly reachGithub = (): Promise<Reach> => this.host.call("reach_github");
   /** The workspace that work from a Jira project was last begun in. */
   readonly jiraCode = (account: string, project: string): Promise<string | null> => this.host.call("read_jira_code", { account, project });
   /** Set the one tracker of a workspace, or none. Moves nothing. */

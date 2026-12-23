@@ -21,6 +21,7 @@ pub mod gh;
 pub mod gh_pr;
 pub mod helpers;
 pub mod hooks;
+pub mod hub;
 pub mod instance;
 pub mod jira;
 pub mod listener;

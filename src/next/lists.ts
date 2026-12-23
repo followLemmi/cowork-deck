@@ -2,6 +2,7 @@
  *  is on record says which they are; the rest is read from the tracker. */
 import { createContext, useContext, useSyncExternalStore } from "react";
 import type { Deck } from "./deck";
+import { hubNamed } from "./github";
 import { messageOf } from "./host";
 import type { JiraCard, Parts } from "./jira-board";
 import type { JiraAccount, Session } from "./model";
@@ -46,6 +47,8 @@ export const whereOf = (site: string, card: { key: string }): Where => ({ site, 
 const bare = ({ site, key }: Where): Where => ({ site, key });
 /** Which issue an address is of. */
 export function issueAt(url: string | null | undefined): Where | null {
+  const hub = hubNamed(url ?? "");
+  if (hub) return bare(hub);
   const found = /^https:\/\/([^/]+)\/browse\/([A-Z][A-Z0-9_]*-\d+)$/.exec(url ?? "");
   return found && { site: found[1], key: found[2] };
 }
@@ -252,7 +255,7 @@ export class Lists {
       return at < 0 ? [] : [{ item: list.items[at], next: list.items.slice(at + 1).find((i) => !all.some((o) => idOf(o) === idOf(i))) }];
     });
     for (const { item } of was) if (!await this.act("take_from_list", { list: id, item: bare(item) })) return;
-    if (was.length) this.say(`${was.length === 1 ? was[0].item.key : `${was.length} issues`} taken out of ${list.name}. ${was.length === 1 ? "It is" : "They are"} as before in Jira.`, () => void (async () => {
+    if (was.length) this.say(`${was.length === 1 ? was[0].item.key : `${was.length} issues`} taken out of ${list.name}. ${was.length === 1 ? "It is" : "They are"} as before in ${was[0].item.key.includes("/") ? "GitHub" : "Jira"}.`, () => void (async () => {
       for (const { item, next } of was) await this.act("put_in_list", { list: id, items: [item], before: next ? bare(next) : null });
       void this.look();
     })());

@@ -5,6 +5,7 @@ import { Comment, Files, History, Links, Time, useFiles } from "./Around";
 import type { Deck } from "./deck";
 import { Star, ToPlan } from "./Listed";
 import { useLists } from "./lists";
+import { isMilestone, longKey, shortKey, trackerOf } from "./github";
 import { messageOf } from "./host";
 import { FieldInput, type Whose } from "./FieldInput";
 import { timeOf, type JiraCard, type JiraMove, type OpenedIssue } from "./jira-board";
@@ -99,13 +100,16 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
   const card = issue?.card;
   const beside = issue && { deck, account: at, id, issue, busy, does, when };
   const files = useFiles({ deck, account: at, id, does });
-  const over = useDrop(card ? files.drop : null);
+  const over = useDrop(card && !issue?.lacks?.includes("files") ? files.drop : null);
   const begin = card && work?.(card);
   const whose: Whose | null = card ? { deck, account, project: card.project, of: id } : null;
   const field = (name: string) => fields?.find((f) => f.id === name);
   const save = (f: JiraField, to: FieldValue) => does(() => deck.editJira(at, id, [givenOf(f, to)]));
   const [title, body] = [field("summary"), field("description")];
-  const own = ["summary", "description", "assignee", "parent"];
+  const own = ["summary", "description", "assignee", "assignees", "parent"];
+  const tracker = trackerOf(at);
+  const has = (what: string) => !issue?.lacks?.includes(what);
+  const all_ = field("assignees");
   const facts = (fields ?? []).filter((f) => !own.includes(f.id) && f.kind !== "other" && (f.kind !== "text" || !f.rough || !isEmpty(f.value)));
   const [full, empty] = [facts.filter((f) => !isEmpty(f.value)), facts.filter((f) => isEmpty(f.value))];
   const up = field("parent");
@@ -121,7 +125,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
     <section className="jira-issue scroll" data-over={over || undefined} aria-label={id} tabIndex={-1} ref={pane} onKeyDown={(e) => { if (e.key === "Escape" && !text && !draft) back.go(); }}>
       <header>
         <Button className="back" onClick={back.go}><Icon name="chevron" />{back.to}</Button>
-        <span className="mono dim">{card ? <Link to={card.url}>{id}</Link> : id}</span>
+        <span className="mono dim">{card ? <Link to={card.url}>{longKey(id)}</Link> : longKey(id)}</span>
       </header>
       {!card && !problem && <p className="dim" role="status">Reading it.</p>}
       {card && whose && (
@@ -143,7 +147,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
             <span className="dim">{[!field("issuetype") && card.kind, !full.length && card.priority].filter(Boolean).join(" · ")}</span>
             <span className="grow" />
             {title && !draft && <Button onClick={() => redraft({ title: card.title, body: issue.body })}>Edit</Button>}
-            <Button aria-pressed={issue.watched} title={issue.watched ? "Jira tells you of what happens to it" : "Be told by Jira of what happens to it"} disabled={busy} onClick={() => void does(() => deck.watchJira(at, id, !issue.watched))}>{issue.watched ? "Watching" : "Watch"}</Button>
+            {has("watch") && <Button aria-pressed={issue.watched} title={issue.watched ? `${tracker} tells you of what happens to it` : `Be told by ${tracker} of what happens to it`} disabled={busy} onClick={() => void does(() => deck.watchJira(at, id, !issue.watched))}>{issue.watched ? "Watching" : "Watch"}</Button>}
             <Star site={account.site} card={card} />
             <ToPlan site={account.site} cards={[card]} />
             <Button onClick={() => add(card)}>Add a part</Button>
@@ -153,12 +157,12 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
           {/* Said here, since what was pressed is here and the end of the page is not. */}
           {problem && <p className="bad" role="alert">{problem}</p>}
           <dl className="facts sheet">
-            <div><dt>Assignee</dt><dd>{who
+            {all_ ? <Row whose={whose} field={all_} busy={busy} save={save} /> : !isMilestone(id) && <div><dt>Assignee</dt><dd>{who
               ? <FieldInput whose={whose} plain field={{ ...who, required: false }} value={whom} change={() => {}} disabled={busy} settle={(to) => void does(() => deck.assignJira(at, id, (to as { id: string } | null)?.id ?? null))} />
-              : whom ? <span className="by"><Face deck={deck} name={whom.name} picture={whom.picture} />{whom.name}</span> : "Nobody"}</dd></div>
+              : whom ? <span className="by"><Face deck={deck} name={whom.name} picture={whom.picture} />{whom.name}</span> : "Nobody"}</dd></div>}
             {(card.parent || up) && (
               <div><dt>Part of</dt><dd className="jira-parent">
-                {card.parent && <button type="button" className="jira-link" onClick={() => show(card.parent!.key)}>{card.parent.key} {card.parent.title}</button>}
+                {card.parent && <button type="button" className="jira-link" onClick={() => show(card.parent!.key)}>{shortKey(card.parent.key)} {card.parent.title}</button>}
                 {up && <Fact key={card.parent?.key} whose={whose} field={{ ...up, name: "Part of", value: null }} busy={busy} save={save} said={card.parent && "Change"} drop={card.parent && !up.required ? () => void save(up, null) : undefined} />}
               </dd></div>
             )}
@@ -172,7 +176,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
             ? (
               <form className="jira-draft" onSubmit={(e) => { e.preventDefault(); if (draft.title.trim() && !busy) void rewrite(); }}>
                 {body && !body.rough && <textarea aria-label="Description" rows={12} placeholder="Describe it. Markdown works." disabled={busy} value={draft.body} onChange={(e) => redraft({ ...draft, body: e.target.value })} />}
-                {body?.rough && <><p className="dim">The description has things in it that would be lost here, like a table, a picture or somebody's name. <Link to={card.url}>Change it in Jira</Link>.</p><div className="md"><Markdown text={issue.body} /></div></>}
+                {body?.rough && <><p className="dim">The description has things in it that would be lost here, like a table, a picture or somebody's name. <Link to={card.url}>Change it in {tracker}</Link>.</p><div className="md"><Markdown text={issue.body} /></div></>}
                 <div className="ends"><Button onClick={() => redraft(null)}>Cancel</Button><Button look="filled" type="submit" disabled={busy || !draft.title.trim()}>Save</Button></div>
               </form>
             )
@@ -180,23 +184,23 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
           {parts.length > 0 && (
             <section>
               <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span></h3>
-              <Outline deck={deck} account={at} site={account.site} cards={parts.map((p) => ({ ...p, parent: undefined }))} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
+              <Outline deck={deck} account={at} site={account.site} of={id} cards={parts} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
             </section>
           )}
-          <Links {...beside!} whose={whose} show={show} />
-          <Files {...beside!} files={files} />
-          <section>
+          {has("links") && <Links {...beside!} whose={whose} show={show} />}
+          {has("files") && <Files {...beside!} files={files} />}
+          {has("comments") && <section>
             <h3>Comments</h3>
-            {issue.earlier > 0 && <p className="dim">{issue.earlier} older {issue.earlier === 1 ? "one is" : "ones are"} in <Link to={card.url}>Jira</Link>.</p>}
+            {issue.earlier > 0 && <p className="dim">{issue.earlier} older {issue.earlier === 1 ? "one is" : "ones are"} in <Link to={card.url}>{tracker}</Link>.</p>}
             {issue.comments.map((c) => <Comment key={c.id} {...beside!} comment={c} />)}
             <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) void does(() => deck.commentJira(at, id, text)).then((ok) => { if (ok) write(""); }); }}>
               <textarea aria-label="Comment" rows={3} placeholder="Write a comment" value={text} onChange={(e) => write(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form!.requestSubmit(); }} />
               <Button look="edged" type="submit" disabled={busy || !text.trim()}>Comment</Button>
             </form>
-          </section>
-          <Time {...beside!} />
-          <History {...beside!} />
+          </section>}
+          {has("time") && <Time {...beside!} />}
+          {has("history") && <History {...beside!} />}
         </>
       )}
       {problem && !card && <p className="bad" role="alert">{problem}</p>}
