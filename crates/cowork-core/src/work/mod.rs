@@ -92,6 +92,9 @@ pub struct Task {
     /// What it is to start from, while nobody has begun it (ADR-0029).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned: Option<Planned>,
+    /// How far its issue was last moved for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<crate::jira::ways::Stage>,
 }
 
 /// A task that is made but not begun.
@@ -234,14 +237,14 @@ impl Tasks {
     }
 
     /// Note down a new task. Its copy is made when somebody is to work in it.
-    pub fn add(&self, title: String, workspace_id: String, project: &Path, chat: Option<String>) -> Result<Task, String> {
+    pub fn add(&self, title: String, workspace_id: String, project: &Path, chat: Option<String>, mark: Option<&str>) -> Result<Task, String> {
         let id = ulid::Ulid::generate().to_string();
         // One at a time, so that no two are given the same folder.
         let mut all = lock(&self.all);
         let taken: Vec<String> = all.values().map(|e| lock(&e.task).copy.path.clone()).collect();
-        let copy = copy::plan(project, &title, &id, &taken)?;
+        let copy = copy::plan(project, mark, &title, &id, &taken)?;
         let started_ms = chrono::Utc::now().timestamp_millis();
-        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, round: None, pull: None, waiting: None, issue: None, helpers: Vec::new(), goal: None, planned: None };
+        let task = Task { id: id.clone(), title, workspace_id, started_ms, done_ms: None, chat, copy, port: None, checked: None, round: None, pull: None, waiting: None, issue: None, helpers: Vec::new(), goal: None, planned: None, stage: None };
         self.save(&task)?;
         all.insert(id, Entry::of(task.clone()));
         Ok(task)
@@ -396,6 +399,11 @@ impl Tasks {
             task.started_ms = chrono::Utc::now().timestamp_millis();
         })?;
         had.ok_or_else(|| "this task is begun already".to_string())
+    }
+
+    /// Its issue was moved for this stage, or did not have to be.
+    pub fn at_stage(&self, id: &str, stage: crate::jira::ways::Stage) -> Result<(), String> {
+        self.change(id, |task| task.stage = Some(stage))
     }
 
     /// It is one of the tasks of a goal.
@@ -591,7 +599,7 @@ mod tests {
     fn a_finished_task_leaves_its_branch_and_can_be_taken_up_again() {
         let (dir, shop) = project();
         let all = tasks(dir.path());
-        let task = all.add("Fix".into(), "w".into(), &shop.join("api"), None).unwrap();
+        let task = all.add("Fix".into(), "w".into(), &shop.join("api"), None, None).unwrap();
         assert!(all.take_up(&task.id, &[], None, &task.copy.path).unwrap().note.is_some());
         let path = PathBuf::from(&task.copy.path);
         assert!(task.copy.folder().ends_with("shop-tasks/fix/api/"));
@@ -616,7 +624,7 @@ mod tests {
         let (dir, shop) = project();
         let all = tasks(dir.path());
         let add = |title: &str| {
-            let task = all.add(title.into(), "w".into(), &shop, None).unwrap();
+            let task = all.add(title.into(), "w".into(), &shop, None, None).unwrap();
             all.take_up(&task.id, &[], None, &task.copy.path).unwrap();
             task
         };
@@ -647,7 +655,7 @@ mod tests {
             setup: vec!["echo \"$COWORK_PORT\" > port".into()],
             checks: vec!["test -f port".into(), "false".into()],
         };
-        let task = all.add("Ready".into(), "w".into(), &shop.join("api"), None).unwrap();
+        let task = all.add("Ready".into(), "w".into(), &shop.join("api"), None, None).unwrap();
         assert!(all.check(&task.id, &recipe, &[]).unwrap_err().contains("not there"));
         let taken = all.take_up(&task.id, &[], Some(&recipe), &task.copy.path).unwrap();
         assert!(taken.port > 0 && taken.agent.is_none());
@@ -660,7 +668,7 @@ mod tests {
         assert_eq!(tasks(dir.path()).get(&task.id).unwrap().checked, Some(checked));
         assert!(all.check(&task.id, &Recipe::default(), &[]).unwrap_err().contains("no checks"));
 
-        let other = all.add("Other".into(), "w".into(), &shop, None).unwrap();
+        let other = all.add("Other".into(), "w".into(), &shop, None, None).unwrap();
         assert_ne!(all.take_up(&other.id, &[], None, &other.copy.path).unwrap().port, taken.port);
     }
 
@@ -668,7 +676,7 @@ mod tests {
     fn two_begun_at_once_have_a_folder_each() {
         let (dir, shop) = project();
         let all = tasks(dir.path());
-        let copies: Vec<_> = (0..3).map(|_| all.add("Same".into(), "w".into(), &shop, None).unwrap().copy.path).collect();
+        let copies: Vec<_> = (0..3).map(|_| all.add("Same".into(), "w".into(), &shop, None, None).unwrap().copy.path).collect();
         assert!(copies[0] != copies[1] && copies[1] != copies[2]);
     }
 }

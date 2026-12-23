@@ -861,7 +861,7 @@ impl Conversations {
         };
         let title: String = wanted.title.trim().chars().take(super::TITLE).collect();
         let work = match (wanted.kind, &workspace_id) {
-            (Kind::Task, Some(id)) => Some(self.shared.tasks.add(title.clone(), id.clone(), Path::new(&cwd), None).map_err(failed)?),
+            (Kind::Task, Some(id)) => Some(self.shared.tasks.add(title.clone(), id.clone(), Path::new(&cwd), None, None).map_err(failed)?),
             _ => None,
         };
         let task = work.as_ref().map(|t| t.id.clone());

@@ -46,7 +46,16 @@ struct Site {
     /// What the account may not do in SHOP.
     lacks: Vec<&'static str>,
     locked: bool,
+    /// Issues go from state to state, and there is a review.
+    flows: bool,
     issues: Vec<Value>,
+}
+
+impl Site {
+    fn go(&mut self, key: &str, name: &str) {
+        let status = &mut self.issues.iter_mut().find(|i| i["key"] == key).unwrap()["fields"]["status"];
+        *status = json!({ "name": name, "statusCategory": { "key": if name == "Done" { "done" } else { "indeterminate" } } });
+    }
 }
 
 pub(crate) struct FakeJira {
@@ -72,7 +81,7 @@ impl FakeJira {
         let issues = vec![
             issue("SHOP-1", "The pill blinks", "To Do", false), issue("SHOP-2", "Old", "Done", true), issue("BANK-1", "The vault is open", "To Do", false),
         ];
-        let like = Arc::new(Mutex::new(Site { token: GOOD.into(), gateway: None, lacks: Vec::new(), locked: false, issues }));
+        let like = Arc::new(Mutex::new(Site { token: GOOD.into(), gateway: None, lacks: Vec::new(), locked: false, flows: false, issues }));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let (l, a) = (like.clone(), asked.clone());
         std::thread::spawn(move || {
@@ -90,6 +99,18 @@ impl FakeJira {
             let part = like.issues.iter_mut().find(|i| i["key"] == key).unwrap();
             part["fields"]["parent"] = json!({ "key": parent, "fields": { "summary": title } });
         });
+    }
+
+    pub fn flows(&self) {
+        self.change(|like| like.flows = true);
+    }
+
+    pub fn state_of(&self, key: &str) -> String {
+        lock(&self.like).issues.iter().find(|i| i["key"] == key).unwrap()["fields"]["status"]["name"].as_str().unwrap().to_string()
+    }
+
+    pub fn set_state(&self, key: &str, name: &str) {
+        self.change(|like| like.go(key, name));
     }
 
     pub fn has(&self, key: &str, title: &str) {
@@ -140,7 +161,7 @@ fn serve(stream: std::net::TcpStream, like: &Mutex<Site>, asked: &Mutex<Vec<(Str
         let body = serde_json::from_slice(&body).unwrap_or_else(|_| if body.is_empty() { Value::Null } else { json!(String::from_utf8_lossy(&body)) });
         let who = String::from_utf8(base64::Engine::decode(&base64::prelude::BASE64_STANDARD, auth).unwrap()).unwrap();
         lock(asked).push((method.clone(), path.clone(), body.clone()));
-        let (status, more, answer) = answer(&lock(like), &method, &path, &body, &who);
+        let (status, more, answer) = answer(&mut lock(like), &method, &path, &body, &who);
         let answer = match answer {
             Value::Null => String::new(),
             // A file, and not JSON.
@@ -151,7 +172,7 @@ fn serve(stream: std::net::TcpStream, like: &Mutex<Site>, asked: &Mutex<Vec<(Str
     }
 }
 
-fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u16, &'static str, Value) {
+fn answer(like: &mut Site, method: &str, path: &str, body: &Value, who: &str) -> (u16, &'static str, Value) {
     let ok = |v: Value| (200, "", v);
     let none = |why: &str| (404, "", json!({ "errorMessages": [why], "errors": {} }));
     if let Some(face) = path.strip_prefix("/face/") {
@@ -192,7 +213,7 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         }
         ("GET", ["project", "SHOP", "statuses"]) => {
             let of = |names: &[&str]| json!({ "statuses": names.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>() });
-            ok(json!([of(&["To Do", "In Progress", "Done"]), of(&["To Do", "Done"])]))
+            ok(json!([of(if like.flows { &["To Do", "In Progress", "In Review", "Done"] } else { &["To Do", "In Progress", "Done"] }), of(&["To Do", "Done"])]))
         }
         ("POST", ["search", "jql"]) => {
             let jql = body["jql"].as_str().unwrap();
@@ -285,6 +306,17 @@ fn answer(like: &Site, method: &str, path: &str, body: &Value, who: &str) -> (u1
         ("GET", ["issue", _, "worklog"]) => ok(json!({ "worklogs": [{ "author": { "displayName": "Ann" }, "started": "2026-12-02", "timeSpent": "2h", "comment": adf::from_markdown("The *hard* half") }] })),
         ("POST", ["issue", _, "worklog"]) => (201, "", json!({ "id": "1" })),
         ("POST", ["issue", _, "comment"]) => (201, "", json!({ "id": "3", "author": { "displayName": "Ann" }, "created": "2026-12-04T10:00:00.000+0100", "body": body["body"] })),
+        // Done is reached from a review only, and asks for nothing.
+        ("GET", ["issue", key, "transitions"]) if like.flows => {
+            let now = like.issues.iter().find(|i| i["key"] == *key).unwrap()["fields"]["status"]["name"].clone();
+            let all = [("21", "In Progress"), ("22", "In Review"), ("23", "Done")].into_iter().filter(|(n, _)| *n != "23" || now == "In Review");
+            ok(json!({ "transitions": all.map(|(id, name)| json!({ "id": id, "to": { "id": id, "name": name, "statusCategory": { "key": "new" } } })).collect::<Vec<_>>() }))
+        }
+        ("POST", ["issue", key, "transitions"]) if like.flows => {
+            let to = match body["transition"]["id"].as_str() { Some("21") => "In Progress", Some("22") => "In Review", _ => "Done" };
+            like.go(key, to);
+            (204, "", Value::Null)
+        }
         ("GET", ["issue", _, "transitions"]) => ok(json!({ "transitions": [
             { "id": "11", "name": "Start", "to": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } }, "fields": { "resolution": { "required": false, "name": "Resolution", "schema": { "type": "resolution" } } } },
             { "id": "12", "name": "Close", "to": { "id": "6", "name": "Closed", "statusCategory": { "key": "done" } }, "fields": {

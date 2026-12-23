@@ -114,7 +114,7 @@ impl Conversations {
         let brief = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).unwrap_or_else(|| "Do what the issue asks.".into());
         let mut ids: Vec<String> = Vec::new();
         let made = read.iter().zip(&parts).zip(&folders).try_for_each(|((r, part), folder)| {
-            let task = self.shared.tasks.add(r.card.title.clone(), part.workspace_id.clone(), Path::new(folder), None)?;
+            let task = self.shared.tasks.add(r.card.title.clone(), part.workspace_id.clone(), Path::new(folder), None, super::stages::mark_of(&r.card.path).as_deref())?;
             ids.push(task.id.clone());
             self.shared.tasks.link_issue(&task.id, issue_of(&r.card))?;
             // Planned first, so that nobody takes it for one that is at work.

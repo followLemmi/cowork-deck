@@ -1101,3 +1101,18 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .steps-of h3 .choice + .button { margin-left: 0; }
 .batch .choice, .steps-of h3 .choice { display: flex; align-items: center; gap: 8px; }
 .steps-of h3 .segments button { height: 22px; }
+
+/* --- where issues go by themselves --- */
+p.goes-to { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; }
+.blank.new p.goes-to { justify-content: center; max-width: none; }
+.goes-to b { font-weight: 550; color: var(--fg); }
+div.goes-to { padding: 14px 16px; font-size: 13.5px; }
+div.goes-to.sheet > :not(:first-child) { border: 0; margin-top: 10px; }
+.blank div.goes-to { width: min(560px, 100%); text-align: left; color: var(--fg); }
+div.goes-to > p { color: var(--mid); max-width: none; }
+div.goes-to label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+div.goes-to .pick { position: relative; display: flex; align-items: center; }
+div.goes-to .pick .icon { position: absolute; right: 7px; width: 12px; transform: rotate(90deg); pointer-events: none; }
+div.goes-to select { appearance: none; -webkit-appearance: none; width: 210px; height: 28px; padding: 0 25px 0 9px; border-radius: 7px; color: var(--fg); background: var(--hover); font-weight: 500; }
+div.goes-to .ends { display: flex; gap: 8px; }
+div.goes-to .ends .grow { flex: 1; }

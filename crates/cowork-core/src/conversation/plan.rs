@@ -86,7 +86,7 @@ impl Conversations {
         let mut tasks: Vec<Task> = Vec::new();
         let from = Some(chat.session());
         for (i, step) in plan.tasks.iter().enumerate() {
-            let task = match self.shared.tasks.add(step.title.clone(), workspace_id.clone(), Path::new(&project), from.clone()) {
+            let task = match self.shared.tasks.add(step.title.clone(), workspace_id.clone(), Path::new(&project), from.clone(), None) {
                 Ok(task) => task,
                 Err(why) => {
                     // Nothing but notes was made: take them back.
@@ -168,7 +168,7 @@ impl Conversations {
             None => self.shared.goals.list().into_iter().rev().find(|g| g.chat.as_deref() == Some(session)).map(|g| g.id),
         };
         let (cards, note) = self.file_issues(&workspace_id, std::slice::from_ref(&step));
-        let task = self.shared.tasks.add(step.title.clone(), workspace_id, Path::new(&project), Some(session.to_string())).map_err(failed)?;
+        let task = self.shared.tasks.add(step.title.clone(), workspace_id, Path::new(&project), Some(session.to_string()), None).map_err(failed)?;
         if let Some(Some(card)) = cards.first() {
             self.shared.tasks.link_issue(&task.id, issue_of(card)).map_err(failed)?;
         }
@@ -282,6 +282,7 @@ impl Conversations {
         });
         if let Some(card) = &card {
             told.push(issue_told(card, true));
+            told.extend(self.told_of_state(&card.path));
         }
         told.extend(whole);
         // The brief, or its title where the plan said nothing more.
@@ -311,6 +312,8 @@ impl Conversations {
         if begun.is_err() {
             // As it was, to be begun again.
             let _ = self.shared.tasks.plan(id, task.goal.as_deref(), planned);
+        } else {
+            self.move_issues_soon();
         }
         (self.shared.listed)();
         begun

@@ -15,10 +15,12 @@ pub mod keep;
 mod provider;
 #[cfg(test)]
 pub(crate) mod tests;
+pub mod ways;
 
 pub use http::Refusal;
 pub use provider::JiraProvider;
 
+use board::moves as moves_of;
 use http::Http;
 use keep::{Held, Keep, Keychain, Token};
 use serde::{Deserialize, Serialize};
