@@ -351,7 +351,8 @@ impl Conversation {
     pub(super) fn told_of_tools(&self) -> Option<String> {
         let sessions = if self.starts_others() { Some(TOLD) } else { self.has_others().then_some(TALKS) };
         let told: Vec<String> = sessions.map(String::from).into_iter().chain(self.tracker().map(|t| tracker::told(&t)))
-            .chain(self.has_own().then(|| tracker::TOLD_OWN.to_string())).collect();
+            .chain(self.has_own().then(|| tracker::TOLD_OWN.to_string()))
+            .chain(self.browses().then(|| crate::browser::TOLD_AGENT.to_string())).collect();
         (!told.is_empty()).then(|| told.join("\n\n"))
     }
 
@@ -366,6 +367,9 @@ impl Conversation {
         if self.has_own() {
             all.extend(tracker::own_tools().as_array().cloned().unwrap_or_default());
         }
+        if self.browses() {
+            all.extend(self.browser_tools());
+        }
         all
     }
 
@@ -379,6 +383,9 @@ impl Conversation {
     pub(super) fn explain(&self, st: &State, ask: &mut Ask, why: &str) {
         if why == tracker::CHANGE {
             return self.explain_change(st, ask);
+        }
+        if why == super::browse::ASK {
+            return self.explain_browse(st, ask);
         }
         let limits = self.shared.limits.get();
         let tree = self.shared.trees.standing(st.root(), &limits);
@@ -441,6 +448,8 @@ impl Conversation {
             }),
             "ping" => json!({}),
             "tools/list" => json!({ "tools": self.tools() }),
+            "tools/call" if params["name"].as_str().is_some_and(|n| n.starts_with("browser_")) =>
+                self.browse(params["name"].as_str().unwrap_or_default(), &params["arguments"]),
             "tools/call" => {
                 let input = &params["arguments"];
                 let did = match params["name"].as_str().unwrap_or_default() {

@@ -188,11 +188,13 @@ function fakeBrowser(is: string | null, tell: (event: string, data: unknown) => 
   return {
     read_browser: ({ workspaceId }) => ({ program, tabs: tabs.get(workspaceId) ?? [], running: false }),
     add_tab: ({ workspaceId, url }) => {
-      const tab = { id: `tab${++made}`, url: `http://${url}`, title: "" };
+      // `?browser=agent`: somebody is at it already.
+      const tab: WebTab = { id: `tab${++made}`, url: `http://${url}`, title: "", ...(is === "agent" ? { agent: "s0" } : {}) };
       tabs.set(workspaceId, [...(tabs.get(workspaceId) ?? []), tab]);
       return tab;
     },
     close_tab: ({ workspaceId, tab }) => { tabs.set(workspaceId, tabs.get(workspaceId)!.filter((t) => t.id !== tab)); return null; },
+    stop_agent_at_tab: ({ workspaceId, tab }) => { delete tabs.get(workspaceId)!.find((t) => t.id === tab)!.agent; return null; },
     look_at_tab: () => { throw { code: "failed", message: "An invented machine shows no pages." }; },
     list_ports: () => [{ port: 5432, program: "postgres", dir: null }, { port: 5173, program: "node", dir: "/home/dev/work/relay" }],
     get_browser: () => {

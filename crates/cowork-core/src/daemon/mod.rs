@@ -153,7 +153,7 @@ impl Daemon {
         let browsers = Browsers::open(core.store().dir.join("browser"), move |workspace| tabs.hub.browser_changed(workspace));
         Arc::new_cyclic(|me: &std::sync::Weak<Daemon>| {
             let me = me.clone();
-            let conversations = Conversations::open(core.clone(), move || {
+            let conversations = Conversations::open(core.clone(), browsers.clone(), move || {
                 hub.hub.sessions_changed();
                 if let Some(daemon) = me.upgrade() {
                     daemon.close_left_shells();

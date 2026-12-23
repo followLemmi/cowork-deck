@@ -134,6 +134,7 @@ describe("a view of a tab", () => {
 describe("the browser's page", () => {
   let root: Root;
   let page: HTMLElement;
+  let calls: string[];
   const wait = (ms = 100) => act(() => vi.advanceTimersByTimeAsync(ms));
   const named = (name: string) => page.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
   const press = async (el: HTMLElement) => { act(() => el.click()); await wait(); };
@@ -147,8 +148,9 @@ describe("the browser's page", () => {
   async function start(flags = "") {
     const host = fakeHost(new URLSearchParams(flags));
     const call = host.call.bind(host);
+    calls = [];
     // The invented machine lets nobody in, and here it does.
-    host.call = ((method: string, params: Record<string, unknown>) => (method === "look_at_tab" ? Promise.resolve({ port: 1, key: String(params.tab) }) : call(method, params))) as typeof host.call;
+    host.call = ((method: string, params: Record<string, unknown>) => { calls.push(method); return method === "look_at_tab" ? Promise.resolve({ port: 1, key: String(params.tab) }) : call(method, params); }) as typeof host.call;
     const deck = new Deck(host);
     void deck.connect();
     await wait(500);
@@ -210,6 +212,16 @@ describe("the browser's page", () => {
     act(() => s.says({ t: "crashed" }));
     act(() => page.querySelector<HTMLElement>(".web-over button")!.click());
     expect(s.of("reload")).toHaveLength(1);
+  });
+
+  it("says which agent is at a tab and takes it off with one press", async () => {
+    await start("browser=agent");
+    await open("one.test");
+    const said = page.querySelector<HTMLElement>(".web-agent")!;
+    expect(said.textContent).toContain("Stop retrying settled refunds");
+    await press([...said.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Stop it")!);
+    expect(page.querySelector(".web-agent")).toBeNull();
+    expect(calls).toContain("stop_agent_at_tab");
   });
 
   it("asks before it downloads a Chrome", async () => {

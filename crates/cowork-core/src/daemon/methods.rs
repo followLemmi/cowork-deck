@@ -72,7 +72,7 @@ pub const OWN: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
-    "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser",
+    "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser", "stop_agent_at_tab",
     "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
 
@@ -272,7 +272,7 @@ pub const HERE: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
-    "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser",
+    "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser", "stop_agent_at_tab",
     "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
 
@@ -827,6 +827,12 @@ impl Attached {
                     return Err(WireError::new(Code::Failed, "There is no such project."));
                 }
                 now(self.daemon.browsers.add(&p.workspace_id, &p.url))
+            }
+            // The person takes an agent's hands off it.
+            "stop_agent_at_tab" => {
+                let OneTab { workspace_id, tab, .. } = read(params)?;
+                self.daemon.browsers.stop_agent(&workspace_id, &tab);
+                now(Ok::<(), String>(()))
             }
             "close_tab" => {
                 let OneTab { workspace_id, tab, .. } = read(params)?;
