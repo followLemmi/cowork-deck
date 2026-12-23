@@ -302,8 +302,13 @@ The person's page shows every project and board the account can open. The worksp
 - `list_jira_cards{account, board, project?, sprint? | backlog?, filters}`: up to 500 cards in the board's order,
   and only those of `project` where it is named, since one board may hold the work of several. On a board
   without sprints, what was done more than two weeks ago is left out.
+- `list_jira_issues{account, project, done?, who?, kind?, label?}`: up to 500 issues of a project, the last changed
+  first, with or without those that are done. It needs no board, and `who` can be `nobody`.
+- `list_jira_parts{account, key}`: the issues that name this one as their parent, in any project. What the two are
+  called is the site's own business. `count_jira_parts{account, keys}` answers for up to a hundred issues with how
+  many parts each has and how many are done, and leaves out those without any.
 - `find_jira_issues{account, query, project?}`: by key, or by words. Signs of JQL in the words mean nothing.
-- `open_jira_issue{account, key}`: the text, the attachments, the last hundred comments and where it can go.
+- `open_jira_issue{account, key}`: the text, the attachments, what it is linked to, the last hundred comments and where it can go.
 - `list_jira_moves`, `move_jira_issue{transition}`, `rank_jira_issue{before | after}` and `comment_jira_issue{body}`
   change an issue at once: the person did it by hand, so nobody is asked.
 

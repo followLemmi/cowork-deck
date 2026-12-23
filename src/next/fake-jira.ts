@@ -1,4 +1,4 @@
-/** A made-up Jira behind the made-up host: a board with sprints, and one without. */
+/** A made-up Jira behind the made-up host: a board with sprints, one without, and a project that has none. */
 import type { JiraCard, JiraMove, JiraState } from "./jira-board";
 
 const STATES: JiraState[] = [
@@ -21,6 +21,18 @@ const SPRINT: Made[] = [
 ];
 const BACKLOG: Made[] = [[21, "Pay in two parts", 0], [22, "A receipt in the language of the buyer", 0, { labels: ["orders"] }]];
 
+/** Large work of a project of its own, with its parts in the others. */
+const LARGE: Made[] = [
+  [101, "Pay in instalments", 1, { key: "BILL-1", project: "BILL", kind: "Capability", assignee: ANN, labels: ["2027"] }],
+  [102, "Invoices people understand", 0, { key: "BILL-2", project: "BILL", kind: "Capability" }],
+  [103, "Instalment plans in checkout", 1, { key: "BILL-3", project: "BILL", kind: "Feature", assignee: DEV, parent: { key: "BILL-1", title: "Pay in instalments" } }],
+];
+const PARTS: Made[] = [
+  [31, "Refund a part of a plan", 0, { kind: "Feature", parent: { key: "BILL-1", title: "Pay in instalments" } }],
+  [32, "Charge on the day that was agreed", 4, { kind: "Feature", assignee: ANN, parent: { key: "BILL-1", title: "Pay in instalments" } }],
+  [33, "Show the plan before paying", 0, { kind: "Story", parent: { key: "BILL-3", title: "Instalment plans in checkout" } }],
+];
+
 export function fakeJira(): Record<string, (p: Record<string, unknown>) => unknown> {
   const made = ([n, title, state, more]: Made): JiraCard => ({
     key: `SHOP-${n}`, title, url: `https://acme.atlassian.net/browse/SHOP-${n}`, project: "SHOP", state: STATES[state], kind: "Task",
@@ -32,7 +44,9 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
     { id: "c1", by: "Ann Lee", picture: ANN.picture, at: "2026-12-20T10:00:00.000+0100", body: "Happens on a slow phone. The second press gets through before the first is answered." },
   ];
   const failed = (message: string) => ({ code: "failed", message });
-  const all = () => [...cards, ...backlog];
+  const large = LARGE.map(made);
+  const parts = PARTS.map(made);
+  const all = () => [...cards, ...backlog, ...large, ...parts];
   const one = (key: unknown) => {
     const card = all().find((c) => c.key === key);
     if (!card) throw failed("Jira has nothing there, or nothing this account may see.");
@@ -48,7 +62,7 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
     assign_jira_issue: ({ key, person }) => { one(key).assignee = [DEV, ANN].find((p) => p.id === person); return null; },
     list_jira_kinds: ({ project }) => (project === "OPS" ? [] : ["Bug", "Story", "Task"]),
     create_jira_issue: ({ project, kind, title, sprint }) => {
-      const card = { ...made([40 + all().length, String(title), 0]), kind: String(kind), project: String(project) };
+      const card = { ...made([40 + cards.length + backlog.length, String(title), 0]), kind: String(kind), project: String(project) };
       if (sprint === 7) cards.push(card); else backlog.push(card);
       return { key: card.key, astray: sprint === 8 ? "Jira says: You may not plan this sprint." : undefined };
     },
@@ -64,6 +78,12 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
     list_jira_cards: ({ project, sprint, backlog: later, filters }) => ({
       cards: (later ? backlog : sprint === 8 ? [] : cards).filter((c) => !(filters as number[]).includes(5) || c.kind === "Bug").filter((c) => c.project === project), more: false,
     }),
+    list_jira_issues: ({ project, done }) => ({ cards: all().filter((c) => c.project === project && (done || !c.state.done)), more: false }),
+    list_jira_parts: ({ key }) => ({ cards: all().filter((c) => c.parent?.key === key), more: false }),
+    count_jira_parts: ({ keys }) => Object.fromEntries((keys as string[]).flatMap((k) => {
+      const of = all().filter((c) => c.parent?.key === k);
+      return of.length ? [[k, { done: of.filter((c) => c.state.done).length, total: of.length }]] : [];
+    })),
     find_jira_issues: ({ query, project }) => ({
       cards: project && project !== "SHOP" ? [] : all().filter((c) => `${c.key} ${c.title}`.toLowerCase().includes(String(query).toLowerCase())), more: false,
     }),
@@ -88,7 +108,7 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
       const card = one(key);
       return {
         card, body: "The total appears only on the last page, after the card's number.\n\n- Show it **beside the form**\n- Update it when a code is entered",
-        by: "Ann Lee", created: "2026-12-18T10:00:00.000+0100", subtasks: [], earlier: 0, comments: said, moves: moves(card),
+        by: "Ann Lee", created: "2026-12-18T10:00:00.000+0100", links: key === "SHOP-15" ? [{ how: "is blocked by", card: one("SHOP-9") }] : [], earlier: 0, comments: said, moves: moves(card),
         attachments: key === "SHOP-15" ? [{ id: "a1", name: "twice.mp4", size: 2_400_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/a1", picture: false }, { id: "2", name: "button.png", size: 48_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/2", picture: true }] : [],
       };
     },

@@ -29,7 +29,8 @@ export interface OpenedIssue {
   body: string;
   by: string;
   created: string;
-  subtasks: JiraCard[];
+  /** What it is linked to, in the words Jira has for it. */
+  links: { how: string; card: JiraCard }[];
   attachments: { id: string; name: string; size: number; url: string; picture: boolean }[];
   comments: JiraComment[];
   /** How many older comments were not read. */
@@ -40,6 +41,22 @@ export interface OpenedIssue {
 export interface MadeIssue { key: string; astray?: string }
 /** A board can hold the work of several projects, and `project` is the one that is looked at. */
 export interface Which { project?: string; sprint?: number; backlog?: boolean; filters: number[] }
+
+/** Which issues of a project. Those that are done only if asked for. */
+export interface Narrow { done?: boolean; who?: string; kind?: string; label?: string }
+/** How many issues name one as their parent. */
+export interface Parts { done: number; total: number }
+
+/** An issue with those of its parts that are at hand. */
+export interface Branch { card: JiraCard; under: Branch[] }
+
+/** Issues under their parents, where those are among them. The order is kept. */
+export function forest(cards: JiraCard[]): Branch[] {
+  const all = new Map(cards.map((card) => [card.key, { card, under: [] } as Branch]));
+  const roots: Branch[] = [];
+  for (const one of all.values()) (all.get(one.card.parent?.key ?? "")?.under ?? roots).push(one);
+  return roots;
+}
 
 /** Whom, what kind and which label is in sight. Empty is everything. */
 export interface Sieve { who: string; kind: string; label: string }
