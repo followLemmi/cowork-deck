@@ -17,7 +17,7 @@ import { MoveForm } from "./MoveForm";
 import { Outline } from "./Outline";
 import { Button, Icon } from "./parts";
 
-export function JiraIssue({ called, deck, account, id, now, show, back, turn, changed, work, add }: {
+export function JiraIssue({ called, deck, account, id, now, show, back, turn, changed, work, several, add }: {
   /** Told its title once it is read, and when that is another. */
   called?: (title: string) => void;
   deck: Deck;
@@ -33,6 +33,8 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
   changed: () => void;
   /** Begin the work of it, or go to what was begun. */
   work?: (card: JiraCard) => { word: string; go: () => void };
+  /** Choose some of these to start together, if there are any to start. */
+  several?: (cards: JiraCard[], of: string) => (() => void) | null;
   /** Make a part of it. */
   add: (card: JiraCard) => void;
 }) {
@@ -106,6 +108,7 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
   const files = useFiles({ deck, account: at, id, does });
   const over = useDrop(card && !issue?.lacks?.includes("files") ? files.drop : null);
   const begin = card && work?.(card);
+  const begins = card && several?.(parts, card.title);
   const whose: Whose | null = card ? { deck, account, project: card.project, of: id } : null;
   const field = (name: string) => fields?.find((f) => f.id === name);
   const save = (f: JiraField, to: FieldValue) => does(() => deck.editJira(at, id, [givenOf(f, to)]));
@@ -187,7 +190,7 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
             : issue.body ? <div className="md"><Markdown text={issue.body} /></div> : <p className="dim">It has no description.</p>}
           {parts.length > 0 && (
             <section>
-              <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span></h3>
+              <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span>{begins && <Button className="h3-act" onClick={begins}>Start several</Button>}</h3>
               <Outline deck={deck} account={at} site={account.site} of={id} cards={parts} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
             </section>
           )}

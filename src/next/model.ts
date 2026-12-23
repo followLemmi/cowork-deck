@@ -197,6 +197,19 @@ export interface Planned {
   brief: string;
   /** The tasks whose pull requests are to be merged before it starts. */
   after?: string[];
+  /** What its issue waits for, as the tracker said last. */
+  blockers?: { site: string; key: string; title: string }[];
+}
+
+/** `queues::Queue` in the core: issues that were started together. */
+export interface Queue {
+  id: string;
+  atOnce: number;
+  held: boolean;
+  /** Those that were begun too, in the order they were chosen in. */
+  tasks: string[];
+  /** Why the next one could not begin, the last time it was tried. */
+  why?: string;
 }
 
 /** `Goal` in the core's `work::goals`: what several tasks add up to. */
@@ -385,6 +398,8 @@ export interface Known {
   tasks: Task[] | null;
   /** `null` likewise. */
   goals: Goal[] | null;
+  /** What was started together and is not all begun. An older daemon has none. */
+  queues?: Queue[] | null;
   /** Tests, builds and containers that run on the machine, then those that wait. An older daemon has none. */
   heavy?: Heavy[] | null;
   /** What the agents may take of the machine, and take now. An older daemon does not say. */

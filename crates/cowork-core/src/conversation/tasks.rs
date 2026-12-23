@@ -16,6 +16,8 @@ const CARRIED: usize = 32 * 1024;
 
 const FROM_ISSUE: &str = "This task is the work of an issue in the project's tracker. What it says:";
 
+const ABOUT_ISSUE: &str = "The person wants to talk about an issue in their tracker. What it says:";
+
 const FROM_CHAT: &str = "This task comes out of a chat the person had with an agent. That agent could change \
     nothing; you can. What was said in it, oldest first:";
 
@@ -63,7 +65,7 @@ impl Conversations {
         let title = card.as_ref().map_or(title, |c| c.title.clone());
         let mut told = Vec::new();
         if let Some(card) = &card {
-            told.push(issue_told(card));
+            told.push(issue_told(card, true));
         }
         if let Some(c) = &chat {
             told.push(format!("{FROM_CHAT}\n\n<chat>\n{}\n</chat>", c.told()));
@@ -72,7 +74,8 @@ impl Conversations {
         let task = self.shared.tasks.add(title.clone(), workspace_id.clone(), Path::new(&project), from).map_err(failed)?;
         if let Some(card) = &card {
             self.shared.tasks.link_issue(&task.id, issue_of(card)).map_err(failed)?;
-            self.put_under_goal(&task.id, &workspace_id, &card.path);
+            let goal = self.put_under(&task.id, &workspace_id, self.goal_item(&card.path));
+            told.extend(goal.and_then(|g| self.told_of_goal(&g, &card.path)));
         }
         let note = match &card {
             Some(card) => Some(format!("The work of issue {}.", issue_name(&card.id, &card.path))),
@@ -105,15 +108,10 @@ impl Conversations {
     }
 
     /// What an issue is a part of is a goal once work on the part begins (ADR-0030).
-    /// An item that is one already has its own work with it. Asks the tracker, and
-    /// where that says nothing the task is one of its own.
-    fn put_under_goal(&self, task: &str, workspace_id: &str, url: &str) {
-        let Some((site, key)) = crate::core::Core::issue_at(url) else { return };
-        let goal = match self.shared.goals.of_item(&site, &key) {
-            Some(own) => own.item.map(|mut item| { item.title = own.title; item }),
-            None => self.shared.core.larger(url),
-        };
-        let Some(item) = goal else { return };
+    /// An item that is one already has its own work with it, and what is a part of
+    /// nothing is on its own.
+    pub(super) fn put_under(&self, task: &str, workspace_id: &str, item: Option<crate::work::goals::Item>) -> Option<crate::work::goals::Goal> {
+        let item = item?;
         // Work that was begun on the whole of it before it was a goal.
         let whole = self.shared.tasks.list().into_iter().filter(|t| t.goal.is_none() && t.issue.as_ref().is_some_and(|i| i.url.as_deref() == Some(&item.url)));
         let mut tasks: Vec<String> = whole.map(|t| t.id).collect();
@@ -121,10 +119,8 @@ impl Conversations {
             tasks.push(task.to_string());
         }
         let kept = self.shared.goals.gather(item, workspace_id.to_string(), tasks.clone())
-            .and_then(|goal| tasks.iter().try_for_each(|t| self.shared.tasks.put_under(t, &goal.id)));
-        if let Err(why) = kept {
-            eprintln!("warning: the task {task} is under no goal ({why})");
-        }
+            .and_then(|goal| tasks.iter().try_for_each(|t| self.shared.tasks.put_under(t, &goal.id)).map(|()| goal));
+        kept.inspect_err(|why| eprintln!("warning: the task {task} is under no goal ({why})")).ok()
     }
 
     /// The open issues in a workspace's tracker, which a task can be begun from.
@@ -248,6 +244,7 @@ impl Conversations {
         let folders: Vec<String> = self.on_task(id).iter().map(|c| lock(&c.state).meta.cwd.clone()).collect();
         self.shared.tasks.remove(id, meant, || self.put_away(id, true)).map_err(failed)?;
         self.shared.goals.forget_task(id);
+        self.shared.queues.forget_task(id);
         for session in reviewers {
             let _ = self.forget(&session);
         }
@@ -369,13 +366,14 @@ pub(super) fn issue_of(card: &crate::tasks::model::Task) -> Issue {
 
 /// What an agent is told of the issue its task is the work of. A GitHub issue is
 /// closed by the pull request that names it, so the agent is asked to. It names the
-/// repository too, which need not be the one the pull request is in.
-pub(super) fn issue_told(card: &crate::tasks::model::Task) -> String {
-    let of = card.path.strip_prefix("https://github.com/").and_then(|p| p.split_once("/issues/"));
+/// repository too, which need not be the one the pull request is in. Without `work`
+/// it is only to be talked about.
+pub(super) fn issue_told(card: &crate::tasks::model::Task, work: bool) -> String {
+    let of = work.then_some(&card.path).and_then(|p| p.strip_prefix("https://github.com/")).and_then(|p| p.split_once("/issues/"));
     let closes = of.map_or(String::new(), |(repo, _)| {
         format!("\n\nWhen you open a pull request for it, write `Closes {repo}#{}` in its description.", card.id)
     });
-    format!("{FROM_ISSUE}\n\n<issue id=\"{}\">\n{}\n\n{}\n</issue>{closes}", card.id, card.title, card.body.trim())
+    format!("{}\n\n<issue id=\"{}\">\n{}\n\n{}\n</issue>{closes}", if work { FROM_ISSUE } else { ABOUT_ISSUE }, card.id, card.title, card.body.trim())
 }
 
 /// How an issue is called: `#12` where it has a number, else as it is.
@@ -435,10 +433,10 @@ mod tests {
     #[test]
     fn a_github_issue_is_closed_by_the_pull_request_and_called_by_its_number() {
         let gh = card("12", "https://github.com/o/r/issues/12");
-        assert!(issue_told(&gh).ends_with("<issue id=\"12\">\nCoupon\n\nIt drops.\n</issue>\n\nWhen you open a pull request for it, write `Closes o/r#12` in its description."));
+        assert!(issue_told(&gh, true).ends_with("<issue id=\"12\">\nCoupon\n\nIt drops.\n</issue>\n\nWhen you open a pull request for it, write `Closes o/r#12` in its description."));
         assert_eq!(issue_name(&gh.id, &gh.path), "#12");
         let jira = card("SHOP-7", "https://acme.atlassian.net/browse/SHOP-7");
-        assert!(!issue_told(&jira).contains("Closes"));
+        assert!(!issue_told(&jira, true).contains("Closes") && !issue_told(&gh, false).contains("Closes"));
         assert_eq!(issue_name(&jira.id, &jira.path), "SHOP-7");
         let file = card("coupon", "/home/me/cards/coupon.md");
         assert_eq!(issue_name(&file.id, &file.path), "coupon");

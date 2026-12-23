@@ -10,7 +10,7 @@ import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraR
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
 import type { Reach } from "./github";
-import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
+import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Queue, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -37,7 +37,7 @@ export const PAUSE = 2000;
 
 /** What is to begin. A task can come out of a chat, and is then in its workspace. */
 export type Start =
-  | { kind: "chat"; workspaceId: string | null }
+  | { kind: "chat"; workspaceId: string | null; /** What it is told of before the first word. */ issues?: { account: string; issue: string }[] }
   /** `jira`: the account the issue is read by, where it is not of the workspace's tracker. */
   | { kind: "task"; workspaceId: string; issue?: string; jira?: string }
   | { kind: "task"; chat: string };
@@ -106,15 +106,28 @@ export class Deck {
     return made;
   };
 
-  /** Pause a goal, so that its next task waits for the person, or let it go on. */
   /** Change what the agents may take of the machine. */
   readonly saveLimits = async (limits: Limits): Promise<void> => {
     await this.host.call("save_limits", { limits });
     await this.refresh();
   };
 
+  /** Pause a goal, so that its next task waits for the person, or let it go on. */
   readonly holdGoal = async (goal: string, held: boolean): Promise<void> => {
     await this.host.call("hold_goal", { goal, held });
+    await this.refresh();
+  };
+
+  /** Start the work of several issues, so many at once. The rest begin one after another. */
+  readonly startParts = async (parts: { account: string; issue: string; workspaceId: string }[], atOnce: number, text?: string): Promise<{ queue: string; tasks: Task[] }> => {
+    const made = await this.host.call<{ queue: string; tasks: Task[] }>("start_parts", { parts, atOnce, text: text || null });
+    await this.refresh();
+    return made;
+  };
+
+  /** Pause what was started together or let it go on, or change how many are at work at once. */
+  readonly changeQueue = async (queue: string, to: { held?: boolean; atOnce?: number }): Promise<void> => {
+    await this.host.call("change_queue", { queue, ...to });
     await this.refresh();
   };
 
@@ -377,7 +390,7 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, far, tasks, goals, heavy, machine] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, far, tasks, goals, queues, heavy, machine] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
@@ -385,11 +398,12 @@ export class Deck {
         unlessOld<Far>("list_far"),
         unlessOld<Task[]>("list_tasks"),
         unlessOld<Goal[]>("list_goals"),
+        unlessOld<Queue[]>("list_queues"),
         unlessOld<Heavy[]>("list_heavy"),
         unlessOld<MachineState>("read_machine"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, far, tasks, goals, heavy, machine }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, far, tasks, goals, queues, heavy, machine }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);

@@ -1,6 +1,6 @@
 /** A list of issues the person gathered: a plan, or Favourites. */
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Pressed } from "react";
-import type { Place } from "./App";
+import type { Place, SeveralOf } from "./App";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import type { JiraCard } from "./jira-board";
@@ -16,9 +16,9 @@ const SLIP = 4;
 
 type Work = (account: string, card: JiraCard) => { word: string; go: () => void };
 
-interface Props { deck: Deck; accounts: JiraAccount[]; sessions: Session[]; now: number; go: (to: Place) => void; work?: Work }
+interface Props { deck: Deck; accounts: JiraAccount[]; sessions: Session[]; now: number; go: (to: Place) => void; work?: Work; several?: SeveralOf }
 
-export function ListPage({ deck, id, accounts, sessions, now, go, work, fresh }: Props & { id: string; /** It was just made, and wants a name. */ fresh?: boolean }) {
+export function ListPage({ deck, id, accounts, sessions, now, go, work, several, fresh }: Props & { id: string; /** It was just made, and wants a name. */ fresh?: boolean }) {
   const lists = useLists()!;
   const { all } = lists;
   const list = all.list(id)!;
@@ -45,6 +45,12 @@ export function ListPage({ deck, id, accounts, sessions, now, go, work, fresh }:
     return `- ${i.key} ${card?.title ?? i.title}${card ? ` (${card.state.name}${parts?.total ? `, ${parts.done} of ${parts.total}` : ""})` : ""}`;
   })].join("\n");
 
+  // Those that can be read here and are neither begun nor over.
+  const begins = !favourites && !list.finishedMs && several?.(open.flatMap((i) => {
+    const [account, card] = [accounts.find((a) => a.site === i.site), lists.cards[idOf(i)]];
+    return account && card ? [{ account: account.id, card }] : [];
+  }), false, list.name);
+
   const row = (i: Item, movable: boolean) => (
     <Row key={idOf(i)} item={i} list={list} movable={movable} deck={deck} accounts={accounts} sessions={sessions} now={now} go={go} work={work}
       noting={noting === idOf(i)} note={(on) => note(on ? idOf(i) : null)} order={rest} />
@@ -54,6 +60,7 @@ export function ListPage({ deck, id, accounts, sessions, now, go, work, fresh }:
       <header>
         {favourites ? <h2 className="title">{list.name}</h2> : <Name key={id} list={list} fresh={fresh} save={(name) => void all.save(list, { name })} />}
         <span className="grow" />
+        {begins && <Button look="edged" onClick={begins}>Start several</Button>}
         {list.items.length > 0 && !favourites && (
           <Button onClick={() => void navigator.clipboard?.writeText(text()).then(() => { copy(true); setTimeout(() => copy(false), 2000); }, () => {})}>{copied ? "Copied" : "Copy as text"}</Button>
         )}
