@@ -1,5 +1,5 @@
 /** A made-up Jira behind the made-up host: a board with sprints, one without, and a project that has none. */
-import type { JiraCard, JiraMove, JiraState } from "./jira-board";
+import type { JiraCard, JiraChange, JiraComment, JiraMove, JiraSpent, JiraState } from "./jira-board";
 import type { FieldKind, Given, JiraField } from "./jira-fields";
 
 const STATES: JiraState[] = [
@@ -56,8 +56,8 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
   });
   let cards = SPRINT.map(made);
   const backlog = BACKLOG.map(made);
-  const said: { id: string; by: string; picture?: string; at: string; body: string }[] = [
-    { id: "c1", by: "Ann Lee", picture: ANN.picture, at: "2026-12-20T10:00:00.000+0100", body: "Happens on a slow phone. The second press gets through before the first is answered." },
+  const said: JiraComment[] = [
+    { id: "c1", mine: false, rough: false, by: "Ann Lee", picture: ANN.picture, at: "2026-12-20T10:00:00.000+0100", body: "Happens on a slow phone. The second press gets through before the first is answered." },
   ];
   const failed = (message: string) => ({ code: "failed", message });
   const large = LARGE.map(made);
@@ -96,6 +96,16 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
       }
     }
   };
+  const links = [{ id: "1", of: "SHOP-15", how: "is blocked by", to: "SHOP-9" }];
+  const watched = new Set<string>();
+  const spent: JiraSpent[] = [{ by: "Ann Lee", at: "2026-12-21T10:00:00.000+0100", time: "2h", note: "Found where the second press goes." }];
+  const changes: JiraChange[] = [
+    { by: "Ann Lee", at: "2026-12-20T12:00:00.000+0100", what: "priority", from: "Medium", to: "High" }, { by: "Dev", at: "2026-12-19T12:00:00.000+0100", what: "labels", from: "", to: "web" },
+  ];
+  const files = [
+    { of: "SHOP-15", id: "a1", name: "twice.mp4", size: 2_400_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/a1", picture: false },
+    { of: "SHOP-15", id: "2", name: "button.png", size: 48_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/2", picture: true },
+  ];
   const codes = new Map<unknown, unknown>();
   return {
     read_jira_picture: () => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#d9e4f5"/><rect x="40" y="60" width="80" height="22" rx="6" fill="#3a6fd8"/></svg>`),
@@ -189,12 +199,31 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
       const card = one(key);
       return {
         card, body: bodies.get(card.key) ?? "The total appears only on the last page, after the card's number.\n\n- Show it **beside the form**\n- Update it when a code is entered",
-        by: "Ann Lee", created: "2026-12-18T10:00:00.000+0100", links: key === "SHOP-15" ? [{ how: "is blocked by", card: one("SHOP-9") }] : [], earlier: 0, comments: said, moves: moves(card),
-        attachments: key === "SHOP-15" ? [{ id: "a1", name: "twice.mp4", size: 2_400_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/a1", picture: false }, { id: "2", name: "button.png", size: 48_000, url: "https://acme.atlassian.net/rest/api/3/attachment/content/2", picture: true }] : [],
+        by: "Ann Lee", created: "2026-12-18T10:00:00.000+0100", links: links.filter((l) => l.of === key).map(({ id, how, to }) => ({ id, how, card: one(to) })), earlier: 0, comments: [...said], moves: moves(card), watched: watched.has(card.key),
+        attachments: files.filter((f) => f.of === key),
       };
     },
+    list_jira_relations: () => [{ id: "1", outward: "blocks", inward: "is blocked by" }, { id: "2", outward: "relates to", inward: "relates to" }],
+    link_jira_issues: ({ relation, from, to }) => {
+      const [out, into] = relation === "1" ? ["blocks", "is blocked by"] : ["relates to", "relates to"];
+      links.push({ id: `${links.length + 1}`, of: String(from), how: out, to: String(to) }, { id: `${links.length + 1}`, of: String(to), how: into, to: String(from) });
+      return null;
+    },
+    unlink_jira_issues: ({ link }) => { for (let n = links.length; n--;) if (links[n].id === link) links.splice(n, 1); return null; },
+    attach_jira_file: ({ key, file }) => { files.push({ of: String(key), id: String(file), name: `file ${String(file)}.txt`, size: 10, url: "https://acme.atlassian.net/x", picture: false }); return null; },
+    detach_jira_file: ({ file }) => { files.splice(files.findIndex((f) => f.id === file), 1); return null; },
+    rewrite_jira_comment: ({ comment, body }) => { said.find((c) => c.id === comment)!.body = String(body); return null; },
+    remove_jira_comment: ({ comment }) => { said.splice(said.findIndex((c) => c.id === comment), 1); return null; },
+    watch_jira_issue: ({ key, on }) => { if (on) watched.add(String(key)); else watched.delete(String(key)); return null; },
+    list_jira_changes: () => changes,
+    list_jira_time: () => spent,
+    log_jira_time: ({ time, note }) => {
+      if (!/^(\d+[wdhm]\s*)+$/.test(String(time))) throw failed("Jira says: timeLogged: Invalid time duration entered.");
+      spent.unshift({ by: "Dev", at: new Date().toISOString(), time: String(time), note: String(note) });
+      return null;
+    },
     comment_jira_issue: ({ body }) => {
-      const comment = { id: `c${said.length + 1}`, by: "Dev", at: new Date().toISOString(), body: String(body) };
+      const comment = { id: `c${said.length + 1}`, mine: true, rough: false, by: "Dev", at: new Date().toISOString(), body: String(body) };
       said.push(comment);
       return comment;
     },

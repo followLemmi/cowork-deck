@@ -6,7 +6,7 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
-import type { Board, Cards, JiraComment, JiraMove, JiraPerson, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
+import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraRelation, JiraSpent, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
 import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
@@ -226,6 +226,19 @@ export class Deck {
   readonly editJira = (account: string, key: string, fields: Given[]): Promise<void> => this.host.call("edit_jira_issue", { account, key, fields });
   readonly makeJira = (account: string, project: string, type: string, fields: Given[], sprint?: number): Promise<MadeIssue> =>
     this.host.call("create_jira_issue", { account, project, type, fields, sprint });
+  readonly jiraRelations = (account: string): Promise<JiraRelation[]> => this.host.call("list_jira_relations", { account });
+  /** Say that `from` stands to `to` as the outward words have it. */
+  readonly linkJira = (account: string, relation: string, from: string, to: string): Promise<void> => this.host.call("link_jira_issues", { account, relation, from, to });
+  readonly unlinkJira = (account: string, link: string): Promise<void> => this.host.call("unlink_jira_issues", { account, link });
+  /** `file` is the id of one that was carried to the machine. */
+  readonly attachJira = (account: string, key: string, file: string): Promise<void> => this.host.call("attach_jira_file", { account, key, file });
+  readonly detachJira = (account: string, file: string): Promise<void> => this.host.call("detach_jira_file", { account, file });
+  readonly rewriteJiraComment = (account: string, key: string, comment: string, body: string): Promise<void> => this.host.call("rewrite_jira_comment", { account, key, comment, body });
+  readonly removeJiraComment = (account: string, key: string, comment: string): Promise<void> => this.host.call("remove_jira_comment", { account, key, comment });
+  readonly watchJira = (account: string, key: string, on: boolean): Promise<void> => this.host.call("watch_jira_issue", { account, key, on });
+  readonly jiraChanges = (account: string, key: string): Promise<JiraChange[]> => this.host.call("list_jira_changes", { account, key });
+  readonly jiraTime = (account: string, key: string): Promise<JiraSpent[]> => this.host.call("list_jira_time", { account, key });
+  readonly logJiraTime = (account: string, key: string, time: string, note: string): Promise<void> => this.host.call("log_jira_time", { account, key, time, note });
   /** The workspace that work from a Jira project was last begun in. */
   readonly jiraCode = (account: string, project: string): Promise<string | null> => this.host.call("read_jira_code", { account, project });
   /** Set the one tracker of a workspace, or none. Moves nothing. */
