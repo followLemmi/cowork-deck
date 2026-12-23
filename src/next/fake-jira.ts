@@ -33,6 +33,7 @@ const PARTS: Made[] = [
   [31, "Refund a part of a plan", 0, { kind: "Feature", parent: { key: "BILL-1", title: "Pay in instalments" } }],
   [32, "Charge on the day that was agreed", 4, { kind: "Feature", assignee: ANN, parent: { key: "BILL-1", title: "Pay in instalments" } }],
   [33, "Show the plan before paying", 0, { kind: "Story", parent: { key: "BILL-3", title: "Instalment plans in checkout" } }],
+  [1, EPIC.title, 1, { kind: "Epic", assignee: DEV }],
 ];
 
 const field = (id: string, name: string, kind: FieldKind, more: Partial<JiraField> = {}): JiraField => ({ id, name, kind, required: false, preset: false, rough: false, ...more });
