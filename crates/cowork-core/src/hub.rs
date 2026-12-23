@@ -812,6 +812,12 @@ impl Hub<'_> {
         self.edit_issue(raw, &[Given { id: "assignees".into(), kind: Kind::People, value: json!(person.into_iter().collect::<Vec<_>>()) }])
     }
 
+    /// A new issue in the repository of `own`, of no type: not every repository has them.
+    pub fn add_part(&self, own: &str, given: &[Given]) -> Result<Made, String> {
+        let Which::Issue(of, _) = Which::read(own)? else { return Err("A milestone has no such parts.".into()) };
+        self.make_issue(&of, PLAIN, given)
+    }
+
     pub fn make_issue(&self, of: &str, kind: &str, given: &[Given]) -> Result<Made, String> {
         let of = repo(of)?;
         let (mut body, parent) = body_of(given, kind == MILESTONE)?;

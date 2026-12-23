@@ -403,6 +403,12 @@ say what it is called. A card that an agent filed carries `origin: session` and 
 place for that. The scope is a guard and no sandbox: an agent with a shell can still run `gh` itself, and a
 command that changes something on GitHub is asked about as any other is.
 
+An agent whose task is the work of an issue in Jira or on GitHub has two more, whichever tracker its project has:
+`comment_on_issue{text}` and `add_part{title, body, under}`, where `under` is `issue` for a part of its own issue or
+`goal` for one beside it. Neither takes an id or a site: the core knows which issue the task is the work of. The person
+sees the text and where it goes, and each is done once, under their account, only when they allow it. The type of a
+part follows from the level it is to be on. A site that wants more filled in refuses it, and the agent is told why.
+
 ### From an issue
 
 `list_issues{workspaceId}` lists the open issues of the workspace's tracker: a folder of cards, or GitHub
