@@ -383,6 +383,11 @@ impl Tasks {
         had.ok_or_else(|| "this task is begun already".to_string())
     }
 
+    /// It is one of the tasks of a goal.
+    pub fn put_under(&self, id: &str, goal: &str) -> Result<(), String> {
+        self.change(id, |task| task.goal = Some(goal.to_string()))
+    }
+
     /// Note down the issue it is the work of.
     pub fn link_issue(&self, id: &str, issue: Issue) -> Result<(), String> {
         self.change(id, |task| task.issue = Some(issue))

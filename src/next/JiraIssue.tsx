@@ -17,7 +17,9 @@ import { MoveForm } from "./MoveForm";
 import { Outline } from "./Outline";
 import { Button, Icon } from "./parts";
 
-export function JiraIssue({ deck, account, id, now, show, back, turn, changed, work, add }: {
+export function JiraIssue({ called, deck, account, id, now, show, back, turn, changed, work, add }: {
+  /** Told its title once it is read, and when that is another. */
+  called?: (title: string) => void;
   deck: Deck;
   account: JiraAccount;
   id: string;
@@ -75,6 +77,8 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
   const lists = useLists()?.all;
   const shown = issue?.card;
   useEffect(() => { if (shown) lists?.saw(account.site, shown, total); }, [lists, account.site, shown, total]);
+
+  useEffect(() => { if (shown) called?.(shown.title); }, [shown?.title]);
 
   const does = async (f: () => Promise<unknown>) => {
     setBusy(true);
