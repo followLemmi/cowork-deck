@@ -150,6 +150,21 @@ fn one_that_is_made_as_a_part_is_put_there_and_it_is_said_where_that_fails() {
 }
 
 #[test]
+fn what_an_agent_proposed_goes_to_the_issue_it_works_on_and_beside_it() {
+    let heard = Heard::default();
+    let answers = [("repos/acme/shop/issues/12/comments", json!({ "id": 7 })), ("repos/acme/shop/issues --input", json!({ "number": 14 })), ("repos/acme/shop/issues/14", json!({ "number": 14 }))];
+    let hub = hub(&heard, &answers);
+    hub.comment("acme/shop#12", "It is the **timer**.").unwrap();
+    assert_eq!(heard.borrow()[0].1, json!({ "body": "It is the **timer**." }));
+    let part = [given("summary", json!("Tooltips overlap")), given("description", json!("On hover.")), given("parent", json!("acme/shop/milestone/3"))];
+    let made = hub.add_part("acme/shop#12", &part).unwrap();
+    assert_eq!((made.key.as_str(), made.astray), ("acme/shop#14", None));
+    assert_eq!(heard.borrow()[1].1, json!({ "title": "Tooltips overlap", "body": "On hover." }));
+    assert_eq!(heard.borrow()[2].1, json!({ "milestone": 3 }));
+    assert!(hub.add_part("acme/shop/milestone/3", &part).is_err());
+}
+
+#[test]
 fn a_number_alone_is_an_issue_of_the_repository_that_is_looked_at() {
     let heard = Heard::default();
     let answers = [
