@@ -230,6 +230,8 @@ export interface Goal {
   item?: { site: string; key: string; url: string };
   /** How many of those parts are done, as the window last read it. */
   far?: { done: number; total: number };
+  /** All its parts are done there and it is not. It is never closed by itself (ADR-0025). */
+  closable?: boolean;
 }
 
 /** A plan as `create_plan` takes it. `after` counts places, from 0. */
