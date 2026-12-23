@@ -50,7 +50,7 @@ export function ListPage({ deck, id, accounts, sessions, now, go, work, fresh }:
       noting={noting === idOf(i)} note={(on) => note(on ? idOf(i) : null)} order={rest} />
   );
   return (
-    <section className={`page scroll listed${favourites ? " noted" : ""}`} aria-label={list.name} ref={pane}>
+    <section className="page scroll listed" data-notes={favourites || undefined} aria-label={list.name} ref={pane}>
       <header>
         {favourites ? <h2 className="title">{list.name}</h2> : <Name key={id} list={list} fresh={fresh} save={(name) => void all.save(list, { name })} />}
         <span className="grow" />
