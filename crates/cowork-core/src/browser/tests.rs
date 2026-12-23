@@ -1,6 +1,7 @@
 //! The browser over a Chromium that is a script: see `fake-chromium.sh`.
 
 use super::*;
+use base64::{prelude::BASE64_STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
 use std::os::unix::fs::PermissionsExt;
 use tokio_websockets::{ClientBuilder, MaybeTlsStream, Message, WebSocketStream};
@@ -261,10 +262,8 @@ const PAGE: &str = r#"<!doctype html><title>Shop</title><h1>Pay by card</h1><p>T
 <div style="position:relative"><button>Under</button><div id=c style="position:absolute;inset:0">cover</div></div>
 <script>console.error('it went wrong', 7); setTimeout(() => { throw new Error('late') }, 50)</script>"#;
 
-/// Against a Chrome that is installed: `cargo test -p cowork-core --lib -- --ignored a_real_page`.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a Chrome"]
-async fn a_real_page_is_read_and_used_by_an_agent() {
+/// A site of one page, on a port of its own.
+async fn serve(page: &'static str) -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = server.local_addr().unwrap().port();
@@ -275,11 +274,19 @@ async fn a_real_page_is_read_and_used_by_an_agent() {
                 let n = s.read(&mut b).await.unwrap_or(0);
                 let asked = String::from_utf8_lossy(&b[..n]).to_string();
                 let to = if asked.starts_with("GET /away") { format!("HTTP/1.1 302 x\r\nLocation: http://[::ffff:127.0.0.1]:{port}/\r\nContent-Length: 0\r\n\r\n") }
-                    else { format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}", PAGE.len()) };
+                    else { format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len()) };
                 let _ = s.write_all(to.as_bytes()).await;
             });
         }
     });
+    port
+}
+
+/// Against a Chrome that is installed: `cargo test -p cowork-core --lib -- --ignored a_real_page`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a Chrome"]
+async fn a_real_page_is_read_and_used_by_an_agent() {
+    let port = serve(PAGE).await;
     let dir = tempfile::tempdir().unwrap();
     let all = Browsers::open(dir.path().join("browser"), |_| {});
     let does = |tool: &'static str, input: Value| {
@@ -318,5 +325,42 @@ async fn a_real_page_is_read_and_used_by_an_agent() {
     let why = gone.unwrap_err();
     assert!(why.contains("which you were not let see yet") && !why.contains("Pay"), "{why}");
     assert!(matches!(all.may("s", "w", true, "browser_read", &json!({})), May::Ask { .. }));
+    all.stop_all().await;
+}
+
+const PARTS: &str = r#"<!doctype html><title>Cart</title><style>body{margin:0}main{padding:40px}button{width:120px;height:40px}</style>
+<main><form data-testid=pay><button class="btn wide">One</button><button class="btn wide" id=b>Pay   now</button><input type=password value=hunter2></form></main>
+<script>const Pay = function PayButton(){}, Cart = function Cart(){};
+b.removeAttribute("id"); document.querySelectorAll("button")[1].__reactFiber$x = { type: "button", _debugSource: { fileName: "/src/Pay.tsx", lineNumber: 7 }, return: { type: Pay, return: { type: "form", return: { type: Cart } } } }</script>"#;
+
+/// See the one above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a Chrome"]
+async fn a_real_page_is_pointed_at() {
+    let port = serve(PARTS).await;
+    let dir = tempfile::tempdir().unwrap();
+    let all = Browsers::open(dir.path().join("browser"), |_| {});
+    let tab = all.add("w", &format!("localhost:{port}")).unwrap();
+    let mut c = Client::looking(&all.look("w", &tab.id, 1.0).await.unwrap()).await;
+    while c.told("at").await["title"] != "Cart" {}
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    c.say(json!({ "t": "point", "x": 220, "y": 60 })).await;
+    let on = c.told("pointed").await["is"].clone();
+    assert_eq!((&on["name"], &on["w"], &on["h"]), (&json!("button Pay now"), &json!(120), &json!(40)), "{on}");
+    c.say(json!({ "t": "point", "take": true, "x": 220, "y": 60, "w": 0, "h": 0 })).await;
+    let part = c.told("part").await["is"].clone();
+    assert_eq!(part["selector"], r#"form[data-testid="pay"] > button.btn.wide:nth-of-type(2)"#);
+    assert_eq!(part["html"], r#"<button class="btn wide">Pay now</button>"#);
+    assert_eq!(part["made"], json!({ "names": ["PayButton", "Cart"], "source": "/src/Pay.tsx:7" }));
+    let png = BASE64_STANDARD.decode(part["picture"].as_str().unwrap()).unwrap();
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    assert_eq!((side(16), side(20)), (152, 72), "the element and a little around it");
+    // An area is of whatever holds all of it, and what is in a password field stays there.
+    c.say(json!({ "t": "point", "take": true, "x": 50, "y": 45, "w": 115, "h": 34 })).await;
+    let part = c.told("part").await["is"].clone();
+    assert_eq!((&part["tag"], &part["area"]), (&json!("form"), &json!(true)));
+    assert_eq!(part["inside"][0], r#"form[data-testid="pay"] > button.btn.wide:nth-of-type(1) "One""#);
+    assert_eq!(part["inside"].as_array().unwrap().len(), 1, "{}", part["inside"]);
+    assert!(!part["html"].as_str().unwrap().contains("hunter2") && !part["html"].as_str().unwrap().contains("fiber"));
     all.stop_all().await;
 }

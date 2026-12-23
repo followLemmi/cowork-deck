@@ -7,6 +7,7 @@
 
 use super::cdp::Said;
 use super::flow::Flow;
+use super::point::{self, Spot};
 use super::{address, Aside, Looked, Run};
 use base64::{prelude::BASE64_STANDARD, Engine};
 use futures_util::{SinkExt, StreamExt};
@@ -343,6 +344,19 @@ impl View {
             "on" => self.step(1),
             "reload" => self.does("Page.reload", json!({ "ignoreCache": m["hard"] == true })),
             "stop" => self.does("Page.stopLoading", json!({})),
+            "point" => {
+                let (run, page, target, inner) = (self.run.clone(), self.page.clone(), self.target.clone(), self.inner.clone());
+                let (spot, take) = (Spot::of(&m), m["take"] == true);
+                // A page that stopped for a question answers once that is over.
+                tokio::spawn(async move {
+                    let said = if take { point::take(&run, &page, &target, spot).await } else { point::at(&run, &page, &target, spot).await };
+                    let _ = match said {
+                        Ok(said) => inner.send(Inner::Tell(said)),
+                        Err(why) if take => inner.send(Inner::Tell(json!({ "t": "trouble", "why": why }))),
+                        Err(_) => Ok(()),
+                    };
+                });
+            }
             "size" => { self.size.send_if_modified(|was| std::mem::replace(was, size_of(&m)) != *was); }
             "dialog" => self.does("Page.handleJavaScriptDialog", json!({ "accept": m["accept"] == true, "promptText": m["text"].as_str().unwrap_or_default() })),
             "pick" => if let Some((session, context)) = self.list.take() {
