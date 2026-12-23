@@ -87,6 +87,8 @@ pub struct Core {
     pub usage: std::sync::Arc<crate::usage::registry::Registry>,
     /// The Jira accounts connected on this machine.
     pub jira: crate::jira::Accounts,
+    /// Issues the person gathered by hand.
+    pub lists: crate::lists::Lists,
 }
 
 /// What the machine around the core decides, and the core only passes on to the
@@ -110,6 +112,7 @@ impl Core {
         #[cfg(test)]
         let keychain = Box::new(crate::jira::tests::Pocket::default());
         let jira = crate::jira::Accounts::open(&dir, keychain);
+        let lists = crate::lists::Lists::open(&dir);
         let store = Store::new(dir);
         // One flag, held here and by the Claude provider inside the registry, so
         // a settings change reaches the provider without rebuilding it.
@@ -134,6 +137,7 @@ impl Core {
             usage: std::sync::Arc::new(crate::usage::registry(usage_reported.clone())),
             usage_reported,
             jira,
+            lists,
         }
     }
 }

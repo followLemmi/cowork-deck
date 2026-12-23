@@ -6,10 +6,39 @@ import { messageOf } from "./host";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
 import { Button, Icon, Mark } from "./parts";
+import { FAVOURITES, idOf, isDue, lies, sayDay, useLists, type Item } from "./lists";
 import { UsagePart } from "./Usage";
 
 /** Whether a task is through: its pull request merged, or it marked done. */
 export const through = (s: Session | undefined) => !!s?.task && (s.task.pull?.state === "MERGED" || !!s.task.doneMs);
+
+/** As many as are shown of what waits for its turn. */
+const SHORT = 5;
+
+/** What the person put by to get to, with what is due first. */
+function Favourites({ items, now, go }: { items: Item[]; now: number; go: (to: Place) => void }) {
+  const lists = useLists();
+  if (!lists || !items.length) return null;
+  const some = [...items.filter((i) => isDue(i, now)), ...items.filter((i) => !isDue(i, now))].slice(0, SHORT);
+  return (
+    <section className="group" aria-label="Favourites">
+      <h3><span>Favourites</span><span className="dim">{items.length}</span></h3>
+      <ul className="sheet">
+        {some.map((i) => (
+          <li key={idOf(i)}>
+            <button type="button" className="line" onClick={() => go({ at: "jira", issue: i.key, site: i.site, from: FAVOURITES })}>
+              <Icon name="star" />
+              <span className="name cut">{lists.cards[idOf(i)]?.title ?? i.title}</span>
+              <span className="place cut">{i.note ?? i.key}</span>
+              <span className={`listed-when ${isDue(i, now) ? "due" : "dim"}`}>{i.remind ? sayDay(i.remind, now) : lies(i, now)}</span>
+            </button>
+          </li>
+        ))}
+        {items.length > SHORT && <li><button type="button" className="line dim" onClick={() => go({ at: "list", id: FAVOURITES })}>All {items.length}</button></li>}
+      </ul>
+    </section>
+  );
+}
 
 /** The goals with something left to do, and how far each has got. */
 function Goals({ goals, sessions, goTask }: { goals: Goal[]; sessions: Session[]; goTask: (task: string) => void }) {
@@ -156,6 +185,8 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
 }) {
   // A review counts as its task's work, unless it asks something itself.
   const sessions = all.filter((s) => !s.review || s.status === "needsYou");
+  const lists = useLists()?.all;
+  const waiting = lists?.list(FAVOURITES)?.items.filter((i) => !lists.isDone(i)) ?? [];
   if (sessions.length === 0 && projects === 0) {
     return (
       <div className="blank">
@@ -168,7 +199,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
       </div>
     );
   }
-  if (sessions.length === 0) {
+  if (sessions.length === 0 && !waiting.length) {
     return (
       <div className="blank">
         <h2>Nothing is running</h2>
@@ -181,6 +212,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
     <div className="page scroll">
       <h2 className="title">Overview</h2>
       <Machine heavy={heavy} sessions={sessions} now={now} go={go} />
+      <Favourites items={waiting} now={now} go={go} />
       <Goals goals={goals} sessions={sessions} goTask={goTask} />
       {byStatus(sessions).map(({ status, sessions }) => (
         <section key={status} className="group" aria-label={STATUS_WORD[status]}>

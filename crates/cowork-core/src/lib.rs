@@ -24,6 +24,7 @@ pub mod hooks;
 pub mod instance;
 pub mod jira;
 pub mod listener;
+pub mod lists;
 pub mod memory;
 pub mod model;
 pub mod ownership;

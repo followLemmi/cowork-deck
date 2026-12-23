@@ -25,6 +25,10 @@ const ICONS = {
   down: <path d="M8 3.500v9M4.500 9 8 12.500 11.500 9" />,
   board: <><rect x="2.500" y="3" width="3" height="10" rx=".9" /><rect x="6.500" y="3" width="3" height="6.500" rx=".9" /><rect x="10.500" y="3" width="3" height="8" rx=".9" /></>,
   issue: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="1.100" /></>,
+  star: <path d="m8 2.300 1.750 3.600 3.950.550-2.870 2.760.690 3.930L8 11.260l-3.520 1.880.690-3.930L2.300 6.450l3.950-.550z" />,
+  checks: <path d="m2.500 4.500 1.200 1.200L6 3.300M2.500 11l1.200 1.200L6 9.800M8.500 4.700h5M8.500 11.200h5" />,
+  tick: <path d="m3.500 8.500 3 3 6-7" />,
+  grip: <path d="M6 4v.01M10 4v.01M6 8v.01M10 8v.01M6 12v.01M10 12v.01" strokeWidth="2" />,
   goal: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="2.500" /><circle cx="8" cy="8" r=".6" fill="currentColor" stroke="none" /></>,
 };
 

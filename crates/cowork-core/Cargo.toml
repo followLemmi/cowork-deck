@@ -33,7 +33,7 @@ portable-pty = "0.9"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "signal", "process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 ulid = "3"
 notify = "8"
 base64 = "0.22"

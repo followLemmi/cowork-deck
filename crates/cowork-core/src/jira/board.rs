@@ -278,7 +278,7 @@ fn card(site: &str, issue: &Value) -> Option<Card> {
 }
 
 /// A key stands in an address, so it has to be one.
-pub(super) fn key(raw: &str) -> Result<String, String> {
+pub(crate) fn key(raw: &str) -> Result<String, String> {
     let key = raw.trim().to_ascii_uppercase();
     let good = key.rsplit_once('-').is_some_and(|(project, n)| super::project(project).is_ok() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     if good { Ok(key) } else { Err(format!("“{}” is not the key of an issue. It looks like SHOP-12.", raw.trim())) }
@@ -487,6 +487,39 @@ impl Accounts {
         let site = self.account(account)?.site;
         let (all, more) = self.ask(account, |http| searched(http, jql.trim(), CARD, LISTED))?;
         Ok(Cards { cards: all.iter().filter_map(|i| card(&site, i)).collect(), more })
+    }
+
+    /// These issues, by the keys they were asked for by. One that was moved to another
+    /// project answers to the key it had. One that is gone is not in the answer.
+    pub fn these(&self, account: &str, raw: &[String]) -> Result<BTreeMap<String, Card>, String> {
+        let site = self.account(account)?.site;
+        let keys: Vec<String> = raw.iter().map(|k| key(k)).collect::<Result<_, _>>()?;
+        let fields: Vec<&str> = CARD.split(',').collect();
+        self.ask(account, |http| {
+            let mut found = BTreeMap::new();
+            for some in keys.chunks(100) {
+                let said = http.post("/rest/api/3/issue/bulkfetch", &json!({ "issueIdsOrKeys": some, "fields": fields }))?;
+                found.extend(list(&said["issues"]).filter_map(|i| card(&site, i)).map(|c| (c.key.clone(), c)));
+            }
+            // It does not say which of them had another key, so those are asked for one by one.
+            for key in &keys {
+                if !found.contains_key(key) {
+                    match http.get(&format!("/rest/api/3/issue/{key}"), &[("fields", CARD)]) {
+                        Ok(issue) => found.extend(card(&site, &issue).map(|c| (key.clone(), c))),
+                        Err(Refusal::Missing(_)) => {}
+                        Err(why) => return Err(why),
+                    }
+                }
+            }
+            found.retain(|k, _| keys.contains(k));
+            Ok(found)
+        })
+    }
+
+    /// Whether an issue is known to be done. Where it cannot be asked it is not.
+    pub fn is_done(&self, site: &str, raw: &str) -> bool {
+        let account = self.list().ok().and_then(|all| all.into_iter().find(|a| a.site == site));
+        account.and_then(|a| self.these(&a.id, &[raw.to_string()]).ok()).is_some_and(|found| found.values().any(|c| c.state.done))
     }
 
     /// All that the issues of the site can be looked for by, its own fields included.
