@@ -63,7 +63,7 @@ pub const OWN: &[&str] = &[
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
-    "create_jira_issue",
+    "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
@@ -261,7 +261,7 @@ pub const HERE: &[&str] = &[
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
-    "create_jira_issue",
+    "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
@@ -993,6 +993,76 @@ impl Attached {
                 struct P { account: String, project: String, r#type: String, fields: Vec<crate::jira::fields::Given>, #[serde(default)] sprint: Option<u64> }
                 let p: P = read(params)?;
                 work(move || daemon.core.jira.make_issue(&p.account, &p.project, &p.r#type, &p.fields, p.sprint))
+            }
+            "list_jira_relations" => {
+                #[derive(Deserialize)]
+                struct P { account: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.relations(&p.account))
+            }
+            "link_jira_issues" => {
+                #[derive(Deserialize)]
+                struct P { account: String, relation: String, from: String, to: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.link(&p.account, &p.relation, &p.from, &p.to))
+            }
+            "unlink_jira_issues" => {
+                #[derive(Deserialize)]
+                struct P { account: String, link: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.unlink(&p.account, &p.link))
+            }
+            "detach_jira_file" => {
+                #[derive(Deserialize)]
+                struct P { account: String, file: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.detach(&p.account, &p.file))
+            }
+            "rewrite_jira_comment" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, comment: String, body: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.rewrite(&p.account, &p.key, &p.comment, &p.body))
+            }
+            "remove_jira_comment" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, comment: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.uncomment(&p.account, &p.key, &p.comment))
+            }
+            "watch_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, on: bool }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.watch(&p.account, &p.key, p.on))
+            }
+            "list_jira_changes" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.changes(&p.account, &p.key))
+            }
+            "list_jira_time" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.spent(&p.account, &p.key))
+            }
+            "log_jira_time" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, time: String, #[serde(default)] note: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.spend(&p.account, &p.key, &p.time, &p.note))
+            }
+            // One that `attach_file` has carried here.
+            "attach_jira_file" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, file: String }
+                let p: P = read(params)?;
+                work(move || {
+                    let (name, data) = daemon.conversations.take(&p.file).map_err(|e| e.message)?;
+                    daemon.core.jira.attach(&p.account, &p.key, &name, &data)
+                })
             }
             "read_jira_code" => {
                 #[derive(Deserialize)]

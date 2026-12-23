@@ -81,6 +81,14 @@ impl Files {
         }).collect()
     }
 
+    /// The name of one that was not sent, and what is in it. It is not kept any longer.
+    pub fn take(&self, id: &str) -> Result<(String, Vec<u8>), String> {
+        let file = self.find(id, None)?;
+        let data = std::fs::read(&file.path).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_dir_all(self.unsent().join(&file.id));
+        Ok((file.name, data))
+    }
+
     /// A picture's type and what is in it.
     pub fn picture(&self, id: &str, session: Option<&str>) -> Result<(&'static str, Vec<u8>), String> {
         let file = self.find(id, session)?;
@@ -185,6 +193,9 @@ mod tests {
     fn what_is_too_large_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let files = Files::within(dir.path());
+        let taken = files.add(None, "a.txt", 0, b"x").unwrap();
+        assert_eq!(files.take(&taken.id).unwrap(), ("a.txt".to_string(), b"x".to_vec()));
+        assert!(files.take(&taken.id).is_err());
         let first = files.add(None, "a", 0, b"").unwrap();
         std::fs::File::options().write(true).open(&first.path).unwrap().set_len(LIMIT).unwrap();
         assert!(files.add(Some(&first.id), "", LIMIT, b"x").unwrap_err().contains("50 MB"));

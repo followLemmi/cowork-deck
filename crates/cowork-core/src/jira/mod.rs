@@ -7,6 +7,7 @@
 //! for it, held to its workspace's project and filter.
 
 mod adf;
+pub mod around;
 pub mod board;
 pub mod fields;
 mod http;
@@ -159,6 +160,8 @@ pub struct Accounts {
     read: Mutex<HashMap<String, Token>>,
     /// The states of a project's issues, by account and project.
     states: Mutex<HashMap<(String, String), Vec<String>>>,
+    /// Who each account is to its site.
+    own: Mutex<HashMap<String, String>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -174,6 +177,7 @@ impl Accounts {
             changing: Mutex::default(),
             read: Mutex::default(),
             states: Mutex::default(),
+            own: Mutex::default(),
         }
     }
 

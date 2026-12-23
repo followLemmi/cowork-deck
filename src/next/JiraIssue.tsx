@@ -1,14 +1,14 @@
 /** One issue of Jira, as a page over the one it was opened from. */
 import { Face } from "./Face";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Thumb } from "./Attachments";
-import { sizeOf } from "./attach";
+import { Comment, Files, History, Links, Time, useFiles } from "./Around";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import { FieldInput, type Whose } from "./FieldInput";
 import { timeOf, type JiraCard, type JiraMove, type OpenedIssue } from "./jira-board";
 import { givenOf, isEmpty, sayField, type FieldValue, type JiraField } from "./jira-fields";
 import { Link, Markdown } from "./Markdown";
+import { useDrop } from "./drop-files";
 import { ago, type JiraAccount } from "./model";
 import { MoveForm } from "./MoveForm";
 import { Outline } from "./Outline";
@@ -88,6 +88,9 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
     return Number.isNaN(ms) ? "" : <time dateTime={at} title={new Date(ms).toLocaleString()}>{said}</time>;
   };
   const card = issue?.card;
+  const beside = issue && { deck, account: at, id, issue, busy, does, when };
+  const files = useFiles({ deck, account: at, id, does });
+  const over = useDrop(card ? files.drop : null);
   const begin = card && work?.(card);
   const whose: Whose | null = card ? { deck, account, project: card.project, of: id } : null;
   const field = (name: string) => fields?.find((f) => f.id === name);
@@ -106,7 +109,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
     if (!changes.length || await does(() => deck.editJira(at, id, changes))) redraft(null);
   };
   return (
-    <section className="jira-issue scroll" aria-label={id} tabIndex={-1} ref={pane} onKeyDown={(e) => { if (e.key === "Escape" && !text && !draft) back.go(); }}>
+    <section className="jira-issue scroll" data-over={over || undefined} aria-label={id} tabIndex={-1} ref={pane} onKeyDown={(e) => { if (e.key === "Escape" && !text && !draft) back.go(); }}>
       <header>
         <Button className="back" onClick={back.go}><Icon name="chevron" />{back.to}</Button>
         <span className="mono dim">{card ? <Link to={card.url}>{id}</Link> : id}</span>
@@ -131,6 +134,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
             <span className="dim">{[!field("issuetype") && card.kind, !full.length && card.priority].filter(Boolean).join(" · ")}</span>
             <span className="grow" />
             {title && !draft && <Button onClick={() => redraft({ title: card.title, body: issue.body })}>Edit</Button>}
+            <Button aria-pressed={issue.watched} title={issue.watched ? "Jira tells you of what happens to it" : "Be told by Jira of what happens to it"} disabled={busy} onClick={() => void does(() => deck.watchJira(at, id, !issue.watched))}>{issue.watched ? "Watching" : "Watch"}</Button>
             <Button onClick={() => add(card)}>Add a part</Button>
             {begin && <Button look="filled" onClick={begin.go}>{begin.word}</Button>}
           </div>
@@ -168,39 +172,20 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
               <Outline deck={deck} account={at} cards={parts.map((p) => ({ ...p, parent: undefined }))} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
             </section>
           )}
-          {issue.links.length > 0 && (
-            <section>
-              <h3>Linked</h3>
-              <ul className="sheet">
-                {issue.links.map(({ how, card: c }) => (
-                  <li key={how + c.key}>
-                    <button type="button" className="jira-row" onClick={() => show(c.key)}><span className="dim">{how} <span className="mono">{c.key}</span></span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span></button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {issue.attachments.length > 0 && (
-            <section>
-              <h3>Attachments</h3>
-              <div className="jira-thumbs">
-                {issue.attachments.filter((a) => a.picture).map((a) => <Shown key={a.id} deck={deck} account={at} id={a.id} name={a.name} />)}
-              </div>
-              <ul className="jira-files">{issue.attachments.map((a) => <li key={a.id}><Link to={a.url}>{a.name}</Link> <span className="dim">{sizeOf(a.size)}</span></li>)}</ul>
-            </section>
-          )}
+          <Links {...beside!} whose={whose} show={show} />
+          <Files {...beside!} files={files} />
           <section>
             <h3>Comments</h3>
             {issue.earlier > 0 && <p className="dim">{issue.earlier} older {issue.earlier === 1 ? "one is" : "ones are"} in <Link to={card.url}>Jira</Link>.</p>}
-            {issue.comments.map((c) => (
-              <article key={c.id}><p className="dim by"><Face deck={deck} name={c.by} picture={c.picture} /><strong>{c.by}</strong> {when(c.at)}</p><div className="md"><Markdown text={c.body} /></div></article>
-            ))}
+            {issue.comments.map((c) => <Comment key={c.id} {...beside!} comment={c} />)}
             <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) void does(() => deck.commentJira(at, id, text)).then((ok) => { if (ok) write(""); }); }}>
               <textarea aria-label="Comment" rows={3} placeholder="Write a comment" value={text} onChange={(e) => write(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form!.requestSubmit(); }} />
               <Button look="edged" type="submit" disabled={busy || !text.trim()}>Comment</Button>
             </form>
           </section>
+          <Time {...beside!} />
+          <History {...beside!} />
         </>
       )}
       {problem && !card && <p className="bad" role="alert">{problem}</p>}
@@ -236,10 +221,4 @@ function Row(p: OfField) {
       <dd>{f.kind === "text" && f.rough ? <div className="md"><Markdown text={sayField(f.kind, f.value)} /></div> : <Fact {...p} />}</dd>
     </div>
   );
-}
-
-function Shown({ deck, account, id, name }: { deck: Deck; account: string; id: string; name: string }) {
-  const get = useCallback(() => deck.jiraPicture(account, id), [deck, account, id]);
-  // Its name with a link is below in any case.
-  return <Thumb name={name} get={get} instead={null} />;
 }

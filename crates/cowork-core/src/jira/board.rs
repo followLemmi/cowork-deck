@@ -150,6 +150,10 @@ pub struct Move {
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Comment {
+    /// This account wrote it.
+    pub mine: bool,
+    /// Written back from here it would lose something.
+    pub rough: bool,
     pub id: String,
     pub by: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,6 +218,7 @@ pub struct Parts {
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Linked {
+    pub id: String,
     /// As Jira says it: "blocks", "is blocked by".
     pub how: String,
     pub card: Card,
@@ -233,6 +238,8 @@ pub struct Opened {
     /// How many older ones were not read.
     pub earlier: u64,
     pub moves: Vec<Move>,
+    /// Whether this account is told of what happens to it.
+    pub watched: bool,
 }
 
 pub(super) fn text(v: &Value) -> Option<String> {
@@ -574,7 +581,9 @@ impl Accounts {
 
     pub fn open_issue(&self, account: &str, raw: &str) -> Result<Opened, String> {
         let (site, key) = (self.account(account)?.site, key(raw)?);
-        let fields = format!("{CARD},description,reporter,created,issuelinks,attachment");
+        let fields = format!("{CARD},description,reporter,created,issuelinks,attachment,watches");
+        // Only what it wrote itself is offered to be changed. Without this nothing is.
+        let own = self.own(account).unwrap_or_default();
         self.ask(account, |http| {
             let at = format!("/rest/api/3/issue/{key}");
             let issue = http.get(&at, &[("fields", &fields)])?;
@@ -582,7 +591,7 @@ impl Accounts {
             let said = http.get(&format!("{at}/comment"), &[("orderBy", "-created"), ("maxResults", &COMMENTS.to_string())])?;
             let f = &issue["fields"];
             let mut comments: Vec<Comment> = list(&said["comments"]).filter_map(|c| Some(Comment {
-                id: id(&c["id"])?, by: text(&c["author"]["displayName"]).unwrap_or_default(), picture: text(&c["author"]["avatarUrls"]["48x48"]), at: text(&c["created"]).unwrap_or_default(), body: adf::to_markdown(&c["body"]),
+                id: id(&c["id"])?, mine: !own.is_empty() && c["author"]["accountId"] == own.as_str(), rough: !adf::comes_back(&c["body"]), by: text(&c["author"]["displayName"]).unwrap_or_default(), picture: text(&c["author"]["avatarUrls"]["48x48"]), at: text(&c["created"]).unwrap_or_default(), body: adf::to_markdown(&c["body"]),
             })).collect();
             comments.reverse();
             Ok(Opened {
@@ -592,7 +601,7 @@ impl Accounts {
                 created: text(&f["created"]).unwrap_or_default(),
                 links: list(&f["issuelinks"]).filter_map(|l| {
                     let (how, to) = if l["outwardIssue"].is_null() { ("inward", "inwardIssue") } else { ("outward", "outwardIssue") };
-                    Some(Linked { how: text(&l["type"][how]).unwrap_or_default(), card: card(&site, &l[to])? })
+                    Some(Linked { id: id(&l["id"]).unwrap_or_default(), how: text(&l["type"][how]).unwrap_or_default(), card: card(&site, &l[to])? })
                 }).collect(),
                 attachments: list(&f["attachment"]).filter_map(|a| {
                     let id = id(&a["id"])?;
@@ -602,6 +611,7 @@ impl Accounts {
                 earlier: said["total"].as_u64().unwrap_or(0).saturating_sub(comments.len() as u64),
                 comments,
                 moves: moves(http, &key)?,
+                watched: f["watches"]["isWatching"] == true,
             })
         })
     }
@@ -643,7 +653,7 @@ impl Accounts {
         }
         let said = self.ask(account, |http| http.post(&format!("/rest/api/3/issue/{key}/comment"), &json!({ "body": adf::from_markdown(body) })))?;
         Ok(Comment {
-            id: id(&said["id"]).unwrap_or_default(), by: text(&said["author"]["displayName"]).unwrap_or_default(), picture: text(&said["author"]["avatarUrls"]["48x48"]),
+            id: id(&said["id"]).unwrap_or_default(), mine: true, rough: false, by: text(&said["author"]["displayName"]).unwrap_or_default(), picture: text(&said["author"]["avatarUrls"]["48x48"]),
             at: text(&said["created"]).unwrap_or_default(), body: body.trim().to_string(),
         })
     }

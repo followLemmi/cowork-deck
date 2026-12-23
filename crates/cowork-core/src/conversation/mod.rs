@@ -515,6 +515,11 @@ impl Conversations {
         self.shared.disk.1.add(id, name, at, &data).map_err(failed)
     }
 
+    /// Take back a file that was carried here for something else than a message.
+    pub fn take(&self, id: &str) -> Result<(String, Vec<u8>), WireError> {
+        self.shared.disk.1.take(id).map_err(failed)
+    }
+
     /// An attached picture, as the address of an image that has it in it.
     pub fn picture(&self, id: &str, session: Option<&str>) -> Result<String, WireError> {
         // It becomes a part of a path.
