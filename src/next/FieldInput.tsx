@@ -4,7 +4,7 @@ import type { Deck } from "./deck";
 import { Drop } from "./Drop";
 import { Face } from "./Face";
 import { messageOf } from "./host";
-import { namedIn } from "./jira-filter";
+import { issueIn } from "./github";
 import { isEmpty, localTime, sayField, type Chosen, type FieldValue, type JiraField } from "./jira-fields";
 import { Button } from "./parts";
 
@@ -35,7 +35,7 @@ export function FieldInput({ whose, field, value, change, settle, plain, said, d
   );
   const fixed: Offer = async (typed) => (field.options ?? []).filter((o) => o.name.toLowerCase().includes(typed.toLowerCase()));
   const issues: Offer = async (typed) => {
-    const named = namedIn(typed);
+    const named = issueIn(typed);
     if (!typed) return [];
     const { cards } = await deck.findJira(account.id, named?.key ?? typed);
     return cards.filter((c) => c.key !== of).map((c) => ({ id: c.key, name: c.title }));
@@ -52,7 +52,7 @@ export function FieldInput({ whose, field, value, change, settle, plain, said, d
       const own = me.filter((p) => p.name === account.name).slice(0, 1);
       return [...own, ...all.filter((p) => p.id !== own[0]?.id)];
     }, true);
-    case "people": return several((value ?? []) as Chosen[], (typed) => deck.findJiraPeople(account.id, typed), (to) => to, { faces: true });
+    case "people": return several((value ?? []) as Chosen[], (typed) => (field.id === "assignees" ? deck.jiraPeople(account.id, of, typed) : deck.findJiraPeople(account.id, typed)), (to) => to, { faces: true });
     case "labels": return several(((value ?? []) as string[]).map((l) => ({ id: l, name: l })), async (typed) => (await deck.jiraChoices(account.id, "labels", typed)).map((c) => ({ id: c.value, name: c.name })), (to) => to.map((c) => c.id), { anew: true });
     case "issue": case "epic": return one(issues);
     case "cascade": {

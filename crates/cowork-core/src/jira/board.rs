@@ -122,6 +122,9 @@ pub struct Card {
     /// The epic it is part of, or the issue it is a subtask of.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Named>,
+    /// How many it has, where the tracker says so along with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parts: Option<Parts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -240,13 +243,16 @@ pub struct Opened {
     pub moves: Vec<Move>,
     /// Whether this account is told of what happens to it.
     pub watched: bool,
+    /// What the tracker has no place for on it: `files`, `time`, and so on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lacks: Vec<&'static str>,
 }
 
-pub(super) fn text(v: &Value) -> Option<String> {
+pub(crate) fn text(v: &Value) -> Option<String> {
     v.as_str().filter(|t| !t.is_empty()).map(str::to_string)
 }
 
-pub(super) fn list(v: &Value) -> impl Iterator<Item = &Value> {
+pub(crate) fn list(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
 }
 
@@ -273,6 +279,7 @@ fn card(site: &str, issue: &Value) -> Option<Card> {
         assignee: person(&f["assignee"]),
         priority: name(&f["priority"]),
         parent: text(&f["parent"]["key"]).map(|key| Named { key, title: text(&f["parent"]["fields"]["summary"]).unwrap_or_default() }),
+        parts: None,
         key,
     })
 }
@@ -645,6 +652,7 @@ impl Accounts {
                 comments,
                 moves: moves(http, &key)?,
                 watched: f["watches"]["isWatching"] == true,
+                lacks: Vec::new(),
             })
         })
     }
@@ -737,15 +745,24 @@ impl Accounts {
     /// The workspace that work from a project was last begun in.
     pub fn code_of(&self, account: &str, project: &str) -> Result<Option<String>, String> {
         let scope = self.whole(account, project)?;
-        Ok(self.codes().remove(&format!("{}/{}", scope.site, scope.project)))
+        Ok(self.code_at(&format!("{}/{}", scope.site, scope.project)))
+    }
+
+    /// The same by a site and a project, whoever keeps it.
+    pub(crate) fn code_at(&self, place: &str) -> Option<String> {
+        self.codes().remove(place)
     }
 
     /// Remember which workspace has the code of an issue's project.
     pub fn remember_code(&self, account: &str, raw: &str, workspace: &str) -> Result<(), String> {
         let scope = self.whole(account, raw.rsplit_once('-').map_or("", |(p, _)| p))?;
+        self.remember_at(format!("{}/{}", scope.site, scope.project), workspace)
+    }
+
+    pub(crate) fn remember_at(&self, place: String, workspace: &str) -> Result<(), String> {
         let _one = lock(&self.changing);
         let mut all = self.codes();
-        all.insert(format!("{}/{}", scope.site, scope.project), workspace.to_string());
+        all.insert(place, workspace.to_string());
         let text = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
         crate::store::Store::write_atomic(&self.path.with_file_name("jira-code.json"), &text).map_err(|e| e.to_string())
     }

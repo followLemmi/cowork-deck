@@ -2,6 +2,7 @@
 
 use super::Core;
 use crate::gh;
+use crate::hub::{self, Hub};
 use crate::model::WorkspaceGithub;
 use serde::Serialize;
 
@@ -320,6 +321,97 @@ pub(crate) fn run_gh_with_stdin(
     }
     let out = child.wait_with_output().map_err(|e| gh::redact(&e.to_string()))?;
     gh_output(out)
+}
+
+/// The person's own way to GitHub, where no workspace is meant (ADR-0030).
+impl Core {
+    /// GitHub as one of the accounts `gh` is signed in with.
+    pub fn hub(&self, account: &str) -> Result<Hub<'_>, String> {
+        let (host, login) = hub::who(account)?;
+        let cfg = WorkspaceGithub { host: host.clone(), login: login.clone(), git_name: None, git_email: None, ssh_key: None };
+        Ok(Hub { host, login, run: Box::new(move |args, body| {
+            let once = || self.gh_as(&cfg, args, body);
+            let said = once()?;
+            // One that was kept may have been revoked since.
+            if !said.ok && said.err.contains("HTTP 401") && self.gh_tokens().remove(&(cfg.host.clone(), cfg.login.clone())).is_some() {
+                return once();
+            }
+            Ok(said)
+        }) })
+    }
+
+    fn gh_as(&self, cfg: &WorkspaceGithub, args: &[String], body: Option<&str>) -> Result<hub::Said, String> {
+        let gh = gh::which_gh().ok_or("GitHub is reached with its own tool, gh, and it is not on this machine.")?;
+        let token = workspace_token(self, cfg).ok_or_else(|| format!("gh did not give the token of {}. Its keyring may be locked, or the account is signed out: gh auth login puts that right.", cfg.login))?;
+        let mut cmd = gh.command();
+        cmd.args(args).envs(gh::session_env(cfg, Some(&token), &self.noauth_dir().to_string_lossy()));
+        if cfg.host != "github.com" {
+            cmd.env("GH_ENTERPRISE_TOKEN", &token);
+        }
+        cmd.stdin(if body.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| gh::redact(&e.to_string()))?;
+        // gh may be gone already, and then it says why itself.
+        if let (Some(mut sink), Some(body)) = (child.stdin.take(), body) {
+            use std::io::Write;
+            let _ = sink.write_all(body.as_bytes());
+        }
+        let out = child.wait_with_output().map_err(|e| gh::redact(&e.to_string()))?;
+        Ok(hub::Said { ok: out.status.success(), out: String::from_utf8_lossy(&out.stdout).into(), err: gh::redact(&String::from_utf8_lossy(&out.stderr)) })
+    }
+
+    /// The accounts there are, and which of the workspaces are copies of what.
+    pub fn reach_github(&self) -> hub::Reach {
+        let known = gh::status();
+        let here: Vec<_> = known.accounts.into_iter().filter(|a| a.state == "success").collect();
+        let all = self.store().workspaces();
+        let code = all.into_iter().filter_map(|w| {
+            let (host, project) = hub::repo_of_remote(&crate::sync::git::remote_url(std::path::Path::new(&w.path))?)?;
+            // The one the workspace is bound to, and else the one that is in use.
+            let bound = w.github.as_ref().map(|g| g.login.as_str());
+            let on = here.iter().filter(|a| a.host == host);
+            let by = on.clone().find(|a| Some(a.login.as_str()) == bound).or_else(|| on.clone().find(|a| a.active)).or_else(|| on.clone().next())?;
+            Some(hub::Code { account: hub::account_id(&by.host, &by.login), project, workspace: w.id })
+        }).collect();
+        let accounts = here.iter().map(|a| hub::Account { id: hub::account_id(&a.host, &a.login), site: a.host.clone(), email: a.login.clone(), name: a.login.clone() }).collect();
+        hub::Reach { found: known.path.is_some(), accounts, code }
+    }
+
+    /// An issue as the work of a task, by an account of whichever tracker.
+    pub fn work_of(&self, account: &str, issue: &str) -> Result<crate::tasks::model::Task, String> {
+        if hub::is_hub(account) { self.hub(account)?.as_work(issue) } else { self.jira.as_work(account, issue) }
+    }
+
+    /// The workspace that has a project's code: the copy of that repository, and else
+    /// where work from it was last begun.
+    pub fn code_of(&self, account: &str, project: &str) -> Result<Option<String>, String> {
+        if !hub::is_hub(account) {
+            return self.jira.code_of(account, project);
+        }
+        let place = self.hub(account)?.place(&hub::repo(project)?);
+        let all = self.store().workspaces();
+        let own = all.iter().find(|w| crate::sync::git::remote_url(std::path::Path::new(&w.path)).and_then(|u| hub::repo_of_remote(&u))
+            .is_some_and(|(host, of)| format!("{host}/{of}").eq_ignore_ascii_case(&place)));
+        Ok(own.map(|w| w.id.clone()).or_else(|| self.jira.code_at(&place)))
+    }
+
+    pub fn remember_code(&self, account: &str, issue: &str, workspace: &str) -> Result<(), String> {
+        if !hub::is_hub(account) {
+            return self.jira.remember_code(account, issue, workspace);
+        }
+        let project = issue.split(['#']).next().and_then(|p| p.split("/milestone/").next()).unwrap_or_default();
+        self.jira.remember_at(self.hub(account)?.place(&hub::repo(project)?), workspace)
+    }
+
+    /// Whether an issue is done, as far as that can be told.
+    pub fn is_done(&self, site: &str, key: &str) -> bool {
+        if !key.contains('/') {
+            return self.jira.is_done(site, key);
+        }
+        gh::status().accounts.into_iter().find(|a| a.host == site && a.state == "success")
+            .and_then(|a| self.hub(&hub::account_id(&a.host, &a.login)).ok()?.these(&[key.to_string()]).ok())
+            .is_some_and(|found| found.values().any(|c| c.state.done))
+    }
 }
 
 /// Split `gh api --include` output into the remaining GraphQL budget and the

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AddProject } from "./AddProject";
 import { AgentsPage } from "./Agents";
 import { Others } from "./Started";
@@ -18,7 +18,8 @@ import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
-import { JiraPage } from "./JiraPage";
+import { NO_REACH, type Reach } from "./github";
+import { WorkPage } from "./WorkPage";
 import { Lists, ListsIn } from "./lists";
 import { FinishedPlans, ListPage } from "./ListPage";
 import { PlanIn, type Planning } from "./Plan";
@@ -57,7 +58,7 @@ export type Place =
   | { at: "overview" }
   | { at: "agents" }
   /** `from`: the list it was opened from. */
-  | { at: "jira"; issue?: string; site?: string; from?: string }
+  | { at: "work"; issue?: string; site?: string; from?: string }
   | { at: "list"; id: string; fresh?: boolean }
   | { at: "finished" }
   | { at: "session"; id: string }
@@ -103,7 +104,9 @@ export function App({ deck, looking, wanted, seen }: {
   }), [sessions, known, looking]);
 
   // Asked again at every step, because one is connected in a project's settings.
-  const [jira, setJira] = useState<JiraAccount[]>([]);
+  const [sites_, setJira] = useState<JiraAccount[]>([]);
+  const [reach, setReach] = useState<Reach | null>(null);
+  const jira = useMemo(() => [...sites_, ...(reach?.accounts ?? [])], [sites_, reach]);
   const connected = link.at === "open";
   useEffect(() => {
     if (!connected) return;
@@ -111,6 +114,10 @@ export function App({ deck, looking, wanted, seen }: {
     deck.jiraAccounts().then((all) => { if (!left) setJira(all); }, () => {});
     return () => { left = true; };
   }, [deck, connected, place]);
+  // It takes `gh` a moment, and who is signed in there changes seldom.
+  const lookAtGithub = useCallback(() => deck.reachGithub().catch(() => NO_REACH).then(setReach), [deck]);
+  const paths = known?.workspaces.map((w) => w.path).join("\n");
+  useEffect(() => { if (connected && paths !== undefined) void lookAtGithub(); }, [connected, lookAtGithub, paths]);
 
   const lists = useMemo(() => new Lists(deck), [deck]);
   const gathered = useSyncExternalStore(lists.watch, lists.read);
@@ -127,7 +134,7 @@ export function App({ deck, looking, wanted, seen }: {
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
   const recipeOf = place.at === "recipe" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
-  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf) || (place.at === "jira" && !jira.length)
+  const here = (place.at === "session" && !current) || (place.at === "recipe" && !recipeOf)
     || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
@@ -153,7 +160,7 @@ export function App({ deck, looking, wanted, seen }: {
       ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
       : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
   } : undefined;
-  const from = here.at === "jira" ? gathered.lists?.find((l) => l.id === here.from) : undefined;
+  const from = here.at === "work" ? gathered.lists?.find((l) => l.id === here.from) : undefined;
   return (
     <ListsIn value={lists}>
     <Elsewhere value={elsewhere}>
@@ -161,8 +168,8 @@ export function App({ deck, looking, wanted, seen }: {
     <FilesOf value={deck.host}>
     <Others value={others}>
     <div className="shell">
-      {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "jira", issue: key, site }); }} />}
-      <Sidebar workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} jira={jira.length > 0} place={here} go={go}
+      {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
+      <Sidebar workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} place={here} go={go}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
@@ -172,7 +179,7 @@ export function App({ deck, looking, wanted, seen }: {
           <New key={here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} canTask={canTask}
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
-            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue) => go({ at: "jira", issue })}
+            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue, site) => go({ at: "work", issue, site })}
             settle={(workspace) => go({ at: "recipe", workspace })} />
         ) : here.at === "recipe" && recipeOf ? <RecipePage key={recipeOf.id} deck={deck} workspace={recipeOf} />
           : here.at === "add" ? (
@@ -181,8 +188,8 @@ export function App({ deck, looking, wanted, seen }: {
               added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
-          : here.at === "jira" ? (
-            <JiraPage deck={deck} accounts={jira} now={now} asked={here} work={work} from={from && { to: from.name, go: () => go({ at: "list", id: from.id }) }} />
+          : here.at === "work" ? (
+            <WorkPage deck={deck} accounts={jira} reach={reach} look={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} now={now} asked={here} work={work} from={from && { to: from.name, go: () => go({ at: "list", id: from.id }) }} />
           )
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} />
           : here.at === "finished" ? <FinishedPlans go={go} />

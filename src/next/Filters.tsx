@@ -3,12 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { Deck } from "./deck";
 import { Drop } from "./Drop";
 import { messageOf } from "./host";
-import { acts, COMMON, first, ME, NOTHING, OPS, toJql, type Choice, type Cond, type Op, type Query, type Saved, type Sieve } from "./jira-filter";
+import { acts, first, ME, NOTHING, OPS, type Choice, type Cond, type Op, type Query, type Saved, type Sieve, type Tongue } from "./jira-filter";
 import { Button, Icon } from "./parts";
-
-const ORDERS = [
-  ["updated DESC", "Changed last"], ["created DESC", "Newest"], ["created ASC", "Oldest"], ["priority DESC", "Most important"], ["duedate ASC", "Due first"], ["key ASC", "By key"],
-];
 
 function Choices({ deck, account, cond, change, seen }: { deck: Deck; account: string; cond: Cond; change: (to: Cond) => void; seen: Choice[] }) {
   const [typed, type] = useState("");
@@ -80,11 +76,12 @@ function One({ deck, account, cond, change, seen, drop, fresh }: {
   );
 }
 
-export function Filters({ deck, account, project, query, set, seen }: {
-  deck: Deck; account: string; project: string; query: Query; set: (to: Query) => void;
+export function Filters({ deck, account, project, query, set, seen, tongue }: {
+  deck: Deck; account: string; tongue: Tongue; project: string; query: Query; set: (to: Query) => void;
   /** Values of the common ones that are in sight, by what JQL calls the field. */
   seen: Record<string, Choice[]>;
 }) {
+  const COMMON = tongue.common;
   const [all, setAll] = useState<Sieve[] | null>(null);
   const [saved, setSaved] = useState<Saved[]>([]);
   const [adding, add] = useState(false);
@@ -108,7 +105,7 @@ export function Filters({ deck, account, project, query, set, seen }: {
   const of = (by: Sieve) => query.conds.find((c) => c.by.jql === by.jql);
   const change = (to: Cond) => set({ ...query, conds: of(to.by) ? query.conds.map((c) => (c.by.jql === to.by.jql ? to : c)) : [...query.conds, to] });
   const extra = query.conds.filter((c) => !COMMON.some((s) => s.jql === c.by.jql));
-  const offered = useMemo(() => (all ?? []).filter((s) => s.name.toLowerCase().includes(named.trim().toLowerCase()) && !COMMON.some((c) => c.jql === s.jql) && !query.conds.some((c) => c.by.jql === s.jql)), [all, named, query.conds]);
+  const offered = useMemo(() => (all ?? []).filter((s) => s.name.toLowerCase().includes(named.trim().toLowerCase()) && !COMMON.some((c) => c.jql === s.jql) && !query.conds.some((c) => c.by.jql === s.jql)), [all, named, query.conds, COMMON]);
   const picked = saved.find((f) => f.jql === query.jql);
 
   const keep = saved.length > 0 && (
@@ -126,7 +123,7 @@ export function Filters({ deck, account, project, query, set, seen }: {
   if (query.jql !== undefined) {
     return (
       <form className="jira-bar" onSubmit={(e) => { e.preventDefault(); set({ ...query, jql: text }); }}>
-        <input className="field mono jql" aria-label="JQL" spellCheck={false} autoComplete="off" value={text} onChange={(e) => write(e.target.value)} />
+        <input className="field mono jql" aria-label={tongue.name} spellCheck={false} autoComplete="off" value={text} onChange={(e) => write(e.target.value)} />
         <Button look="edged" type="submit" disabled={!text.trim()}>Search</Button>
         {keep}
         <Button onClick={() => set({ ...query, jql: undefined })}>Back to filters</Button>
@@ -146,20 +143,20 @@ export function Filters({ deck, account, project, query, set, seen }: {
       {extra.map((c) => (
         <One key={c.by.jql} deck={deck} account={account} cond={c} change={change} seen={[]} fresh={fresh === c.by.jql} drop={() => set({ ...query, conds: query.conds.filter((o) => o !== c) })} />
       ))}
-      <Drop look="More" label="Another field" open={adding} set={(on) => { add(on); name(""); }}>
+      {tongue.more && <Drop look="More" label="Another field" open={adding} set={(on) => { add(on); name(""); }}>
         <input className="field" autoFocus aria-label="Find a field" placeholder="Find a field" value={named} onChange={(e) => name(e.target.value)} />
         {problem && <p className="bad" role="alert">{problem}</p>}
         <ul className="choices scroll">
           {offered.map((s) => <li key={s.jql}><button type="button" className="cut" onClick={() => { open(s.jql); change(first(s)); add(false); name(""); }}>{s.name}</button></li>)}
           {!offered.length && !problem && <li className="dim">{all ? "No field by this name." : "Reading them."}</li>}
         </ul>
-      </Drop>
+      </Drop>}
       {(query.conds.some(acts) || extra.length > 0) && <Button onClick={() => set({ ...NOTHING, done: query.done, sort: query.sort })}>Clear all</Button>}
       <span className="tail">
       {keep}
-      <Button onClick={() => set({ ...query, jql: toJql(project, query) })}>JQL</Button>
+      <Button onClick={() => set({ ...query, jql: tongue.say(project, query) })}>{tongue.name}</Button>
       <span className="jira-pick" data-set>
-        <select aria-label="Order" value={query.sort} onChange={(e) => set({ ...query, sort: e.target.value })}>{ORDERS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
+        <select aria-label="Order" value={query.sort} onChange={(e) => set({ ...query, sort: e.target.value })}>{tongue.orders.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
         <Icon name="chevron" />
       </span>
       </span>

@@ -292,9 +292,9 @@ connected. Text goes to Jira and comes from it as Markdown.
 What is done with a session's own shell is as with any other secret of the person's: a process of the same user
 can ask the keychain too. The deck gives it no way there and no hint.
 
-##### The Jira page
+##### The Work page
 
-The person's page shows every project and board the account can open. The workspace's scope does not narrow it
+The person's page shows every project and board the account can open, and every repository of GitHub (ADR-0030). The workspace's scope does not narrow it
 (ADR-0025), and no agent has a tool for any of this.
 
 - `list_jira_boards{account, project}`, and `open_jira_board{account, board}`: the board's own columns with the
@@ -348,6 +348,13 @@ once, unless notices are off or the issue is done.
 `start_task{workspaceId, issue, jira}` begins the work of an issue of any project, read by the account `jira`. Which
 workspace it was is kept by site and project, in `jira-code.json`, and `read_jira_code{account, project}` answers
 with it. The window asks only where no one workspace is bound to the project and nothing is remembered.
+
+The same methods answer for GitHub where `account` is `github:login@host`, in the same shapes. A project is a
+repository, `owner/name`; an issue is `owner/name#12`; a milestone is an item with parts, `owner/name/milestone/3`; and
+`jql` is GitHub's own search. `reach_github` says which accounts `gh` is signed in with, as `{found, accounts, code}`,
+where `code` names the repositories that the projects here are copies of, so that the window need not ask. The core goes
+through `gh` and keeps no token of GitHub. What GitHub has none of is left out: `lacks` in an opened issue names it, no
+repository has boards, and an issue is open or closed.
 
 A card can go only where Jira's workflow lets it, which is read when it is picked up. Boards are a part of Jira
 with scopes of its own, so a token with scopes that does not cover them opens issues and no boards.

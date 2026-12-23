@@ -1,6 +1,6 @@
 /** An issue's key or address, pasted anywhere but in a field, opens the issue. */
 import { useEffect, useRef } from "react";
-import { namedIn } from "./jira-filter";
+import { issueIn } from "./github";
 
 export function PasteIssue({ open }: { open: (issue: { key: string; site?: string }) => void }) {
   const into = useRef<HTMLTextAreaElement>(null);
@@ -22,7 +22,7 @@ export function PasteIssue({ open }: { open: (issue: { key: string; site?: strin
       onPaste={(e) => {
         e.preventDefault();
         was.current?.focus({ preventScroll: true });
-        const named = namedIn(e.clipboardData.getData("text/plain"));
+        const named = issueIn(e.clipboardData.getData("text/plain"));
         if (named) open(named);
       }}
       onKeyUp={(e) => { if (document.activeElement === e.currentTarget) { e.currentTarget.blur(); was.current?.focus({ preventScroll: true }); } }} />

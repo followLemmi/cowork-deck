@@ -21,6 +21,8 @@ export interface JiraCard {
   priority?: string;
   /** The epic it is part of, or the issue it is a subtask of. */
   parent?: { key: string; title: string };
+  /** How many it has, where the tracker says so along with it. */
+  parts?: Parts;
 }
 export interface Cards { cards: JiraCard[]; more: boolean }
 /** `needs` is what Jira wants to be told with it. */
@@ -44,6 +46,8 @@ export interface OpenedIssue {
   earlier: number;
   moves: JiraMove[];
   watched: boolean;
+  /** What its tracker has no place for on it: `files`, `time` and so on. */
+  lacks?: string[];
 }
 /** An issue that is made, and why it is not in its sprint, if it is not. */
 export interface MadeIssue { key: string; astray?: string }

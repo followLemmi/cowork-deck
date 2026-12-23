@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { Deck } from "./deck";
 import { Face } from "./Face";
 import { messageOf } from "./host";
+import { isMilestone, shortKey } from "./github";
 import { Star } from "./Listed";
 import { forest, type Branch, type JiraCard, type Parts } from "./jira-board";
 import { Button, Icon } from "./parts";
@@ -15,7 +16,7 @@ export type Work = (card: JiraCard) => { word: string; go: () => void };
 /** What stands beside each row that is not a part of another. */
 export interface Beside { before?: ReactNode; under?: ReactNode; facts?: ReactNode; after?: ReactNode }
 
-export function Outline({ deck, account, site, cards, project, flat, turn, show, work, label, bare, beside, counts, kept, chosen, choose }: {
+export function Outline({ deck, account, site, cards, project, flat, of, turn, show, work, label, bare, beside, counts, kept, chosen, choose }: {
   deck: Deck;
   account: string;
   site: string;
@@ -24,6 +25,8 @@ export function Outline({ deck, account, site, cards, project, flat, turn, show,
   project: string;
   /** Every one is a row of its own and says what it is a part of. */
   flat?: boolean;
+  /** What all of them are parts of, where that is said already. */
+  of?: string;
   /** Changes when something was done to one of them. */
   turn: number;
   show: (key: string) => void;
@@ -42,6 +45,8 @@ export function Outline({ deck, account, site, cards, project, flat, turn, show,
 }) {
   const [counted, setCount] = useState<Record<string, Parts>>({});
   const count = counts ? { ...counted, ...counts } : counted;
+  /** Of those whose tracker says it at once, that is newer than what was counted. */
+  const partsOf = (c: JiraCard) => { const p = c.parts ?? count[c.key]; return p?.total ? p : undefined; };
   /** The parts of what is unfolded, once they are read. */
   const [unfolded, unfold] = useState((kept?.in.get(kept.at) ?? {}) as Record<string, JiraCard[] | string | null>);
   useEffect(() => { kept?.in.set(kept.at, unfolded); });
@@ -55,7 +60,7 @@ export function Outline({ deck, account, site, cards, project, flat, turn, show,
       if (some && !gone.current) setCount((was) => ({ ...was, ...some }));
     }
   }, [deck, account]);
-  const keys = cards.map((c) => c.key).join(" ");
+  const keys = cards.filter((c) => !c.parts).map((c) => c.key).join(" ");
   useEffect(() => { if (keys && !counts) void tally(keys.split(" ")); }, [tally, keys, turn, !counts]);
 
   const read = useCallback(async (key: string) => {
@@ -63,7 +68,7 @@ export function Outline({ deck, account, site, cards, project, flat, turn, show,
       const { cards } = await deck.jiraParts(account, key);
       if (gone.current) return;
       unfold((was) => (key in was ? { ...was, [key]: cards } : was));
-      void tally(cards.map((c) => c.key));
+      void tally(cards.filter((c) => !c.parts).map((c) => c.key));
     } catch (why) {
       if (!gone.current) unfold((was) => (key in was ? { ...was, [key]: messageOf(why) } : was));
     }
@@ -84,7 +89,7 @@ export function Outline({ deck, account, site, cards, project, flat, turn, show,
   };
 
   const row = ({ card, under }: Branch, depth: number, seen: string[]) => {
-    const parts = count[card.key];
+    const parts = partsOf(card);
     const has = !flat && (under.length > 0 || !!parts);
     const open = has && card.key in unfolded;
     const read = unfolded[card.key];
@@ -98,17 +103,17 @@ export function Outline({ deck, account, site, cards, project, flat, turn, show,
           {has
             ? <Button className="square fold" aria-expanded={open} aria-label={`Parts of ${card.key}`} onClick={() => fold(card.key)}><Icon name="chevron" /></Button>
             : <span className="fold" />}
-          <span className="mono dim key">{card.key}</span>
+          <span className="mono dim key">{shortKey(card.key)}</span>
           <button type="button" className="what" data-issue={card.key} onClick={() => show(card.key)}>
             <span className="cut">{card.title}</span>
-            {(flat || depth === 0) && !beside && card.parent && <span className="cut dim parent">{card.parent.title || card.parent.key}</span>}
+            {(flat || depth === 0) && !beside && card.parent && card.parent.key !== of && <span className="cut dim parent">{card.parent.title || shortKey(card.parent.key)}</span>}
             {beside && <span className="tells">{(!depth && beside.under) || `${card.kind} · ${card.project}`}</span>}
           </button>
           {!depth && beside?.facts}
           {parts && <span className="share dim" title={`${parts.done} of ${parts.total} parts are done`}><i><b style={{ width: `${(100 * parts.done) / parts.total}%` }} /></i>{parts.done} of {parts.total}</span>}
           {!beside && <span className="cut dim kind">{card.project === project ? card.kind : `${card.kind} · ${card.project}`}</span>}
           <span className={`cut state${card.state.done ? " done" : ""}`}>{card.state.name}</span>
-          {card.assignee ? <Face deck={deck} name={card.assignee.name} picture={card.assignee.picture} label={`Assigned to ${card.assignee.name}`} /> : <span className="face nobody" title="Nobody has it" />}
+          {card.assignee ? <Face deck={deck} name={card.assignee.name} picture={card.assignee.picture} label={`Assigned to ${card.assignee.name}`} /> : <span className={`face nobody${isMilestone(card.key) ? " never" : ""}`} title="Nobody has it" />}
           <Star site={site} card={card} />
           {work && <span className="act">{begin && <Button look="edged" aria-label={`${begin.word}: ${card.key}`} onClick={begin.go}>{begin.word === "Start work" ? "Start" : "Open"}</Button>}</span>}
           {beside && <span className="ends-of">{!depth && beside.after}</span>}

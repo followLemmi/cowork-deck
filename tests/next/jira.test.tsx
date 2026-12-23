@@ -73,8 +73,8 @@ beforeEach(async () => {
   await wait(400);
   act(() => root.render(<App deck={deck} />));
   await wait(50);
-  act(() => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Jira")!.click());
-  await pick("Project", "SHOP");
+  act(() => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Work")!.click());
+  await source("Shop");
   await click(button("Board"));
 });
 afterEach(() => {
@@ -91,6 +91,13 @@ const pick = async (label: string, value: string) => {
     into.value = value;
     into.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  await wait(50);
+};
+/** Go to another project, by what it is called. */
+const source = async (name: string) => {
+  await wait(50);
+  await click(page.querySelector<HTMLElement>('[aria-label="Source"]')!);
+  await click([...page.querySelectorAll<HTMLElement>(".source-of button[aria-pressed]")].find((b) => b.textContent === name)!);
   await wait(50);
 };
 const type = async (into: HTMLInputElement | HTMLTextAreaElement, text: string) => {
@@ -183,7 +190,7 @@ it("narrows the board, and goes to the backlog", async () => {
 });
 
 it("finds an issue in the project or in all of them, opens it, moves it and answers in it", async () => {
-  await type(page.querySelector<HTMLInputElement>('[aria-label="Search Jira"]')!, "twice");
+  await type(page.querySelector<HTMLInputElement>('[aria-label="Search the work"]')!, "twice");
   await click(button("Everywhere"));
   await wait(400);
   expect(did("find_jira_issues").map((p) => p.project)).toEqual(["SHOP", undefined]);
@@ -215,7 +222,7 @@ it("reads the board again while it is looked at, but not under a held card", asy
 it("shows of a board that several projects share only the one that is chosen", async () => {
   await pick("Board", "2");
   expect(page.querySelectorAll("[data-key]").length).toBeGreaterThan(0);
-  await pick("Project", "OPS");
+  await source("Operations");
   expect(page.querySelectorAll("[data-key]")).toHaveLength(0);
   expect(calls.filter(([m]) => m === "list_jira_cards").pop()![1]).toMatchObject({ project: "OPS", board: 2 });
   // Each person's picture is fetched once, however many cards they have.
@@ -298,7 +305,7 @@ it("makes an issue in any project, with all that its type asks for", async () =>
   expect(page.querySelector(".jira-issue .title")!.textContent).toBe("Totals differ by a cent");
   await click(page.querySelector<HTMLElement>(".back")!);
   // The next one begins with what this one was.
-  await pick("Project", "*");
+  await source("Every project");
   await click(button("New issue"));
   await wait(50);
   expect(page.querySelector<HTMLSelectElement>('[aria-label="Project of the issue"]')!.value).toBe("BILL");
@@ -317,7 +324,7 @@ it("keeps what was written when another type is chosen, where that type has it",
 });
 
 it("makes a part of an issue a level below it", async () => {
-  await pick("Project", "BILL");
+  await source("Billing");
   await wait(50);
   await open("BILL-1");
   await wait(50);
@@ -471,7 +478,7 @@ const rows = () => [...page.querySelectorAll<HTMLElement>(".jira-list [data-issu
 const open = (key: string) => click(page.querySelector<HTMLElement>(`.jira-list [data-issue="${key}"]`)!);
 
 it("lists a project that has no board, with parts from any project under what they are parts of", async () => {
-  await pick("Project", "BILL");
+  await source("Billing");
   await wait(50);
   expect([...page.querySelectorAll('[aria-label="View"]')]).toEqual([]);
   expect(rows()).toEqual(["BILL-1", "BILL-2"]);
@@ -496,7 +503,7 @@ it("lists a project that has no board, with parts from any project under what th
 });
 
 it("opens an issue as a page, its parts from there, and comes back the way it went", async () => {
-  await pick("Project", "BILL");
+  await source("Billing");
   await wait(50);
   page.querySelector<HTMLElement>('[data-issue="BILL-1"]')!.focus();
   await open("BILL-1");
@@ -508,7 +515,7 @@ it("opens an issue as a page, its parts from there, and comes back the way it we
   expect(issue()!.getAttribute("aria-label")).toBe("SHOP-31");
   await click(button("BILL-1"));
   expect(issue()!.getAttribute("aria-label")).toBe("BILL-1");
-  await click(button("Billing"));
+  await click(issue()!.querySelector<HTMLElement>(".back")!);
   expect(issue()).toBeNull();
   expect((document.activeElement as HTMLElement).dataset.issue).toBe("BILL-1");
   await click(page.querySelector<HTMLElement>('[aria-label="Start work: BILL-2"]')!);
@@ -523,7 +530,7 @@ const tick = async (field: string, value: string) => {
 };
 
 it("takes any field of the site, and keeps what was looked for", async () => {
-  await pick("Project", "BILL");
+  await source("Billing");
   await tick("Another field", "Story Points");
   await pick("How Story Points is compared", "least");
   await type(page.querySelector<HTMLInputElement>('.menu input[type="number"]')!, "5");
@@ -534,8 +541,8 @@ it("takes any field of the site, and keeps what was looked for", async () => {
   await pick("Order", "created ASC");
   const last = () => did("list_jira_issues").pop()!.jql;
   expect(last()).toBe('project = "BILL" AND "Story Points" >= 5 AND created < "2027-01-01" AND statusCategory != Done ORDER BY created ASC');
-  await pick("Project", "OPS");
-  await pick("Project", "BILL");
+  await source("Operations");
+  await source("Billing");
   await wait(50);
   expect(last()).toContain('"Story Points" >= 5');
 
@@ -551,7 +558,7 @@ it("takes any field of the site, and keeps what was looked for", async () => {
 });
 
 it("looks through every project at once", async () => {
-  await pick("Project", "*");
+  await source("Every project");
   expect(did("list_jira_issues").pop()!.jql).toBe("updated >= -30d AND statusCategory != Done ORDER BY updated DESC");
   await tick("Assignee", "Me");
   expect(did("list_jira_issues").pop()!.jql).toBe("assignee IN (currentUser()) AND statusCategory != Done ORDER BY updated DESC");
@@ -568,7 +575,7 @@ const pressPaste = () => act(() => { document.activeElement!.dispatchEvent(new K
 const opened = () => page.querySelector(".jira-issue")?.getAttribute("aria-label");
 
 it("opens the issue whose key or address is pasted, on whatever page and layout", async () => {
-  const search = page.querySelector<HTMLInputElement>('[aria-label="Search Jira"]')!;
+  const search = page.querySelector<HTMLInputElement>('[aria-label="Search the work"]')!;
   await paste(search, "https://acme.atlassian.net/browse/BILL-2?focusedCommentId=1");
   expect(opened()).toBe("BILL-2");
   await click(button("Shop"));
@@ -595,7 +602,7 @@ const start = async (key: string) => {
   await wait(50);
   await click(button("Start work"));
 };
-const jiraRow = () => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Jira")!;
+const jiraRow = () => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Work")!;
 
 it("asks once which code an unbound project belongs to, and remembers", async () => {
   await start("15");
@@ -611,7 +618,7 @@ it("asks once which code an unbound project belongs to, and remembers", async ()
   await start("17");
   expect(page.textContent).not.toContain("Which project has the code");
   expect(page.querySelector<HTMLSelectElement>('[aria-label="Project"]')!.value).toBe("relay");
-  await click(button("Back to Jira"));
+  await click(button("Back to the issue"));
   expect(page.querySelector(".jira-issue")!.textContent).toContain("Say why a card was refused");
 
   // What was begun is gone to, and not begun twice.

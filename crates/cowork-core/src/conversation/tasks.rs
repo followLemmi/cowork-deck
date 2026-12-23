@@ -31,8 +31,8 @@ impl Conversations {
         self.start_task_from(workspace_id, chat, issue, None, words)
     }
 
-    /// The same, where `jira` may name the account an issue is read by. A person picked
-    /// it on the Jira page, so it need not be of the workspace's tracker, and which
+    /// The same, where `jira` may name the account an issue is read by, of GitHub as
+    /// well. A person picked it on the Work page, so it need not be of the workspace's tracker, and which
     /// workspace its project's code is in is remembered.
     pub fn start_task_from(
         &self, workspace_id: Option<String>, chat: Option<String>, issue: Option<String>, jira: Option<String>, words: Words,
@@ -55,8 +55,9 @@ impl Conversations {
         self.shared.may_run(Some(&workspace_id))?;
         // Read before anything is made: an issue that cannot be read leaves nothing behind.
         let core = &self.shared.core;
+        let named = issue.clone();
         let card = issue.map(|id| match &jira {
-            Some(account) => core.jira.as_work(account, &id),
+            Some(account) => core.work_of(account, &id),
             None => core.tasks_read(&workspace_id, &id),
         }).transpose().map_err(failed)?;
         let title = card.as_ref().map_or(title, |c| c.title.clone());
@@ -90,9 +91,9 @@ impl Conversations {
             runs: None,
             review: false,
         });
-        if let (Ok(_), Some(account), Some(card)) = (&begun, &jira, &card) {
+        if let (Ok(_), Some(account), Some(issue)) = (&begun, &jira, &named) {
             // Only a convenience: without it the person is asked again.
-            let _ = core.jira.remember_code(account, &card.id, &code);
+            let _ = core.remember_code(account, issue, &code);
         }
         if begun.is_err() {
             // Nothing was made yet but the note that it is to be.
