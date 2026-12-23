@@ -62,7 +62,7 @@ pub const OWN: &[&str] = &[
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
-    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
+    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
@@ -259,7 +259,7 @@ pub const HERE: &[&str] = &[
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
-    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
+    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
@@ -895,6 +895,12 @@ impl Attached {
                 struct P { account: String, id: String }
                 let p: P = read(params)?;
                 work(move || daemon.core.jira.picture(&p.account, &p.id))
+            }
+            "read_jira_face" => {
+                #[derive(Deserialize)]
+                struct P { url: String }
+                let p: P = read(params)?;
+                work(move || crate::jira::board::face(&p.url))
             }
             "list_jira_people" => {
                 #[derive(Deserialize)]

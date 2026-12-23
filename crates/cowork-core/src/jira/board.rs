@@ -20,6 +20,7 @@ const FOUND: usize = 50;
 const PAGE: usize = 50;
 const COMMENTS: usize = 100;
 const PICTURE: u64 = 5 * 1024 * 1024;
+const FACE: u64 = 512 * 1024;
 /// Not SVG, which is a program as well.
 const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// What was done long ago is not on a board that has no sprints.
@@ -76,6 +77,10 @@ pub struct Which {
     pub sprint: Option<u64>,
     #[serde(default)]
     pub backlog: bool,
+    /// Only those of this project. A board shows what its filter finds, and that may be
+    /// the work of several.
+    #[serde(default)]
+    pub project: Option<String>,
     /// Ids of its own filters. A card has to pass all of them.
     #[serde(default)]
     pub filters: Vec<u64>,
@@ -85,6 +90,9 @@ pub struct Which {
 pub struct Person {
     pub id: String,
     pub name: String,
+    /// Where their picture is, for [`face`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -138,6 +146,8 @@ pub struct Move {
 pub struct Comment {
     pub id: String,
     pub by: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     pub at: String,
     pub body: String,
 }
@@ -203,7 +213,7 @@ fn card(site: &str, issue: &Value) -> Option<Card> {
         kind: name(&f["issuetype"]).unwrap_or_default(),
         labels: list(&f["labels"]).filter_map(text).collect(),
         updated: text(&f["updated"]).unwrap_or_default(),
-        assignee: text(&f["assignee"]["accountId"]).map(|id| Person { id, name: text(&f["assignee"]["displayName"]).unwrap_or_default() }),
+        assignee: person(&f["assignee"]),
         priority: name(&f["priority"]),
         parent: text(&f["parent"]["key"]).map(|key| Named { key, title: text(&f["parent"]["fields"]["summary"]).unwrap_or_default() }),
         key,
@@ -229,8 +239,8 @@ fn words(raw: &str) -> String {
     all.join(" ")
 }
 
-/// All of a list that comes in pages by number, up to `limit`, and whether there is more.
-fn pages(http: &Http, path: &str, query: &[(&str, &str)], of: &str, limit: usize) -> Result<(Vec<Value>, bool), Refusal> {
+/// All of a list that comes in pages by number, up to about `limit`, and whether there is more.
+pub(super) fn pages(http: &Http, path: &str, query: &[(&str, &str)], of: &str, limit: usize) -> Result<(Vec<Value>, bool), Refusal> {
     let mut all: Vec<Value> = Vec::new();
     loop {
         let from = all.len().to_string();
@@ -249,6 +259,28 @@ fn pages(http: &Http, path: &str, query: &[(&str, &str)], of: &str, limit: usize
             return Ok((all, !over));
         }
     }
+}
+
+/// A picture as an address with all of it inside.
+fn shown(bytes: &[u8]) -> Result<String, String> {
+    // By what it is, since its name and type are whatever somebody said they were.
+    let kind = match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xff, 0xd8, ..] => "jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        _ => return Err("This is not a picture.".into()),
+    };
+    Ok(format!("data:image/{kind};base64,{}", BASE64_STANDARD.encode(bytes)))
+}
+
+/// Somebody's picture, by the address Jira gave for it.
+pub fn face(url: &str) -> Result<String, String> {
+    shown(&super::http::face(url, FACE)?)
+}
+
+fn person(v: &Value) -> Option<Person> {
+    Some(Person { id: text(&v["accountId"])?, name: text(&v["displayName"]).unwrap_or_default(), picture: text(&v["avatarUrls"]["48x48"]) })
 }
 
 fn moves(http: &Http, key: &str) -> Result<Vec<Move>, Refusal> {
@@ -309,9 +341,10 @@ impl Accounts {
     /// The cards of a board, in its order.
     pub fn board_cards(&self, account: &str, board: u64, which: &Which) -> Result<Cards, String> {
         let site = self.account(account)?.site;
+        let within = which.project.as_deref().map(super::project).transpose()?;
         let at = format!("/rest/agile/1.0/board/{board}");
         self.board(account, |http| {
-            let mut only = Vec::new();
+            let mut only: Vec<String> = within.iter().map(|p| format!("project = \"{p}\"")).collect();
             if which.sprint.is_none() && !which.backlog {
                 only.push(RECENT.to_string());
             }
@@ -369,7 +402,7 @@ impl Accounts {
             let said = http.get(&format!("{at}/comment"), &[("orderBy", "-created"), ("maxResults", &COMMENTS.to_string())])?;
             let f = &issue["fields"];
             let mut comments: Vec<Comment> = list(&said["comments"]).filter_map(|c| Some(Comment {
-                id: id(&c["id"])?, by: text(&c["author"]["displayName"]).unwrap_or_default(), at: text(&c["created"]).unwrap_or_default(), body: adf::to_markdown(&c["body"]),
+                id: id(&c["id"])?, by: text(&c["author"]["displayName"]).unwrap_or_default(), picture: text(&c["author"]["avatarUrls"]["48x48"]), at: text(&c["created"]).unwrap_or_default(), body: adf::to_markdown(&c["body"]),
             })).collect();
             comments.reverse();
             Ok(Opened {
@@ -423,7 +456,7 @@ impl Accounts {
         }
         let said = self.ask(account, |http| http.post(&format!("/rest/api/3/issue/{key}/comment"), &json!({ "body": adf::from_markdown(body) })))?;
         Ok(Comment {
-            id: id(&said["id"]).unwrap_or_default(), by: text(&said["author"]["displayName"]).unwrap_or_default(),
+            id: id(&said["id"]).unwrap_or_default(), by: text(&said["author"]["displayName"]).unwrap_or_default(), picture: text(&said["author"]["avatarUrls"]["48x48"]),
             at: text(&said["created"]).unwrap_or_default(), body: body.trim().to_string(),
         })
     }
@@ -435,15 +468,7 @@ impl Accounts {
         }
         // Sent by the site itself: another host would be given the token.
         let bytes = self.ask(account, |http| http.file(&format!("/rest/api/3/attachment/content/{raw}"), &[("redirect", "false")], PICTURE))?;
-        // By what it is, since its name and type are whatever somebody said they were.
-        let kind = match bytes.as_slice() {
-            [0x89, b'P', b'N', b'G', ..] => "png",
-            [0xff, 0xd8, ..] => "jpeg",
-            [b'G', b'I', b'F', b'8', ..] => "gif",
-            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
-            _ => return Err("This is not a picture.".into()),
-        };
-        Ok(format!("data:image/{kind};base64,{}", BASE64_STANDARD.encode(bytes)))
+        shown(&bytes)
     }
 
     /// Who can be given an issue.
@@ -451,7 +476,7 @@ impl Accounts {
         let key = key(raw)?;
         let size = PAGE.to_string();
         let said = self.ask(account, |http| http.get("/rest/api/3/user/assignable/search", &[("issueKey", &key), ("query", query.trim()), ("maxResults", &size)]))?;
-        Ok(list(&said).filter_map(|p| Some(Person { id: text(&p["accountId"])?, name: text(&p["displayName"])? })).collect())
+        Ok(list(&said).filter_map(person).collect())
     }
 
     /// Give an issue to somebody, or to nobody.

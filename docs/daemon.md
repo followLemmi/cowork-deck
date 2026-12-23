@@ -299,7 +299,8 @@ The person's page shows every project and board the account can open. The worksp
 
 - `list_jira_boards{account, project}`, and `open_jira_board{account, board}`: the board's own columns with the
   states in each, its running and coming sprints, and its filters.
-- `list_jira_cards{account, board, sprint? | backlog?, filters}`: up to 500 cards in the board's order. On a board
+- `list_jira_cards{account, board, project?, sprint? | backlog?, filters}`: up to 500 cards in the board's order,
+  and only those of `project` where it is named, since one board may hold the work of several. On a board
   without sprints, what was done more than two weeks ago is left out.
 - `find_jira_issues{account, query, project?}`: by key, or by words. Signs of JQL in the words mean nothing.
 - `open_jira_issue{account, key}`: the text, the attachments, the last hundred comments and where it can go.
@@ -310,6 +311,8 @@ The person's page shows every project and board the account can open. The worksp
   title, body, sprint?}` do the same. The answer to the last has `astray` where the issue was made and could not be
   put in the sprint.
 - `read_jira_picture{account, id}`: an attached picture of up to 5 MB, told by its first bytes. SVG is none.
+- `read_jira_face{url}`: somebody's picture, by the address an answer gave as `picture`. It is public, so the token
+  is not sent, and only the hosts where Atlassian keeps such pictures are asked.
 
 `start_task{workspaceId, issue, jira}` begins the work of an issue of any project, read by the account `jira`. Which
 workspace it was is kept by site and project, in `jira-code.json`, and `read_jira_code{account, project}` answers
