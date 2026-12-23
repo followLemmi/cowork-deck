@@ -184,6 +184,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         goals: crate::work::goals::Goals::open(dir.join("goals")),
         queues: crate::work::queues::Queues::open(dir.join("queues.json")),
         advancing: Mutex::new(()),
+        moving: Mutex::new(()),
         heavy: super::heavy::Queue::default(),
         limits: super::machine::Settings::open(dir.join("limits.json")),
         places: super::machine::Places::default(),
@@ -822,6 +823,59 @@ async fn parts_started_together_begin_one_after_another() {
     assert!(waiting().is_empty());
     advance().await.unwrap();
     assert!(deck.all.queues().is_empty(), "nothing is left to begin");
+}
+
+/// #586: its state is right at every point, nothing moves before a person said how, and
+/// what they do by hand is not undone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_issue_follows_the_work_on_it_where_its_project_says_how() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let site = Arc::new(crate::jira::tests::FakeJira::start());
+    site.flows();
+    let all = deck.all.clone();
+    let at = site.site.clone();
+    let (account, begun) = tokio::task::spawn_blocking(move || {
+        let account = all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
+        let begun = all.start_task_from(Some("w".into()), None, Some("SHOP-1".into()), Some(account.clone()), "Do it".into()).unwrap();
+        all.move_issues();
+        (account, begun)
+    }).await.unwrap();
+    assert_eq!(site.state_of("SHOP-1"), "To Do", "nobody said it may move");
+    let task = deck.all.tasks().remove(0);
+    assert_eq!(task.copy.branch, "SHOP-1-the-pill-blinks");
+    let c = deck.all.get(&begun.session).unwrap();
+    rest(&c).await;
+    assert!(deck.told().contains("Keep SHOP-1 in the branch's name") && !deck.told().contains("do not move it yourself"));
+
+    let look = |state: Option<&str>| {
+        if let Some(state) = state {
+            let pull = serde_json::json!({ "number": 1, "url": "u", "state": state, "checks": { "kind": "passed", "total": 1 }, "head": "h", "conflicts": false, "heard": 0 });
+            deck.all.shared.tasks.seen(&task.id, serde_json::from_value(pull).unwrap(), None).unwrap();
+        }
+        let all = deck.all.clone();
+        tokio::task::spawn_blocking(move || all.move_issues())
+    };
+    let say = |ways: serde_json::Value| {
+        let (all, account) = (deck.all.clone(), account.clone());
+        tokio::task::spawn_blocking(move || all.shared.core.jira.save_ways(&account, "SHOP", serde_json::from_value(ways).unwrap()))
+    };
+    assert_eq!(say(serde_json::json!({ "started": "Doing" })).await.unwrap().unwrap_err(), "There is no state Doing in SHOP.");
+    say(serde_json::json!({ "started": "In Progress", "review": "In Review", "done": "Done" })).await.unwrap().unwrap();
+    look(None).await.unwrap();
+    assert_eq!(site.state_of("SHOP-1"), "In Progress", "work that is under way is taken along");
+    // Moved by hand, and left there until the work gets further.
+    site.set_state("SHOP-1", "To Do");
+    look(None).await.unwrap();
+    assert_eq!(site.state_of("SHOP-1"), "To Do");
+    look(Some("OPEN")).await.unwrap();
+    assert_eq!(site.state_of("SHOP-1"), "In Review");
+    look(Some("CLOSED")).await.unwrap();
+    assert_eq!(site.state_of("SHOP-1"), "In Progress");
+    look(Some("MERGED")).await.unwrap();
+    assert_eq!(site.state_of("SHOP-1"), "In Progress");
+    let said = until(&c, "why it did not move", |_, all| all.iter().any(|s| s.contains("not moved"))).await;
+    assert!(said.iter().any(|s| s.contains("SHOP-1 was not moved to Done: Jira has no way there from In Progress.")), "{said:?}");
+    assert!(said.iter().any(|s| s.contains("SHOP-1 is now In Review in Jira.")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

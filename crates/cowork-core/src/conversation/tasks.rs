@@ -66,12 +66,13 @@ impl Conversations {
         let mut told = Vec::new();
         if let Some(card) = &card {
             told.push(issue_told(card, true));
+            told.extend(self.told_of_state(&card.path));
         }
         if let Some(c) = &chat {
             told.push(format!("{FROM_CHAT}\n\n<chat>\n{}\n</chat>", c.told()));
         }
         let from = chat.as_ref().map(|c| c.session());
-        let task = self.shared.tasks.add(title.clone(), workspace_id.clone(), Path::new(&project), from).map_err(failed)?;
+        let task = self.shared.tasks.add(title.clone(), workspace_id.clone(), Path::new(&project), from, card.as_ref().and_then(|c| super::stages::mark_of(&c.path)).as_deref()).map_err(failed)?;
         if let Some(card) = &card {
             self.shared.tasks.link_issue(&task.id, issue_of(card)).map_err(failed)?;
             let goal = self.put_under(&task.id, &workspace_id, self.goal_item(&card.path));
@@ -103,6 +104,8 @@ impl Conversations {
             // Nothing was made yet but the note that it is to be.
             let _ = self.shared.tasks.remove(&task.id, false, || Ok(()));
             self.shared.goals.forget_task(&task.id);
+        } else {
+            self.move_issues_soon();
         }
         begun
     }
@@ -321,12 +324,13 @@ impl Conversations {
             }
             (self.shared.listed)();
         }
+        self.move_issues();
         // A pull request that was opened or merged may let a goal go on.
         self.advance_goals();
     }
 
     /// Say something in the conversation of a task.
-    fn note(&self, id: &str, text: String) {
+    pub(super) fn note(&self, id: &str, text: String) {
         if let Some(c) = self.on_task(id).first() {
             c.with(|st| c.log(st).push(None, Body::Note { text }));
         }

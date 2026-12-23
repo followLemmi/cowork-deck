@@ -44,8 +44,9 @@ pub(super) fn known(repo: &Path, name: &str) -> bool {
 }
 
 /// Where a task called `title` is to work. Nothing is made yet, and `taken` are the
-/// names of copies that are not made yet either.
-pub fn plan(project: &Path, title: &str, id: &str, taken: &[String]) -> Result<Copy, String> {
+/// names of copies that are not made yet either. `mark` comes first in the name of the
+/// branch, as it is: the key of an issue, by which its tracker finds the branch.
+pub fn plan(project: &Path, mark: Option<&str>, title: &str, id: &str, taken: &[String]) -> Result<Copy, String> {
     let root = git(project, &["rev-parse", "--show-toplevel"])
         .map_err(|_| format!("{} is not a git repository, and a task needs one.", project.display()))?;
     let inside = git(project, &["rev-parse", "--show-prefix"])?;
@@ -60,7 +61,12 @@ pub fn plan(project: &Path, title: &str, id: &str, taken: &[String]) -> Result<C
     let base = crate::tasks::frontmatter::slugify(title);
     // Both names get into scripts and onto servers that expect no other letters. The
     // agent gives the branch a better one.
-    let base = if base.is_ascii() { base } else { format!("task-{}", id[id.len() - 6..].to_lowercase()) };
+    let base = match (mark, base.is_ascii()) {
+        (Some(mark), true) => format!("{mark}-{base}"),
+        (Some(mark), false) => mark.to_string(),
+        (None, true) => base,
+        (None, false) => format!("task-{}", id[id.len() - 6..].to_lowercase()),
+    };
     let name = free_name(&root, &home, &base, taken);
     Ok(Copy {
         project: root.to_string_lossy().into_owned(),
@@ -385,7 +391,7 @@ pub mod tests {
         commit(&dir.path().join("server"), "second");
         std::fs::write(shop.join("mine.txt"), "m").unwrap();
 
-        let mut copy = plan(&shop.join("api"), "Fix the cart!", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop.join("api"), None, "Fix the cart!", "01ABCDEF", &[]).unwrap();
         assert!(copy.path.ends_with("shop-tasks/fix-the-cart") && copy.inside == "api/", "{copy:?}");
         let said = make(&mut copy, &[]).unwrap().unwrap();
         assert!(said.contains("from trunk") && said.contains("not committed") && !said.contains("did not answer"), "{said}");
@@ -399,32 +405,34 @@ pub mod tests {
     fn names_do_not_collide_and_are_plain() {
         let (_dir, shop) = project();
         run(&shop, &["branch", "same"]);
-        let second = plan(&shop, "Same", "01ABCDEF", &[]).unwrap();
+        let second = plan(&shop, None, "Same", "01ABCDEF", &[]).unwrap();
         assert_eq!(second.branch, "same-2");
-        assert_eq!(plan(&shop, "same", "01ABCDEF", &[second.path]).unwrap().branch, "same-3");
-        assert_eq!(plan(&shop, "Корзина", "01ABCDEF", &[]).unwrap().branch, "task-abcdef");
+        assert_eq!(plan(&shop, None, "same", "01ABCDEF", &[second.path]).unwrap().branch, "same-3");
+        assert_eq!(plan(&shop, None, "Корзина", "01ABCDEF", &[]).unwrap().branch, "task-abcdef");
+        assert_eq!(plan(&shop, Some("SHOP-7"), "Fix the cart!", "01ABCDEF", &[]).unwrap().branch, "SHOP-7-fix-the-cart");
+        assert_eq!(plan(&shop, Some("SHOP-7"), "Корзина", "01ABCDEF", &[]).unwrap().branch, "SHOP-7");
     }
 
     #[test]
     fn work_begins_without_the_server() {
         let (dir, shop) = project();
         std::fs::rename(dir.path().join("server"), dir.path().join("gone")).unwrap();
-        let mut copy = plan(&shop, "x", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
         assert!(make(&mut copy, &[]).unwrap().unwrap().contains("origin did not answer"));
     }
 
     #[test]
     fn what_cannot_have_a_task_says_so() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(plan(dir.path(), "x", "01ABCDEF", &[]).unwrap_err().contains("not a git repository"));
+        assert!(plan(dir.path(), None, "x", "01ABCDEF", &[]).unwrap_err().contains("not a git repository"));
         run(dir.path(), &["init", "-q"]);
-        assert!(plan(dir.path(), "x", "01ABCDEF", &[]).unwrap_err().contains("no commits"));
+        assert!(plan(dir.path(), None, "x", "01ABCDEF", &[]).unwrap_err().contains("no commits"));
     }
 
     #[test]
     fn a_copy_comes_back_as_it_was_committed() {
         let (_dir, shop) = project();
-        let mut copy = plan(&shop, "x", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
         make(&mut copy, &[]).unwrap();
         let path = PathBuf::from(&copy.path);
         run(&path, &["branch", "-m", "better"]);
@@ -456,7 +464,7 @@ pub mod tests {
     #[test]
     fn another_agents_work_is_brought_in_by_git_and_a_conflict_shows_both_sides() {
         let (_dir, shop) = project();
-        let mut main = plan(&shop, "x", "01ABCDEF", &[]).unwrap();
+        let mut main = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
         make(&mut main, &[]).unwrap();
         let mut helper = plan_beside(&main, 2, &[]);
         assert!(helper.path.ends_with("shop-tasks/x-agent-2") && helper.branch == "x-agent-2", "{helper:?}");
@@ -516,7 +524,7 @@ pub mod tests {
         let (_dir, shop) = project();
         run(&shop, &["remote", "remove", "origin"]);
         run(&shop, &["switch", "-q", "-c", "here"]);
-        let mut copy = plan(&shop, "x", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
         assert!(make(&mut copy, &[]).unwrap().unwrap().contains("from here"));
     }
 }
