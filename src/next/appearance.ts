@@ -43,10 +43,15 @@ export function resolved({ theme, glass }: Appearance): { theme: "light" | "dark
   };
 }
 
+/** Whether the engine can blur what is behind an element and nothing else. The one of
+ *  the app on Linux cannot: see `.glass` in `next.css`. */
+export const blurs = (agent: string): boolean => !/Linux/.test(agent) || /Chrom|Firefox/.test(agent);
+
 export function apply(appearance: Appearance): void {
   const { theme, glass } = resolved(appearance);
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.glass = glass ? "on" : "off";
+  document.documentElement.dataset.blur = blurs(navigator.userAgent) ? "on" : "off";
 }
 
 /** Call back when the system changes its mind. */
