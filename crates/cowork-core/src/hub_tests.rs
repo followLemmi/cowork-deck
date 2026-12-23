@@ -215,3 +215,15 @@ fn the_fields_of_an_issue_come_in_one_answer() {
     assert_eq!(of("issuetype").value, json!({ "id": "Bug", "name": "Bug" }));
     assert!(of("summary").required && !of("description").required);
 }
+
+#[test]
+fn a_page_of_github_names_what_it_is_of() {
+    let of = |url: &str| page_of(url).map(|(host, w)| (host, w.key()));
+    assert_eq!(of("https://github.com/acme/relay/issues/12"), Some(("github.com".into(), "acme/relay#12".into())));
+    assert_eq!(of("https://git.acme.dev/acme/relay/milestone/3"), Some(("git.acme.dev".into(), "acme/relay/milestone/3".into())));
+    for no in ["https://github.com/acme/relay/pull/12", "https://github.com/acme/relay", "http://github.com/acme/relay/issues/1", "/home/ann/cards/one.md"] {
+        assert_eq!(of(no), None, "{no}");
+    }
+    let (host, which) = page_of("https://github.com/acme/relay/milestone/3").unwrap();
+    assert_eq!(which.page(&host), "https://github.com/acme/relay/milestone/3");
+}

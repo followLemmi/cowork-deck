@@ -84,6 +84,14 @@ impl FakeJira {
         FakeJira { site, like, asked }
     }
 
+    /// Have one issue name another as its parent.
+    pub fn part_of(&self, key: &str, parent: &str, title: &str) {
+        self.change(|like| {
+            let part = like.issues.iter_mut().find(|i| i["key"] == key).unwrap();
+            part["fields"]["parent"] = json!({ "key": parent, "fields": { "summary": title } });
+        });
+    }
+
     fn change(&self, f: impl FnOnce(&mut Site)) {
         f(&mut lock(&self.like));
     }
@@ -848,7 +856,8 @@ fn issues_are_read_by_the_keys_they_were_asked_for_by() {
     // It was moved to another project since.
     assert_eq!(all.these(&id, &["SHOP-7".into()]).unwrap()["SHOP-7"].key, "BANK-1");
     let site = &all.list().unwrap()[0].site;
-    assert!(all.is_done(site, "SHOP-2") && !all.is_done(site, "SHOP-1") && !all.is_done("other.atlassian.net", "SHOP-2"));
+    let done = |site: &str, key: &str| all.card_at(site, key).map(|c| c.state.done);
+    assert_eq!((done(site, "SHOP-2"), done(site, "SHOP-1"), done("other.atlassian.net", "SHOP-2")), (Some(true), Some(false), None));
 }
 
 #[test]

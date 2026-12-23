@@ -213,6 +213,10 @@ export interface Goal {
   summary?: string | null;
   /** The person paused it: its next task waits for them. */
   held?: boolean;
+  /** What it is in a tracker, whose parts its tasks are. */
+  item?: { site: string; key: string; url: string };
+  /** How many of those parts are done, as the window last read it. */
+  far?: { done: number; total: number };
 }
 
 /** A plan as `create_plan` takes it. `after` counts places, from 0. */

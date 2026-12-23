@@ -668,7 +668,7 @@ it("asks once which code an unbound project belongs to, and remembers", async ()
   await click(at("15"));
   await wait(50);
   await click(button("Open its task"));
-  expect(page.querySelector(".jira-page")).toBeNull();
+  expect(page.querySelector(".kept:not([data-away])")).toBeNull();
   expect(did("start_task")).toHaveLength(1);
 });
 

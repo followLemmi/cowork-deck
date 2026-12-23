@@ -134,7 +134,7 @@ it("makes a task noticed in the middle of a task's work, in its goal, and the wo
   expect(rows()).toContain("Keep emoji in headings");
   await click("Open it");
   expect(page.querySelector("main h2")?.textContent).toBe("Keep emoji in headings");
-  expect(page.querySelector('[aria-label="Goal Search by headings"]')?.textContent).toContain("4Keep emoji in headings");
+  expect(page.querySelector('main [aria-label="Goal Search by headings"]')?.textContent).toContain("4Keep emoji in headings");
 });
 
 it("says when the goal starts a planned task by itself, and pauses it", async () => {

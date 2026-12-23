@@ -1,9 +1,10 @@
-/** Where everything is: each workspace with the sessions in it. A row keeps its
+/** Where everything is: each goal with its sessions, whichever projects they are in, and
+ *  each workspace with the others. A row keeps its
  *  place whatever happens to the session; what needs a person is `Overview`'s. */
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Place } from "./App";
 import { Look } from "./Look";
-import { waitingFor, type Session, type Workspace } from "./model";
+import { waitingFor, type Goal, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { Button, Icon, Mark } from "./parts";
 
@@ -12,6 +13,9 @@ interface Props {
   sessions: Session[];
   /** Those on other machines that sessions here started. */
   far?: Session[];
+  /** What several of them add up to, wherever each is. */
+  goals?: Goal[];
+  openGoal?: (goal: Goal) => void;
   canChat: boolean;
   /** Tasks, and so recipes, are there. */
   canTask: boolean;
@@ -27,14 +31,14 @@ interface Props {
 function walk(e: KeyboardEvent<HTMLElement>): void {
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (!step) return;
-  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".row")];
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".row, .goal-name")];
   const at = rows.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   e.preventDefault();
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask, listed, place, go, machine }: Props) {
+export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, listed, place, go, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
@@ -44,10 +48,21 @@ export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask,
   // One on another machine counts with those it started there.
   const working = sessions.filter((s) => s.kind === "chat" && !s.review && s.status === "working").length
     + far.reduce((n, s) => n + (s.away ? 0 : s.atWork ?? Number(s.status === "working")), 0);
-  const elsewhere = sessions.filter((s) => !s.workspace);
+  // What a session of a goal started is with it, or its own would be somewhere else.
+  const goalOf = (s: Session, up = 0): string | null => {
+    const own = s.task?.goal && goals.some((g) => g.id === s.task!.goal) ? s.task.goal : null;
+    const by = !own && s.parent && up < 8 ? all.find((p) => p.id === s.parent) : undefined;
+    return own ?? (by ? goalOf(by, up + 1) : null);
+  };
+  const [of, free] = [new Map<string, Session[]>(), [] as Session[]];
+  for (const s of sessions) {
+    const goal = goalOf(s);
+    if (goal) of.set(goal, [...(of.get(goal) ?? []), s]); else free.push(s);
+  }
+  const elsewhere = free.filter((s) => !s.workspace);
   // Another agent on a task is shown under the task's first.
   const helpers = (s: Session) => (s.task && !s.agent ? sessions.filter((h) => h.agent && h.task?.id === s.task!.id) : []);
-  const row = (s: Session, depth: number) => (
+  const row = (s: Session, depth: number, apart?: boolean) => (
     <li key={s.id} className={depth > 0 ? "sub" : undefined} style={depth > 1 ? { paddingLeft: 12 * (depth - 1) } : undefined}>
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
@@ -55,13 +70,14 @@ export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask,
         {s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
         {s.parent && depth === 0 && <span className="kind dim" title={`Started by ${all.find((p) => p.id === s.parent)?.title ?? "a session that is gone"}`}><Icon name="tree" /></span>}
         {s.agent && <span className="kind dim" title={`Agent ${s.agent}`}>{s.agent}</span>}
+        {apart && s.workspace && <span className="swatch" role="img" aria-label={`In ${s.workspace.name}`} title={s.workspace.name} style={{ background: s.workspace.color }} />}
       </button>
     </li>
   );
   // And one that a session here started is under that. In another project it is in its own.
-  const rows = (list: Session[]) => {
+  const rows = (list: Session[], apart?: boolean) => {
     const under = (s: Session, depth: number): ReactNode[] =>
-      [row(s, depth), ...helpers(s).map((h) => row(h, depth + 1)), ...list.filter((c) => c.parent === s.id).flatMap((c) => under(c, depth + 1))];
+      [row(s, depth, apart), ...helpers(s).map((h) => row(h, depth + 1, apart)), ...list.filter((c) => c.parent === s.id).flatMap((c) => under(c, depth + 1))];
     return list.filter((s) => (!s.agent || !list.some((m) => !m.agent && m.task?.id === s.task?.id)) && !list.some((p) => p.id === s.parent))
       .flatMap((s) => under(s, 0));
   };
@@ -120,8 +136,20 @@ export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask,
             )}
           </section>
         )}
+        {goals.filter((g) => of.has(g.id)).map((g) => {
+          const tasks = all.filter((s) => s.task?.goal === g.id && !s.agent && !s.review);
+          const far = g.far?.total ? g.far : { done: tasks.filter((s) => s.status === "done").length, total: tasks.length };
+          return (
+            <section key={g.id} aria-label={`Goal ${g.title}`}>
+              <button type="button" className="goal-name" title={g.title} aria-current={(g.item && place.at === "work" && place.issue === g.item.key) || undefined} onClick={() => openGoal?.(g)}>
+                <Icon name="goal" /><span className="cut">{g.title}</span><span className="tally" title={`${far.done} of ${far.total} done`}>{far.done}/{far.total}</span>
+              </button>
+              <ul>{rows(of.get(g.id)!, true)}</ul>
+            </section>
+          );
+        })}
         {workspaces.map((w) => {
-          const here = sessions.filter((s) => s.workspace?.id === w.id);
+          const here = free.filter((s) => s.workspace?.id === w.id);
           return (
             <section key={w.id} aria-label={w.name}>
               <h2 title={w.path} className={here.length ? "" : "empty"}>

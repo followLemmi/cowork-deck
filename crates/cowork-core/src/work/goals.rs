@@ -1,6 +1,9 @@
 //! Goals: what several tasks add up to (ADR-0027), made from a chat's plan
 //! (ADR-0029). A goal keeps its tasks in the order they are to be done, and a
 //! summary of the discussion they came out of, which each of them starts from.
+//!
+//! An item of a tracker that has parts is a goal too, once one of them is begun
+//! (ADR-0030). What it is called and how far it has got is the tracker's to say.
 
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
@@ -8,11 +11,23 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+/// An item of a tracker, as plans name one: by its site and its key there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Item {
+    pub site: String,
+    pub key: String,
+    #[serde(skip)]
+    pub title: String,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Goal {
     pub id: String,
     pub title: String,
+    /// Where it was made. The tasks of a tracker's item can be in others.
     pub workspace_id: String,
     /// The chat whose plan it is.
     pub chat: Option<String>,
@@ -26,6 +41,9 @@ pub struct Goal {
     /// The person paused it: its next task waits for them.
     #[serde(default)]
     pub held: bool,
+    /// What it is in a tracker. `None` for one that a chat's plan made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<Item>,
 }
 
 pub struct Goals {
@@ -68,9 +86,35 @@ impl Goals {
             tasks,
             summary: None,
             held: false,
+            item: None,
         };
         self.save(&goal)?;
         lock(&self.all).insert(goal.id.clone(), goal.clone());
+        Ok(goal)
+    }
+
+    /// The goal that an item of a tracker is, if anything of it was begun.
+    pub fn of_item(&self, site: &str, key: &str) -> Option<Goal> {
+        lock(&self.all).values().find(|g| g.item.as_ref().is_some_and(|i| i.site == site && i.key == key)).cloned()
+    }
+
+    /// Put tasks under an item of a tracker, which is a goal from then on.
+    pub fn gather(&self, item: Item, workspace_id: String, tasks: Vec<String>) -> Result<Goal, String> {
+        let mut all = lock(&self.all);
+        let had = all.values().find(|g| g.item.as_ref().is_some_and(|i| i.site == item.site && i.key == item.key)).cloned();
+        let mut goal = had.unwrap_or_else(|| Goal {
+            id: ulid::Ulid::generate().to_string(), title: String::new(), workspace_id, chat: None,
+            created_ms: chrono::Utc::now().timestamp_millis(), tasks: Vec::new(), summary: None, held: false, item: None,
+        });
+        goal.title.clone_from(&item.title);
+        goal.item = Some(item);
+        for task in tasks {
+            if !goal.tasks.contains(&task) {
+                goal.tasks.push(task);
+            }
+        }
+        self.save(&goal)?;
+        all.insert(goal.id.clone(), goal.clone());
         Ok(goal)
     }
 
@@ -127,5 +171,18 @@ mod tests {
         let again = Goals::open(dir.path().to_path_buf()).get(&goal.id).unwrap();
         assert_eq!(again.tasks, ["a", "c"]);
         assert_eq!(again.summary.as_deref(), Some("Refunds are retried once."));
+    }
+
+    #[test]
+    fn an_item_of_a_tracker_is_one_goal_whatever_projects_its_parts_are_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let goals = Goals::open(dir.path().to_path_buf());
+        let item = |title: &str| Item { site: "acme.atlassian.net".into(), key: "SHOP-1".into(), title: title.into(), url: "https://acme.atlassian.net/browse/SHOP-1".into() };
+        let one = goals.gather(item("Pay by card"), "w".into(), vec!["a".into()]).unwrap();
+        let two = goals.gather(item("Pay by any card"), "v".into(), vec!["a".into(), "b".into()]).unwrap();
+        assert_eq!((one.id, two.tasks.len(), two.title.as_str()), (two.id.clone(), 2, "Pay by any card"));
+        let again = Goals::open(dir.path().to_path_buf()).of_item("acme.atlassian.net", "SHOP-1").unwrap();
+        assert_eq!((again.id, again.workspace_id.as_str()), (two.id, "w"));
+        assert!(goals.of_item("other.atlassian.net", "SHOP-1").is_none());
     }
 }

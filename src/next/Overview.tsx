@@ -41,7 +41,7 @@ function Favourites({ items, now, go }: { items: Item[]; now: number; go: (to: P
 }
 
 /** The goals with something left to do, and how far each has got. */
-function Goals({ goals, sessions, goTask }: { goals: Goal[]; sessions: Session[]; goTask: (task: string) => void }) {
+function Goals({ goals, sessions, openGoal }: { goals: Goal[]; sessions: Session[]; openGoal: (goal: Goal) => void }) {
   const of = (id: string) => sessions.find((s) => s.task?.id === id && !s.agent);
   const open = goals.map((g) => ({ g, tasks: g.tasks.map(of).filter((s): s is Session => !!s) }))
     .filter(({ tasks }) => tasks.some((t) => !through(t)));
@@ -51,16 +51,16 @@ function Goals({ goals, sessions, goTask }: { goals: Goal[]; sessions: Session[]
       <h3><span>Goals</span><span className="dim">{open.length}</span></h3>
       <ul className="sheet">
         {open.map(({ g, tasks }) => {
-          const done = tasks.filter(through).length;
+          const far = g.far?.total ? g.far : { done: tasks.filter(through).length, total: tasks.length };
           const next = tasks.find((t) => !through(t))!;
           return (
             <li key={g.id}>
-              <button type="button" className="line" onClick={() => goTask(next.task!.id)} title={`Next: ${next.title}`}>
+              <button type="button" className="line" onClick={() => openGoal(g)} title={g.item ? g.title : `Next: ${next.title}`}>
                 <Icon name="goal" />
                 <span className="name cut">{g.title}</span>
                 <span className="place cut">{g.held ? "Paused" : next.workspace?.name}</span>
-                <span className="progress" aria-hidden="true"><span style={{ width: `${(100 * done) / tasks.length}%` }} /></span>
-                <span className="count">{done} of {tasks.length}</span>
+                <span className="progress" aria-hidden="true"><span style={{ width: `${(100 * far.done) / far.total}%` }} /></span>
+                <span className="count">{far.done} of {far.total}</span>
               </button>
             </li>
           );
@@ -169,7 +169,7 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
   );
 }
 
-export function Overview({ projects, sessions: all, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, goTask }: {
+export function Overview({ projects, sessions: all, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, openGoal }: {
   /** How many there are. */
   projects?: number;
   sessions: Session[];
@@ -181,7 +181,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
   canChat: boolean;
   now: number;
   go: (to: Place) => void;
-  goTask: (task: string) => void;
+  openGoal: (goal: Goal) => void;
 }) {
   // A review counts as its task's work, unless it asks something itself.
   const sessions = all.filter((s) => !s.review || s.status === "needsYou");
@@ -213,7 +213,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
       <h2 className="title">Overview</h2>
       <Machine heavy={heavy} sessions={sessions} now={now} go={go} />
       <Favourites items={waiting} now={now} go={go} />
-      <Goals goals={goals} sessions={sessions} goTask={goTask} />
+      <Goals goals={goals} sessions={sessions} openGoal={openGoal} />
       {byStatus(sessions).map(({ status, sessions }) => (
         <section key={status} className="group" aria-label={STATUS_WORD[status]}>
           <h3><span className={`word is-${status}`}>{STATUS_WORD[status]}</span><span className="dim">{sessions.length}</span></h3>
