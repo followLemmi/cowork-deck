@@ -143,6 +143,16 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
         const up = parent && (parent.key.includes("/") ? `https://github.com/${parent.key.replace("#", "/issues/")}` : `https://acme.atlassian.net/browse/${parent.key}`);
         params = { ...params, card: { id: key, title, url }, item: parent && { ...parent, url: up } };
       }
+      if (method === "start_parts") {
+        const parts = params.parts as { account: string; issue: string; workspaceId: string }[];
+        const cards = parts.map((p) => (p.account === HUB ? (hub.asked.read_jira_issues({ keys: [p.issue] }) as Record<string, unknown>)[p.issue] : machines.jira_work({ key: p.issue, workspaceId: p.workspaceId })) as { key: string; title: string; url: string; parent?: { key: string; title: string } });
+        params = {
+          ...params, cards: cards.map(({ key, title, url }) => ({ id: key, title, url })),
+          items: cards.map(({ parent, url }) => parent && { ...parent, url: parent.key.includes("/") ? `https://github.com/${parent.key.replace("#", "/issues/")}` : `${new URL(url).origin}/browse/${parent.key}` }),
+          blockers: parts.map((p) => (p.account === HUB ? [] : (machines.open_jira_issue({ key: p.issue }) as { links: { how: string; card: { key: string; title: string; state: { done: boolean } } }[] }).links)
+            .filter((l) => l.how === "is blocked by" && !l.card.state.done).map((l) => ({ site: "acme.atlassian.net", key: l.card.key, title: l.card.title }))),
+        };
+      }
       if (params.account === HUB && method === "read_jira_code") return "relay" as T;
       if (params.account === HUB && method.includes("_jira_")) return structuredClone(hub.asked[method](params)) as T;
       if (method in chats) return structuredClone(await chats[method](params)) as T;

@@ -61,7 +61,6 @@ const SUMMARY: &str = "You condense a discussion between a person and an agent i
     Write plain prose or a short list, at most 250 words, in the language the discussion was in. No preamble.";
 
 const OF_GOAL: &str = "This task is one of those of a goal the person planned in a chat with an agent.";
-const OF_ITEM: &str = "This task is one of those of a goal, which is an item in the person's tracker.";
 
 impl Conversations {
     pub fn goals(&self) -> Vec<Goal> {
@@ -106,7 +105,7 @@ impl Conversations {
         let goal = self.shared.goals.add(plan.title.clone(), workspace_id, from, ids.clone()).map_err(failed)?;
         for (step, id) in plan.tasks.iter().zip(&ids) {
             let after = step.after.iter().map(|&n| ids[n].clone()).collect();
-            self.shared.tasks.plan(id, Some(&goal.id), Planned { brief: step.brief.clone(), after }).map_err(failed)?;
+            self.shared.tasks.plan(id, Some(&goal.id), Planned { brief: step.brief.clone(), after, account: None, blockers: Vec::new() }).map_err(failed)?;
         }
         let tasks = ids.iter().filter_map(|id| self.shared.tasks.get(id).ok()).collect();
         self.summarise(&goal.id, chat.told());
@@ -173,7 +172,7 @@ impl Conversations {
         if let Some(Some(card)) = cards.first() {
             self.shared.tasks.link_issue(&task.id, issue_of(card)).map_err(failed)?;
         }
-        self.shared.tasks.plan(&task.id, goal.as_deref(), Planned { brief: step.brief, after: Vec::new() }).map_err(failed)?;
+        self.shared.tasks.plan(&task.id, goal.as_deref(), Planned { brief: step.brief, after: Vec::new(), account: None, blockers: Vec::new() }).map_err(failed)?;
         if let Some(goal) = &goal {
             self.shared.goals.join(goal, &task.id).map_err(failed)?;
         }
@@ -225,14 +224,16 @@ impl Conversations {
     /// Start the next task of each goal that is under way and has none at work: the
     /// first planned one, once what it waits for is merged. A goal is under way once
     /// the person has begun one of its tasks, and never runs two by itself. Runs git.
+    /// What a queue holds begins in its turn there, and not by its goal.
     pub(super) fn advance_goals(&self) {
+        let queued: Vec<String> = self.shared.queues.list().into_iter().flat_map(|q| q.tasks).collect();
         for goal in self.shared.goals.list().into_iter().filter(|g| !g.held) {
             let tasks: Vec<Task> = goal.tasks.iter().filter_map(|t| self.shared.tasks.get(t).ok()).collect();
             let begun: Vec<&Task> = tasks.iter().filter(|t| t.planned.is_none()).collect();
             if begun.is_empty() || begun.iter().any(|t| at_work(t)) {
                 continue;
             }
-            let Some(next) = tasks.iter().find(|t| t.planned.is_some()) else { continue };
+            let Some(next) = tasks.iter().find(|t| t.planned.is_some() && !queued.contains(&t.id)) else { continue };
             let waits = &next.planned.as_ref().expect("found as planned").after;
             // One that is gone holds nothing up.
             if !waits.iter().all(|a| tasks.iter().find(|t| &t.id == a).is_none_or(through)) {
@@ -245,22 +246,25 @@ impl Conversations {
                 eprintln!("warning: the goal {} could not start its next task ({})", goal.id, e.message);
             }
         }
+        self.advance_queues();
     }
 
-    fn begin_planned(&self, id: &str, text: Option<String>, by: Option<String>) -> Result<Listed, WireError> {
+    pub(super) fn begin_planned(&self, id: &str, text: Option<String>, by: Option<String>) -> Result<Listed, WireError> {
         let task = self.shared.tasks.get(id).map_err(failed)?;
         self.shared.open_for_work()?;
         self.shared.may_run(Some(&task.workspace_id))?;
         let planned = self.shared.tasks.begin(id).map_err(failed)?;
         let goal = task.goal.as_deref().and_then(|g| self.shared.goals.get(g));
         let mut told = Vec::new();
-        if let Some(goal) = &goal {
+        let own = task.issue.as_ref().and_then(|i| i.url.clone()).unwrap_or_default();
+        let whole = goal.as_ref().and_then(|g| self.told_of_goal(g, &own));
+        if let Some(goal) = goal.as_ref().filter(|g| g.item.is_none()) {
             let all = self.shared.tasks.list();
             let steps = goal.tasks.iter().enumerate().filter_map(|(n, t)| {
                 let title = &all.iter().find(|a| &a.id == t)?.title;
                 Some(if t == id { format!("{}. {title} (this one)", n + 1) } else { format!("{}. {title}", n + 1) })
             });
-            told.push(format!("{} The goal: {}. Its tasks, in order:\n{}", if goal.item.is_some() { OF_ITEM } else { OF_GOAL }, goal.title, steps.collect::<Vec<_>>().join("\n")));
+            told.push(format!("{} The goal: {}. Its tasks, in order:\n{}", OF_GOAL, goal.title, steps.collect::<Vec<_>>().join("\n")));
             if let Some(summary) = &goal.summary {
                 told.push(format!("What the discussion settled:\n\n<summary>\n{summary}\n</summary>"));
             }
@@ -269,16 +273,22 @@ impl Conversations {
         // Also where the project has another tracker now, whose issue of that number
         // is not this one.
         let card = task.issue.as_ref().and_then(|i| {
-            let card = self.shared.core.tasks_read(&task.workspace_id, &i.id).ok()?;
+            let core = &self.shared.core;
+            let card = match (&planned.account, crate::core::Core::issue_at(i.url.as_deref().unwrap_or_default())) {
+                (Some(account), Some((_, key))) => core.work_of(account, &key).ok()?,
+                _ => core.tasks_read(&task.workspace_id, &i.id).ok()?,
+            };
             (issue_of(&card).url == i.url).then_some(card)
         });
         if let Some(card) = &card {
-            told.push(issue_told(card));
+            told.push(issue_told(card, true));
         }
+        told.extend(whole);
         // The brief, or its title where the plan said nothing more.
         let text = [text.unwrap_or_default(), planned.brief.clone(), task.title.clone()].into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
         let issue = task.issue.as_ref().map(|i| format!("The work of issue {}", issue_name(&i.id, i.url.as_deref().unwrap_or_default())));
         let note = match (issue, &goal) {
+            (Some(issue), Some(goal)) if goal.item.is_some() => format!("{issue}, a part of “{}”.", goal.title),
             (Some(issue), Some(goal)) => format!("{issue}, planned in the goal “{}”.", goal.title),
             (Some(issue), None) => format!("{issue}."),
             (None, Some(goal)) => format!("Planned in the goal “{}”.", goal.title),
@@ -308,12 +318,12 @@ impl Conversations {
 }
 
 /// Its pull request is merged, or it was set down as done.
-fn through(task: &Task) -> bool {
+pub(super) fn through(task: &Task) -> bool {
     task.done_ms.is_some() || task.pull.as_ref().is_some_and(|p| p.state == "MERGED")
 }
 
 /// Begun, and neither through nor waiting for a review.
-fn at_work(task: &Task) -> bool {
+pub(super) fn at_work(task: &Task) -> bool {
     !through(task) && !task.pull.as_ref().is_some_and(|p| p.state == "OPEN")
 }
 

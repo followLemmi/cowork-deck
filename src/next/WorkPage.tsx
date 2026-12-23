@@ -20,6 +20,7 @@ import { everyOf, keptSources, pin, wentTo, type Source } from "./sources";
 import { Trackers } from "./Trackers";
 import { Aside, Away, type Seen, type WorkPlace } from "./tabs";
 import { Star, ToPlan } from "./Listed";
+import type { SeveralOf } from "./App";
 import { useLists } from "./lists";
 import { Outline } from "./Outline";
 import { Button, Icon } from "./parts";
@@ -73,6 +74,8 @@ interface Page {
   from?: { to: string; go: () => void };
   /** Begin the work of an issue, or go to what was begun. */
   work?: (account: string, card: JiraCard) => { word: string; go: () => void };
+  /** Start some issues together, or choose which `of` something. */
+  several?: SeveralOf;
 }
 
 export function WorkPage(p: Page) {
@@ -84,7 +87,7 @@ export function WorkPage(p: Page) {
 /** An issue that is open, or {@link NEW}, and the account it is looked at by. */
 interface Stop { at: string; key: string }
 
-function Sourced({ deck, accounts, reach, now, asked, seen, work, from, trackers }: Page & { trackers: () => void }) {
+function Sourced({ deck, accounts, reach, now, asked, seen, work, several, from, trackers }: Page & { trackers: () => void }) {
   const [last, setLast] = useState((): Last => (asked?.source ? { ...asked.source } : lastOf()));
   const [kept, keep] = useState(keptSources);
   const [boards, setBoards] = useState<Board[] | null>(null);
@@ -208,7 +211,7 @@ function Sourced({ deck, accounts, reach, now, asked, seen, work, from, trackers
       <div className="jira-main">
         {searching ? <Found key={account.id} deck={deck} account={account.id} site={account.site} project={project} query={query.trim()} open={open?.key ?? null} show={show} />
           : board ? <BoardView key={`${account.id} ${project} ${board.id}`} deck={deck} account={account} project={project} board={board} open={open?.key ?? null} show={show} turn={turn} within={setSprint} />
-          : project && <ListView key={`${account.id} ${project}`} deck={deck} account={account} project={project} show={show} turn={turn} work={start} />}
+          : project && <ListView key={`${account.id} ${project}`} deck={deck} account={account} project={project} show={show} turn={turn} work={start} several={several && ((cards) => several(cards.map((card) => ({ account: account.id, card })), true))} />}
       </div>
       {open?.key === NEW && (
         <JiraNew key={`${by.id} ${trail.length}`} deck={deck} account={by} seed={seed} close={back}
@@ -220,7 +223,7 @@ function Sourced({ deck, accounts, reach, now, asked, seen, work, from, trackers
       )}
       {open && open.key !== NEW && (
         <JiraIssue key={trail.length + open.key} called={(title) => call({ key: open.key, title })} deck={deck} account={by} id={open.key} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
-          back={{ to: trail.length > 1 ? shortKey(trail[trail.length - 2].key) || "Milestone" : from && first ? from.to : now_.name, go: back }} changed={() => setTurn((n) => n + 1)} work={work && ((card) => work(by.id, card))} />
+          back={{ to: trail.length > 1 ? shortKey(trail[trail.length - 2].key) || "Milestone" : from && first ? from.to : now_.name, go: back }} changed={() => setTurn((n) => n + 1)} work={work && ((card) => work(by.id, card))} several={several && ((cards, of) => several(cards.map((card) => ({ account: by.id, card })), false, of))} />
       )}
     </div>
   );
@@ -266,8 +269,9 @@ function keptOf(at: string): Query {
 }
 
 /** What is in a project, or in all of them, whether there is a board or not. */
-function ListView({ deck, account, project, show, turn, work }: {
+function ListView({ deck, account, project, show, turn, work, several }: {
   deck: Deck; account: JiraAccount; project: string; show: (key: string) => void; turn: number; work?: (card: JiraCard) => { word: string; go: () => void };
+  several?: (cards: JiraCard[]) => (() => void) | null;
 }) {
   const away = useContext(Away);
   const at = `${account.id} ${project}`;
@@ -315,6 +319,7 @@ function ListView({ deck, account, project, show, turn, work }: {
     return now;
   });
   const drop = () => setChosen(new Map());
+  const begins = several?.([...chosen.values()]);
   // A milestone passes no filter of its issues, and is there for those under it.
   const cards = (got?.cards ?? []).filter((c) => !sifted || !isMilestone(c.key));
   const label = project === EVERY_PROJECT ? "Issues of every project" : `Issues of ${project}`;
@@ -335,6 +340,7 @@ function ListView({ deck, account, project, show, turn, work }: {
           <span className="grow" />
           <Button look="edged" onClick={() => { void lists.all.put("favourites", account.site, [...chosen.values()]); drop(); }}><Icon name="star" />Add to Favourites</Button>
           <ToPlan site={account.site} cards={[...chosen.values()]} after={drop} />
+          {begins && <Button look="filled" onClick={() => { begins(); drop(); }}>Start work</Button>}
         </div>
       )}
     </section>
