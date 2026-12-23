@@ -61,8 +61,9 @@ pub const OWN: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
-    "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
-    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
+    "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
+    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
+    "create_jira_issue",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
@@ -258,8 +259,9 @@ pub const HERE: &[&str] = &[
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
-    "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
-    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "list_jira_kinds", "create_jira_issue",
+    "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
+    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
+    "create_jira_issue",
     "read_jira_code",
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
@@ -856,9 +858,27 @@ impl Attached {
             }
             "list_jira_issues" => {
                 #[derive(Deserialize)]
-                struct P { account: String, project: String, #[serde(flatten)] which: crate::jira::board::Narrow }
+                struct P { account: String, jql: String }
                 let p: P = read(params)?;
-                work(move || daemon.core.jira.issues(&p.account, &p.project, &p.which))
+                work(move || daemon.core.jira.issues(&p.account, &p.jql))
+            }
+            "list_jira_fields" => {
+                #[derive(Deserialize)]
+                struct P { account: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.sieves(&p.account))
+            }
+            "list_jira_choices" => {
+                #[derive(Deserialize)]
+                struct P { account: String, field: String, #[serde(default)] typed: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.choices(&p.account, &p.field, &p.typed))
+            }
+            "list_jira_filters" => {
+                #[derive(Deserialize)]
+                struct P { account: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.saved_filters(&p.account))
             }
             "list_jira_parts" => {
                 #[derive(Deserialize)]
@@ -892,9 +912,9 @@ impl Attached {
             }
             "move_jira_issue" => {
                 #[derive(Deserialize)]
-                struct P { account: String, key: String, transition: String }
+                struct P { account: String, key: String, transition: String, #[serde(default)] fields: Vec<crate::jira::fields::Given> }
                 let p: P = read(params)?;
-                work(move || daemon.core.jira.move_issue(&p.account, &p.key, &p.transition))
+                work(move || daemon.core.jira.move_issue(&p.account, &p.key, &p.transition, &p.fields))
             }
             "rank_jira_issue" => {
                 #[derive(Deserialize)]
@@ -932,17 +952,47 @@ impl Attached {
                 let p: P = read(params)?;
                 work(move || daemon.core.jira.assign(&p.account, &p.key, p.person.as_deref()))
             }
-            "list_jira_kinds" => {
+            "find_jira_people" => {
+                #[derive(Deserialize)]
+                struct P { account: String, #[serde(default)] query: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.anyone(&p.account, &p.query))
+            }
+            "list_jira_types" => {
                 #[derive(Deserialize)]
                 struct P { account: String, project: String }
                 let p: P = read(params)?;
-                work(move || daemon.core.jira.kinds(&p.account, &p.project))
+                work(move || daemon.core.jira.types(&p.account, &p.project))
+            }
+            "list_jira_sprints" => {
+                #[derive(Deserialize)]
+                struct P { account: String, project: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.sprints(&p.account, &p.project))
+            }
+            "read_jira_form" => {
+                #[derive(Deserialize)]
+                struct P { account: String, project: String, r#type: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.fields_for(&p.account, &p.project, &p.r#type))
+            }
+            "read_jira_fields" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.issue_fields(&p.account, &p.key))
+            }
+            "edit_jira_issue" => {
+                #[derive(Deserialize)]
+                struct P { account: String, key: String, fields: Vec<crate::jira::fields::Given> }
+                let p: P = read(params)?;
+                work(move || daemon.core.jira.edit_issue(&p.account, &p.key, &p.fields))
             }
             "create_jira_issue" => {
                 #[derive(Deserialize)]
-                struct P { account: String, project: String, kind: String, title: String, #[serde(default)] body: String, #[serde(default)] sprint: Option<u64> }
+                struct P { account: String, project: String, r#type: String, fields: Vec<crate::jira::fields::Given>, #[serde(default)] sprint: Option<u64> }
                 let p: P = read(params)?;
-                work(move || daemon.core.jira.make_issue(&p.account, &p.project, &p.kind, &p.title, &p.body, p.sprint))
+                work(move || daemon.core.jira.make_issue(&p.account, &p.project, &p.r#type, &p.fields, p.sprint))
             }
             "read_jira_code" => {
                 #[derive(Deserialize)]

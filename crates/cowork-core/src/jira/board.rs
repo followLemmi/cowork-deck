@@ -4,9 +4,8 @@
 //! (ADR-0025) and none of it is among the tools of an agent.
 
 use super::http::{Http, Refusal};
-use super::{adf, lock, provider, Accounts, JiraProvider, Scope};
-use crate::tasks::board::KindId;
-use crate::tasks::model::{Task, TaskDraft, TaskOrigin};
+use super::{adf, fields, lock, Accounts, JiraProvider, Scope};
+use crate::tasks::model::Task;
 use crate::tasks::provider::TaskProvider;
 use base64::{prelude::BASE64_STANDARD, Engine};
 use std::collections::BTreeMap;
@@ -21,8 +20,6 @@ const FOUND: usize = 50;
 const LISTED: usize = 500;
 /// As many parts as are counted for one page of issues.
 const COUNTED: usize = 2000;
-/// In the place of an account's id: nobody has it.
-const NOBODY: &str = "nobody";
 const PAGE: usize = 50;
 const COMMENTS: usize = 100;
 const PICTURE: u64 = 5 * 1024 * 1024;
@@ -146,6 +143,9 @@ pub struct Move {
     /// The transition's id.
     pub id: String,
     pub to: State,
+    /// What Jira wants to be told with it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<fields::Field>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -176,19 +176,33 @@ pub struct Made {
     pub astray: Option<String>,
 }
 
-/// Which of a project's issues. Empty is all that are not done.
-#[derive(Debug, Default, Deserialize)]
-pub struct Narrow {
-    /// Those that are done too.
-    #[serde(default)]
-    pub done: bool,
-    /// An account's id, or [`NOBODY`].
-    #[serde(default)]
-    pub who: Option<String>,
-    #[serde(default)]
-    pub kind: Option<String>,
-    #[serde(default)]
-    pub label: Option<String>,
+/// Something issues can be looked for by.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Sieve {
+    pub name: String,
+    /// What JQL calls it.
+    pub jql: String,
+    /// What to call it when asking for its values.
+    pub ask: String,
+    /// `pick` from values that can be asked for, `date`, `number`, `text` to look for
+    /// words in, or `word` for a value that has to be known.
+    pub kind: &'static str,
+    /// Its values are people.
+    pub people: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Choice {
+    pub value: String,
+    pub name: String,
+}
+
+/// A filter somebody keeps in Jira.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Saved {
+    pub id: String,
+    pub name: String,
+    pub jql: String,
 }
 
 /// How many issues name one as their parent, and how many of those are done.
@@ -221,16 +235,16 @@ pub struct Opened {
     pub moves: Vec<Move>,
 }
 
-fn text(v: &Value) -> Option<String> {
+pub(super) fn text(v: &Value) -> Option<String> {
     v.as_str().filter(|t| !t.is_empty()).map(str::to_string)
 }
 
-fn list(v: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn list(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
 }
 
 /// Jira gives an id as a number in one place and as text in another.
-fn id(v: &Value) -> Option<String> {
+pub(super) fn id(v: &Value) -> Option<String> {
     text(v).or_else(|| v.as_u64().map(|n| n.to_string()))
 }
 
@@ -257,7 +271,7 @@ fn card(site: &str, issue: &Value) -> Option<Card> {
 }
 
 /// A key stands in an address, so it has to be one.
-fn key(raw: &str) -> Result<String, String> {
+pub(super) fn key(raw: &str) -> Result<String, String> {
     let key = raw.trim().to_ascii_uppercase();
     let good = key.rsplit_once('-').is_some_and(|(project, n)| super::project(project).is_ok() && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     if good { Ok(key) } else { Err(format!("“{}” is not the key of an issue. It looks like SHOP-12.", raw.trim())) }
@@ -335,24 +349,56 @@ fn searched(http: &Http, jql: &str, fields: &str, limit: usize) -> Result<(Vec<V
     }
 }
 
-/// A name as JQL has it, so that nothing in it is read as anything else.
-fn quoted(raw: &str) -> String {
-    format!("\"{}\"", raw.replace('\\', "\\\\").replace('"', "\\\""))
+fn sieve(field: &Value) -> Option<Sieve> {
+    if field["searchable"] == "false" {
+        return None;
+    }
+    let jql = text(&field["value"])?;
+    let has = |what: &str, name: &str| list(&field[what]).any(|t| t.as_str().is_some_and(|t| if what == "types" { t.ends_with(name) } else { t == name }));
+    let kind = if has("types", "Date") { "date" }
+        else if field["auto"] == "true" { "pick" }
+        else if has("operators", "~") { "text" }
+        else if has("operators", ">") && has("types", "Number") { "number" }
+        else { "word" };
+    // “Story Points - cf[10016]” is “Story Points” to a person.
+    let name = text(&field["displayName"]).unwrap_or_else(|| jql.clone());
+    let name = name.split(" - ").next().unwrap_or_default().trim_matches('"').to_string();
+    Some(Sieve { name, ask: text(&field["cfid"]).unwrap_or_else(|| jql.clone()), kind, people: has("types", "User"), jql })
 }
 
-fn person(v: &Value) -> Option<Person> {
+/// Words Jira has marked what was typed in, as they are read.
+fn unmarked(html: &str) -> String {
+    let mut out = String::new();
+    let mut within = false;
+    for c in html.chars() {
+        match c {
+            '<' => within = true,
+            '>' if within => within = false,
+            c if !within => out.push(c),
+            _ => {}
+        }
+    }
+    for (code, sign) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+        out = out.replace(code, sign);
+    }
+    out
+}
+
+pub(super) fn person(v: &Value) -> Option<Person> {
     Some(Person { id: text(&v["accountId"])?, name: text(&v["displayName"]).unwrap_or_default(), picture: text(&v["avatarUrls"]["48x48"]) })
 }
 
 fn moves(http: &Http, key: &str) -> Result<Vec<Move>, Refusal> {
-    let said = http.get(&format!("/rest/api/3/issue/{key}/transitions"), &[])?;
-    Ok(list(&said["transitions"]).filter_map(|t| Some(Move { id: id(&t["id"])?, to: state(&t["to"]) })).collect())
+    let said = http.get(&format!("/rest/api/3/issue/{key}/transitions"), &[("expand", "transitions.fields")])?;
+    Ok(list(&said["transitions"]).filter_map(|t| Some(Move {
+        id: id(&t["id"])?, to: state(&t["to"]), needs: fields::asked_of(&t["fields"]).into_iter().filter(|f| f.required && !f.preset).collect(),
+    })).collect())
 }
 
 impl Accounts {
     /// `ask`, where it is about boards. They are another part of Jira, with scopes of
     /// their own, and a token without them is answered like one that has expired.
-    fn board<T>(&self, account: &str, f: impl FnOnce(&Http) -> Result<T, Refusal>) -> Result<T, String> {
+    pub(super) fn board<T>(&self, account: &str, f: impl FnOnce(&Http) -> Result<T, Refusal>) -> Result<T, String> {
         let scoped = self.account(account)?.cloud.is_some();
         self.ask(account, |http| match f(http) {
             Err(Refusal::Unknown) if scoped => Ok(Err("This token's scopes do not cover boards. Make one without scopes, and put it in, in the project's settings.".to_string())),
@@ -429,26 +475,48 @@ impl Accounts {
         })
     }
 
-    /// The issues of a project, the last changed first. It needs no board.
-    pub fn issues(&self, account: &str, project: &str, which: &Narrow) -> Result<Cards, String> {
+    /// The issues a query finds. What is wrong with one is said in Jira's words.
+    pub fn issues(&self, account: &str, jql: &str) -> Result<Cards, String> {
         let site = self.account(account)?.site;
-        let mut only = vec![format!("project = \"{}\"", super::project(project)?)];
-        if !which.done {
-            only.push("statusCategory != Done".into());
-        }
-        match which.who.as_deref().filter(|w| !w.is_empty()) {
-            Some(NOBODY) => only.push("assignee IS EMPTY".into()),
-            Some(who) => only.push(format!("assignee = {}", quoted(who))),
-            None => {}
-        }
-        for (field, value) in [("issuetype", &which.kind), ("labels", &which.label)] {
-            if let Some(value) = value.as_deref().filter(|v| !v.is_empty()) {
-                only.push(format!("{field} = {}", quoted(value)));
-            }
-        }
-        let jql = format!("{} ORDER BY updated DESC", only.join(" AND "));
-        let (all, more) = self.ask(account, |http| searched(http, &jql, CARD, LISTED))?;
+        let (all, more) = self.ask(account, |http| searched(http, jql.trim(), CARD, LISTED))?;
         Ok(Cards { cards: all.iter().filter_map(|i| card(&site, i)).collect(), more })
+    }
+
+    /// All that the issues of the site can be looked for by, its own fields included.
+    pub fn sieves(&self, account: &str) -> Result<Vec<Sieve>, String> {
+        let said = self.ask(account, |http| http.get("/rest/api/3/jql/autocompletedata", &[]))?;
+        let mut all: Vec<Sieve> = list(&said["visibleFieldNames"]).filter_map(sieve).collect();
+        all.sort_by_key(|s| s.name.to_lowercase());
+        // Some are there by their name and by their number.
+        all.dedup_by(|b, a| a.name == b.name && a.ask == b.ask);
+        Ok(all)
+    }
+
+    /// Values of a field that begin with or hold what was typed.
+    pub fn choices(&self, account: &str, field: &str, typed: &str) -> Result<Vec<Choice>, String> {
+        let said = self.ask(account, |http| http.get("/rest/api/3/jql/autocompletedata/suggestions", &[("fieldName", field), ("fieldValue", typed.trim())]))?;
+        Ok(list(&said["results"]).filter_map(|r| {
+            let value = text(&r["value"])?;
+            let bare = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(&value).to_string();
+            Some(Choice { name: text(&r["displayName"]).map_or_else(|| bare.clone(), |n| unmarked(&n)), value: bare })
+        }).collect())
+    }
+
+    /// The filters this person keeps in Jira: those with a star, then their own.
+    pub fn saved_filters(&self, account: &str) -> Result<Vec<Saved>, String> {
+        self.ask(account, |http| {
+            let mut all: Vec<Saved> = Vec::new();
+            for at in ["/rest/api/3/filter/favourite", "/rest/api/3/filter/my"] {
+                for f in list(&http.get(at, &[])?) {
+                    if let (Some(id), Some(name), Some(jql)) = (id(&f["id"]), text(&f["name"]), text(&f["jql"])) {
+                        if !all.iter().any(|s| s.id == id) {
+                            all.push(Saved { id, name, jql });
+                        }
+                    }
+                }
+            }
+            Ok(all)
+        })
     }
 
     /// The issues that name this one as their parent, whatever project they are in and
@@ -544,9 +612,13 @@ impl Accounts {
         self.ask(account, |http| moves(http, &key))
     }
 
-    pub fn move_issue(&self, account: &str, raw: &str, transition: &str) -> Result<(), String> {
-        let key = key(raw)?;
-        self.ask(account, |http| http.post(&format!("/rest/api/3/issue/{key}/transitions"), &json!({ "transition": { "id": transition } })))?;
+    pub fn move_issue(&self, account: &str, raw: &str, transition: &str, given: &[fields::Given]) -> Result<(), String> {
+        let (key, given) = (key(raw)?, fields::all_given(given)?);
+        self.ask(account, |http| http.post(&format!("/rest/api/3/issue/{key}/transitions"), &if given.is_empty() {
+            json!({ "transition": { "id": transition } })
+        } else {
+            json!({ "transition": { "id": transition }, "fields": given })
+        }))?;
         Ok(())
     }
 
@@ -586,11 +658,14 @@ impl Accounts {
         shown(&bytes)
     }
 
-    /// Who can be given an issue.
+    /// Who can be given an issue, or any issue of a project.
     pub fn people(&self, account: &str, raw: &str, query: &str) -> Result<Vec<Person>, String> {
-        let key = key(raw)?;
+        let (of, key) = match key(raw) {
+            Ok(key) => ("issueKey", key),
+            Err(why) => ("project", super::project(raw).map_err(|_| why)?),
+        };
         let size = PAGE.to_string();
-        let said = self.ask(account, |http| http.get("/rest/api/3/user/assignable/search", &[("issueKey", &key), ("query", query.trim()), ("maxResults", &size)]))?;
+        let said = self.ask(account, |http| http.get("/rest/api/3/user/assignable/search", &[(of, &key), ("query", query.trim()), ("maxResults", &size)]))?;
         Ok(list(&said).filter_map(person).collect())
     }
 
@@ -601,28 +676,8 @@ impl Accounts {
         Ok(())
     }
 
-    /// The kinds of issue that can be made in a project, by name.
-    pub fn kinds(&self, account: &str, project: &str) -> Result<Vec<String>, String> {
-        let project = super::project(project)?;
-        let all = self.ask(account, |http| provider::plain_kinds(http, &project))?;
-        Ok(all.iter().filter_map(|k| text(&k["name"])).collect())
-    }
-
     fn whole(&self, account: &str, project: &str) -> Result<Scope, String> {
         Ok(Scope { account: account.to_string(), site: self.account(account)?.site, project: super::project(project)?, filter: None })
-    }
-
-    /// Make an issue, in a sprint if one is named, and say its key. That it did not get
-    /// into the sprint is said too, since it is made by then.
-    pub fn make_issue(&self, account: &str, project: &str, kind: &str, title: &str, body: &str, sprint: Option<u64>) -> Result<Made, String> {
-        if title.trim().is_empty() {
-            return Err("Say what the issue is called.".into());
-        }
-        let scope = self.whole(account, project)?;
-        let draft = TaskDraft { title: title.into(), kind: KindId(kind.into()), body: body.into(), project: String::new(), origin: TaskOrigin::Human, session: None };
-        let key = JiraProvider::new(self, scope).create(draft).map_err(|e| e.to_string())?.id;
-        let astray = sprint.and_then(|s| self.board(account, |http| http.post(&format!("/rest/agile/1.0/sprint/{s}/issue"), &json!({ "issues": [&key] }))).err());
-        Ok(Made { key, astray })
     }
 
     /// An issue as the work of a task, of any project the account can open.

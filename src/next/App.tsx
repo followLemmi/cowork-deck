@@ -16,6 +16,7 @@ import { New, type Picked } from "./New";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { Button, Mark } from "./parts";
+import { PasteIssue } from "./PasteIssue";
 import { JiraPage } from "./JiraPage";
 import { PlanIn, type Planning } from "./Plan";
 import { PlannedPage } from "./PlannedPage";
@@ -52,7 +53,7 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "agents" }
-  | { at: "jira"; issue?: string }
+  | { at: "jira"; issue?: string; site?: string }
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked }
   | { at: "recipe"; workspace: string }
@@ -139,6 +140,7 @@ export function App({ deck, looking, wanted, seen }: {
     <FilesOf value={deck.host}>
     <Others value={others}>
     <div className="shell">
+      {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "jira", issue: key, site }); }} />}
       <Sidebar workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} jira={jira.length > 0} place={here} go={go}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
@@ -159,7 +161,7 @@ export function App({ deck, looking, wanted, seen }: {
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "jira" ? (
-            <JiraPage deck={deck} accounts={jira} now={now} first={here.issue} work={canTask ? (account, card) => {
+            <JiraPage deck={deck} accounts={jira} now={now} asked={here} work={canTask ? (account, card) => {
               const begun = sessions.find((s) => s.task?.issue?.url === card.url && !s.agent);
               return begun
                 ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
