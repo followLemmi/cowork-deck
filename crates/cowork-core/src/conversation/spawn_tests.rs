@@ -1,5 +1,6 @@
 //! Sessions that start sessions, with scripts in place of the runtimes.
 
+use crate::conversation::browse;
 use super::tests::{deck, open, rest, state, until, Deck, CODEX};
 use super::*;
 use crate::work::rules::{Rules, Say};
@@ -424,4 +425,24 @@ async fn sessions_that_go_on_writing_to_each_other_stop_and_ask_a_person() {
     c.answer(&ask.id, yes()).unwrap();
     assert_eq!(rest(&c).await.last().unwrap(), "sent");
     assert!(rest(&child).await.contains(&"> And you?".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_browser_is_given_where_the_rules_give_it_and_a_chat_only_reads_with_it() {
+    let (deck, _kept) = two();
+    let browser = |c: &Arc<Conversation>| {
+        let named = c.serve(0, &json!({ "id": 1, "method": "tools/list" }));
+        named["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).filter(|n| n.starts_with("browser_")).map(str::to_string).collect::<Vec<_>>()
+    };
+    let c = chat(&deck, "b", "hello");
+    let may = |tool: &str, input: Value| c.with(|st| c.may(st, &format!("mcp__cowork__{tool}"), &input));
+    assert!(browser(&c).is_empty());
+    assert_eq!(may("browser_open", json!({ "url": "localhost:1" })), Verdict::No(browse::NOT));
+    deck.all.save_rules("b", crate::work::rules::Rules { browser: true, ..Default::default() }).unwrap();
+    assert_eq!(browser(&c), ["browser_open", "browser_read", "browser_screenshot", "browser_tabs"]);
+    assert_eq!(may("browser_open", json!({ "url": "localhost:1" })), Verdict::Yes);
+    assert_eq!(may("browser_open", json!({ "url": "https://example.com" })), Verdict::Ask(browse::ASK));
+    assert_eq!(may("browser_act", json!({ "do": "back" })), Verdict::No(browse::NOT));
+    let said = c.serve(0, &json!({ "id": 1, "method": "tools/call", "params": { "name": "browser_open", "arguments": { "url": "https://example.com" } } }));
+    assert_eq!((&said["result"]["isError"], &said["result"]["content"][0]["text"]), (&json!(true), &json!("The person has not allowed this.")));
 }

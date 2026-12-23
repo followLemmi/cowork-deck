@@ -26,6 +26,7 @@
 //! saved and said.
 
 pub mod agents;
+mod browse;
 mod chat;
 mod claude;
 mod codex;
@@ -65,6 +66,7 @@ use crate::events::StatePayload;
 use crate::model::SessionState;
 use crate::wire::message::{Code, WireError};
 use base64::{prelude::BASE64_STANDARD as BASE64, Engine};
+use crate::browser::May;
 use chat::Verdict;
 use runtime::{Heard, Link, Of, Runtime, Said, Spent};
 use crate::work::Tasks;
@@ -138,6 +140,8 @@ struct Shared {
     rules: crate::work::rules::AllRules,
     reviews: crate::work::reviews::AllReviews,
     profiles: crate::work::profiles::Profiles,
+    /// Of the projects, for the agents that may use them.
+    browsers: Arc<crate::browser::Browsers>,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
     /// No new work is taken. Set and read under the lock on `Conversations::all`
@@ -281,7 +285,7 @@ pub struct Update {
 
 impl Conversations {
     /// The ones on disk, and none of them running.
-    pub fn open(core: Arc<Core>, listed: impl Fn() + Send + Sync + 'static) -> Arc<Conversations> {
+    pub fn open(core: Arc<Core>, browsers: Arc<crate::browser::Browsers>, listed: impl Fn() + Send + Sync + 'static) -> Arc<Conversations> {
         let dir = core.store().dir.clone();
         let all = Conversations::over(Shared {
             core,
@@ -302,6 +306,7 @@ impl Conversations {
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
             reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
             profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
+            browsers,
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
             #[cfg(test)]
@@ -554,6 +559,7 @@ impl Conversations {
 
     fn forget(&self, session: &str) -> Result<(), WireError> {
         let c = self.get(session)?;
+        self.shared.browsers.forget_agent(session);
         let pids = {
             let mut st = lock(&c.state);
             st.removed = true;
@@ -887,6 +893,15 @@ impl Conversation {
     }
 
     fn may(&self, st: &State, tool: &str, input: &Value) -> Verdict {
+        if let Some(may) = self.may_browse(st, tool, input) {
+            return match may {
+                May::Yes if self.spent_all(st) => Verdict::Ask(spawn::BUDGET),
+                May::Yes => Verdict::Yes,
+                May::Ask { .. } => Verdict::Ask(browse::ASK),
+                // Why is said by `refused`, which is asked first.
+                May::No(_) => Verdict::No(browse::NOT),
+            };
+        }
         let mut rules = self.rules(st);
         if rules.pull_request == crate::work::rules::Say::Allow && self.unreviewed(st) {
             rules.pull_request = crate::work::rules::Say::Ask;
@@ -1071,6 +1086,7 @@ impl Conversation {
                 _ if !reply.allow => {}
                 Verdict::Ask(spawn::PLAN) => self.approve(st, &ask.whole),
                 Verdict::Ask(tracker::CHANGE) => self.allow_change(st, &ask.tool, &ask.whole),
+                Verdict::Ask(browse::ASK) => self.let_browse(st, &ask.tool, &ask.whole),
                 Verdict::Ask(spawn::BUDGET) => {
                     if let Some(origin) = &st.meta.origin {
                         self.shared.trees.extend(&origin.root, &self.shared.limits.get());
@@ -1256,6 +1272,7 @@ impl Conversation {
     fn over(&self, st: &mut State, stopped: bool, error: Option<String>) {
         self.shared.heavy.forget(&st.meta.session, Instant::now());
         self.shared.places.leave(&st.meta.session);
+        self.shared.browsers.rest_agent(&st.meta.session);
         st.waiting = None;
         st.waits = 0;
         // What it did not get to start it asks for anew.
@@ -1382,6 +1399,7 @@ impl Conversation {
                 let refused = match &verdict {
                     Verdict::Ask(spawn::PLAN) if tool == spawn::START => self.plan_refused(st, &input),
                     Verdict::Ask(tracker::CHANGE) => self.change_refused(st, &tool, &input),
+                    Verdict::No(browse::NOT) => self.may_browse(st, &tool, &input).and_then(|may| if let May::No(why) = may { Some(why) } else { None }),
                     _ => None,
                 };
                 if let Some(why) = refused {

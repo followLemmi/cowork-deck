@@ -45,6 +45,9 @@ pub struct Rules {
     /// Its agents may propose to start other sessions. A person approves each plan
     /// either way; without this they are not given the means.
     pub sessions: bool,
+    /// Its agents may use the tabs of its browser. They ask about each site that is not
+    /// this machine's own either way (`browser::hands`).
+    pub browser: bool,
     /// The runtimes that may work on the project, and so see its code.
     pub runtimes: Vec<String>,
 }
@@ -58,6 +61,7 @@ impl Default for Rules {
             database: Say::Ask,
             containers: Say::Ask,
             sessions: false,
+            browser: false,
             runtimes: vec!["claude".into()],
         }
     }
@@ -93,6 +97,7 @@ impl Rules {
         stricter(&mut self.merge, other.merge);
         stricter(&mut self.database, other.database);
         stricter(&mut self.containers, other.containers);
+        self.browser &= other.browser;
         self
     }
 

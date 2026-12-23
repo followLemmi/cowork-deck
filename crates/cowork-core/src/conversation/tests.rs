@@ -195,6 +195,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         rules: crate::work::rules::AllRules::open(dir.join("rules")),
         reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
         profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
+        browsers: crate::browser::Browsers::open(dir.join("browser"), |_| {}),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
         program: Some(dir.join("agent").to_string_lossy().into_owned()),

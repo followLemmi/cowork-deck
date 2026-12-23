@@ -104,7 +104,7 @@ async fn a_tab_is_seen_and_what_is_typed_reaches_it() {
 
     let state = here.all.state("shop").unwrap();
     assert!(state.running && state.program == Program::Ready);
-    assert_eq!(state.tabs[0].title, "Shop");
+    assert_eq!(state.tabs[0].tab.title, "Shop");
     here.all.stop_all().await;
     assert_eq!(c.told("taken").await["t"], "taken");
 }
@@ -137,7 +137,7 @@ async fn tabs_outlive_the_client_and_the_browser_and_who_is_signed_in_stays_so()
     // A page opens one, which stands beside it and is told of.
     c.say(json!({ "t": "go", "url": "http://localhost:3000/popup" })).await;
     let new = c.told("tab").await["id"].as_str().unwrap().to_string();
-    let ids = |s: State| s.tabs.into_iter().map(|t| t.id).collect::<Vec<_>>();
+    let ids = |s: State| s.tabs.into_iter().map(|t| t.tab.id).collect::<Vec<_>>();
     assert_eq!(ids(here.all.state("shop").unwrap()), [a.id.clone(), new.clone(), b.id.clone()]);
     drop(c);
     assert!(here.all.state("shop").unwrap().running, "it goes on when nobody looks");
@@ -214,4 +214,109 @@ fn a_download_never_writes_over_what_is_there() {
     let gone = settled(json!({ "id": "x", "name": "b", "state": "completed" }), &coming, &kept);
     assert_eq!((&gone["state"], gone["why"].is_string()), (&json!("failed"), true));
     assert!(!kept.join("b").exists());
+}
+
+#[tokio::test]
+async fn an_agent_is_let_in_a_site_and_a_tab_at_a_time_and_put_out_with_one_press() {
+    let dir = tempfile::tempdir().unwrap();
+    let all = Browsers::with(dir.path().join("browser"), |_| {}, Some("/usr/bin/false".into()));
+    let may = |tool: &str, input: Value| all.may("s", "w", true, tool, &input);
+    let open = |url: &str| json!({ "url": url });
+    assert!(matches!(all.may("s", "w", false, "browser_open", &open("localhost:3000")), May::No(why) if why.contains("are not to use")));
+    assert_eq!(may("browser_open", open("localhost:3000")), May::Yes);
+    assert!(matches!(may("browser_read", json!({})), May::No(why) if why.contains("no tab yet")));
+
+    let shop = open("https://shop.example.com/cart");
+    assert!(matches!(may("browser_open", shop.clone()), May::Ask { why, url } if why.contains("shop.example.com") && url == "https://shop.example.com/cart"));
+    all.allow("s", "w", "browser_open", &shop);
+    assert_eq!(may("browser_open", open("https://shop.example.com/other")), May::Yes);
+    assert!(matches!(may("browser_open", open("https://example.com/")), May::Ask { .. }), "another host is another site");
+    assert!(matches!(all.may("other", "w", true, "browser_open", &shop), May::Ask { .. }), "and another conversation");
+
+    // One the person opened, though what it is at is free.
+    let theirs = all.add("w", "localhost:4000").unwrap().id;
+    let read = json!({ "tab": theirs[theirs.len() - 6..] });
+    assert!(matches!(may("browser_read", read.clone()), May::Ask { why, .. } if why.contains("not used this tab")));
+    all.allow("s", "w", "browser_read", &read);
+    assert_eq!(may("browser_read", read.clone()), May::Yes);
+    assert!(matches!(may("browser_read", json!({ "tab": "nothing" })), May::No(_)));
+
+    // It fails, there being no browser, and is at the tab all the same.
+    let (a, r) = (all.clone(), read.clone());
+    assert!(tokio::task::spawn_blocking(move || a.does("s", "w", true, "browser_read", &r)).await.unwrap().is_err());
+    assert_eq!(all.state("w").unwrap().tabs[0].agent.as_deref(), Some("s"));
+    all.stop_agent("w", &theirs);
+    assert_eq!(all.state("w").unwrap().tabs[0].agent, None);
+    assert!(matches!(may("browser_read", json!({})), May::No(why) if why.starts_with("The person stopped you")));
+    assert!(matches!(may("browser_open", open("localhost:3000")), May::Ask { why, .. } if why.starts_with("You stopped it")));
+    all.allow("s", "w", "browser_open", &open("localhost:3000"));
+    assert_eq!(may("browser_open", open("localhost:3000")), May::Yes);
+    assert!(matches!(may("browser_open", shop.clone()), May::Ask { .. }), "what it was allowed before went with it");
+}
+
+const PAGE: &str = r#"<!doctype html><title>Shop</title><h1>Pay by card</h1><p>Total: <b>12</b> euro</p>
+<label>Name <input id=n></label><input type=password placeholder=Secret value=hunter2><select aria-label=Country><option>Latvia<option>Estonia</select>
+<button id=b onclick="o.textContent='Thanks, '+n.value+' from '+document.querySelector('select').value">Pay</button> <button onclick="o.textContent=confirm('Sure?')">Ask</button>
+<a href="/away">Away</a> <a href="/two" target=_blank>More</a><div style="display:none">hidden words</div><p id=o></p>
+<div style="position:relative"><button>Under</button><div id=c style="position:absolute;inset:0">cover</div></div>
+<script>console.error('it went wrong', 7); setTimeout(() => { throw new Error('late') }, 50)</script>"#;
+
+/// Against a Chrome that is installed: `cargo test -p cowork-core --lib -- --ignored a_real_page`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a Chrome"]
+async fn a_real_page_is_read_and_used_by_an_agent() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = server.accept().await {
+            tokio::spawn(async move {
+                let mut b = vec![0; 4096];
+                let n = s.read(&mut b).await.unwrap_or(0);
+                let asked = String::from_utf8_lossy(&b[..n]).to_string();
+                let to = if asked.starts_with("GET /away") { format!("HTTP/1.1 302 x\r\nLocation: http://[::ffff:127.0.0.1]:{port}/\r\nContent-Length: 0\r\n\r\n") }
+                    else { format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}", PAGE.len()) };
+                let _ = s.write_all(to.as_bytes()).await;
+            });
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let all = Browsers::open(dir.path().join("browser"), |_| {});
+    let does = |tool: &'static str, input: Value| {
+        let all = all.clone();
+        async move { tokio::task::spawn_blocking(move || all.does("s", "w", true, tool, &input).map(|d| (d.text, d.picture))).await.unwrap() }
+    };
+    let act = |input: Value| does("browser_act", input);
+    let (page, _) = does("browser_open", json!({ "url": format!("localhost:{port}") })).await.unwrap();
+    for has in ["“Shop”", "# Pay by card", "Total: 12 euro", "textbox \"Name\"", "= \"•••\"", "list \"Country\" = \"Latvia\"", "button \"Pay\"", "→ /away", "! it went wrong 7", "! Error: late"] {
+        assert!(page.contains(has), "{has}");
+    }
+    assert!(!page.contains("hunter2") && !page.contains("hidden words"));
+    let number = |what: &str| page.split('[').find(|p| p.contains(what)).and_then(|p| p.split(']').next()?.parse::<u64>().ok()).unwrap();
+    act(json!({ "do": "type", "element": number("\"Name\""), "text": "Аня" })).await.unwrap();
+    act(json!({ "do": "choose", "element": number("\"Country\""), "text": "Estonia" })).await.unwrap();
+    let (new, _) = act(json!({ "do": "click", "element": number("\"Pay\"") })).await.unwrap();
+    assert!(new.contains("New on the page:\nThanks, Аня from Estonia") || new.contains("\nThanks, Аня from Estonia\n"), "{new}");
+    // An error is told once, and again when the page is read.
+    assert!(!new.contains("it went wrong"), "{new}");
+    assert!(does("browser_read", json!({})).await.unwrap().0.contains("! it went wrong 7"));
+    assert!(act(json!({ "do": "click", "element": number("\"Under\"") })).await.unwrap_err().contains("Something is over it: div#c \"cover\""));
+    assert!(act(json!({ "do": "click", "element": 999 })).await.unwrap_err().contains("not on the page any more"));
+
+    let (asks, _) = act(json!({ "do": "click", "element": number("\"Ask\"") })).await.unwrap();
+    assert!(asks.contains("“Sure?”"), "{asks}");
+    let (still, _) = does("browser_read", json!({})).await.unwrap();
+    assert!(still.contains("“Sure?”"), "{still}");
+    assert!(act(json!({ "do": "answer", "accept": true })).await.unwrap().0.contains("true"));
+
+    let (_, picture) = does("browser_screenshot", json!({})).await.unwrap();
+    assert!(picture.unwrap().starts_with("/9j/"));
+    let (more, _) = act(json!({ "do": "click", "element": number("\"More\"") })).await.unwrap();
+    assert!(more.contains("opened another tab"), "{more}");
+    // It goes where it was not let, and nothing of that is told but where.
+    let gone = does("browser_open", json!({ "url": format!("localhost:{port}/away") })).await;
+    let why = gone.unwrap_err();
+    assert!(why.contains("which you were not let see yet") && !why.contains("Pay"), "{why}");
+    assert!(matches!(all.may("s", "w", true, "browser_read", &json!({})), May::Ask { .. }));
+    all.stop_all().await;
 }

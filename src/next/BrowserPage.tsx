@@ -9,6 +9,7 @@ import { OpenLink } from "./Markdown";
 import type { Workspace } from "./model";
 import type { Listening } from "./Ports";
 import { Button, Icon, Mark } from "./parts";
+import { Others } from "./Started";
 import { TabStrip } from "./TabStrip";
 
 /** To the browser of a session's project. */
@@ -46,13 +47,14 @@ export function BrowserPage({ deck, workspace }: { deck: Deck; workspace: Worksp
     e.stopPropagation();
   };
 
-  const strip = known ? [...known.tabs.map((t) => ({ id: t.id, name: t.title || shortOf(t.url) || "New tab" })), ...(on ? [] : [{ id: "", name: "New tab" }])] : [];
+  const strip = known ? [...known.tabs.map((t) => ({ id: t.id, name: t.title || shortOf(t.url) || "New tab", agent: t.agent })), ...(on ? [] : [{ id: "", name: "New tab", agent: undefined }])] : [];
   return (
     <div className="web" ref={page} onKeyDownCapture={keys} data-own-keys={known?.tabs.length ? "" : undefined}>
       {strip.length > 1 && (
-        <TabStrip label="Pages" tabs={strip} on={on ?? ""} look={(t) => ({ name: t.name, sign: <Icon name="globe" /> })}
+        <TabStrip label="Pages" tabs={strip} on={on ?? ""} look={(t) => ({ name: t.name, sign: t.agent ? <Mark status="working" label={false} /> : <Icon name="globe" /> })}
           turn={(id) => browser.turn(id || null)} close={(id) => (id ? void browser.close(id) : browser.turn(known!.tabs[known!.tabs.length - 1].id))} />
       )}
+      {tab?.agent && <AtWork session={tab.agent} stop={() => void browser.stopAgent(tab.id)} />}
       {!known ? (
         <div className="blank">{problem ? <><h2>The browser cannot be had</h2><p>{problem}</p><Button look="edged" onClick={() => void browser.refresh()}>Try again</Button></> : <p role="status">Looking for the browser</p>}</div>
       ) : known.program.is !== "ready" ? <Getting browser={browser} program={known.program} />
@@ -61,6 +63,19 @@ export function BrowserPage({ deck, workspace }: { deck: Deck; workspace: Worksp
       {known && problem && <p className="web-line bad" role="alert"><Mark status="failed" label={false} /><span>{problem}</span><Button className="square" aria-label="Close" onClick={browser.calm}><Icon name="close" /></Button></p>}
       {downloads.map((d) => <Downloaded key={d.id} of={d} dismiss={() => browser.dismiss(d.id)} />)}
     </div>
+  );
+}
+
+/** An agent is at the tab, and one press takes it off. */
+function AtWork({ session, stop }: { session: string; stop: () => void }) {
+  const others = useContext(Others);
+  const title = others.sessions.find((s) => s.id === session)?.title;
+  return (
+    <p className="web-line web-agent" role="status">
+      <Mark status="working" label={false} />
+      <span className="web-whose"><span>An agent uses this tab</span>{title && <button type="button" className="web-who cut" title="Open the session" onClick={others.open(session) ?? undefined}>{title}</button>}</span>
+      <Button look="filled" title="It has to ask you before it uses the browser again" onClick={stop}>Stop it</Button>
+    </p>
   );
 }
 
