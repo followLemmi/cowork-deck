@@ -724,6 +724,36 @@ async fn a_task_begins_from_a_jira_issue_of_a_project_no_workspace_is_bound_to()
     assert!(deck.told().contains("It says **why**."));
 }
 
+/// ADR-0030: what the parts are part of is a goal, whatever projects they are in.
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_of_one_item_are_gathered_under_it_once_they_are_begun() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let ws = serde_json::from_value(serde_json::json!({ "id": "w", "name": "Shop", "path": shop, "color": "#fff" })).unwrap();
+    deck.all.shared.core.save_workspace(ws).unwrap();
+    let site = crate::jira::tests::FakeJira::start();
+    site.part_of("BANK-1", "SHOP-1", "The pill blinks");
+    let all = deck.all.clone();
+    let begun = tokio::task::spawn_blocking(move || {
+        let account = all.shared.core.jira.connect(&site.site, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
+        let start = |key: &str| all.start_task_from(Some("w".into()), None, Some(key.into()), Some(account.clone()), "Do it".into()).unwrap();
+        // The whole of it, which is no goal by itself, and then a part.
+        let whole = start("SHOP-1");
+        assert!(all.goals().is_empty());
+        let part = start("BANK-1");
+        let goal = all.goals().remove(0);
+        assert_eq!((all.goals().len(), goal.title.as_str(), goal.tasks.len()), (1, "The pill blinks", 2));
+        let item = goal.item.unwrap();
+        assert_eq!((item.key.as_str(), item.url.ends_with("/browse/SHOP-1")), ("SHOP-1", true));
+        assert!(all.tasks().iter().all(|t| t.goal.as_deref() == Some(goal.id.as_str())));
+        let other = start("SHOP-2");
+        assert_eq!(all.tasks().iter().filter(|t| t.goal.is_none()).count(), 1, "one that is part of nothing is on its own");
+        [whole, part, other]
+    }).await.unwrap();
+    for one in begun {
+        rest(&deck.all.get(&one.session).unwrap()).await;
+    }
+}
+
 /// What was said to an agent that did not start is not lost on the next one.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_not_heard_is_told_again() {

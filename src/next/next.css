@@ -57,6 +57,20 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 8px; padding: 8px; height: 100%; }
 .stage { position: relative; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 0.75px var(--line), var(--shadow); overflow: hidden; min-width: 0; }
 [data-glass="off"] .stage { background: var(--solid); }
+.on-stage { position: relative; height: 100%; min-height: 0; }
+.stage.tabbed { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.kept { position: absolute; inset: 0; }
+.kept[data-away], .kept[data-away] * { visibility: hidden !important; }
+.tab-strip { display: flex; gap: 2px; padding: 6px 8px 0; }
+.tab-one { position: relative; display: flex; flex: 0 1 200px; min-width: 44px; border-radius: 9px; color: var(--mid); }
+.tab-one:hover { background: var(--hover); }
+.tab-one[data-on] { background: var(--on); color: var(--fg); }
+[data-theme="light"] .tab-one[data-on] { background: var(--line-2); }
+.tab-one > [role="tab"] { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 32px; padding: 0 28px 0 10px; border-radius: 9px; }
+.tab-one .icon { flex: none; width: 14px; }
+.tab-shut { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; opacity: 0; }
+.tab-one:is(:hover, [data-on]) .tab-shut { opacity: 1; }
+.tab-shut:hover { background: var(--line-2); }
 .page { height: 100%; padding: 32px clamp(20px, 5vw, 64px) 72px; }
 .page > * { max-width: 860px; margin-inline: auto; }
 .page .title { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; }
@@ -113,6 +127,12 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .sidebar h2.empty { padding-block: 6px 2px; color: var(--dim); }
 .sidebar section:has(> h2.empty) + section > h2.empty { padding-top: 3px; }
 .sidebar .plans + section > h2.empty { padding-top: 14px; }
+.goal-name { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 10px; padding: 5px 8px 5px 9px; border-radius: 8px; color: var(--fg); font-size: 12.5px; font-weight: 550; }
+.goal-name:hover { background: var(--hover); }
+.goal-name[aria-current] { background: var(--on); }
+.goal-name .icon { flex: none; width: 14px; color: var(--mid); }
+.goal-name .cut { flex: 1; text-align: left; }
+.goal-name .tally { color: var(--mid); font-weight: 400; font-variant-numeric: tabular-nums; }
 .swatch { width: 8px; height: 8px; border-radius: 3px; flex: none; }
 .swatch.none { box-shadow: inset 0 0 0 1.5px var(--dim); }
 .row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 8px; border-radius: 9px; }

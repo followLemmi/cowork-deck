@@ -114,6 +114,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   let tell = (_: Heard) => {};
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"));
   Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira(ask.has("lists")));
+  let goal = ask.has("goal");
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;
   Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
@@ -131,10 +132,16 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return { version: "0.6.0", outdated: ask.has("old") };
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
+      if (goal) {
+        goal = false;
+        // Parts of one item, in three projects.
+        for (const [issue, workspaceId] of [["SHOP-12", "relay"], ["SHOP-15", "harbor"], ["SHOP-9", "atlas"]]) await this.call("start_task", { issue, workspaceId, jira: "jira0", text: "Do it." });
+      }
       if (method === "start_task" && params.jira) {
-        const work = params.jira === HUB ? (hub.asked.open_jira_issue({ key: params.issue }) as { card: unknown }).card : machines.jira_work({ key: params.issue, workspaceId: params.workspaceId });
-        const { key, title, url } = work as { key: string; title: string; url: string };
-        params = { ...params, card: { id: key, title, url } };
+        const work = params.jira === HUB ? (hub.asked.read_jira_issues({ keys: [params.issue] }) as Record<string, unknown>)[String(params.issue)] : machines.jira_work({ key: params.issue, workspaceId: params.workspaceId });
+        const { key, title, url, parent } = work as { key: string; title: string; url: string; parent?: { key: string; title: string } };
+        const up = parent && (parent.key.includes("/") ? `https://github.com/${parent.key.replace("#", "/issues/")}` : `https://acme.atlassian.net/browse/${parent.key}`);
+        params = { ...params, card: { id: key, title, url }, item: parent && { ...parent, url: up } };
       }
       if (params.account === HUB && method === "read_jira_code") return "relay" as T;
       if (params.account === HUB && method.includes("_jira_")) return structuredClone(hub.asked[method](params)) as T;

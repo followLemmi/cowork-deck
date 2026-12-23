@@ -72,6 +72,7 @@ impl Conversations {
         let task = self.shared.tasks.add(title.clone(), workspace_id.clone(), Path::new(&project), from).map_err(failed)?;
         if let Some(card) = &card {
             self.shared.tasks.link_issue(&task.id, issue_of(card)).map_err(failed)?;
+            self.put_under_goal(&task.id, &workspace_id, &card.path);
         }
         let note = match &card {
             Some(card) => Some(format!("The work of issue {}.", issue_name(&card.id, &card.path))),
@@ -98,8 +99,32 @@ impl Conversations {
         if begun.is_err() {
             // Nothing was made yet but the note that it is to be.
             let _ = self.shared.tasks.remove(&task.id, false, || Ok(()));
+            self.shared.goals.forget_task(&task.id);
         }
         begun
+    }
+
+    /// What an issue is a part of is a goal once work on the part begins (ADR-0030).
+    /// An item that is one already has its own work with it. Asks the tracker, and
+    /// where that says nothing the task is one of its own.
+    fn put_under_goal(&self, task: &str, workspace_id: &str, url: &str) {
+        let Some((site, key)) = crate::core::Core::issue_at(url) else { return };
+        let goal = match self.shared.goals.of_item(&site, &key) {
+            Some(own) => own.item.map(|mut item| { item.title = own.title; item }),
+            None => self.shared.core.larger(url),
+        };
+        let Some(item) = goal else { return };
+        // Work that was begun on the whole of it before it was a goal.
+        let whole = self.shared.tasks.list().into_iter().filter(|t| t.goal.is_none() && t.issue.as_ref().is_some_and(|i| i.url.as_deref() == Some(&item.url)));
+        let mut tasks: Vec<String> = whole.map(|t| t.id).collect();
+        if !tasks.iter().any(|t| t == task) {
+            tasks.push(task.to_string());
+        }
+        let kept = self.shared.goals.gather(item, workspace_id.to_string(), tasks.clone())
+            .and_then(|goal| tasks.iter().try_for_each(|t| self.shared.tasks.put_under(t, &goal.id)));
+        if let Err(why) = kept {
+            eprintln!("warning: the task {task} is under no goal ({why})");
+        }
     }
 
     /// The open issues in a workspace's tracker, which a task can be begun from.

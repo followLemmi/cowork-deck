@@ -403,14 +403,38 @@ impl Core {
         self.jira.remember_at(self.hub(account)?.place(&hub::repo(project)?), workspace)
     }
 
+    /// An issue by its site and key, asked by whichever account there is of that site.
+    fn card_at(&self, site: &str, key: &str) -> Option<crate::jira::board::Card> {
+        if !key.contains('/') {
+            return self.jira.card_at(site, key);
+        }
+        let who = gh::status().accounts.into_iter().find(|a| a.host == site && a.state == "success")?;
+        self.hub(&hub::account_id(&who.host, &who.login)).ok()?.these(&[key.to_string()]).ok()?.into_values().next()
+    }
+
     /// Whether an issue is done, as far as that can be told.
     pub fn is_done(&self, site: &str, key: &str) -> bool {
-        if !key.contains('/') {
-            return self.jira.is_done(site, key);
+        self.card_at(site, key).is_some_and(|c| c.state.done)
+    }
+
+    /// Where the page of an issue is: its site, and its key there.
+    pub fn issue_at(url: &str) -> Option<(String, String)> {
+        if let Some((host, which)) = hub::page_of(url) {
+            return Some((host, which.key()));
         }
-        gh::status().accounts.into_iter().find(|a| a.host == site && a.state == "success")
-            .and_then(|a| self.hub(&hub::account_id(&a.host, &a.login)).ok()?.these(&[key.to_string()]).ok())
-            .is_some_and(|found| found.values().any(|c| c.state.done))
+        let (site, key) = url.strip_prefix("https://")?.split_once("/browse/")?;
+        Some((site.to_string(), crate::jira::board::key(key).ok()?))
+    }
+
+    /// What the issue at an address is a part of. `None` as well where that cannot be asked.
+    pub fn larger(&self, url: &str) -> Option<crate::work::goals::Item> {
+        let (site, key) = Self::issue_at(url)?;
+        let up = self.card_at(&site, &key)?.parent?;
+        let url = match hub::Which::read(&up.key) {
+            Ok(which) => which.page(&site),
+            Err(_) => format!("https://{site}/browse/{}", up.key),
+        };
+        Some(crate::work::goals::Item { site, key: up.key, title: up.title, url })
     }
 }
 
