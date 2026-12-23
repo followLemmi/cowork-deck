@@ -1,11 +1,11 @@
 /** Work: every project of Jira and every repository of GitHub the person can open, as a list
  *  or by its boards (ADR-0030). It is their own page, so no project's tracker narrows it. */
 import { Face } from "./Face";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import {
-  ALL, besideOf, columnOf, NOBODY, passes, put, type Board, type Cards, type JiraCard, type JiraMove, type Laid, type Sieve, type Spot, type Which,
+  ALL, besideOf, columnOf, lanesOf, NOBODY, passes, put, type Board, type Cards, type JiraCard, type JiraColumn, type JiraMove, type Laid, type Lane, type Parts, type Sieve, type Spot, type Which,
 } from "./jira-board";
 import { Filters } from "./Filters";
 import { isHub, isMilestone, issueIn, longKey, shortKey, tongueOf, type Reach } from "./github";
@@ -363,11 +363,11 @@ function Found({ deck, account, site, project, query, open, show }: {
   );
 }
 
-function Inside({ deck, card }: { deck: Deck; card: JiraCard }) {
+function Inside({ deck, card, laned }: { deck: Deck; card: JiraCard; /** Its lane says what it is a part of. */ laned?: boolean }) {
   return (
     <>
       <span className="what">{card.title}</span>
-      {card.parent && <span className="cut dim parent" title={`${card.parent.key} ${card.parent.title}`}>{card.parent.title || card.parent.key}</span>}
+      {!laned && card.parent && <span className="cut dim parent" title={`${card.parent.key} ${card.parent.title}`}>{card.parent.title || card.parent.key}</span>}
       <span className="foot">
         <span className="mono dim">{card.key}</span>
         <span className="cut dim">{[card.kind, card.priority !== "Medium" && card.priority].filter(Boolean).join(" · ")}</span>
@@ -411,6 +411,9 @@ function useCards(deck: Deck, account: string, board: number, which: Which | nul
   return { got, problem, say, change, again: () => read(() => false) };
 }
 
+/** Which lanes of which board are folded, while the window is open. */
+const FOLDED = new Map<string, Set<string>>();
+
 interface Drag { card: JiraCard; x: number; y: number; dx: number; dy: number; width: number; spot: Spot | null; moves: JiraMove[] | null }
 
 function BoardView({ deck, account, project, board, open, show, turn, within }: {
@@ -444,15 +447,34 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
   const { got, problem, say, change, again } = useCards(deck, account.id, board.id, which, turn, still);
   const cards = got?.cards ?? [];
   const columns = laid?.columns ?? [];
-  const seen = useMemo(() => {
-    const some = cards.filter(passes(sieve));
-    return columns.map((_, n) => some.filter((c) => columnOf(columns, c) === n));
-  }, [cards, columns, sieve]);
+  const lanes = useMemo(() => lanesOf(cards.filter(passes(sieve)), columns), [cards, columns, sieve]);
+  const laned = lanes.some((l) => l.key);
+  /** Those that stand under each other with this one. */
+  const cell = (card: JiraCard, column: number) => lanes.find((l) => l.key === (card.parent?.key ?? ""))?.cells[column] ?? [];
+
+  const here = `${account.id} ${board.id}`;
+  const [folded, fold] = useState(() => FOLDED.get(here) ?? new Set<string>());
+  const turnLane = (key: string) => {
+    const next = new Set(folded);
+    if (!next.delete(key)) next.add(key);
+    FOLDED.set(here, next);
+    fold(next);
+  };
+  /** Of all its parts, and not only of those on this board. */
+  const [parts, count] = useState<Record<string, Parts>>({});
+  const whole = lanes.map((l) => l.key).filter(Boolean).sort().join(" ");
+  useEffect(() => {
+    if (!whole) return;
+    let left = false;
+    // A lane is there without it, too.
+    deck.countJiraParts(account.id, whole.split(" ").slice(0, 100)).then((all) => { if (!left) count((was) => ({ ...was, ...all })); }, () => {});
+    return () => { left = true; };
+  }, [deck, account.id, whole, got]);
 
   const [telling, tell] = useState<{ card: JiraCard; way: JiraMove; spot: Spot } | null>(null);
   const carry = async (card: JiraCard, spot: Spot, way: JiraMove | null, given?: Given[]) => {
     if (way?.needs?.length && !given) return tell({ card, way, spot });
-    const beside = laid!.ranked ? besideOf(seen[spot.column], card.key, spot.before) : null;
+    const beside = laid!.ranked ? besideOf(cell(card, spot.column), card.key, spot.before) : null;
     if (!way && !beside) return;
     still.current = true;
     say(null);
@@ -482,12 +504,13 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
     }
   };
 
-  const spotAt = (x: number, y: number, key: string): Spot | null => {
+  /** A card goes from column to column of its lane. What it is a part of is changed on its page. */
+  const spotAt = (x: number, y: number, card: JiraCard): Spot | null => {
     const at = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-column]");
-    if (!at) return null;
+    if (!at || at.dataset.lane !== (card.parent?.key ?? "")) return null;
     const next = [...at.querySelectorAll<HTMLElement>("[data-key]")].find((c) => {
       const box = c.getBoundingClientRect();
-      return c.dataset.key !== key && y < box.top + box.height / 2;
+      return c.dataset.key !== card.key && y < box.top + box.height / 2;
     });
     return { column: Number(at.dataset.column), before: next?.dataset.key ?? null };
   };
@@ -506,8 +529,11 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
         deck.jiraMoves(account.id, card.key).then((moves) => { if (held) setDrag((held = { ...held, moves })); }, () => {});
       }
       const pane = scroller.current?.getBoundingClientRect();
-      if (pane) scroller.current!.scrollLeft += e.clientX > pane.right - EDGE ? 14 : e.clientX < pane.left + EDGE ? -14 : 0;
-      setDrag((held = { ...held, x: e.clientX, y: e.clientY, spot: spotAt(e.clientX, e.clientY, card.key) }));
+      if (pane) {
+        scroller.current!.scrollLeft += e.clientX > pane.right - EDGE ? 14 : e.clientX < pane.left + EDGE ? -14 : 0;
+        scroller.current!.scrollTop += e.clientY > pane.bottom - EDGE ? 14 : e.clientY < pane.top + EDGE ? -14 : 0;
+      }
+      setDrag((held = { ...held, x: e.clientX, y: e.clientY, spot: spotAt(e.clientX, e.clientY, card) }));
     };
     const over = () => {
       window.removeEventListener("pointermove", move);
@@ -544,12 +570,21 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
     if (!step || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     const [aside, down] = step;
-    const list = seen[column];
+    const key = card.parent?.key ?? "";
+    const cells = lanes.find((l) => l.key === key)!.cells;
+    const list = cells[column];
     if (!e.altKey) {
-      const next = down ? list[at + down] : seen[column + aside]?.[Math.min(at, seen[column + aside].length - 1)];
+      const open = lanes.filter((l) => !laned || !folded.has(l.key));
+      const lane = open.findIndex((l) => l.key === key);
+      // From lane to lane, and over what is empty.
+      const under = (from: Lane[], n: number) => { const c = from.find((l) => l.cells[column].length)?.cells[column]; return c?.[n < 0 ? c.length - 1 : 0]; };
+      const past = (from: JiraCard[][]) => { const c = from.find((c) => c.length); return c?.[Math.min(at, c.length - 1)]; };
+      const next = down > 0 ? list[at + 1] ?? under(open.slice(lane + 1), 0)
+        : down ? list[at - 1] ?? under(open.slice(0, lane).reverse(), -1)
+        : aside > 0 ? past(cells.slice(column + 1)) : past(cells.slice(0, column).reverse());
       if (next) e.currentTarget.closest(".jira-board")!.querySelector<HTMLElement>(`[data-key="${next.key}"]`)?.focus();
     } else if (aside && columns[column + aside]) {
-      void drop(card, { column: column + aside, before: seen[column + aside][0]?.key ?? null }, null);
+      void drop(card, { column: column + aside, before: cells[column + aside][0]?.key ?? null }, null);
     } else if (down && list[at + down]) {
       void drop(card, { column, before: down < 0 ? list[at - 1].key : list[at + 2]?.key ?? null }, null);
     }
@@ -560,6 +595,31 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
     within(sprint ? { id: sprint.id, name: sprint.name } : null);
     return () => within(null);
   }, [within, sprint]);
+
+  const closed = (col: JiraColumn, n: number) => !!drag?.moves && columnOf(columns, drag.card) !== n && !drag.moves.some((m) => col.states.includes(m.to.id));
+  const head = (col: JiraColumn, n: number) => {
+    const many = lanes.reduce((sum, l) => sum + l.cells[n].length, 0);
+    return <h3><span className="cut">{col.name}</span><span className={col.max && many > col.max ? "bad" : "dim"}>{got && (col.max ? `${many} of ${col.max}` : many)}</span></h3>;
+  };
+  /** The cards of a column, or of a lane's part of it. */
+  const pile = (lane: string, list: JiraCard[], n: number) => {
+    const mine = drag && columnOf(columns, drag.card) === n;
+    const spot = drag?.spot?.column === n && (drag.card.parent?.key ?? "") === lane && !closed(columns[n], n) ? drag.spot : null;
+    const line = spot && (!mine || laid!.ranked) ? <li key="line" className="line-here" aria-hidden="true" /> : null;
+    return (
+      <ul className={laned ? undefined : "scroll"}>
+        {list.flatMap((c, at) => [
+          spot?.before === c.key && line,
+          <li key={c.key}>
+            <button type="button" className={`jira-card${drag?.card.key === c.key ? " lifted" : ""}`} data-key={c.key} aria-current={open === c.key || undefined}
+              onPointerDown={(e) => press(e, c)} onKeyDown={(e) => walk(e, c, n, at)} onClick={() => { if (!slid.current) show(c.key); }}><Inside deck={deck} card={c} laned={laned} /></button>
+            <Star site={account.site} card={c} className="on-card" />
+          </li>,
+        ])}
+        {spot && spot.before === null && line}
+      </ul>
+    );
+  };
 
   if (failed) return <div className="blank"><h2>The board could not be opened</h2><p>{failed}</p></div>;
   const sifted = sieve.who || sieve.kind || sieve.label || quick.length;
@@ -595,30 +655,33 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
             go={(given) => { tell(null); void carry(telling.card, telling.spot, telling.way, given); }} />
         </div>
       )}
-      <div className={`jira-board scroll${drag ? " held" : ""}`} ref={scroller}>
-        {columns.map((col, n) => {
-          const list = seen[n];
-          const mine = drag && columnOf(columns, drag.card) === n;
-          const shut = drag?.moves && !mine && !drag.moves.some((m) => col.states.includes(m.to.id));
-          const here = drag?.spot?.column === n && !shut ? drag.spot : null;
-          const line = here && (!mine || laid!.ranked) ? <li key="line" className="line-here" aria-hidden="true" /> : null;
-          return (
-            <section key={n} className={`jira-column${shut ? " shut" : ""}`} aria-label={col.name} data-column={n}>
-              <h3><span className="cut">{col.name}</span><span className={col.max && list.length > col.max ? "bad" : "dim"}>{got && (col.max ? `${list.length} of ${col.max}` : list.length)}</span></h3>
-              <ul className="scroll">
-                {list.flatMap((c, at) => [
-                  here?.before === c.key && line,
-                  <li key={c.key}>
-                    <button type="button" className={`jira-card${drag?.card.key === c.key ? " lifted" : ""}`} data-key={c.key} aria-current={open === c.key || undefined}
-                      onPointerDown={(e) => press(e, c)} onKeyDown={(e) => walk(e, c, n, at)} onClick={() => { if (!slid.current) show(c.key); }}><Inside deck={deck} card={c} /></button>
-                    <Star site={account.site} card={c} className="on-card" />
-                  </li>,
-                ])}
-                {here && here.before === null && line}
-              </ul>
-            </section>
-          );
-        })}
+      <div className={`jira-board scroll${drag ? " held" : ""}${laned ? " laned" : ""}`} ref={scroller} style={{ "--columns": columns.length } as CSSProperties}>
+        {laned ? (
+          <>
+            <div className="lane-heads">{columns.map((col, n) => <Fragment key={n}>{head(col, n)}</Fragment>)}</div>
+            {lanes.map((lane) => {
+              const shut = folded.has(lane.key);
+              const far = parts[lane.key];
+              const name = lane.key ? lane.title : "Part of nothing larger";
+              return (
+                <section key={lane.key} className={`lane${drag && (drag.card.parent?.key ?? "") !== lane.key ? " shut" : ""}`} aria-label={name}>
+                  <header>
+                    <Button className="square" aria-expanded={!shut} aria-label={`${shut ? "Show" : "Hide"} what is in: ${name}`} onClick={() => turnLane(lane.key)}><Icon name="chevron" /></Button>
+                    {lane.key ? <button type="button" className="lane-name" data-lane-of={lane.key} onClick={() => show(lane.key)}><span className="mono dim">{lane.key}</span><strong className="cut">{name}</strong></button> : <strong>{name}</strong>}
+                    {far?.total ? <span className="share dim" title={`${far.done} of ${far.total} parts are done, on this board and off it`}><i><b style={{ width: `${(100 * far.done) / far.total}%` }} /></i>{far.done} of {far.total}</span>
+                      : <span className="dim">{lane.cells.reduce((sum, c) => sum + c.length, 0)}</span>}
+                  </header>
+                  {!shut && <div className="lane-row">{columns.map((col, n) => <div key={n} className={`jira-column${closed(col, n) ? " shut" : ""}`} role="group" aria-label={col.name} data-column={n} data-lane={lane.key}>{pile(lane.key, lane.cells[n], n)}</div>)}</div>}
+                </section>
+              );
+            })}
+          </>
+        ) : columns.map((col, n) => (
+          <section key={n} className={`jira-column${closed(col, n) ? " shut" : ""}`} aria-label={col.name} data-column={n} data-lane="">
+            {head(col, n)}
+            {pile("", lanes[0]?.cells[n] ?? [], n)}
+          </section>
+        ))}
       </div>
       {!got && !problem && <p className="dim jira-said" role="status">Reading the board.</p>}
       {got && !cards.length && <p className="dim jira-said">{sprint || !period ? "There is nothing on this board." : "The backlog is empty."}</p>}
@@ -628,7 +691,7 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
           {lost > 0 && `${lost} ${lost === 1 ? "is" : "are"} in a state that no column of this board has.`}
         </p>
       )}
-      {drag && <div className="jira-card ghost" style={{ width: drag.width, transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px)` }}><Inside deck={deck} card={drag.card} /></div>}
+      {drag && <div className="jira-card ghost" style={{ width: drag.width, transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px)` }}><Inside deck={deck} card={drag.card} laned={laned} /></div>}
     </section>
   );
 }

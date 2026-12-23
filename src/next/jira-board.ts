@@ -78,6 +78,22 @@ export const passes = (s: Sieve) => (c: JiraCard) =>
 
 export const columnOf = (columns: JiraColumn[], c: JiraCard) => columns.findIndex((col) => col.states.includes(c.state.id));
 
+/** The parts of one item on a board, by column. Those that are part of nothing have no key. */
+export interface Lane { key: string; title: string; cells: JiraCard[][] }
+
+/** One lane for each item with parts, in the order of the board, and the rest after them. */
+export function lanesOf(cards: JiraCard[], columns: JiraColumn[]): Lane[] {
+  const all = new Map<string, Lane>();
+  for (const c of cards) {
+    const n = columnOf(columns, c);
+    if (n < 0) continue;
+    const key = c.parent?.key ?? "";
+    if (!all.has(key)) all.set(key, { key, title: c.parent?.title || key, cells: columns.map(() => []) });
+    all.get(key)!.cells[n].push(c);
+  }
+  return [...all.values()].sort((a, b) => Number(!a.key) - Number(!b.key));
+}
+
 /** Where a card is put: a column, and the one it comes before there, or `null` for the end. */
 export interface Spot { column: number; before: string | null }
 
