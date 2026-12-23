@@ -160,6 +160,14 @@ belongs to no repository, changes no code itself, and is reached when its tasks 
 optional. Where it comes from a tracker, the deck shows it under the tracker's own name for
 it: one team's goals are Jira issues called Capabilities, another team may have none.
 
+**Plan** — a list of issues a person put together by hand to follow, from any project. It is
+theirs alone, starts nothing, and changes nothing in the tracker. It is not a goal: a goal has
+parts of its own, a plan only points at issues, goals among them. In the code it is a **list**,
+since the plan a chat makes of its steps (ADR-0029) has the word already.
+
+**Favourites** — the list that is always there and is filled by a star: what a person means to
+get to and does not want to forget. An issue in it can have a note and a day to be reminded.
+
 **Session** — in the rebuild, one agent's conversation, in a chat or a task. It is drawn by
 the deck and is not a terminal.
 

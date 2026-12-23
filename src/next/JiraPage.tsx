@@ -14,6 +14,8 @@ import { JiraNew, type Seed } from "./JiraNew";
 import { MoveForm } from "./MoveForm";
 import type { Given } from "./jira-fields";
 import type { JiraAccount, JiraProject } from "./model";
+import { Star, ToPlan } from "./Listed";
+import { useLists } from "./lists";
 import { Outline } from "./Outline";
 import { Button, Icon } from "./parts";
 
@@ -50,12 +52,14 @@ function Pick({ label, value, change, children }: { label: string; value: string
   );
 }
 
-export function JiraPage({ deck, accounts, now, asked, work }: {
+export function JiraPage({ deck, accounts, now, asked, work, from }: {
   deck: Deck;
   accounts: JiraAccount[];
   now: number;
   /** An issue to have open, each time anew, and the site it is on if that is known. */
   asked?: { issue?: string; site?: string };
+  /** What that issue was opened from, if not from here. */
+  from?: { to: string; go: () => void };
   /** Begin the work of an issue, or go to what was begun. */
   work?: (account: string, card: JiraCard) => { word: string; go: () => void };
 }) {
@@ -75,7 +79,7 @@ export function JiraPage({ deck, accounts, now, asked, work }: {
   };
   const [seed, plant] = useState<Seed>({});
   const add = (from: Seed) => { plant(from); show(NEW); };
-  const back = () => tread((was) => was.slice(0, -1));
+  const back = () => (from && trail.length === 1 && trail[0] === asked?.issue ? from.go() : tread((was) => was.slice(0, -1)));
   useEffect(() => { if (!open) opener.current?.focus(); }, [open]);
   const [sprint, setSprint] = useState<{ id: number; name: string } | null>(null);
   const [turn, setTurn] = useState(0);
@@ -173,7 +177,7 @@ export function JiraPage({ deck, accounts, now, asked, work }: {
       </header>
       {problem && <p className="bad jira-said" role="alert">{problem}</p>}
       <div className="jira-main">
-        {searching ? <Found key={account.id} deck={deck} account={account.id} project={project} query={query.trim()} open={open} show={show} />
+        {searching ? <Found key={account.id} deck={deck} account={account.id} site={account.site} project={project} query={query.trim()} open={open} show={show} />
           : board ? <BoardView key={`${account.id} ${project} ${board.id}`} deck={deck} account={account} project={project} board={board} open={open} show={show} turn={turn} within={setSprint} />
           : project && <ListView key={`${account.id} ${project}`} deck={deck} account={account} project={project} show={show} turn={turn} work={start} />}
       </div>
@@ -187,7 +191,7 @@ export function JiraPage({ deck, accounts, now, asked, work }: {
       )}
       {open && open !== NEW && (
         <JiraIssue key={trail.length + open} deck={deck} account={account} id={open} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
-          back={{ to: trail.length > 1 ? trail[trail.length - 2] : every ? "Every project" : projects?.find((p) => p.key === project)?.name ?? "Jira", go: back }} changed={() => setTurn((n) => n + 1)} work={start} />
+          back={{ to: trail.length > 1 ? trail[trail.length - 2] : from && open === asked?.issue ? from.to : every ? "Every project" : projects?.find((p) => p.key === project)?.name ?? "Jira", go: back }} changed={() => setTurn((n) => n + 1)} work={start} />
       )}
     </div>
   );
@@ -269,6 +273,14 @@ function ListView({ deck, account, project, show, turn, work }: {
     const all = (() => { try { return JSON.parse(localStorage.getItem(KEPT) ?? "{}") as object; } catch { return {}; } })();
     localStorage.setItem(KEPT, JSON.stringify({ ...all, [at]: to }));
   };
+  const lists = useLists();
+  const [chosen, setChosen] = useState<Map<string, JiraCard>>(new Map());
+  const pick = (card: JiraCard) => setChosen((was) => {
+    const now = new Map(was);
+    if (!now.delete(card.key)) now.set(card.key, card);
+    return now;
+  });
+  const drop = () => setChosen(new Map());
   const cards = got?.cards ?? [];
   const label = project === EVERY_PROJECT ? "Issues of every project" : `Issues of ${project}`;
   return (
@@ -276,17 +288,26 @@ function ListView({ deck, account, project, show, turn, work }: {
       <Filters deck={deck} account={account.id} project={project} query={query} set={change} seen={seen} />
       {problem && <p className="bad jira-said" role="alert">{problem}</p>}
       <div className="jira-list scroll">
-        {cards.length > 0 && <Outline deck={deck} account={account.id} cards={cards} project={project} flat={sifted} turn={turn} show={show} work={work} label={label} />}
+        {cards.length > 0 && <Outline deck={deck} account={account.id} site={account.site} chosen={chosen} choose={lists ? pick : undefined} cards={cards} project={project} flat={sifted} turn={turn} show={show} work={work} label={label} />}
         {!got && !problem && <p className="dim" role="status">Reading the issues.</p>}
         {got && !cards.length && <p className="dim">{sifted ? "Nothing passes these filters." : query.done ? "There are no issues in this project." : "Everything in this project is done, or there is nothing in it."}</p>}
         {got?.more && <p className="dim">These are the first 500. The filters and the search above look through all.</p>}
       </div>
+      {lists && chosen.size > 0 && (
+        <div className="listed-bar glass" role="group" aria-label="What is chosen" onKeyDown={(e) => { if (e.key === "Escape") drop(); }}>
+          <strong>{chosen.size} chosen</strong>
+          <Button onClick={drop}>Clear</Button>
+          <span className="grow" />
+          <Button look="edged" onClick={() => { void lists.all.put("favourites", account.site, [...chosen.values()]); drop(); }}><Icon name="star" />Add to Favourites</Button>
+          <ToPlan site={account.site} cards={[...chosen.values()]} after={drop} />
+        </div>
+      )}
     </section>
   );
 }
 
-function Found({ deck, account, project, query, open, show }: {
-  deck: Deck; account: string; project: string; query: string; open: string | null; show: (key: string) => void;
+function Found({ deck, account, site, project, query, open, show }: {
+  deck: Deck; account: string; site: string; project: string; query: string; open: string | null; show: (key: string) => void;
 }) {
   const [everywhere, widen] = useState(project === EVERY_PROJECT);
   const [found, set] = useState<Cards | null>(null);
@@ -314,10 +335,11 @@ function Found({ deck, account, project, query, open, show }: {
         : (
           <ul className="sheet">
             {found.cards.map((c) => (
-              <li key={c.key}>
+              <li key={c.key} className="jira-linked">
                 <button type="button" className="jira-row" aria-current={open === c.key || undefined} onClick={() => show(c.key)}>
                   <span className="mono dim">{c.key}</span><span className="cut">{c.title}</span><span className="dim">{c.state.name}</span>
                 </button>
+                <Star site={site} card={c} />
               </li>
             ))}
           </ul>
@@ -575,6 +597,7 @@ function BoardView({ deck, account, project, board, open, show, turn, within }: 
                   <li key={c.key}>
                     <button type="button" className={`jira-card${drag?.card.key === c.key ? " lifted" : ""}`} data-key={c.key} aria-current={open === c.key || undefined}
                       onPointerDown={(e) => press(e, c)} onKeyDown={(e) => walk(e, c, n, at)} onClick={() => { if (!slid.current) show(c.key); }}><Inside deck={deck} card={c} /></button>
+                    <Star site={account.site} card={c} className="on-card" />
                   </li>,
                 ])}
                 {here && here.before === null && line}
