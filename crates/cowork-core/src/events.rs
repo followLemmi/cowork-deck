@@ -33,6 +33,8 @@ pub mod names {
     /// The list of sessions is not what it was, or who holds one of them. The
     /// daemon's alone: a window knows what it started.
     pub const SESSIONS_CHANGED: &str = "sessions://changed";
+    /// The tabs of a project, or getting a browser at all. The daemon's alone too.
+    pub const BROWSER_CHANGED: &str = "browser://changed";
     pub const USAGE_CHANGED: &str = "usage://changed";
     pub const TASKS_CHANGED: &str = "tasks://changed";
     pub const RUNS_CHANGED: &str = "runs://changed";

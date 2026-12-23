@@ -129,7 +129,10 @@ export function useTabs(key: string, wanted: Place | null) {
         });
       }
       // The rest means something to what runs in a shell.
-      if (e.shiftKey || (e.target as Element | null)?.closest?.(".xterm")) return;
+      const within = (what: string) => !!(e.target as Element | null)?.closest?.(what);
+      if (e.shiftKey || within(".xterm")) return;
+      // A browser has tabs of its own.
+      if (within("[data-own-keys]") && (e.code === "KeyT" || e.code === "KeyW")) return;
       const el = e.code === "Enter" && lead(e);
       if (el) { stop(); press(el); }
       else if (e.code === "KeyT") { stop(); set((was) => beside(was, START, true)); }
