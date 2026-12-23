@@ -402,7 +402,7 @@ pub(super) fn person(v: &Value) -> Option<Person> {
     Some(Person { id: text(&v["accountId"])?, name: text(&v["displayName"]).unwrap_or_default(), picture: text(&v["avatarUrls"]["48x48"]) })
 }
 
-fn moves(http: &Http, key: &str) -> Result<Vec<Move>, Refusal> {
+pub(super) fn moves(http: &Http, key: &str) -> Result<Vec<Move>, Refusal> {
     let said = http.get(&format!("/rest/api/3/issue/{key}/transitions"), &[("expand", "transitions.fields")])?;
     Ok(list(&said["transitions"]).filter_map(|t| Some(Move {
         id: id(&t["id"])?, to: state(&t["to"]), needs: fields::asked_of(&t["fields"]).into_iter().filter(|f| f.required && !f.preset).collect(),
@@ -721,7 +721,7 @@ impl Accounts {
         Ok(())
     }
 
-    fn whole(&self, account: &str, project: &str) -> Result<Scope, String> {
+    pub(super) fn whole(&self, account: &str, project: &str) -> Result<Scope, String> {
         Ok(Scope { account: account.to_string(), site: self.account(account)?.site, project: super::project(project)?, filter: None })
     }
 

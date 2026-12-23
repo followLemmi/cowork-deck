@@ -2,9 +2,10 @@
  *  each has its code, and how many are at work at once. Or one talk about them all. */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Deck, Start } from "./deck";
-import { longKey, shortKey } from "./github";
+import { isHub, longKey, shortKey } from "./github";
 import { messageOf } from "./host";
 import type { JiraCard } from "./jira-board";
+import { Moves } from "./Moves";
 import { trackersOf, type Workspace } from "./model";
 import { Button, Choice, Icon, Mark } from "./parts";
 
@@ -137,6 +138,7 @@ export function StartSeveral({ several: { picks, chosen, of }, workspaces, deck,
             );
           })}
         </ul>
+        {kind === "task" && [...new Map(mine.filter((p) => !isHub(p.account)).map((p) => [groupOf(p), p])).values()].map((p) => <Moves key={groupOf(p)} deck={deck} account={p.account} project={p.card.project} />)}
         <div className="dock start">
           {problem && <p className="failure" role="alert"><Mark status="failed" label={false} />{problem}</p>}
           <div className="composer glass">

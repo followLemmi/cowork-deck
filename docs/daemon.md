@@ -367,6 +367,17 @@ The agent of a part is told its own issue in full, the text of what it is a part
 names and states. `start_conversation{workspaceId, issues: [{account, issue}], text}` is the start that does no work: a
 chat that is told what the issues say.
 
+An issue in Jira follows the work on it where a person said how for its project. `read_jira_states{account, project}`
+answers with the project's `states` and, if that was said, `ways: {started, review, done}`, each a state's name or `null`
+to leave the issue where it is. `save_jira_states{account, project, ways}` keeps them, by site and project, in
+`jira-states.json`, and `ways: null` moves nothing any more. Saving them is the approval for those moves; without it no
+issue is moved. An issue is moved once for each stage: when the work begins, when its pull request is open, and when it is
+merged with no other task still at the same issue. A pull request that is closed unmerged takes it back to the first.
+What a person does to the issue in between is left alone, and one that is done is not taken back. Where Jira's workflow has
+no way there, or wants something filled in, the task says so and that is not tried again; where Jira does not answer, it
+is tried after the next look at the pull requests. A task's branch begins with the key of its issue, `SHOP-12-…`, or with
+its number on GitHub, and its agent is asked to keep the key. On GitHub nothing is moved: merging closes the issue.
+
 The same methods answer for GitHub where `account` is `github:login@host`, in the same shapes. A project is a
 repository, `owner/name`; an issue is `owner/name#12`; a milestone is an item with parts, `owner/name/milestone/3`; and
 `jql` is GitHub's own search. `reach_github` says which accounts `gh` is signed in with, as `{found, accounts, code}`,

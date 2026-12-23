@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import { Composer } from "./Composer";
 import { addToDraft } from "./drafts";
-import type { Start } from "./deck";
-import { longKey } from "./github";
+import type { Deck, Start } from "./deck";
+import { Moves } from "./Moves";
+import { isHub, longKey } from "./github";
 import { CodePick, DO_IT, useCode, type Picked } from "./StartSeveral";
 import { trackersOf, type Issue, type Session, type Workspace } from "./model";
 import { Button, Choice, Icon } from "./parts";
@@ -19,7 +20,7 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
-export function New({ workspaces, workspace, chat, joining, jira, canTask, start, join, issues, settle, codeOf, back }: {
+export function New({ workspaces, workspace, chat, joining, jira, deck, canTask, start, join, issues, settle, codeOf, back }: {
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
   workspace: string | null;
@@ -27,6 +28,7 @@ export function New({ workspaces, workspace, chat, joining, jira, canTask, start
   chat?: Session;
   /** The task another agent is to join. */
   joining?: Session;
+  deck?: Deck;
   /** The issue a task is to be the work of. */
   jira?: Picked;
   canTask: boolean;
@@ -55,7 +57,7 @@ export function New({ workspaces, workspace, chat, joining, jira, canTask, start
   const draft = chat ? `task:${chat.id}` : from ? `issue:${id}:${from.id}` : "new";
   useState(() => { if (chat) addToDraft(draft, "Do what we agreed.", true); });
 
-  if (jira) return <FromJira jira={jira} workspaces={here} start={start} codeOf={codeOf} back={back} />;
+  if (jira) return <FromJira deck={deck} jira={jira} workspaces={here} start={start} codeOf={codeOf} back={back} />;
   if (joining?.task && join) {
     const id = joining.task.id;
     return (
@@ -127,7 +129,8 @@ export function New({ workspaces, workspace, chat, joining, jira, canTask, start
 
 /** Which code an issue is about is known where one project here is bound to its project
  *  in Jira. Else it is asked once, and remembered when the work begins. */
-function FromJira({ jira, jira: { account, site, card }, workspaces, start, codeOf, back }: {
+function FromJira({ deck, jira, jira: { account, site, card }, workspaces, start, codeOf, back }: {
+  deck?: Deck;
   jira: Picked;
   workspaces: Workspace[];
   start: (what: Start, text: string, files: string[]) => Promise<unknown>;
@@ -154,6 +157,7 @@ function FromJira({ jira, jira: { account, site, card }, workspaces, start, code
       {kind === "chat" ? <Composer key="talk" id={`talk:${card.url}`} placeholder="What do you want to talk about?" send={(text, files) => start({ kind, workspaceId: id || null, issues: [{ account, issue: card.key }] }, text, files)} />
         : id ? <Composer key="work" id={draft} placeholder="Describe the task" send={(text, files) => start({ kind, workspaceId: id, issue: card.key, jira: account }, text, files)} />
         : <p className="dim">It is asked once. The next issue of {card.project} starts in the same project.</p>}
+      {deck && kind === "task" && !isHub(account) && <Moves deck={deck} account={account} project={card.project} />}
     </div>
   );
 }

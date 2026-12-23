@@ -101,3 +101,18 @@ it("talks about several before any work", async () => {
   expect((last("start_conversation") as { issues: unknown[] }).issues.length).toBeGreaterThan(1);
   expect(deck.read().known!.tasks).toHaveLength(before);
 });
+
+it("moves issues by themselves only once it was said where to", async () => {
+  await choose();
+  await click(button("Choose all"));
+  expect(page.querySelector(".goes-to")!.textContent).toContain("Issues of SHOP stay in the state they are in.");
+  expect(last("save_jira_states")).toBeUndefined();
+  await click(button("Move them as the work moves"));
+  // The usual names are there to begin with.
+  const picks = [...page.querySelectorAll<HTMLSelectElement>("div.goes-to select")];
+  expect(picks.map((s) => s.value)).toEqual(["In Progress", "In Review", "Done"]);
+  await write("", picks[1]);
+  await click(button("Save"));
+  expect(last("save_jira_states")).toEqual({ account: "jira0", project: "SHOP", ways: { started: "In Progress", review: null, done: "Done" } });
+  expect(page.querySelector(".goes-to")!.textContent).toContain("go to In Progress, Done by themselves");
+});
