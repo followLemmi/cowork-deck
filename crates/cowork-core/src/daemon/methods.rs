@@ -58,7 +58,7 @@ pub const OWN: &[&str] = &[
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
-    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
+    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
@@ -257,7 +257,7 @@ pub const HERE: &[&str] = &[
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
-    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "list_heavy",
+    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
@@ -472,9 +472,13 @@ impl Attached {
             "start_conversation" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
-                struct P { workspace_id: Option<String>, #[serde(flatten)] words: Words }
+                struct P { workspace_id: Option<String>, #[serde(default)] issues: Vec<crate::conversation::queue::About>, #[serde(flatten)] words: Words }
                 let p: P = read(params)?;
-                now(self.daemon.conversations.start(p.workspace_id, p.words))
+                if p.issues.is_empty() {
+                    return Ok(now(self.daemon.conversations.start(p.workspace_id, p.words)));
+                }
+                // The issues it is about are read first.
+                work(move || daemon.conversations.start_about(p.workspace_id, p.issues, p.words))
             }
             "send_message" => {
                 #[derive(Deserialize)]
@@ -635,6 +639,24 @@ impl Attached {
                 struct P { limits: crate::conversation::machine::Limits }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.save_limits(p.limits))
+            }
+            "start_parts" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { parts: Vec<crate::conversation::queue::Part>, at_once: usize, #[serde(default)] text: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.start_parts(p.parts, p.at_once, p.text))
+            }
+            "change_queue" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { queue: String, #[serde(default)] held: Option<bool>, #[serde(default)] at_once: Option<usize> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.change_queue(&p.queue, p.held, p.at_once))
+            }
+            "list_queues" => {
+                read::<Nothing>(params)?;
+                now(ok(self.daemon.conversations.queues()))
             }
             "list_goals" => {
                 read::<Nothing>(params)?;

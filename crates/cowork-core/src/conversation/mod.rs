@@ -42,6 +42,7 @@ pub mod model;
 pub mod plan;
 mod reviews;
 mod process;
+pub mod queue;
 pub mod runtime;
 mod spawn;
 mod task;
@@ -116,6 +117,9 @@ struct Shared {
     disk: Disk,
     tasks: Tasks,
     goals: crate::work::goals::Goals,
+    queues: crate::work::queues::Queues,
+    /// Held while it is decided which of the queues goes on.
+    advancing: Mutex<()>,
     /// Tests, builds and containers, one at a time on this machine.
     heavy: heavy::Queue,
     /// What the agents may take of this machine, and who is at work.
@@ -282,6 +286,8 @@ impl Conversations {
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
             goals: crate::work::goals::Goals::open(dir.join("goals")),
+            queues: crate::work::queues::Queues::open(dir.join("queues.json")),
+            advancing: Mutex::new(()),
             heavy: heavy::Queue::default(),
             limits: machine::Settings::open(dir.join("limits.json")),
             places: machine::Places::default(),
@@ -443,12 +449,18 @@ impl Conversations {
     /// Begin a chat, in a workspace's folder or about nothing in particular.
     pub fn start(&self, workspace_id: Option<String>, words: Words) -> Result<Listed, WireError> {
         let words = self.shared.something(words, None)?;
+        let title = self.shared.title_of(&words);
+        self.start_told(workspace_id, words, title, String::new())
+    }
+
+    /// The same, where the agent is told more than the person said.
+    fn start_told(&self, workspace_id: Option<String>, words: Words, title: String, told: String) -> Result<Listed, WireError> {
         let cwd = match &workspace_id {
             None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, work: None, note: None, review: false, words, told: String::new(), origin: None, session: None, runs: None })
+        self.begin(Beginning { title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None })
     }
 
     /// Where a workspace is on this machine.

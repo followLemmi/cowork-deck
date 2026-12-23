@@ -523,12 +523,6 @@ impl Accounts {
         })
     }
 
-    /// An issue by its site, asked by whichever account there is of it.
-    pub fn card_at(&self, site: &str, raw: &str) -> Option<Card> {
-        let account = self.list().ok()?.into_iter().find(|a| a.site == site)?;
-        self.these(&account.id, &[raw.to_string()]).ok()?.into_values().next()
-    }
-
     /// All that the issues of the site can be looked for by, its own fields included.
     pub fn sieves(&self, account: &str) -> Result<Vec<Sieve>, String> {
         let said = self.ask(account, |http| http.get("/rest/api/3/jql/autocompletedata", &[]))?;

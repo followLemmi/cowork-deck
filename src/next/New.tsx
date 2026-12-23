@@ -5,7 +5,7 @@ import { Composer } from "./Composer";
 import { addToDraft } from "./drafts";
 import type { Start } from "./deck";
 import { longKey } from "./github";
-import type { JiraCard } from "./jira-board";
+import { CodePick, DO_IT, useCode, type Picked } from "./StartSeveral";
 import { trackersOf, type Issue, type Session, type Workspace } from "./model";
 import { Button, Choice, Icon } from "./parts";
 
@@ -18,9 +18,6 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   task: ["What needs doing?", "The agent works in a copy of its own, and asks before anything leaves it."],
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
-
-/** An issue picked on the Work page. */
-export interface Picked { account: string; site: string; card: JiraCard }
 
 export function New({ workspaces, workspace, chat, joining, jira, canTask, start, join, issues, settle, codeOf, back }: {
   workspaces: Workspace[];
@@ -106,7 +103,7 @@ export function New({ workspaces, workspace, chat, joining, jira, canTask, start
               <span className="pick">
                 <select value={from?.id ?? ""} aria-label="Issue" onChange={(e) => {
                   const to = e.target.value;
-                  if (to) addToDraft(`issue:${id}:${to}`, "Do what the issue asks.", true);
+                  if (to) addToDraft(`issue:${id}:${to}`, DO_IT, true);
                   pick(to);
                 }}>
                   <option value="">no issue</option>
@@ -130,43 +127,32 @@ export function New({ workspaces, workspace, chat, joining, jira, canTask, start
 
 /** Which code an issue is about is known where one project here is bound to its project
  *  in Jira. Else it is asked once, and remembered when the work begins. */
-function FromJira({ jira: { account, site, card }, workspaces, start, codeOf, back }: {
+function FromJira({ jira, jira: { account, site, card }, workspaces, start, codeOf, back }: {
   jira: Picked;
   workspaces: Workspace[];
   start: (what: Start, text: string, files: string[]) => Promise<unknown>;
   codeOf?: (account: string, project: string) => Promise<string | null>;
   back?: (key: string, site: string) => void;
 }) {
-  const bound = workspaces.filter((w) => trackersOf(w).some((t) => t.type === "jira" && t.site === site && t.project === card.project));
-  const [chosen, choose] = useState<string | null>(null);
-  const [last, remember] = useState<string | null>(null);
-  useEffect(() => {
-    let gone = false;
-    codeOf?.(account, card.project).then((id) => { if (!gone) remember(id); }, () => {});
-    return () => { gone = true; };
-  }, [codeOf, account, card.project]);
-  const known = bound.length === 1 ? bound[0].id : last;
-  const id = [chosen, known].find((w) => workspaces.some((h) => h.id === w)) ?? "";
+  const code = useCode([jira], workspaces, codeOf);
+  const id = code.of(jira);
+  const [kind, setKind] = useState<Kind>("task");
   const draft = `jira:${card.url}`;
-  useState(() => addToDraft(draft, "Do what the issue asks.", true));
+  useState(() => addToDraft(draft, DO_IT, true));
   return (
     <div className="blank new">
       <h2>{card.title}</h2>
-      <p>{longKey(card.key)}. {SAY.task[1]}</p>
+      <p>{longKey(card.key)}. {SAY[kind][1]}</p>
       <div className="about">
+        <Choice label="Begin" hidden value={kind} options={[["task", "Work"], ["chat", "Talk first"]]} onChange={setKind} />
         <label>
           {id ? "in" : `Which project has the code of ${card.project}?`}
-          <span className="pick">
-            <select aria-label="Project" value={id} onChange={(e) => choose(e.target.value)}>
-              {!id && <option value="">Choose one</option>}
-              {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </select>
-            <Icon name="chevron" />
-          </span>
+          <CodePick label="Project" value={id} workspaces={workspaces} change={(to) => code.choose(jira, to)} />
         </label>
         {back && <Button onClick={() => back(card.key, site)}>Back to the issue</Button>}
       </div>
-      {id ? <Composer id={draft} placeholder="Describe the task" send={(text, files) => start({ kind: "task", workspaceId: id, issue: card.key, jira: account }, text, files)} />
+      {kind === "chat" ? <Composer key="talk" id={`talk:${card.url}`} placeholder="What do you want to talk about?" send={(text, files) => start({ kind, workspaceId: id || null, issues: [{ account, issue: card.key }] }, text, files)} />
+        : id ? <Composer key="work" id={draft} placeholder="Describe the task" send={(text, files) => start({ kind, workspaceId: id, issue: card.key, jira: account }, text, files)} />
         : <p className="dim">It is asked once. The next issue of {card.project} starts in the same project.</p>}
     </div>
   );
