@@ -1,10 +1,11 @@
 /** One issue of Jira, beside the board it was opened from. */
+import { Face } from "./Face";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Thumb } from "./Attachments";
 import { sizeOf } from "./attach";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
-import { timeOf, type JiraCard, type OpenedIssue } from "./jira-board";
+import { timeOf, type JiraCard, type OpenedIssue, type JiraPerson } from "./jira-board";
 import { Link, Markdown } from "./Markdown";
 import { ago } from "./model";
 import { Button, Icon } from "./parts";
@@ -109,7 +110,7 @@ export function JiraIssue({ deck, account, id, now, show, changed, work }: {
             <h3>Comments</h3>
             {issue.earlier > 0 && <p className="dim">{issue.earlier} older {issue.earlier === 1 ? "one is" : "ones are"} in <Link to={card.url}>Jira</Link>.</p>}
             {issue.comments.map((c) => (
-              <article key={c.id}><p className="dim"><strong>{c.by}</strong> {when(c.at)}</p><div className="md"><Markdown text={c.body} /></div></article>
+              <article key={c.id}><p className="dim by"><Face deck={deck} name={c.by} picture={c.picture} /><strong>{c.by}</strong> {when(c.at)}</p><div className="md"><Markdown text={c.body} /></div></article>
             ))}
             <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) void does(() => deck.commentJira(account, id, text)).then((ok) => { if (ok) write(""); }); }}>
               <textarea aria-label="Comment" rows={3} placeholder="Write a comment" value={text} onChange={(e) => write(e.target.value)}
@@ -134,7 +135,7 @@ function Shown({ deck, account, id, name }: { deck: Deck; account: string; id: s
 const OFFERED = 50;
 
 function Assignee({ deck, account, card, busy, give }: { deck: Deck; account: string; card: JiraCard; busy: boolean; give: (to: string | null) => void }) {
-  const [people, set] = useState<{ id: string; name: string }[]>([]);
+  const [people, set] = useState<JiraPerson[]>([]);
   const [query, look] = useState("");
   const many = useRef(false);
   useEffect(() => {
@@ -152,6 +153,7 @@ function Assignee({ deck, account, card, busy, give }: { deck: Deck; account: st
   const now = card.assignee;
   return (
     <span className="jira-assignee">
+      {now && <Face deck={deck} name={now.name} picture={now.picture} />}
       <span className="jira-pick" data-set>
         <select aria-label="Assignee" value={now?.id ?? ""} disabled={busy} onChange={(e) => give(e.target.value || null)}>
           <option value="">Nobody</option>

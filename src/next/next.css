@@ -759,7 +759,9 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .jira-card .parent { font-size: 12.5px; }
 .jira-card .foot { display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 12.5px; }
 .jira-card .foot .cut { flex: 1; }
-.jira-card .who { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 9.5px; font-weight: 600; color: var(--mid); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); flex: none; }
+.face { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; font-size: 9.5px; font-weight: 600; color: var(--mid); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); flex: none; }
+.face img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.jira-issue .by { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .jira-card.ghost { position: fixed; z-index: 9; top: 0; left: 0; pointer-events: none; box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow); }
 .jira-board.held { cursor: grabbing; }
 .line-here { height: 2px; margin: -1px 4px; border-radius: 1px; background: var(--accent); flex: none; }

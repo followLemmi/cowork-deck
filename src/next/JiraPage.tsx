@@ -1,10 +1,11 @@
 /** Jira: every project and board the account can open. The person's own page, so no
  *  project's tracker narrows it (ADR-0025). */
+import { Face } from "./Face";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import {
-  ALL, besideOf, columnOf, initials, NOBODY, passes, put, type Board, type Cards, type JiraCard, type JiraMove, type Laid, type Sieve, type Spot, type Which,
+  ALL, besideOf, columnOf, NOBODY, passes, put, type Board, type Cards, type JiraCard, type JiraMove, type Laid, type Sieve, type Spot, type Which,
 } from "./jira-board";
 import { JiraIssue, JiraNew } from "./JiraIssue";
 import type { JiraAccount, JiraProject } from "./model";
@@ -121,7 +122,7 @@ export function JiraPage({ deck, accounts, now, first, work }: {
       {problem && <p className="bad jira-said" role="alert">{problem}</p>}
       <div className="jira-main">
         {searching ? <Found key={account.id} deck={deck} account={account.id} project={project} query={query.trim()} open={open} show={show} />
-          : board ? <BoardView key={`${account.id} ${board.id}`} deck={deck} account={account} board={board} open={open} show={show} turn={turn} within={setSprint} />
+          : board ? <BoardView key={`${account.id} ${project} ${board.id}`} deck={deck} account={account} project={project} board={board} open={open} show={show} turn={turn} within={setSprint} />
           : boards && <div className="blank"><h2>No board in this project</h2><p>Its issues can be found with the search above.</p></div>}
         {open === NEW && (
           <JiraNew key={project} deck={deck} account={account.id} project={project} sprint={sprint} close={() => show(null)}
@@ -179,7 +180,7 @@ function Found({ deck, account, project, query, open, show }: {
   );
 }
 
-function Face({ card }: { card: JiraCard }) {
+function Inside({ deck, card }: { deck: Deck; card: JiraCard }) {
   return (
     <>
       <span className="what">{card.title}</span>
@@ -187,7 +188,7 @@ function Face({ card }: { card: JiraCard }) {
       <span className="foot">
         <span className="mono dim">{card.key}</span>
         <span className="cut dim">{[card.kind, card.priority !== "Medium" && card.priority].filter(Boolean).join(" · ")}</span>
-        {card.assignee && <span className="who" title={card.assignee.name} aria-label={`Assigned to ${card.assignee.name}`}>{initials(card.assignee.name)}</span>}
+        {card.assignee && <Face deck={deck} name={card.assignee.name} picture={card.assignee.picture} label={`Assigned to ${card.assignee.name}`} />}
       </span>
     </>
   );
@@ -229,8 +230,8 @@ function useCards(deck: Deck, account: string, board: number, which: Which | nul
 
 interface Drag { card: JiraCard; x: number; y: number; dx: number; dy: number; width: number; spot: Spot | null; moves: JiraMove[] | null }
 
-function BoardView({ deck, account, board, open, show, turn, within }: {
-  deck: Deck; account: JiraAccount; board: Board; open: string | null; show: (key: string) => void; turn: number;
+function BoardView({ deck, account, project, board, open, show, turn, within }: {
+  deck: Deck; account: JiraAccount; project: string; board: Board; open: string | null; show: (key: string) => void; turn: number;
   /** Told which sprint is looked at. */
   within: (sprint: { id: number; name: string } | null) => void;
 }) {
@@ -256,7 +257,7 @@ function BoardView({ deck, account, board, open, show, turn, within }: {
     return () => { left = true; };
   }, [deck, account.id, board]);
 
-  const which: Which | null = laid && { filters: quick, ...(period === "backlog" ? { backlog: true } : period ? { sprint: Number(period) } : {}) };
+  const which: Which | null = laid && { project, filters: quick, ...(period === "backlog" ? { backlog: true } : period ? { sprint: Number(period) } : {}) };
   const { got, problem, say, change, again } = useCards(deck, account.id, board.id, which, turn, still);
   const cards = got?.cards ?? [];
   const columns = laid?.columns ?? [];
@@ -439,7 +440,7 @@ function BoardView({ deck, account, board, open, show, turn, within }: {
                   here?.before === c.key && line,
                   <li key={c.key}>
                     <button type="button" className={`jira-card${drag?.card.key === c.key ? " lifted" : ""}`} data-key={c.key} aria-current={open === c.key || undefined}
-                      onPointerDown={(e) => press(e, c)} onKeyDown={(e) => walk(e, c, n, at)} onClick={() => { if (!slid.current) show(c.key); }}><Face card={c} /></button>
+                      onPointerDown={(e) => press(e, c)} onKeyDown={(e) => walk(e, c, n, at)} onClick={() => { if (!slid.current) show(c.key); }}><Inside deck={deck} card={c} /></button>
                   </li>,
                 ])}
                 {here && here.before === null && line}
@@ -456,7 +457,7 @@ function BoardView({ deck, account, board, open, show, turn, within }: {
           {lost > 0 && `${lost} ${lost === 1 ? "is" : "are"} in a state that no column of this board has.`}
         </p>
       )}
-      {drag && <div className="jira-card ghost" style={{ width: drag.width, transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px)` }}><Face card={drag.card} /></div>}
+      {drag && <div className="jira-card ghost" style={{ width: drag.width, transform: `translate(${drag.x - drag.dx}px, ${drag.y - drag.dy}px)` }}><Inside deck={deck} card={drag.card} /></div>}
     </section>
   );
 }

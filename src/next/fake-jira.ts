@@ -6,7 +6,7 @@ const STATES: JiraState[] = [
   { id: "5", name: "In Review", done: false }, { id: "6", name: "Done", done: true },
 ];
 const DEV = { id: "u0", name: "Dev" };
-const ANN = { id: "u1", name: "Ann Lee" };
+const ANN = { id: "u1", name: "Ann Lee", picture: "https://secure.gravatar.com/avatar/ann" };
 const EPIC = { key: "SHOP-1", title: "Pay by card" };
 
 type Made = [n: number, title: string, state: number, more?: Partial<JiraCard>];
@@ -28,8 +28,8 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
   });
   let cards = SPRINT.map(made);
   const backlog = BACKLOG.map(made);
-  const said: { id: string; by: string; at: string; body: string }[] = [
-    { id: "c1", by: "Ann Lee", at: "2026-12-20T10:00:00.000+0100", body: "Happens on a slow phone. The second press gets through before the first is answered." },
+  const said: { id: string; by: string; picture?: string; at: string; body: string }[] = [
+    { id: "c1", by: "Ann Lee", picture: ANN.picture, at: "2026-12-20T10:00:00.000+0100", body: "Happens on a slow phone. The second press gets through before the first is answered." },
   ];
   const failed = (message: string) => ({ code: "failed", message });
   const all = () => [...cards, ...backlog];
@@ -43,6 +43,7 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
   const codes = new Map<unknown, unknown>();
   return {
     read_jira_picture: () => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#d9e4f5"/><rect x="40" y="60" width="80" height="22" rx="6" fill="#3a6fd8"/></svg>`),
+    read_jira_face: () => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#8d6bd1"/><circle cx="24" cy="19" r="9" fill="#f3d9c4"/><path d="M6 48c2-14 34-14 36 0z" fill="#f3d9c4"/></svg>`),
     list_jira_people: ({ query }) => [DEV, ANN].filter((p) => p.name.toLowerCase().includes(String(query).toLowerCase())),
     assign_jira_issue: ({ key, person }) => { one(key).assignee = [DEV, ANN].find((p) => p.id === person); return null; },
     list_jira_kinds: ({ project }) => (project === "OPS" ? [] : ["Bug", "Story", "Task"]),
@@ -54,14 +55,14 @@ export function fakeJira(): Record<string, (p: Record<string, unknown>) => unkno
     read_jira_code: ({ project }) => codes.get(project) ?? null,
     /** What the made-up conversations need of it. */
     jira_work: ({ key, workspaceId }) => { const card = one(key); codes.set(card.project, workspaceId); return card; },
-    list_jira_boards: ({ project }) => (project === "SHOP" ? [{ id: 1, name: "Shop sprints", sprints: true }, { id: 2, name: "Support", sprints: false }] : []),
+    list_jira_boards: ({ project }) => (project === "OPS" ? [{ id: 2, name: "Support", sprints: false }] : project === "SHOP" ? [{ id: 1, name: "Shop sprints", sprints: true }, { id: 2, name: "Support", sprints: false }] : []),
     open_jira_board: ({ board }) => ({
       columns: [{ name: "To do", states: ["1"] }, { name: "In progress", states: ["3", "4"], max: 3 }, { name: "In review", states: ["5"] }, { name: "Done", states: ["6"] }],
       sprints: board === 1 ? [{ id: 7, name: "Sprint 7", active: true, goal: "A card can be paid with" }, { id: 8, name: "Sprint 8", active: false }] : [],
       filters: [{ id: 5, name: "Only bugs" }], ranked: true,
     }),
-    list_jira_cards: ({ sprint, backlog: later, filters }) => ({
-      cards: (later ? backlog : sprint === 8 ? [] : cards).filter((c) => !(filters as number[]).includes(5) || c.kind === "Bug"), more: false,
+    list_jira_cards: ({ project, sprint, backlog: later, filters }) => ({
+      cards: (later ? backlog : sprint === 8 ? [] : cards).filter((c) => !(filters as number[]).includes(5) || c.kind === "Bug").filter((c) => c.project === project), more: false,
     }),
     find_jira_issues: ({ query, project }) => ({
       cards: project && project !== "SHOP" ? [] : all().filter((c) => `${c.key} ${c.title}`.toLowerCase().includes(String(query).toLowerCase())), more: false,
