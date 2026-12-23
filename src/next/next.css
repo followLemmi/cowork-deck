@@ -804,6 +804,23 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .jira-issue .by { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .jira-card.ghost { position: fixed; z-index: 9; top: 0; left: 0; pointer-events: none; box-shadow: inset 0 0 0 1px var(--line-2), var(--shadow); }
 .jira-board.held { cursor: grabbing; }
+.jira-board.laned { display: block; padding-bottom: 32px; }
+.laned > * { min-width: calc(var(--columns) * 202px - 10px); }
+.lane-heads, .lane-row { display: grid; grid-template-columns: repeat(var(--columns), minmax(192px, 1fr)); gap: 10px; }
+.lane-heads { position: sticky; z-index: 3; top: 0; padding-bottom: 6px; background: var(--solid); }
+.lane-heads h3 { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 9px; background: var(--hover); font-variant-numeric: tabular-nums; }
+.lane-heads h3 :last-child { font-weight: 400; }
+.lane { transition: opacity 0.15s; }
+.lane.shut { opacity: 0.4; }
+.lane > header { position: sticky; left: 0; display: flex; align-items: center; gap: 8px; width: fit-content; max-width: min(100%, 860px); min-height: 40px; }
+.lane > header .square { width: 24px; height: 24px; }
+.lane > header .square .icon { width: 12px; }
+.lane > header .square[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.lane-name { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; margin-left: -4px; border-radius: 7px; }
+.lane-name:hover { background: var(--hover); }
+.lane > header strong { font-weight: 550; }
+.lane > header .share { flex: none; }
+.lane .jira-column ul { padding: 6px; min-height: 48px; }
 .line-here { height: 2px; margin: -1px 4px; border-radius: 1px; background: var(--accent); flex: none; }
 
 .jira-row { display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 12px; width: 100%; padding: 9px 14px; }
@@ -847,9 +864,9 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .outline .what:focus-visible { outline: none; }
 .outline .what:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
 .outline .parent { font-size: 12.5px; font-weight: 400; }
-.outline .share { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.outline .share i { width: 64px; height: 5px; border-radius: 3px; overflow: hidden; background: var(--line-2); }
-.outline .share b { display: block; height: 100%; background: var(--done); }
+:is(.outline, .lane) .share { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:is(.outline, .lane) .share i { width: 64px; height: 5px; border-radius: 3px; overflow: hidden; background: var(--line-2); }
+:is(.outline, .lane) .share b { display: block; height: 100%; background: var(--done); }
 .outline .kind { flex: none; width: 116px; font-size: 12.5px; }
 .outline .state { flex: none; width: 104px; font-size: 12.5px; color: var(--mid); }
 .outline .state.done { color: var(--done); }
@@ -956,6 +973,8 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .starred[aria-pressed="true"] .icon { fill: currentColor; }
 .jira-linked .starred { margin-right: 8px; }
 .jira-column li { position: relative; }
+/* The star that is always in sight does not lie on the words. */
+.jira-column li:has(> .on-card[aria-pressed="true"]) .what { padding-right: 24px; }
 .starred.on-card { position: absolute; top: 5px; right: 5px; background: var(--raised); }
 .starred.on-card[aria-pressed="false"] { opacity: 0; }
 :is(li:hover, li:focus-within) > .starred.on-card { opacity: 1; }
