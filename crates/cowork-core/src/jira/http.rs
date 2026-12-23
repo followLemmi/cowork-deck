@@ -144,7 +144,7 @@ impl Http {
 
 /// Where Atlassian keeps the pictures of people. An address of one comes from Jira, and
 /// what is somewhere else is not asked for.
-const FACES: [&str; 5] = [".atl-paas.net", ".atlassian.com", ".atlassian.net", ".gravatar.com", ".wp.com"];
+const FACES: [&str; 6] = ["avatars.githubusercontent.com", ".atl-paas.net", ".atlassian.com", ".atlassian.net", ".gravatar.com", ".wp.com"];
 
 fn face_address(url: &str) -> bool {
     let host = |rest: &str| rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();

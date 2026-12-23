@@ -27,6 +27,7 @@ const ICONS = {
   issue: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="1.100" /></>,
   star: <path d="m8 2.300 1.750 3.600 3.950.550-2.870 2.760.690 3.930L8 11.260l-3.520 1.880.690-3.930L2.300 6.450l3.950-.550z" />,
   checks: <path d="m2.500 4.500 1.200 1.200L6 3.300M2.500 11l1.200 1.200L6 9.800M8.500 4.700h5M8.500 11.200h5" />,
+  pin: <path d="M6 2.500h4M6.700 2.500v4L4.500 9h7L9.300 6.500v-4M8 9v4.500" />,
   tick: <path d="m3.500 8.500 3 3 6-7" />,
   grip: <path d="M6 4v.01M10 4v.01M6 8v.01M10 8v.01M6 12v.01M10 12v.01" strokeWidth="2" />,
   goal: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="2.500" /><circle cx="8" cy="8" r=".6" fill="currentColor" stroke="none" /></>,

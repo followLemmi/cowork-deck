@@ -40,7 +40,7 @@ interface Connecting {
 }
 
 /** The accounts, and one that is being connected. Read once Jira is chosen. */
-export function useJira(deck: Deck, on: boolean, account: string, use: (a: JiraAccount | null) => void) {
+export function useJira(deck: Deck, on: boolean, account: string, use: (a: JiraAccount | null) => void, changed?: () => void) {
   const [accounts, setAccounts] = useState<JiraAccount[] | null>(null);
   const [connecting, setConnecting] = useState<Connecting | null>(null);
   const [problem, say] = useState<string | null>(null);
@@ -66,6 +66,7 @@ export function useJira(deck: Deck, on: boolean, account: string, use: (a: JiraA
       const made = await deck.connectJira(site, email, token);
       setAccounts(await deck.jiraAccounts());
       setConnecting(null);
+      changed?.();
       if (made.id !== account) use(made);
     } catch (why) {
       say(messageOf(why));
@@ -80,6 +81,7 @@ export function useJira(deck: Deck, on: boolean, account: string, use: (a: JiraA
       const all = await deck.jiraAccounts();
       setAccounts(all);
       setConnecting(all.length ? null : { site: "", email: "", token: "" });
+      changed?.();
       use(all[0] ?? null);
     } catch (why) {
       say(messageOf(why));
@@ -90,7 +92,7 @@ export function useJira(deck: Deck, on: boolean, account: string, use: (a: JiraA
 
 export type Jira = ReturnType<typeof useJira>;
 
-function Connect({ jira }: { jira: Jira }) {
+export function Connect({ jira }: { jira: Jira }) {
   const machine = useMachine();
   const c = jira.connecting!;
   const change = (to: Partial<Connecting>) => jira.begin({ ...c, ...to });

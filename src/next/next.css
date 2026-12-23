@@ -763,6 +763,20 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .unfolds .ends { display: flex; justify-content: flex-end; gap: 4px; }
 .unfolds .ends:empty { display: none; }
 .choices { max-height: 260px; margin: 0 -6px; }
+.unfolds .menu:has(.source-of) { width: 340px; }
+.source-of { display: grid; gap: 10px; align-content: start; max-height: min(440px, 60vh); }
+.source-of h4 { padding: 2px 8px 4px; font-size: 12px; font-weight: 500; color: var(--mid); }
+.source-of section > div { display: flex; align-items: center; gap: 2px; border-radius: 7px; }
+.source-of section > div:hover { background: var(--hover); }
+.source-of section > div > button:first-child { flex: 1; min-width: 0; }
+.source-of section > div > .square { flex: none; justify-content: center; width: 28px; min-height: 28px; padding: 0; }
+.source-of .icon { flex: none; width: 14px; color: var(--mid); }
+.source-of .pinned-false { opacity: 0; }
+.source-of section > div:hover .pinned-false, .source-of .pinned-false:focus-visible { opacity: 1; }
+.source-of .pinned-true { background: none; }
+.source-of .pinned-true .icon { color: var(--accent); }
+.source-of p { padding: 4px 8px; }
+.jira-quick .icon:first-child:not(:last-child) { width: 14px; transform: none; }
 .choices :is(label, button) { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }
 .choices :is(label, button):hover { background: var(--hover); }
 .choices > .dim { padding: 6px 8px; }
@@ -826,6 +840,7 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .outline .fold .icon { width: 12px; }
 .outline .fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .outline .key { flex: none; min-width: 66px; white-space: nowrap; }
+.outline .key:empty { display: none; }
 .outline .what { flex: 1; min-width: 0; display: grid; font-weight: 500; }
 /* The whole row opens it. What else can be pressed lies above. */
 .outline .what::after { content: ""; position: absolute; inset: 0; }
@@ -841,12 +856,19 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .outline .act { z-index: 1; flex: none; width: 62px; display: flex; justify-content: flex-end; }
 .outline .act .button { height: 27px; padding: 0 10px; background: var(--raised); }
 .face.nobody { background: none; }
+/* Nobody can have it, which is no lack. */
+.face.nobody.never { visibility: hidden; }
 @container (max-width: 640px) {
   .outline :is(.kind, .share i) { display: none; }
 }
 .jira-files { display: grid; gap: 4px; }
 .jira-issue article { margin-bottom: 14px; }
 .jira-issue article strong { font-weight: 550; color: var(--fg); }
+.trackers li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 11px 14px; }
+.trackers li .what { flex: 1 1 260px; display: grid; gap: 2px; min-width: 0; }
+.trackers li .row-of { width: auto; flex-wrap: wrap; }
+.trackers section > .button.start { margin-top: 10px; margin-left: -10px; }
+.trackers section > .button.start.edged { margin-left: 0; }
 .jira-issue form { display: grid; justify-items: end; gap: 8px; margin-top: 10px; }
 .jira-issue textarea { width: 100%; padding: 9px 11px; border: 0; border-radius: 9px; font: inherit; color: inherit; resize: vertical; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
 .jira-page > header > .button { flex: none; }

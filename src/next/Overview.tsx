@@ -26,7 +26,7 @@ function Favourites({ items, now, go }: { items: Item[]; now: number; go: (to: P
       <ul className="sheet">
         {some.map((i) => (
           <li key={idOf(i)}>
-            <button type="button" className="line" onClick={() => go({ at: "jira", issue: i.key, site: i.site, from: FAVOURITES })}>
+            <button type="button" className="line" onClick={() => go({ at: "work", issue: i.key, site: i.site, from: FAVOURITES })}>
               <Icon name="star" />
               <span className="name cut">{lists.cards[idOf(i)]?.title ?? i.title}</span>
               <span className="place cut">{i.note ?? i.key}</span>

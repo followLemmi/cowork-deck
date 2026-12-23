@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Composer } from "./Composer";
 import { addToDraft } from "./drafts";
 import type { Start } from "./deck";
+import { longKey } from "./github";
 import type { JiraCard } from "./jira-board";
 import { trackersOf, type Issue, type Session, type Workspace } from "./model";
 import { Button, Choice, Icon } from "./parts";
@@ -18,7 +19,7 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
-/** An issue picked on the Jira page. */
+/** An issue picked on the Work page. */
 export interface Picked { account: string; site: string; card: JiraCard }
 
 export function New({ workspaces, workspace, chat, joining, jira, canTask, start, join, issues, settle, codeOf, back }: {
@@ -29,7 +30,7 @@ export function New({ workspaces, workspace, chat, joining, jira, canTask, start
   chat?: Session;
   /** The task another agent is to join. */
   joining?: Session;
-  /** The issue of Jira a task is to be the work of. */
+  /** The issue a task is to be the work of. */
   jira?: Picked;
   canTask: boolean;
   start: (what: Start, text: string, files: string[]) => Promise<unknown>;
@@ -40,8 +41,8 @@ export function New({ workspaces, workspace, chat, joining, jira, canTask, start
   settle?: (workspaceId: string) => void;
   /** The workspace that work from a Jira project was last begun in. */
   codeOf?: (account: string, project: string) => Promise<string | null>;
-  /** Back to an issue on the Jira page. */
-  back?: (key: string) => void;
+  /** Back to an issue on the Work page. */
+  back?: (key: string, site: string) => void;
 }) {
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
@@ -134,7 +135,7 @@ function FromJira({ jira: { account, site, card }, workspaces, start, codeOf, ba
   workspaces: Workspace[];
   start: (what: Start, text: string, files: string[]) => Promise<unknown>;
   codeOf?: (account: string, project: string) => Promise<string | null>;
-  back?: (key: string) => void;
+  back?: (key: string, site: string) => void;
 }) {
   const bound = workspaces.filter((w) => trackersOf(w).some((t) => t.type === "jira" && t.site === site && t.project === card.project));
   const [chosen, choose] = useState<string | null>(null);
@@ -151,7 +152,7 @@ function FromJira({ jira: { account, site, card }, workspaces, start, codeOf, ba
   return (
     <div className="blank new">
       <h2>{card.title}</h2>
-      <p>{card.key}. {SAY.task[1]}</p>
+      <p>{longKey(card.key)}. {SAY.task[1]}</p>
       <div className="about">
         <label>
           {id ? "in" : `Which project has the code of ${card.project}?`}
@@ -163,7 +164,7 @@ function FromJira({ jira: { account, site, card }, workspaces, start, codeOf, ba
             <Icon name="chevron" />
           </span>
         </label>
-        {back && <Button onClick={() => back(card.key)}>Back to Jira</Button>}
+        {back && <Button onClick={() => back(card.key, site)}>Back to the issue</Button>}
       </div>
       {id ? <Composer id={draft} placeholder="Describe the task" send={(text, files) => start({ kind: "task", workspaceId: id, issue: card.key, jira: account }, text, files)} />
         : <p className="dim">It is asked once. The next issue of {card.project} starts in the same project.</p>}

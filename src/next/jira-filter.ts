@@ -67,6 +67,13 @@ export function toJql(project: string, q: Query): string {
   return `${only.join(" AND ")} ORDER BY ${q.sort}`;
 }
 
+/** What a site calls all this, and how a query is said to it. */
+export interface Tongue { name: string; common: Sieve[]; say: (project: string, q: Query) => string; orders: string[][]; more: boolean }
+export const JQL: Tongue = {
+  name: "JQL", common: COMMON, say: toJql, more: true,
+  orders: [["updated DESC", "Changed last"], ["created DESC", "Newest"], ["created ASC", "Oldest"], ["priority DESC", "Most important"], ["duedate ASC", "Due first"], ["key ASC", "By key"]],
+};
+
 /** The issue a text names: a key and nothing else, or an address that leads to one. */
 export function namedIn(text: string): { key: string; site?: string } | null {
   const bare = text.trim();

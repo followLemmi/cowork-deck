@@ -4,10 +4,13 @@ import type { Deck } from "./deck";
 import { FieldRows, missing } from "./FieldInput";
 import { messageOf } from "./host";
 import { givenOf, isEmpty, kept, sortedFields, type FieldValue, type IssueType, type JiraField } from "./jira-fields";
+import { isHub, shortKey, trackerOf } from "./github";
 import type { JiraAccount, JiraProject } from "./model";
 import { Button, Icon } from "./parts";
 
 const LAST = "cowork.jira.made";
+/** As many projects as are given at once. Past that they are looked for by name. */
+const OFFERED = 50;
 /** The type that was made last in each project, and the project. */
 interface Last { project?: string; types?: Record<string, string> }
 function lastOf(): Last {
@@ -22,23 +25,25 @@ function lastOf(): Last {
 export interface Seed {
   /** None where every project is looked at. */
   project?: string;
+  /** What that is called. */
+  name?: string;
   parent?: { key: string; title: string; kind: string };
   sprint?: { id: number; name: string } | null;
 }
 
-export function JiraNew({ deck, account, projects, find, seed, close, made }: {
+export function JiraNew({ deck, account, seed, close, made }: {
   deck: Deck;
   account: JiraAccount;
-  projects: JiraProject[];
-  /** Look for a project by name, where not all are at hand. */
-  find?: (named: string) => Promise<JiraProject[]>;
   seed: Seed;
   close: () => void;
   made: (key: string, astray?: string) => void;
 }) {
   const last = useRef(lastOf());
   const [project, go] = useState(seed.project ?? last.current.project ?? "");
-  const [offered, offer] = useState(projects);
+  const tracker = trackerOf(account.id);
+  const [offered, offer] = useState<JiraProject[]>([]);
+  /** There are more than are given at once, so they are looked for by name. */
+  const [many, count] = useState(false);
   const [named, name] = useState("");
   const [types, setTypes] = useState<IssueType[] | null>(null);
   const [type, choose] = useState("");
@@ -51,13 +56,13 @@ export function JiraNew({ deck, account, projects, find, seed, close, made }: {
   const was = useRef<JiraField[]>([]);
 
   useEffect(() => {
-    if (!find || !named.trim()) return offer(projects);
     let left = false;
-    const wait = setTimeout(() => { find(named).then((all) => { if (!left) offer(all); }, () => {}); }, 300);
+    const words = named.trim();
+    const wait = setTimeout(() => {
+      deck.jiraProjects(account.id, words).then((all) => { if (!left) { offer(all); if (!words) count(all.length >= OFFERED || isHub(account.id)); } }, () => {});
+    }, words ? 300 : 0);
     return () => { left = true; clearTimeout(wait); };
-    // `find` is made anew each time and does the same.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [named, projects]);
+  }, [deck, account.id, named]);
 
   useEffect(() => {
     setTypes(null);
@@ -71,7 +76,7 @@ export function JiraNew({ deck, account, projects, find, seed, close, made }: {
       // A part is a level below what it is a part of, where that is known.
       const above = seed.parent && all.find((t) => t.name === seed.parent!.kind)?.level;
       const parts = above === undefined ? [] : all.filter((t) => t.level === above - 1);
-      const some = parts.length ? parts : all.filter((t) => seed.parent || !t.subtask);
+      const some = parts.length ? parts : all.filter((t) => (seed.parent ? above === undefined || t.level <= above : !t.subtask));
       setTypes(some);
       const before = last.current.types?.[project];
       choose((some.find((t) => t.name === before) ?? some.find((t) => t.name.toLowerCase() === "task") ?? some[0])?.id ?? "");
@@ -105,7 +110,7 @@ export function JiraNew({ deck, account, projects, find, seed, close, made }: {
   const set = (id: string, to: FieldValue) => { touch(true); fill((now) => ({ ...now, [id]: to })); };
   const make = async () => {
     const lacks = missing(form!, values);
-    if (lacks) return say(`Jira wants this too: ${lacks}.`);
+    if (lacks) return say(`${tracker} wants this too: ${lacks}.`);
     setBusy(true);
     say(null);
     try {
@@ -124,13 +129,13 @@ export function JiraNew({ deck, account, projects, find, seed, close, made }: {
   return (
     <section className="jira-issue scroll" aria-label="New issue" onKeyDown={(e) => { if (e.key === "Escape" && !touched) close(); }}>
       <header><Button className="back" onClick={close}><Icon name="chevron" />Back</Button></header>
-      <h2 className="title">{seed.parent ? `New part of ${seed.parent.key}` : "New issue"}</h2>
+      <h2 className="title">{seed.parent ? `New part of ${shortKey(seed.parent.key) || seed.parent.title}` : "New issue"}</h2>
       <form className="jira-new" onSubmit={(e) => { e.preventDefault(); if (form && !busy) void make(); }}>
         <div className="jira-where">
-          {find && <input className="field" aria-label="Find the project" placeholder="Find a project" value={named} onChange={(e) => name(e.target.value)} />}
+          {many && <input className="field" aria-label="Find the project" placeholder="Find a project" value={named} onChange={(e) => name(e.target.value)} />}
           <span className="jira-pick" data-set>
             <select aria-label="Project of the issue" value={project} disabled={busy} onChange={(e) => go(e.target.value)}>
-              {!offered.some((p) => p.key === project) && <option value={project}>{projects.find((p) => p.key === project)?.name ?? (project || "Choose a project")}</option>}
+              {!offered.some((p) => p.key === project) && <option value={project}>{(project === seed.project && seed.name) || project || "Choose a project"}</option>}
               {offered.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
             <Icon name="chevron" />
@@ -140,7 +145,7 @@ export function JiraNew({ deck, account, projects, find, seed, close, made }: {
             <Icon name="chevron" />
           </span>
         </div>
-        {!form && !problem && <p className="dim" role="status">{project ? "Asking Jira what it takes." : "Choose where it belongs."}</p>}
+        {!form && !problem && <p className="dim" role="status">{project ? `Asking ${tracker} what it takes.` : "Choose where it belongs."}</p>}
         {form && (
           <>
             <div className="jira-fields-of"><FieldRows whose={whose} fields={main} values={values} set={set} disabled={busy} /></div>

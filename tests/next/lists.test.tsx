@@ -68,7 +68,8 @@ it("says a day, a wait and what is new in words", () => {
   expect([lies(item(6), NOW), lies(item(9), NOW)]).toEqual([null, "Here for 9 days"]);
   expect([sayNews({ comments: 2, changes: 3 }), sayNews({ comments: 1, changes: 1, state: "In Review" }), sayNews({ comments: 0, changes: 1 }), sayNews({ comments: 0, changes: 0 })])
     .toEqual(["2 new comments", "Now In Review", "Changed", null]);
-  expect([issueAt("https://acme.atlassian.net/browse/SHOP-1"), issueAt("https://github.com/a/b/issues/1"), issueAt(null)]).toEqual([{ site: "acme.atlassian.net", key: "SHOP-1" }, null, null]);
+  expect([issueAt("https://acme.atlassian.net/browse/SHOP-1"), issueAt("https://github.com/a/b/issues/1"), issueAt("https://github.com/a/b/pull/1"), issueAt(null)])
+    .toEqual([{ site: "acme.atlassian.net", key: "SHOP-1" }, { site: "github.com", key: "a/b#1" }, null, null]);
 });
 
 it("shows a plan in its own order with how far it has got and what is new", async () => {
@@ -165,11 +166,11 @@ it("keeps Favourites with what is due first, a note and a reminder", async () =>
   expect((await stored())[0].items[0]).toMatchObject({ key: "SHOP-22", note: "Ask Ann" });
 });
 
-it("makes a plan of what is ticked on the Jira page", async () => {
+it("makes a plan of what is ticked on the Work page", async () => {
   await start("jira");
-  await click(row("Jira"));
-  const project = page.querySelector<HTMLSelectElement>('select[aria-label="Project"]')!;
-  act(() => { project.value = "BILL"; project.dispatchEvent(new Event("change", { bubbles: true })); });
+  await click(row("Work"));
+  await click(page.querySelector<HTMLElement>('[aria-label="Source"]')!);
+  await click([...page.querySelectorAll<HTMLElement>(".source-of button")].find((b) => b.textContent === "Billing")!);
   await wait(100);
   await click(box("Choose BILL-1"));
   await click(box("Choose BILL-2"));
@@ -217,7 +218,7 @@ it("leaves the page as it was where the core has no lists", async () => {
   await start();
   expect(page.querySelector('.sidebar [aria-label="Plans"]')).toBeNull();
   expect(page.textContent).not.toContain("There is no such method.");
-  await click(row("Jira"));
+  await click(row("Work"));
   expect(page.querySelector(".starred, .pick-one")).toBeNull();
 });
 

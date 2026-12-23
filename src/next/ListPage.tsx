@@ -4,7 +4,7 @@ import type { Place } from "./App";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import type { JiraCard } from "./jira-board";
-import { namedIn } from "./jira-filter";
+import { issueIn, shortKey } from "./github";
 import { daysTo, FAVOURITES, idOf, isDue, lies, sayDay, useLists, whereOf, type Item, type List } from "./lists";
 import type { JiraAccount, Session } from "./model";
 import { STATUS_WORD } from "./model";
@@ -74,7 +74,7 @@ export function ListPage({ deck, id, accounts, sessions, now, go, work, fresh }:
       {open.length > 0 && <ul className="sheet listed-rows" aria-label={`In ${list.name}`}>{due.map((i) => row(i, false))}{rest.map((i) => row(i, !list.finishedMs))}</ul>}
       {!list.items.length && <p className="dim listed-none">{favourites
         ? "Nothing is here yet. Press the star of an issue anywhere, and it waits here until you get to it."
-        : "Nothing is here yet. Look for an issue above, or tick some on the Jira page and add them together."}</p>}
+        : "Nothing is here yet. Look for an issue above, or tick some on the Work page and add them together."}</p>}
       {done.length > 0 && (
         <>
           <h3 className="listed-over"><span>Done</span>{favourites && <Button onClick={() => void all.take(id, done)}>Take them out</Button>}</h3>
@@ -126,9 +126,9 @@ function Row({ item, list, movable, deck, accounts, sessions, now, go, work, not
   if (!account || !card) {
     return (
       <li className="listed-lost">
-        <span className="mono dim key">{item.key}</span>
+        <span className="mono dim key">{shortKey(item.key)}</span>
         <span className="what"><span className="cut">{item.title}</span>
-          <span className="dim">{!account ? `${item.site} is not connected on this machine.` : card === null ? "Jira has nothing there, or nothing this account may see." : "Reading it."}</span></span>
+          <span className="dim">{!account ? `${item.site} is not connected on this machine.` : card === null ? "There is nothing there any more, or nothing this account may see." : "Reading it."}</span></span>
         {away}
       </li>
     );
@@ -172,7 +172,7 @@ function Row({ item, list, movable, deck, accounts, sessions, now, go, work, not
   return (
     <li data-item={movable ? id : undefined} data-held={held || undefined}>
       <Outline deck={deck} account={account.id} site={account.site} cards={[card]} project="" counts={parts?.total ? { [card.key]: parts } : {}} kept={{ in: all.kept, at: `${list.id} ${id}` }} turn={0} label={card.key} bare
-        show={(key) => go({ at: "jira", issue: key, site: item.site, from: list.id })} work={work && ((c) => work(account.id, c))}
+        show={(key) => go({ at: "work", issue: key, site: item.site, from: list.id })} work={work && ((c) => work(account.id, c))}
         beside={{
           before: movable
             ? <button type="button" className="listed-grip" aria-label={`Move ${item.key}, with the arrows up and down`} onPointerDown={press}
@@ -234,7 +234,7 @@ function AddIssue({ deck, accounts, list }: { deck: Deck; accounts: JiraAccount[
     if (!typed) return;
     let left = false;
     const ask = setTimeout(() => {
-      const named = namedIn(typed);
+      const named = issueIn(typed);
       const on = named?.site ? accounts.filter((a) => a.site === named.site) : accounts;
       if (!on.length) return say(`${named!.site} is not connected on this machine.`);
       Promise.all(on.map((a) => deck.findJira(a.id, named?.key ?? typed).then(({ cards }) => cards.map((card) => ({ site: a.site, card })))))
