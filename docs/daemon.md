@@ -826,6 +826,13 @@ there. Its sandbox is always on; where the system forbids that, the browser does
 go to the page, by their place on the keyboard where they are commands, so `Ctrl+C` works with any layout.
 From a page, `Ctrl+L` is the way back to the window for the keyboard.
 
+**Pointing at a part of a page**, by the button beside the address or `Ctrl+Shift+C`: what is under the
+mouse is outlined, a press takes it and a drag takes an area. What is written about it goes to the session
+the browser was opened from, or to another, or begins something new. With it go a picture of that part, the
+address, a selector that finds it, its HTML and, where the page is a development build of React, Vue or
+Svelte that says so, the components and the source file. What is in a password field is left out, and the
+page is not told of the pointing.
+
 **Agents** use the same browser and the same tabs, once a project's rule "Use the project's browser" is on.
 It is off to begin with, and turning it on reaches an agent when its process next starts. The agent opens an address, reads
 the page as lines of text with a number at everything that can be used, clicks, types, chooses, presses

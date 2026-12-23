@@ -22,6 +22,7 @@ pub mod address;
 mod cdp;
 mod flow;
 mod hands;
+mod point;
 pub mod program;
 mod view;
 

@@ -911,6 +911,8 @@ impl Conversation {
         match st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check) {
             Verdict::Yes | Verdict::Fine if self.spent_all(st) && !spawn::OTHERS.contains(&tool) && !tracker::READS.contains(&tool) => Verdict::Ask(spawn::BUDGET),
             Verdict::Yes if tool == spawn::SEND && self.shared.trees.talked_enough(st.root(), &self.shared.limits.get()) => Verdict::Ask(spawn::MESSAGES),
+            // The person gave it these to read, and they are outside of where it works.
+            Verdict::Fine if tool == "Read" && input["file_path"].as_str().is_some_and(|p| self.shared.disk.1.sent(&st.meta.session, p)) => Verdict::Yes,
             verdict => verdict,
         }
     }

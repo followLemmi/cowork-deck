@@ -1348,6 +1348,8 @@ async fn a_file_goes_with_its_message() {
     assert!(told().contains(&file.path), "{}", told());
     assert_eq!(deck.all.picture(&shot, Some(&listed.session)).unwrap(), "data:image/png;base64,aGk=");
     assert!(c.told().contains(&file.path), "a task that comes out of the chat knows of it");
+    let may = |path: &str| c.may(&lock(&c.state), "Read", &serde_json::json!({ "file_path": path }));
+    assert_eq!((may(&file.path), may("/etc/hosts")), (Verdict::Yes, Verdict::Fine), "what it was given is not asked about");
 
     // One that waits keeps its file, and gives it back.
     c.send("hang".into(), false).unwrap();

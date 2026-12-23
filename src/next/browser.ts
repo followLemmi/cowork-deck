@@ -2,6 +2,7 @@
  *  one that is looked at. What a tab shows comes as video over a connection of its own,
  *  and what is done to it goes back the same way (`crates/cowork-core/src/browser/view.rs`). */
 import { messageOf, type Host } from "./host";
+import type { Box, Part } from "./point";
 
 export interface WebTab {
   id: string;
@@ -29,6 +30,9 @@ export class Browser {
   private state: BrowserState = { known: null, on: null, downloads: [], problem: null };
   private watchers = new Set<() => void>();
   private asked = 0;
+
+  /** The session that is told what is pointed at, unless another is chosen. */
+  about = "?";
 
   constructor(private readonly host: Host, readonly workspace: string) {}
 
@@ -128,10 +132,14 @@ export interface Seen {
   dialog: Dialog | null;
   /** The page asks for files. */
   file: { several: boolean } | null;
+  /** A part of the page is looked for: the mouse says where, and the page is not told. */
+  aiming: boolean;
+  pointed: (Box & { name: string }) | null;
+  part: Part | null;
   trouble: string | null;
 }
 
-const NEW: Seen = { is: "opening", why: null, at: null, loading: false, cursor: "default", list: null, dialog: null, file: null, trouble: null };
+const NEW: Seen = { is: "opening", why: null, at: null, loading: false, cursor: "default", list: null, dialog: null, file: null, aiming: false, pointed: null, part: null, trouble: null };
 
 /** How a picture is drawn: its place in line, and what kind it is. */
 interface Head { n: number; key: boolean; w?: number; h?: number; jpeg?: boolean; ack?: number }
@@ -228,7 +236,11 @@ export class View {
 
   private told(m: Told): void {
     switch (m.t) {
-      case "at": return this.set({ at: { url: m.url, title: m.title, back: m.back, on: m.on }, loading: false, list: null });
+      case "at": return this.set({ at: { url: m.url, title: m.title, back: m.back, on: m.on }, loading: false, list: null, ...(this.state.part ? {} : { pointed: null }) });
+      case "pointed": return this.state.aiming && !this.state.part && !this.taking ? this.set({ pointed: m.is }) : undefined;
+      case "part":
+        this.taking = false;
+        return this.state.aiming ? this.set({ part: m.is }) : undefined;
       case "loading": return this.set({ loading: true, trouble: null });
       case "cursor": return this.set({ cursor: m.is });
       case "select": return this.set({ list: { x: m.x, y: m.y, w: m.w, at: m.at, items: m.items } });
@@ -244,7 +256,9 @@ export class View {
         if (Date.now() > this.behind) this.on.tab(m.id);
         return;
       case "download": return this.on.download(m);
-      case "trouble": return this.set({ trouble: m.why, loading: false });
+      case "trouble":
+        this.taking = false;
+        return this.set({ trouble: m.why, loading: false });
       case "crashed": return this.set({ is: "crashed", loading: false });
       case "taken": return this.set({ is: "taken" });
       case "over": return this.set({ is: "over", why: m.why });
@@ -382,6 +396,25 @@ export class View {
     this.wheeled = { type: "mouseWheel", ...this.place(e), deltaX: was.deltaX + e.deltaX * by, deltaY: was.deltaY + e.deltaY * by } as typeof was;
   };
 
+  private looked: { x: number; y: number } | null = null;
+  private taking = false;
+  /** Begin to look for a part of the page, or end it. */
+  readonly aim = (on: boolean): void => {
+    this.taking = false;
+    this.set({ aiming: on, pointed: null, part: null, list: null });
+  };
+  readonly pointAt = (x: number, y: number): void => {
+    if (this.taking) return;
+    if (!this.looked) requestAnimationFrame(() => { if (this.looked && !this.taking) this.send({ t: "point", ...this.looked }); this.looked = null; });
+    this.looked = { x, y };
+  };
+  /** Take what is at a point, or in an area. */
+  readonly take = (at: Box): void => {
+    if (this.taking) return;
+    this.taking = true;
+    this.send({ t: "point", take: true, ...at });
+  };
+
   /** A key in the field that stands for the page. False if it is the input method's
    *  or becomes a paste, and so is not to be stopped. */
   readonly keyDown = (e: KeyboardEvent): boolean => {
@@ -470,6 +503,8 @@ type Told =
   | ({ t: "select" } & List)
   | ({ t: "dialog" } & Dialog)
   | { t: "file"; several: boolean }
+  | { t: "pointed"; is: Seen["pointed"] }
+  | { t: "part"; is: Part }
   | { t: "copied"; text: string }
   | { t: "tab"; id: string }
   | ({ t: "download" } & Download)
