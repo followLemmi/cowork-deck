@@ -135,6 +135,7 @@ describe("the browser's page", () => {
   let root: Root;
   let page: HTMLElement;
   let calls: string[];
+  let sent: { text: string; files: string[] } | null;
   const wait = (ms = 100) => act(() => vi.advanceTimersByTimeAsync(ms));
   const named = (name: string) => page.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
   const press = async (el: HTMLElement) => { act(() => el.click()); await wait(); };
@@ -150,7 +151,7 @@ describe("the browser's page", () => {
     const call = host.call.bind(host);
     calls = [];
     // The invented machine lets nobody in, and here it does.
-    host.call = ((method: string, params: Record<string, unknown>) => { calls.push(method); return method === "look_at_tab" ? Promise.resolve({ port: 1, key: String(params.tab) }) : call(method, params); }) as typeof host.call;
+    host.call = ((method: string, params: Record<string, unknown>) => { calls.push(method); if (method === "send_message") sent = params as typeof sent; return method === "look_at_tab" ? Promise.resolve({ port: 1, key: String(params.tab) }) : call(method, params); }) as typeof host.call;
     const deck = new Deck(host);
     void deck.connect();
     await wait(500);
@@ -222,6 +223,73 @@ describe("the browser's page", () => {
     await press([...said.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent === "Stop it")!);
     expect(page.querySelector(".web-agent")).toBeNull();
     expect(calls).toContain("stop_agent_at_tab");
+  });
+
+  const PART = {
+    url: "http://one.test/cart", title: "Cart", area: false, name: "Pay `now`", tag: "button", selector: "form > button.pay", html: "<button class=\"pay\">Pay `now`</button>",
+    frame: null, view: { w: 800, h: 600 }, made: { names: ["PayButton", "Cart"], source: "/src/Pay.tsx:7" }, picture: btoa("png"),
+  };
+  const mouse = (what: string, x: number, y: number) => act(() => { page.querySelector(".web-aim")!.dispatchEvent(new MouseEvent(what, { bubbles: true, cancelable: true, clientX: x, clientY: y })); });
+  async function point(at = PART) {
+    await open("one.test");
+    const s = Socket.last;
+    act(() => s.open());
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close() {} }));
+    act(() => s.picture({ n: 1, key: true, jpeg: true }));
+    await wait();
+    await press(named("Point at a part of the page"));
+    mouse("pointerdown", 20, 30);
+    mouse("pointerup", 20, 30);
+    expect(s.of("point").pop()).toEqual({ t: "point", take: true, x: 20, y: 30, w: 0, h: 0 });
+    act(() => s.says({ t: "part", is: at }));
+    return s;
+  }
+  const say = (text: string) => act(() => {
+    const area = named("What about it") as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, text);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  it("sends what is pointed at to a session, with its picture and where it is in the code", async () => {
+    await start();
+    const s = await point();
+    // None of that was a press on the page.
+    expect(s.of("mouse")).toEqual([]);
+    say("Make it green");
+    const to = named("To") as HTMLSelectElement;
+    const who = to.selectedOptions[0].textContent!;
+    await press(named("Say what about it").querySelector<HTMLElement>("[type=submit]")!);
+    await wait(500);
+    expect(page.querySelector(".web-about")).toBeNull();
+    expect(page.querySelector(".web-line")!.textContent).toContain(who);
+    expect(sent!.text).toBe(["Make it green", "", "This is about a part of a page, which the attached picture shows. Quoted from the page:", "",
+      "- Page: `http://one.test/cart`, 800 by 600", "- Element: `form > button.pay`", "- HTML: `` <button class=\"pay\">Pay `now`</button> ``",
+      "- Made by: `PayButton < Cart`", "- Source: `/src/Pay.tsx:7`"].join("\n"));
+    expect(sent!.files).toHaveLength(1);
+  });
+
+  it("begins something new with it where no session is to be told", async () => {
+    await start();
+    await point();
+    say("Make it green");
+    act(() => { const to = named("To") as HTMLSelectElement; to.value = ""; to.dispatchEvent(new Event("change", { bubbles: true })); });
+    await press(named("Say what about it").querySelector<HTMLElement>("[type=submit]")!);
+    expect((named("Message") as HTMLTextAreaElement).value).toMatch(/^Make it green\n/);
+    expect(page.querySelector(".chip")!.textContent).toContain("part-of-the-page.png");
+  });
+
+  it("takes an area that is drawn, and lets go of it step by step", async () => {
+    await start();
+    const s = await point();
+    const escape = () => act(() => { page.querySelector(".web-point")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    escape();
+    expect(page.querySelector(".web-about")).toBeNull();
+    mouse("pointerdown", 100, 80);
+    mouse("pointermove", 40, 20);
+    mouse("pointerup", 40, 20);
+    expect(s.of("point").pop()).toEqual({ t: "point", take: true, x: 40, y: 20, w: 60, h: 60 });
+    escape();
+    expect(page.querySelector(".web-point")).toBeNull();
   });
 
   it("asks before it downloads a Chrome", async () => {

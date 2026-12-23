@@ -68,7 +68,8 @@ export type Place =
   | { at: "session"; id: string }
   | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked; several?: Several }
   | { at: "recipe"; workspace: string }
-  | { at: "browser"; workspace: string }
+  /** `from`: the session it was opened from, which is told what is pointed at. */
+  | { at: "browser"; workspace: string; from?: string }
   /** `workspace`: one that has no folder on this machine yet. */
   | { at: "add"; workspace?: string }
   | { at: "machines" };
@@ -256,7 +257,7 @@ export function App({ deck, looking, wanted, seen }: {
             join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue, site) => go({ at: "work", issue, site })}
             settle={(workspace) => go({ at: "recipe", workspace })} />
         ) : here.at === "recipe" && projectOf ? <RecipePage key={projectOf.id} deck={deck} workspace={projectOf} />
-          : here.at === "browser" && projectOf ? <BrowserPage key={projectOf.id} deck={deck} workspace={projectOf} />
+          : here.at === "browser" && projectOf ? <BrowserPage key={projectOf.id} deck={deck} workspace={projectOf} from={here.from} go={go} />
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
               machine={elsewhere ?? undefined}

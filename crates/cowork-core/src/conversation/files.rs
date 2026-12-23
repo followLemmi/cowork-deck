@@ -81,6 +81,12 @@ impl Files {
         }).collect()
     }
 
+    /// Whether `path` is of a file that was sent in `session`.
+    pub fn sent(&self, session: &str, path: &str) -> bool {
+        let of = |p: PathBuf| p.canonicalize().ok();
+        of(self.0.join(session)).zip(of(path.into())).is_some_and(|(dir, file)| file.starts_with(dir))
+    }
+
     /// The name of one that was not sent, and what is in it. It is not kept any longer.
     pub fn take(&self, id: &str) -> Result<(String, Vec<u8>), String> {
         let file = self.find(id, None)?;
@@ -178,6 +184,11 @@ mod tests {
         assert_eq!(std::fs::read(&sent[0].path).unwrap(), b"abcd");
         assert!(files.find(&whole.id, None).is_err(), "it is the conversation's now");
         assert_eq!(files.keep("s", &ids).unwrap(), sent, "sent again after it waited");
+        let path = &sent[0].path;
+        assert!(files.sent("s", path) && !files.sent("t", path) && !files.sent("s", &format!("{path}/../../../x")));
+        std::fs::write(dir.path().join("own"), "").unwrap();
+        assert!(!files.sent("s", &format!("{}/../../../../own", dir.path().join("files/s/x/y").display())));
+        assert!(!files.sent("s", &dir.path().join("own").to_string_lossy()));
         files.remove("s").unwrap();
         files.remove("s").unwrap();
         assert!(files.find(&whole.id, Some("s")).is_err());

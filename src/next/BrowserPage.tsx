@@ -6,22 +6,25 @@ import type { Deck } from "./deck";
 import { shortOf, View, type Browser, type BrowserState, type Dialog, type Download, type List } from "./browser";
 import { useMachine } from "./elsewhere";
 import { OpenLink } from "./Markdown";
-import type { Workspace } from "./model";
+import type { Session, Workspace } from "./model";
 import type { Listening } from "./Ports";
 import { Button, Icon, Mark } from "./parts";
+import { Pointing } from "./Point";
 import { Others } from "./Started";
 import { TabStrip } from "./TabStrip";
 
 /** To the browser of a session's project. */
-export const ToBrowser = ({ of, go }: { of: Workspace; go: (to: Place) => void }) =>
-  <Button className="square" aria-label="Browser" title={`Browser of ${of.name}`} onClick={() => go({ at: "browser", workspace: of.id })}><Icon name="globe" /></Button>;
+export const ToBrowser = ({ of, from, go }: { of: Workspace; from?: string; go: (to: Place) => void }) =>
+  <Button className="square" aria-label="Browser" title={`Browser of ${of.name}`} onClick={() => go({ at: "browser", workspace: of.id, from })}><Icon name="globe" /></Button>;
 
 const MB = 1024 * 1024;
 const sized = (bytes: number) => (bytes < MB / 10 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`);
 const share = (d: { done: number; total: number }) => (d.total > 0 ? Math.min(100, Math.floor((d.done / d.total) * 100)) : null);
 
-export function BrowserPage({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
+export function BrowserPage({ deck, workspace, from, go }: { deck: Deck; workspace: Workspace; from?: string; go: (to: Place) => void }) {
   const browser = deck.browsers.of(workspace.id);
+  useEffect(() => { if (from) browser.about = from; }, [browser, from]);
+  const [told, tell] = useState<Session | null>(null);
   const state = useSyncExternalStore(browser.watch, browser.read);
   const { link } = useSyncExternalStore(deck.watch, deck.read);
   const page = useRef<HTMLDivElement>(null);
@@ -41,6 +44,7 @@ export function BrowserPage({ deck, workspace }: { deck: Deck; workspace: Worksp
     else if (is("KeyW") && !e.shiftKey && tab) void browser.close(tab.id);
     else if (is("KeyL")) page.current?.querySelector<HTMLInputElement>(".web-address input")?.focus();
     else if (view && (is("KeyR") || e.code === "F5")) view.reload(e.shiftKey);
+    else if (view && is("KeyC") && e.shiftKey) view.aim(!view.read().aiming);
     else if (view && step) view.send({ t: step });
     else return;
     e.preventDefault();
@@ -58,9 +62,10 @@ export function BrowserPage({ deck, workspace }: { deck: Deck; workspace: Worksp
       {!known ? (
         <div className="blank">{problem ? <><h2>The browser cannot be had</h2><p>{problem}</p><Button look="edged" onClick={() => void browser.refresh()}>Try again</Button></> : <p role="status">Looking for the browser</p>}</div>
       ) : known.program.is !== "ready" ? <Getting browser={browser} program={known.program} />
-        : tab && view ? <Shown key={tab.id} view={view} browser={browser} workspace={workspace} url={tab.url} />
+        : tab && view ? <Shown key={tab.id} view={view} browser={browser} workspace={workspace} url={tab.url} deck={deck} go={go} told={tell} />
         : <Fresh deck={deck} browser={browser} workspace={workspace} />}
       {known && problem && <p className="web-line bad" role="alert"><Mark status="failed" label={false} /><span>{problem}</span><Button className="square" aria-label="Close" onClick={browser.calm}><Icon name="close" /></Button></p>}
+      {told && <Told key={told.id} to={told} close={() => tell(null)} />}
       {downloads.map((d) => <Downloaded key={d.id} of={d} dismiss={() => browser.dismiss(d.id)} />)}
     </div>
   );
@@ -75,6 +80,18 @@ function AtWork({ session, stop }: { session: string; stop: () => void }) {
       <Mark status="working" label={false} />
       <span className="web-whose"><span>An agent uses this tab</span>{title && <button type="button" className="web-who cut" title="Open the session" onClick={others.open(session) ?? undefined}>{title}</button>}</span>
       <Button look="filled" title="It has to ask you before it uses the browser again" onClick={stop}>Stop it</Button>
+    </p>
+  );
+}
+
+/** It went to a session, which can be looked at or left to it. */
+function Told({ to, close }: { to: Session; close: () => void }) {
+  const others = useContext(Others);
+  return (
+    <p className="web-line" role="status">
+      <Mark status="finished" label={false} />
+      <span className="web-whose"><span>Sent to</span><button type="button" className="web-who cut" title="Open the session" onClick={others.open(to.id) ?? undefined}>{to.title}</button></span>
+      <Button className="square" aria-label="Close" onClick={close}><Icon name="close" /></Button>
     </p>
   );
 }
@@ -167,7 +184,7 @@ function Fresh({ deck, browser, workspace }: { deck: Deck; browser: Browser; wor
   );
 }
 
-function Shown({ view, browser, workspace, url }: { view: View; browser: Browser; workspace: Workspace; url: string }) {
+function Shown({ view, browser, workspace, url, deck, go, told }: { view: View; browser: Browser; workspace: Workspace; url: string; deck: Deck; go: (to: Place) => void; told: (to: Session | null) => void }) {
   const seen = useSyncExternalStore(view.watch, view.read);
   const open = useContext(OpenLink);
   const machine = useMachine();
@@ -200,6 +217,8 @@ function Shown({ view, browser, workspace, url }: { view: View; browser: Browser
     };
   }, [view]);
 
+  useEffect(() => { if (!seen.aiming) toPage(); else told(null); }, [seen.aiming]);
+
   const ended = seen.is === "crashed" || seen.is === "taken" || seen.is === "over";
   return (
     <>
@@ -211,6 +230,7 @@ function Shown({ view, browser, workspace, url }: { view: View; browser: Browser
           : <Button className="square" aria-label="Reload" title="Reload (Ctrl+R)" onClick={(e) => view.reload(e.shiftKey)}><Icon name="again" /></Button>}
         <Project of={workspace} />
         <Address url={at} go={(to) => { view.go(to); toPage(); }} />
+        <Button className="square" aria-label="Point at a part of the page" aria-pressed={seen.aiming} title="Point at a part of the page, and tell a session about it (Ctrl+Shift+C)" disabled={seen.is !== "live"} onClick={() => view.aim(!seen.aiming)}><Icon name="aim" /></Button>
         {/^https?:/.test(at) && <Button className="square" aria-label="Open in your own browser" title="Open in your own browser" onClick={() => open(at)}><Icon name="out" /></Button>}
         <Button className="square" aria-label="New tab" title="New tab (Ctrl+T)" onClick={() => browser.turn(null)}><Icon name="plus" /></Button>
       </div>
@@ -240,6 +260,7 @@ function Shown({ view, browser, workspace, url }: { view: View; browser: Browser
             e.currentTarget.value = "";
           }}
           onPaste={(e) => { e.preventDefault(); view.type(e.clipboardData.getData("text/plain")); }} />
+        {seen.aiming && !ended && !seen.dialog && <Pointing view={view} deck={deck} browser={browser} workspace={workspace} go={go} told={told} />}
         {seen.is === "opening" && <p className="web-wait" role="status">Opening the page</p>}
         {seen.list && <Choices list={seen.list} pick={(i) => { view.pick(i); toPage(); }} />}
         {seen.dialog ? <Said dialog={seen.dialog} host={shortOf(at).split("/")[0]} answer={(yes, text) => { view.answer(yes, text); toPage(); }} />
