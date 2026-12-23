@@ -98,7 +98,7 @@ export function Sidebar({ workspaces, sessions: all, far = [], canChat, canTask,
           </button>
         )}
         {jira && lists && (
-          <section aria-label="Plans">
+          <section aria-label="Plans" className="plans">
             <h2><span className="cut">Plans</span></h2>
             {[lists.all.list(FAVOURITES)!, ...lists.all.plans()].map((l) => {
               const far = lists.all.far(l);

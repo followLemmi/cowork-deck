@@ -148,6 +148,8 @@ it("keeps Favourites with what is due first, a note and a reminder", async () =>
   await start();
   await click(row("Favourites"));
   expect(keys("In Favourites")).toEqual(["SHOP-17", "SHOP-22"]);
+  // A class here once took the look of a review comment, and the rows were gone.
+  expect([...page.querySelector(".listed")!.classList]).toEqual(["page", "scroll", "listed"]);
   expect(page.querySelector(".listed")!.textContent).toContain("Here for 9 days");
   await click(button("Note and reminder of SHOP-22"));
   await type(box("Note"), "Ask Ann");

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../src/next/App";
+import { blurs } from "../../src/next/appearance";
 import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
 
@@ -95,4 +96,11 @@ it("has the window look as chosen, and remembers it", async () => {
   act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
   expect(page.querySelector(".menu")).toBeNull();
   expect(document.activeElement).toBe(button("Appearance"));
+});
+
+it("leaves out the blur where the engine smears what stands on the glass", () => {
+  const webkit = "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+  expect(blurs(`Mozilla/5.0 (X11; Linux x86_64) ${webkit}`)).toBe(false);
+  expect(blurs(`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ${webkit}`)).toBe(true);
+  expect(blurs("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")).toBe(true);
 });
