@@ -6,7 +6,7 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
-import type { Board, Cards, JiraComment, JiraMove, Laid, MadeIssue, OpenedIssue, Which } from "./jira-board";
+import type { Board, Cards, JiraComment, JiraMove, JiraPerson, Laid, MadeIssue, OpenedIssue, Which } from "./jira-board";
 import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
@@ -198,7 +198,9 @@ export class Deck {
   /** A picture attached to an issue, as an address with all of it inside. */
   readonly jiraPicture = (account: string, id: string): Promise<string> => this.host.call("read_jira_picture", { account, id });
   /** Who can be given an issue; the first fifty whose name has `query` in it. */
-  readonly jiraPeople = (account: string, key: string, query: string): Promise<{ id: string; name: string }[]> => this.host.call("list_jira_people", { account, key, query });
+  /** Somebody's picture, by where Jira says it is. */
+  readonly jiraFace = (url: string): Promise<string> => this.host.call("read_jira_face", { url });
+  readonly jiraPeople = (account: string, key: string, query: string): Promise<JiraPerson[]> => this.host.call("list_jira_people", { account, key, query });
   readonly assignJira = (account: string, key: string, person: string | null): Promise<void> => this.host.call("assign_jira_issue", { account, key, person });
   readonly jiraKinds = (account: string, project: string): Promise<string[]> => this.host.call("list_jira_kinds", { account, project });
   readonly makeJira = (account: string, project: string, issue: { kind: string; title: string; body: string; sprint?: number }): Promise<MadeIssue> =>
