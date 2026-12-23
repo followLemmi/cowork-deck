@@ -6,7 +6,7 @@ import { App } from "../../src/next/App";
 import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
 import { namedIn, NOTHING, toJql, type Sieve } from "../../src/next/jira-filter";
-import { besideOf, passes, put, timeOf, type JiraCard } from "../../src/next/jira-board";
+import { besideOf, lanesOf, passes, put, timeOf, type JiraCard } from "../../src/next/jira-board";
 
 const realTimeout = setTimeout;
 const card = (key: string, state = "1", more: Partial<JiraCard> = {}): JiraCard =>
@@ -27,6 +27,13 @@ describe("where a card is put", () => {
     expect(put(list, "a", to, { after: "b" }).map((c) => c.key + c.state.id)).toEqual(["b1", "a3", "c1"]);
     expect(put(list, "c", null, { before: "a" }).map((c) => c.key)).toEqual(["c", "a", "b"]);
     expect(put(list, "a", to, null).map((c) => c.key + c.state.id)).toEqual(["a3", "b1", "c1"]);
+  });
+  it("is in the lane of what it is a part of, and in none where nothing has parts", () => {
+    const columns = [{ name: "A", states: ["1"] }, { name: "B", states: ["2"] }];
+    const of = (key: string) => ({ parent: { key, title: `The ${key}` } });
+    const lanes = lanesOf([card("a"), card("b", "2", of("y")), card("c", "1", of("x")), card("d", "1", of("y")), card("e", "9", of("z"))], columns);
+    expect(lanes.map((l) => [l.key, l.title, ...l.cells.map((c) => c.map((k) => k.key).join())])).toEqual([["y", "The y", "d", "b"], ["x", "The x", "c", ""], ["", "", "a", ""]]);
+    expect(lanesOf(list, columns).map((l) => l.key)).toEqual([""]);
   });
   it("is sifted by person, type and label together", () => {
     const all = [card("a", "1", { assignee: { id: "u", name: "U" }, labels: ["web"] }), card("b"), card("c", "1", { kind: "Bug", labels: ["web"] })];
@@ -118,12 +125,13 @@ const click = async (on: HTMLElement) => { act(() => on.click()); await wait(50)
 const did = (method: string) => calls.filter(([m]) => m === method).map(([, p]) => p);
 const said = () => [...page.querySelectorAll(".jira-said")].map((p) => p.textContent).join(" ");
 
-/** Take a card by the mouse and hold it over a column, before another card or at its end. */
-function hold(key: string, over: string, before: string | null) {
-  const cards = [...page.querySelectorAll<HTMLElement>(`.jira-column[aria-label="${over}"] [data-key]`)];
+/** Take a card by the mouse and hold it over a column of its lane or of another, before another card or at its end. */
+function hold(key: string, over: string, before: string | null, lane = at(key).closest<HTMLElement>("[data-lane]")!.dataset.lane) {
+  const cell = page.querySelector(`.jira-column[aria-label="${over}"][data-lane="${lane}"]`)!;
+  const cards = [...cell.querySelectorAll<HTMLElement>("[data-key]")];
   cards.forEach((c, n) => { c.getBoundingClientRect = () => ({ top: n * 100, height: 80, left: 0, width: 200 }) as DOMRect; });
   const y = before ? cards.findIndex((c) => c.dataset.key === `SHOP-${before}`) * 100 : 5000;
-  document.elementFromPoint = () => page.querySelector(`.jira-column[aria-label="${over}"]`);
+  document.elementFromPoint = () => cell;
   const send = (on: EventTarget, type: string, x: number, y: number) => act(() => { on.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y })); });
   send(at(key), "pointerdown", 0, 0);
   send(window, "pointermove", 40, y);
@@ -132,25 +140,25 @@ function hold(key: string, over: string, before: string | null) {
 
 it("shows the board of the running sprint by its own columns", () => {
   expect(column("To do")).toEqual(["12", "15", "17"]);
-  expect(column("In progress")).toEqual(["11", "9"]);
+  expect(column("In progress")).toEqual(["9", "11"]);
   expect(page.querySelector<HTMLSelectElement>('[aria-label="Sprint"]')!.selectedOptions[0].textContent).toBe("Sprint 7");
 });
 
 it("moves a card where it is dropped, and orders it there", async () => {
-  await hold("14", "In progress", "9").drop();
+  await hold("14", "In progress", "11").drop();
   // Two states are in that column, and Jira would let it into both.
   expect(said()).toContain("In progress has several states");
   await click(button("Blocked"));
-  expect(column("In progress")).toEqual(["11", "14", "9"]);
+  expect(column("In progress")).toEqual(["9", "14", "11"]);
   expect(did("move_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", transition: "t4", fields: [] }]);
-  expect(did("rank_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", before: "SHOP-9" }]);
+  expect(did("rank_jira_issue")).toEqual([{ account: "jira0", key: "SHOP-14", before: "SHOP-11" }]);
   expect(page.querySelector(".jira-issue"), "a drop is no click").toBeNull();
 });
 
 it("shows where a held card cannot go, says why it was not taken, and lets it go with Escape", async () => {
   const held = hold("12", "Done", null);
   await wait(50);
-  expect([...page.querySelectorAll(".shut")].map((c) => c.getAttribute("aria-label"))).toEqual(["Done"]);
+  expect([...page.querySelectorAll(".lane:not(.shut) .shut")].map((c) => c.getAttribute("aria-label"))).toEqual(["Done"]);
   await held.drop();
   expect(said()).toContain("SHOP-12 cannot go from To Do to Done. Jira lets it go to");
   expect(did("move_jira_issue")).toEqual([]);
@@ -168,6 +176,32 @@ it("puts a card back when Jira refuses it", async () => {
   expect(column("To do")).toEqual(["12", "15", "17"]);
 });
 
+it("has a lane for each item with parts, says how far it is, and goes to it", async () => {
+  const lanes = () => [...page.querySelectorAll(".lane")];
+  expect(lanes().map((l) => [l.getAttribute("aria-label"), l.querySelectorAll("[data-key]").length])).toEqual([["Pay by card", 3], ["Part of nothing larger", 4]]);
+  expect(lanes()[0].querySelector(".share")!.textContent).toBe("0 of 3");
+  expect([...page.querySelectorAll(".lane-heads h3")].map((h) => h.textContent)).toEqual(["To do3", "In progress2 of 3", "In review1", "Done1"]);
+  expect(lanes()[0].querySelector(".jira-card .parent"), "its lane says it").toBeNull();
+  await click(button("Hide what is in: Pay by card"));
+  expect(column("To do")).toEqual(["17"]);
+  await key(at("17"), "ArrowUp");
+  expect((document.activeElement as HTMLElement).dataset?.key, "what is folded is not gone to").not.toBe("SHOP-15");
+  await click(page.querySelector<HTMLElement>("[data-lane-of]")!);
+  expect(page.querySelector(".jira-issue")!.getAttribute("aria-label")).toBe("SHOP-1");
+  await click(page.querySelector<HTMLElement>(".jira-issue .back")!);
+  expect(column("To do"), "it is still folded").toEqual(["17"]);
+  await click(button("Show what is in: Pay by card"));
+  expect(column("To do")).toEqual(["12", "15", "17"]);
+});
+
+it("keeps a card in its lane", async () => {
+  const held = hold("17", "In review", null, "SHOP-1");
+  expect(page.querySelector(".lane.shut")!.getAttribute("aria-label")).toBe("Pay by card");
+  expect(page.querySelector(".line-here")).toBeNull();
+  await held.drop();
+  expect([did("move_jira_issue"), did("rank_jira_issue")]).toEqual([[], []]);
+});
+
 it("can be worked from the keyboard", async () => {
   at("12").focus();
   await key(at("12"), "ArrowDown");
@@ -176,6 +210,15 @@ it("can be worked from the keyboard", async () => {
   expect(column("To do")).toEqual(["15", "12", "17"]);
   await key(at("11"), "ArrowRight", true);
   expect(column("In review")).toEqual(["11", "14"]);
+  // From lane to lane, and over a column with nothing in it.
+  at("12").focus();
+  await key(at("12"), "ArrowDown");
+  expect((document.activeElement as HTMLElement).dataset.key).toBe("SHOP-17");
+  await key(at("17"), "ArrowUp");
+  expect((document.activeElement as HTMLElement).dataset.key).toBe("SHOP-12");
+  at("17").focus();
+  await key(at("17"), "ArrowRight");
+  expect((document.activeElement as HTMLElement).dataset.key).toBe("SHOP-11");
 });
 
 it("narrows the board, and goes to the backlog", async () => {
