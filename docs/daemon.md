@@ -302,8 +302,11 @@ The person's page shows every project and board the account can open. The worksp
 - `list_jira_cards{account, board, project?, sprint? | backlog?, filters}`: up to 500 cards in the board's order,
   and only those of `project` where it is named, since one board may hold the work of several. On a board
   without sprints, what was done more than two weeks ago is left out.
-- `list_jira_issues{account, project, done?, who?, kind?, label?}`: up to 500 issues of a project, the last changed
-  first, with or without those that are done. It needs no board, and `who` can be `nobody`.
+- `list_jira_issues{account, jql}`: up to 500 issues that a query finds. It needs no board. What is wrong with the
+  query is said in Jira's words.
+- `list_jira_fields{account}`: all that issues can be looked for by, the site's own fields included, and
+  `list_jira_choices{account, field, typed}` for the values of one. `list_jira_filters{account}`: the filters the
+  person keeps in Jira.
 - `list_jira_parts{account, key}`: the issues that name this one as their parent, in any project. What the two are
   called is the site's own business. `count_jira_parts{account, keys}` answers for up to a hundred issues with how
   many parts each has and how many are done, and leaves out those without any.
@@ -312,9 +315,16 @@ The person's page shows every project and board the account can open. The worksp
 - `list_jira_moves`, `move_jira_issue{transition}`, `rank_jira_issue{before | after}` and `comment_jira_issue{body}`
   change an issue at once: the person did it by hand, so nobody is asked.
 
-- `list_jira_people`, `assign_jira_issue{person | null}`, `list_jira_kinds` and `create_jira_issue{project, kind,
-  title, body, sprint?}` do the same. The answer to the last has `astray` where the issue was made and could not be
-  put in the sprint.
+- `list_jira_people{account, key}` for who can be given an issue, or any of a project where `key` is one, and
+  `find_jira_people` for anybody of the site. `assign_jira_issue{person | null}`.
+- `list_jira_types{account, project}` and `read_jira_form{account, project, type}`: what can be made in a project and
+  what is filled in for it. `read_jira_fields{account, key}`: what this account can change in an issue, with what
+  stands there. A field is told by its `kind`, one of a dozen shapes, since every site makes its own. `other` is one
+  that can only be filled in in Jira, and `rough` a text with things in it that would be lost here.
+- `edit_jira_issue{key, fields}` and `create_jira_issue{project, type, fields, sprint?}`, where a field is `{id, kind,
+  value}` and a value that is chosen is its id. `astray` in the answer to the last says why the issue, which is made
+  by then, is not in the sprint. A move of `list_jira_moves` says in `needs` what has to be given with it, and
+  `move_jira_issue` takes `fields` too.
 - `read_jira_picture{account, id}`: an attached picture of up to 5 MB, told by its first bytes. SVG is none.
 - `read_jira_face{url}`: somebody's picture, by the address an answer gave as `picture`. It is public, so the token
   is not sent, and only the hosts where Atlassian keeps such pictures are asked.

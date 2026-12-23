@@ -5,15 +5,18 @@ import { Thumb } from "./Attachments";
 import { sizeOf } from "./attach";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
-import { timeOf, type JiraCard, type OpenedIssue, type JiraPerson } from "./jira-board";
+import { FieldInput, type Whose } from "./FieldInput";
+import { timeOf, type JiraCard, type JiraMove, type OpenedIssue } from "./jira-board";
+import { givenOf, isEmpty, sayField, type FieldValue, type JiraField } from "./jira-fields";
 import { Link, Markdown } from "./Markdown";
-import { ago } from "./model";
+import { ago, type JiraAccount } from "./model";
+import { MoveForm } from "./MoveForm";
 import { Outline } from "./Outline";
 import { Button, Icon } from "./parts";
 
-export function JiraIssue({ deck, account, id, now, show, back, turn, changed, work }: {
+export function JiraIssue({ deck, account, id, now, show, back, turn, changed, work, add }: {
   deck: Deck;
-  account: string;
+  account: JiraAccount;
   id: string;
   now: number;
   /** Open another from this one. */
@@ -25,7 +28,15 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
   changed: () => void;
   /** Begin the work of it, or go to what was begun. */
   work?: (card: JiraCard) => { word: string; go: () => void };
+  /** Make a part of it. */
+  add: (card: JiraCard) => void;
 }) {
+  const at = account.id;
+  const [fields, setFields] = useState<JiraField[] | null>(null);
+  /** What is being written in the place of the title and the description. */
+  const [draft, redraft] = useState<{ title: string; body: string } | null>(null);
+  const [way, take] = useState<JiraMove | null>(null);
+  const [all, unfold] = useState(false);
   const [issue, set] = useState<OpenedIssue | null>(null);
   const [problem, say] = useState<string | null>(null);
   const [text, write] = useState("");
@@ -36,20 +47,24 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
   useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
   const read = useCallback(async () => {
     try {
-      const opened = await deck.openJiraIssue(account, id);
-      if (!gone.current) set(opened);
+      const opened = await deck.openJiraIssue(at, id);
+      if (gone.current) return;
+      set(opened);
+      // Without them it is read all the same, and is not changed.
+      const fields = await deck.jiraIssueFields(at, id).catch(() => []);
+      if (!gone.current) setFields(fields);
     } catch (why) {
       if (!gone.current) say(messageOf(why));
     }
-  }, [deck, account, id]);
+  }, [deck, at, id]);
   useEffect(() => { void read(); }, [read]);
   useEffect(() => { pane.current?.focus(); }, []);
   useEffect(() => {
     let left = false;
     // It can be read without them, and they are often in a project this account may not see.
-    deck.jiraParts(account, id).then((all) => { if (!left) setParts(all.cards); }, () => {});
+    deck.jiraParts(at, id).then((all) => { if (!left) setParts(all.cards); }, () => {});
     return () => { left = true; };
-  }, [deck, account, id, turn]);
+  }, [deck, at, id, turn]);
 
   const does = async (f: () => Promise<unknown>) => {
     setBusy(true);
@@ -74,38 +89,83 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
   };
   const card = issue?.card;
   const begin = card && work?.(card);
+  const whose: Whose | null = card ? { deck, account, project: card.project, of: id } : null;
+  const field = (name: string) => fields?.find((f) => f.id === name);
+  const save = (f: JiraField, to: FieldValue) => does(() => deck.editJira(at, id, [givenOf(f, to)]));
+  const [title, body] = [field("summary"), field("description")];
+  const own = ["summary", "description", "assignee", "parent"];
+  const facts = (fields ?? []).filter((f) => !own.includes(f.id) && f.kind !== "other" && (f.kind !== "text" || !f.rough || !isEmpty(f.value)));
+  const [full, empty] = [facts.filter((f) => !isEmpty(f.value)), facts.filter((f) => isEmpty(f.value))];
+  const up = field("parent");
+  const [who, whom] = [field("assignee"), card?.assignee ?? null];
+  const rewrite = async () => {
+    const changes = [
+      ...(title && draft!.title.trim() !== card!.title ? [givenOf(title, draft!.title.trim())] : []),
+      ...(body && !body.rough && draft!.body !== issue!.body ? [givenOf(body, draft!.body)] : []),
+    ];
+    if (!changes.length || await does(() => deck.editJira(at, id, changes))) redraft(null);
+  };
   return (
-    <section className="jira-issue scroll" aria-label={id} tabIndex={-1} ref={pane} onKeyDown={(e) => { if (e.key === "Escape" && !text) back.go(); }}>
+    <section className="jira-issue scroll" aria-label={id} tabIndex={-1} ref={pane} onKeyDown={(e) => { if (e.key === "Escape" && !text && !draft) back.go(); }}>
       <header>
         <Button className="back" onClick={back.go}><Icon name="chevron" />{back.to}</Button>
         <span className="mono dim">{card ? <Link to={card.url}>{id}</Link> : id}</span>
       </header>
       {!card && !problem && <p className="dim" role="status">Reading it.</p>}
-      {card && (
+      {card && whose && (
         <>
-          <h2 className="title">{card.title}</h2>
+          {draft && title
+            ? <input className="field title" aria-label="Title" autoFocus maxLength={255} disabled={busy} value={draft.title} onChange={(e) => redraft({ ...draft, title: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void rewrite(); } }} />
+            : <h2 className="title">{card.title}</h2>}
           <div className="jira-state">
             <span className="jira-pick" data-set>
-              <select aria-label="State" value="" disabled={busy || !issue.moves.length} onChange={(e) => void does(() => deck.moveJira(account, id, e.target.value))}>
+              <select aria-label="State" value="" disabled={busy || !issue.moves.length} onChange={(e) => {
+                const to = issue.moves.find((m) => m.id === e.target.value)!;
+                if (to.needs?.length) take(to); else void does(() => deck.moveJira(at, id, to.id));
+              }}>
                 <option value="">{card.state.name}</option>
                 {issue.moves.filter((m) => m.to.id !== card.state.id).map((m) => <option key={m.id} value={m.id}>{m.to.name}</option>)}
               </select>
               <Icon name="chevron" />
             </span>
-            <span className="dim">{[card.kind, card.priority].filter(Boolean).join(" · ")}</span>
+            <span className="dim">{[!field("issuetype") && card.kind, !full.length && card.priority].filter(Boolean).join(" · ")}</span>
+            <span className="grow" />
+            {title && !draft && <Button onClick={() => redraft({ title: card.title, body: issue.body })}>Edit</Button>}
+            <Button onClick={() => add(card)}>Add a part</Button>
             {begin && <Button look="filled" onClick={begin.go}>{begin.word}</Button>}
           </div>
+          {way && <MoveForm key={way.id} whose={whose} way={way} busy={busy} leave={() => take(null)} go={(given) => void does(() => deck.moveJira(at, id, way.id, given)).then((ok) => { if (ok) take(null); })} />}
+          {/* Said here, since what was pressed is here and the end of the page is not. */}
+          {problem && <p className="bad" role="alert">{problem}</p>}
           <dl className="facts sheet">
-            <div><dt>Assigned to</dt><dd><Assignee deck={deck} account={account} card={card} busy={busy} give={(to) => void does(() => deck.assignJira(account, id, to))} /></dd></div>
-            {card.parent && <div><dt>Part of</dt><dd><button type="button" className="jira-link" onClick={() => show(card.parent!.key)}>{card.parent.key} {card.parent.title}</button></dd></div>}
-            {card.labels.length > 0 && <div><dt>Labels</dt><dd>{card.labels.join(", ")}</dd></div>}
+            <div><dt>Assignee</dt><dd>{who
+              ? <FieldInput whose={whose} plain field={{ ...who, required: false }} value={whom} change={() => {}} disabled={busy} settle={(to) => void does(() => deck.assignJira(at, id, (to as { id: string } | null)?.id ?? null))} />
+              : whom ? <span className="by"><Face deck={deck} name={whom.name} picture={whom.picture} />{whom.name}</span> : "Nobody"}</dd></div>
+            {(card.parent || up) && (
+              <div><dt>Part of</dt><dd className="jira-parent">
+                {card.parent && <button type="button" className="jira-link" onClick={() => show(card.parent!.key)}>{card.parent.key} {card.parent.title}</button>}
+                {up && <Fact key={card.parent?.key} whose={whose} field={{ ...up, name: "Part of", value: null }} busy={busy} save={save} said={card.parent && "Change"} drop={card.parent && !up.required ? () => void save(up, null) : undefined} />}
+              </dd></div>
+            )}
+            {full.map((f) => <Row key={f.id} whose={whose} field={f} busy={busy} save={save} />)}
+            {!fields?.length && card.labels.length > 0 && <div><dt>Labels</dt><dd>{card.labels.join(", ")}</dd></div>}
+            {all && empty.map((f) => <Row key={f.id} whose={whose} field={f} busy={busy} save={save} />)}
             <div><dt>Reported</dt><dd>{issue.by || "Unknown"}, {when(issue.created)}</dd></div>
+            {empty.length > 0 && <button type="button" className="jira-empty dim" aria-expanded={all} onClick={() => unfold(!all)}>{all ? "Hide empty fields" : `Show empty fields (${empty.length})`}</button>}
           </dl>
-          {issue.body ? <div className="md"><Markdown text={issue.body} /></div> : <p className="dim">It has no description.</p>}
+          {draft
+            ? (
+              <form className="jira-draft" onSubmit={(e) => { e.preventDefault(); if (draft.title.trim() && !busy) void rewrite(); }}>
+                {body && !body.rough && <textarea aria-label="Description" rows={12} placeholder="Describe it. Markdown works." disabled={busy} value={draft.body} onChange={(e) => redraft({ ...draft, body: e.target.value })} />}
+                {body?.rough && <><p className="dim">The description has things in it that would be lost here, like a table, a picture or somebody's name. <Link to={card.url}>Change it in Jira</Link>.</p><div className="md"><Markdown text={issue.body} /></div></>}
+                <div className="ends"><Button onClick={() => redraft(null)}>Cancel</Button><Button look="filled" type="submit" disabled={busy || !draft.title.trim()}>Save</Button></div>
+              </form>
+            )
+            : issue.body ? <div className="md"><Markdown text={issue.body} /></div> : <p className="dim">It has no description.</p>}
           {parts.length > 0 && (
             <section>
               <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span></h3>
-              <Outline deck={deck} account={account} cards={parts.map((p) => ({ ...p, parent: undefined }))} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
+              <Outline deck={deck} account={at} cards={parts.map((p) => ({ ...p, parent: undefined }))} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
             </section>
           )}
           {issue.links.length > 0 && (
@@ -124,7 +184,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
             <section>
               <h3>Attachments</h3>
               <div className="jira-thumbs">
-                {issue.attachments.filter((a) => a.picture).map((a) => <Shown key={a.id} deck={deck} account={account} id={a.id} name={a.name} />)}
+                {issue.attachments.filter((a) => a.picture).map((a) => <Shown key={a.id} deck={deck} account={at} id={a.id} name={a.name} />)}
               </div>
               <ul className="jira-files">{issue.attachments.map((a) => <li key={a.id}><Link to={a.url}>{a.name}</Link> <span className="dim">{sizeOf(a.size)}</span></li>)}</ul>
             </section>
@@ -135,7 +195,7 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
             {issue.comments.map((c) => (
               <article key={c.id}><p className="dim by"><Face deck={deck} name={c.by} picture={c.picture} /><strong>{c.by}</strong> {when(c.at)}</p><div className="md"><Markdown text={c.body} /></div></article>
             ))}
-            <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) void does(() => deck.commentJira(account, id, text)).then((ok) => { if (ok) write(""); }); }}>
+            <form onSubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) void does(() => deck.commentJira(at, id, text)).then((ok) => { if (ok) write(""); }); }}>
               <textarea aria-label="Comment" rows={3} placeholder="Write a comment" value={text} onChange={(e) => write(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form!.requestSubmit(); }} />
               <Button look="edged" type="submit" disabled={busy || !text.trim()}>Comment</Button>
@@ -143,8 +203,38 @@ export function JiraIssue({ deck, account, id, now, show, back, turn, changed, w
           </section>
         </>
       )}
-      {problem && <p className="bad" role="alert">{problem}</p>}
+      {problem && !card && <p className="bad" role="alert">{problem}</p>}
     </section>
+  );
+}
+
+interface OfField { whose: Whose; field: JiraField; busy: boolean; save: (f: JiraField, to: FieldValue) => Promise<boolean> }
+
+/** A field that is kept as soon as the person is done with it. */
+function Fact({ whose, field, busy, save, said, drop }: OfField & { said?: string; drop?: () => void }) {
+  const was = field.value ?? null;
+  const [value, set] = useState<FieldValue>(was);
+  const now = JSON.stringify(was);
+  useEffect(() => { set(JSON.parse(now) as FieldValue); }, [now]);
+  const settle = (to: FieldValue) => {
+    if (JSON.stringify(givenOf(field, to)) === JSON.stringify(givenOf(field, was))) return;
+    void save(field, to).then((ok) => { if (!ok) set(was); });
+  };
+  return (
+    <>
+      <FieldInput whose={whose} field={said ? { ...field, required: true } : field} plain said={said} value={value} change={set} settle={settle} disabled={busy} />
+      {drop && <Button disabled={busy} onClick={drop}>Remove</Button>}
+    </>
+  );
+}
+
+function Row(p: OfField) {
+  const { field: f } = p;
+  return (
+    <div>
+      <dt>{f.name}</dt>
+      <dd>{f.kind === "text" && f.rough ? <div className="md"><Markdown text={sayField(f.kind, f.value)} /></div> : <Fact {...p} />}</dd>
+    </div>
   );
 }
 
@@ -152,98 +242,4 @@ function Shown({ deck, account, id, name }: { deck: Deck; account: string; id: s
   const get = useCallback(() => deck.jiraPicture(account, id), [deck, account, id]);
   // Its name with a link is below in any case.
   return <Thumb name={name} get={get} instead={null} />;
-}
-
-/** As many people as the core gives at once. Past that they are looked for by name. */
-const OFFERED = 50;
-
-function Assignee({ deck, account, card, busy, give }: { deck: Deck; account: string; card: JiraCard; busy: boolean; give: (to: string | null) => void }) {
-  const [people, set] = useState<JiraPerson[]>([]);
-  const [query, look] = useState("");
-  const many = useRef(false);
-  useEffect(() => {
-    let left = false;
-    const ask = setTimeout(() => {
-      // Without them it still says who has it.
-      deck.jiraPeople(account, card.key, query).then((all) => {
-        if (left) return;
-        if (!query) many.current = all.length >= OFFERED;
-        set(all);
-      }, () => {});
-    }, query ? 300 : 0);
-    return () => { left = true; clearTimeout(ask); };
-  }, [deck, account, card.key, query]);
-  const now = card.assignee;
-  return (
-    <span className="jira-assignee">
-      {now && <Face deck={deck} name={now.name} picture={now.picture} />}
-      <span className="jira-pick" data-set>
-        <select aria-label="Assignee" value={now?.id ?? ""} disabled={busy} onChange={(e) => give(e.target.value || null)}>
-          <option value="">Nobody</option>
-          {now && !people.some((p) => p.id === now.id) && <option value={now.id}>{now.name}</option>}
-          {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <Icon name="chevron" />
-      </span>
-      {many.current && <input className="field" aria-label="Find a person" placeholder="Find a person" value={query} onChange={(e) => look(e.target.value)} />}
-    </span>
-  );
-}
-
-/** What an issue is made of before it is one. */
-export function JiraNew({ deck, account, project, sprint, close, made }: {
-  deck: Deck;
-  account: string;
-  project: string;
-  /** The one that is looked at, which it goes into. */
-  sprint: { id: number; name: string } | null;
-  close: () => void;
-  made: (key: string, astray?: string) => void;
-}) {
-  const [kinds, set] = useState<string[] | null>(null);
-  const [kind, choose] = useState("");
-  const [title, name] = useState("");
-  const [body, write] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [problem, say] = useState<string | null>(null);
-  useEffect(() => {
-    let left = false;
-    deck.jiraKinds(account, project).then((all) => {
-      if (left) return;
-      set(all);
-      choose(all.find((k) => k.toLowerCase() === "task") ?? all[0] ?? "");
-      if (!all.length) say(`You may not create issues in ${project}.`);
-    }, (why) => { if (!left) say(messageOf(why)); });
-    return () => { left = true; };
-  }, [deck, account, project]);
-  const make = async () => {
-    setBusy(true);
-    say(null);
-    try {
-      const { key, astray } = await deck.makeJira(account, project, { kind, title, body, sprint: sprint?.id });
-      made(key, astray);
-    } catch (why) {
-      say(messageOf(why));
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="jira-issue scroll" aria-label="New issue" onKeyDown={(e) => { if (e.key === "Escape" && !title && !body) close(); }}>
-      <header>
-        <Button className="back" onClick={close}><Icon name="chevron" />Back</Button>
-        <span className="dim">{project}{sprint && `, ${sprint.name}`}</span>
-      </header>
-      <h2 className="title">New issue</h2>
-      <form className="jira-new" onSubmit={(e) => { e.preventDefault(); if (title.trim() && kind && !busy) void make(); }}>
-        <span className="jira-pick" data-set>
-          <select aria-label="Type of the issue" value={kind} disabled={!kinds?.length} onChange={(e) => choose(e.target.value)}>{kinds?.map((k) => <option key={k}>{k}</option>)}</select>
-          <Icon name="chevron" />
-        </span>
-        <input className="field" aria-label="Title" placeholder="What is to be done?" autoFocus value={title} maxLength={255} onChange={(e) => name(e.target.value)} />
-        <textarea aria-label="Description" rows={8} placeholder="Describe it. Markdown works." value={body} onChange={(e) => write(e.target.value)} />
-        {problem && <p className="bad" role="alert">{problem}</p>}
-        <Button look="filled" type="submit" disabled={busy || !title.trim() || !kind}>{busy ? "Creating" : "Create"}</Button>
-      </form>
-    </section>
-  );
 }
