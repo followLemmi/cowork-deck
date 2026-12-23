@@ -800,3 +800,35 @@ A forward ends when it is stopped, when the window is closed or reloaded, or whe
 goes. A daemon that stops closes its connections first, so a paired machine usually knows within a
 second; where that close is lost on the way, it knows when the connection times out, within about
 half a minute.
+
+### The browser
+
+Each project has a browser, opened from the sidebar or from a session's header. It is a Chromium that the
+daemon runs where the project is, so `localhost:3000` in it is that machine's, and what it is signed in
+to stays there: a client is sent a picture of the page and nothing else (ADR-0022).
+
+The daemon uses a Chrome or Chromium that is installed. Where there is none the window offers to download
+Chrome for Testing from Google, a little under 200 MB, into `browser/chrome/` in the config directory.
+Nothing is downloaded unasked. A Chromium from snap is passed over, since it cannot use a profile kept
+there. Its sandbox is always on; where the system forbids that, the browser does not start and says why.
+
+- **Tabs and sign-ins** are kept in `browser/<project>/`, readable by its owner only, and are never synced.
+  Removing the project removes them.
+- **It rests** once nobody has looked at a tab for half an hour: the processes end, the tabs stay in the
+  list and are loaded again when one is looked at. What was typed into a page and not sent is lost then.
+- **One window at a time** shows a tab. Another that opens it takes it, and the first is told.
+- **Downloads** go to the Downloads folder of the machine the browser runs on. A file that is there
+  already is never written over: the new one gets a number.
+- **Files a page asks for** are chosen on the computer the window is on, and copied to the browser's
+  machine for the page. Up to 512 MB at once; they are deleted when the browser ends.
+
+`Ctrl+T`, `Ctrl+W`, `Ctrl+L`, `Ctrl+R` and `Alt` with an arrow do what they do in any browser. Other keys
+go to the page, by their place on the keyboard where they are commands, so `Ctrl+C` works with any layout.
+From a page, `Ctrl+L` is the way back to the window for the keyboard.
+
+What does not come over yet: sound, the browser's own pickers for dates and colours, its context menu and
+search in a page, pasting pictures, and sites that ask for a password in the browser's own prompt.
+
+The picture is VP9 over a WebSocket on the daemon's `127.0.0.1`, let in by a key that is good for one use
+within a minute; from another machine it is carried over the paired connection as a port is. Nothing is
+sent while nothing on the page moves. A window that cannot decode video is sent JPEG pictures.

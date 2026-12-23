@@ -30,6 +30,7 @@ mod unattended;
 #[cfg(test)]
 mod tests;
 
+use crate::browser::Browsers;
 use crate::conversation::Conversations;
 use crate::core::Core;
 use crate::events::{
@@ -107,6 +108,7 @@ pub struct Daemon {
     core: Arc<Core>,
     ear: Arc<Ear>,
     conversations: Arc<Conversations>,
+    browsers: Arc<Browsers>,
     /// How many clients there have been, which is what the next one is named after.
     clients: AtomicU64,
     /// Whether the app started it, and may therefore put a newer one in its place.
@@ -147,7 +149,8 @@ pub fn listen(dir: &Path) -> io::Result<UnixListener> {
 impl Daemon {
     /// Over a core that reports to this `ear`.
     pub fn new(core: Arc<Core>, ear: Arc<Ear>, for_app: bool) -> Arc<Daemon> {
-        let hub = ear.clone();
+        let (hub, tabs) = (ear.clone(), ear.clone());
+        let browsers = Browsers::open(core.store().dir.join("browser"), move |workspace| tabs.hub.browser_changed(workspace));
         Arc::new_cyclic(|me: &std::sync::Weak<Daemon>| {
             let me = me.clone();
             let conversations = Conversations::open(core.clone(), move || {
@@ -156,7 +159,7 @@ impl Daemon {
                     daemon.close_left_shells();
                 }
             });
-            Daemon { core, ear, conversations, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() }
+            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() }
         })
     }
 
@@ -349,6 +352,11 @@ impl Daemon {
         if !self.core.session_owners.release_window(&name).is_empty() {
             self.ear.hub.sessions_changed();
         }
+    }
+
+    /// Close the browsers, so that each keeps who is signed in.
+    pub async fn close_browsers(&self) {
+        self.browsers.stop_all().await;
     }
 
     /// End every session and leave what the next start needs. Takes a few seconds

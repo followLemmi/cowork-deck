@@ -72,6 +72,7 @@ pub const OWN: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
+    "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser",
     "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
 
@@ -271,6 +272,7 @@ pub const HERE: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
+    "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser",
     "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
 
@@ -286,6 +288,22 @@ struct One {
 #[derive(Deserialize)]
 struct OneTask {
     task: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OneProject {
+    workspace_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OneTab {
+    workspace_id: String,
+    tab: String,
+    /// How many pixels the client's screen has to each of a page's.
+    #[serde(default)]
+    density: f64,
 }
 
 /// A message that waits in a conversation.
@@ -722,6 +740,7 @@ impl Attached {
                         return Err(format!("{open} of its tasks {} not done. Finish or delete them first.", if open == 1 { "is" } else { "are" }));
                     }
                     daemon.core.remove_workspace(&p.workspace_id)?;
+                    tokio::runtime::Handle::current().block_on(daemon.browsers.forget(&p.workspace_id));
                     daemon.ear.workspaces_changed();
                     Ok(())
                 })
@@ -785,6 +804,37 @@ impl Attached {
             "list_ports" => {
                 read::<Nothing>(params)?;
                 work(|| ok(crate::ports::listening()))
+            }
+            // A project's browser on this machine: see `browser`.
+            "read_browser" | "rest_browser" => {
+                let OneProject { workspace_id } = read(params)?;
+                if method == "read_browser" {
+                    // Looks for a program, which is a few files.
+                    return Ok(work(move || daemon.browsers.state(&workspace_id)));
+                }
+                Box::pin(async move { answer(daemon.browsers.stop(&workspace_id).await) })
+            }
+            "get_browser" => {
+                read::<Nothing>(params)?;
+                now(self.daemon.browsers.get_program())
+            }
+            "add_tab" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, #[serde(default)] url: String }
+                let p: P = read(params)?;
+                if !core.workspaces()?.iter().any(|w| w.id == p.workspace_id) {
+                    return Err(WireError::new(Code::Failed, "There is no such project."));
+                }
+                now(self.daemon.browsers.add(&p.workspace_id, &p.url))
+            }
+            "close_tab" => {
+                let OneTab { workspace_id, tab, .. } = read(params)?;
+                now(self.daemon.browsers.close(&workspace_id, &tab))
+            }
+            "look_at_tab" => {
+                let OneTab { workspace_id, tab, density } = read(params)?;
+                Box::pin(async move { answer(daemon.browsers.look(&workspace_id, &tab, density).await) })
             }
             // Another machine is set up from this one, by whoever is at it: with their
             // SSH config and keys, which the daemon reads as the same user.

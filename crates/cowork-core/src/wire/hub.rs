@@ -35,6 +35,12 @@ impl Hub {
         self.all(names::SESSIONS_CHANGED, ());
     }
 
+    /// The tabs of a project are not what they were, or with `""` whether there is a
+    /// browser to run.
+    pub fn browser_changed(&self, workspace: &str) {
+        self.all(names::BROWSER_CHANGED, serde_json::json!({ "workspaceId": workspace }));
+    }
+
     /// Under the lock throughout, so that every client hears events in one order.
     /// Queueing one never waits.
     fn all(&self, name: &str, data: impl Serialize) {

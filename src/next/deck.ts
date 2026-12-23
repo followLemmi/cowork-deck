@@ -4,6 +4,7 @@ import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached, Way } from "./host";
 import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
+import { BrowsersOf } from "./browser";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
 import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraRelation, JiraSpent, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
@@ -55,9 +56,11 @@ export class Deck {
   private chats = new Map<string, Chat>();
 
   readonly shells: Shells;
+  readonly browsers: BrowsersOf;
 
   constructor(readonly host: Host) {
     this.shells = new Shells(host);
+    this.browsers = new BrowsersOf(host);
   }
 
   readonly read = (): DeckState => this.state;
@@ -358,6 +361,9 @@ export class Deck {
         void this.refresh();
         break;
       }
+      case "browser://changed":
+        this.browsers.changed((heard.data as { workspaceId: string }).workspaceId);
+        break;
       case "sessions://changed":
       case "workspaces://changed":
         void this.refresh();

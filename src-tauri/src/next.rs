@@ -255,6 +255,14 @@ pub fn run(mut context: tauri::Context) {
         // The page takes files that are dropped on it, and with this on it is not told.
         window.drag_drop_enabled = false;
     }
+    // What a browser's tab shows comes over a socket of the daemon's on this machine,
+    // or through a port of another one opened here (`cowork_core::browser`).
+    let security = &mut context.config_mut().app.security;
+    for policy in [&mut security.csp, &mut security.dev_csp] {
+        if let Some(tauri::utils::config::Csp::Policy(policy)) = policy {
+            *policy = policy.replace("connect-src 'self'", "connect-src 'self' ws://127.0.0.1:*");
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
@@ -284,6 +292,10 @@ mod tests {
         let attached = json!(Attached { core: Hello::core("0.6.0"), outdated: true });
         assert_eq!(attached["version"], "0.6.0");
         assert_eq!(attached["outdated"], true);
+
+        // `run` adds the browser's sockets after this, and would add nothing without it.
+        let config = include_str!("../tauri.conf.json");
+        assert_eq!(config.matches("connect-src 'self'").count(), 2);
 
         let why = json!(NotAttached::from(Failed::InUse));
         assert_eq!(why["kind"], "inUse");
