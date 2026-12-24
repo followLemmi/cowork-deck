@@ -1,14 +1,15 @@
 /** What was said and done in a conversation. */
-import { memo, type ReactNode } from "react";
+import { memo, useContext, type ReactNode } from "react";
 import { Attachments } from "./Attachments";
 import { blocksOf, subject, summary, thousands, toolName, whole, type Block, type TrackedOne } from "./blocks";
 import { DOING, type Head, Item, Of, Question } from "./chat";
+import { namesFile, OpenCode } from "./code";
 import { useMachine } from "./elsewhere";
 import { Link } from "./Markdown";
 import { issueName } from "./New";
 import { PlannedText } from "./Plan";
 import type { Status } from "./model";
-import { Icon, Mark } from "./parts";
+import { Button, Icon, Mark } from "./parts";
 import { From, Sent, Started } from "./Started";
 
 /** As `Status` has it, so that a shape means the same everywhere. */
@@ -18,6 +19,8 @@ const json = (data: unknown) => JSON.stringify(data, null, 2);
 
 const Step = memo(function Step({ step, cwd }: { step: Of<"tool">; cwd: string }) {
   const bad = step.progress === "failed";
+  const open = useContext(OpenCode);
+  const file = step.input?.file_path ?? step.input?.path;
   return (
     <li>
       <details>
@@ -26,6 +29,9 @@ const Step = memo(function Step({ step, cwd }: { step: Of<"tool">; cwd: string }
           <span className={bad ? "bad" : ""}>{toolName(step.tool)}</span>
           <span className="mono cut">{subject(step.input, cwd)}</span>
           {bad && <span className="bad">did not go through</span>}
+          {open && typeof file === "string" && namesFile(file) && (
+            <Button className="square step-file" aria-label={`Open ${file}`} title="Open the file" onClick={(e) => { e.preventDefault(); open(file); }}><Icon name="file" /></Button>
+          )}
         </summary>
         <pre tabIndex={0}>{whole(step)}</pre>
       </details>

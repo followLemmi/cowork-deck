@@ -166,11 +166,32 @@ import type { Refund } from "./model";
 const ATTEMPTS = 5;
 
 const pause = (n: number) => new Promise((r) => setTimeout(r, 2 ** n * 1000));
+
+export async function retry(refund: Refund): Promise<void> {
+  for (let n = 1; n <= ATTEMPTS; n++) {
+    // It may have settled while we waited, and paying twice is worse than late.
+    const now = await store.read(refund.id);
+    if (now.status === "settled") return;
+    const sent = await gateway.refund(now.id, now.amount, { key: \`\${now.id}:\${now.version}\` });
+    if (sent.ok) {
+      await store.settle(now.id, sent.reference);
+      return;
+    }
+    await pause(n);
+  }
+  await tell(refund, "It did not settle after five attempts.");
+}
 `,
   "src/refunds/model.ts": "export interface Refund {\n  id: string;\n  amount: number;\n}\n",
+  "src/refunds/refund.css": ".refund {\n  color: #333;\n  margin: 0 8px;\n}\n",
   "src/store.ts": "export const store = open(\"refunds\");\n",
+  "src/gateway.ts": "export const gateway = {\n  async refund(id: string, amount: number) {\n    return { ok: amount > 0, reference: id };\n  },\n};\n",
+  "docs/refunds.md": "# Refunds\n\nA refund is tried **five times**, and then a person is told. See `src/refunds/retry.ts`.\n",
+  "package.json": "{\n  \"name\": \"relay\",\n  \"private\": true\n}\n",
   "tests/refunds/retry.test.ts": "import { expect, it } from \"vitest\";\n",
 };
+const linesWith = (has: (line: string) => boolean) => Object.entries(FILES)
+  .flatMap(([path, text]) => text.split("\n").map((l, i) => ({ path, line: i + 1, text: l.trim() })).filter((l) => has(l.text)));
 const PATCHES: Record<string, string> = {
   "src/refunds/retry.ts": `@@ -1,6 +1,7 @@
  import { store } from "../store";
@@ -637,8 +658,27 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     read_changes: () => ({ base: "4f1c2a9e", files: CHANGED, more: 0 }),
     read_patch: ({ path }) => ({ text: PATCHES[String(path)] ?? "", cut: false }),
-    list_files: () => Object.keys(FILES),
-    read_file: ({ path }) => FILES[String(path)] ?? "",
+    list_folder({ path }) {
+      const under = path ? `${path}/` : "";
+      const names = Object.keys(FILES).filter((f) => f.startsWith(under)).map((f) => f.slice(under.length));
+      const folders = [...new Set(names.filter((n) => n.includes("/")).map((n) => n.split("/")[0])), ...(path ? [] : ["node_modules"])].sort();
+      return { more: false, entries: [
+        ...folders.map((name) => ({ name, folder: true, ignored: name === "node_modules" })),
+        ...names.filter((n) => !n.includes("/")).sort().map((name) => ({ name, folder: false, ignored: false })),
+      ] };
+    },
+    find_files({ sought }) {
+      const words = String(sought).toLowerCase().split(/\s+/);
+      return { names: Object.keys(FILES).filter((f) => words.every((w) => f.toLowerCase().includes(w))), more: false };
+    },
+    search_files: ({ sought, word }) => ({ more: false, places: linesWith((l) => (word ? new RegExp(`\\b${sought}\\b`).test(l) : l.toLowerCase().includes(String(sought).toLowerCase()))) }),
+    find_definition: ({ name }) => ({ more: false, known: true, places: linesWith((l) => new RegExp(`(interface|const|function|class) ${name}\\b|^\\s*(async )?${name}\\(.*\\{$`).test(l)) }),
+    read_file({ path, was }) {
+      const text = FILES[String(path)];
+      if (text === undefined) throw { code: "failed", message: `${path} is not there.` };
+      const mark = `${text.length} ${text}`;
+      return { mark, at: `/home/ann/relay/${path}`, text: mark === was ? null : text };
+    },
     write_file({ path, text, from }) {
       const now = FILES[String(path)] ?? "";
       if (now !== from) return { saved: false, merged: false, text: now };

@@ -169,6 +169,12 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return port;
     },
     async unforward() {},
+    async editors() {
+      return [{ id: "code", name: "VS Code" }, { id: "zed", name: "Zed" }];
+    },
+    async edit(editor, folder, path, line) {
+      console.info(`editor: ${editor} ${folder} ${path}:${line}`);
+    },
     async notify(title, body) {
       console.info(`notification: ${title}. ${body}`);
       return false;
@@ -324,6 +330,12 @@ function otherMachine(lets: boolean, bySsh: boolean): Host {
       return port === 5173 ? 5174 : port;
     },
     async unforward() {},
+    async editors() {
+      return [{ id: "code", name: "VS Code" }, { id: "zed", name: "Zed" }];
+    },
+    async edit(editor, folder, path, line) {
+      console.info(`editor: ${editor} ${folder} ${path}:${line}`);
+    },
     async notify(title, body) {
       console.info(`notification: ${title}. ${body}`);
       return false;

@@ -20,6 +20,12 @@ export function tauriHost(machine: string | null): Host {
     unforward(port) {
       return invoke<void>("deck_unforward", { machine, port });
     },
+    editors() {
+      return invoke("deck_editors");
+    },
+    edit(editor, folder, path, line) {
+      return invoke<void>("deck_edit", { editor, folder, path, line });
+    },
     notify(title, body) {
       return invoke<boolean>("deck_notify", { title, body }).catch(() => false);
     },
