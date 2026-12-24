@@ -739,6 +739,7 @@ mod tests {
     fn scenarios_arrive_and_their_schedules_do_not_start_firing() {
         let r = root("scen");
         let sk = Skill {
+            works: false,
             id: "sk-1".into(),
             name: "Nightly".into(),
             icon: "📰".into(),

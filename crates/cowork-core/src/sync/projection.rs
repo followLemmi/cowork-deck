@@ -280,6 +280,8 @@ pub struct WireSkill {
     pub workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<WireSchedule>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub works: bool,
 }
 
 /// A scenario travels; whether it *fires* does not.
@@ -303,8 +305,9 @@ pub struct WireSkill {
 /// #249 is about, taking the long way round. A pin somebody ticked carries no
 /// mark and travels normally.
 pub fn project_skill(sk: &Skill) -> WireSkill {
-    let Skill { id, name, icon, prompt, workspace_id, schedule, pinned_by_migration } = sk;
+    let Skill { id, name, icon, prompt, workspace_id, schedule, works, pinned_by_migration } = sk;
     WireSkill {
+        works: *works,
         id: id.clone(),
         name: name.clone(),
         icon: icon.clone(),
@@ -340,6 +343,7 @@ pub fn merge_skill(wire: &WireSkill, local: Option<&Skill>) -> Skill {
         .and_then(|l| l.workspace_id.clone());
 
     Skill {
+        works: wire.works,
         id: wire.id.clone(),
         name: wire.name.clone(),
         icon: wire.icon.clone(),
@@ -424,6 +428,7 @@ mod tests {
 
     fn sk() -> Skill {
         Skill {
+            works: false,
             id: "sk-1".into(),
             name: "Nightly digest".into(),
             icon: "📰".into(),

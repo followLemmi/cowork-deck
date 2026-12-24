@@ -5,6 +5,7 @@ import type { Core, Heard, Host, NotAttached, Way } from "./host";
 import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import { BrowsersOf } from "./browser";
+import { Automations } from "./automations";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
 import type { Declared, Listing, Names, Opened, Spots, Whose } from "./code";
@@ -58,10 +59,12 @@ export class Deck {
 
   readonly shells: Shells;
   readonly browsers: BrowsersOf;
+  readonly automations: Automations;
 
   constructor(readonly host: Host) {
     this.shells = new Shells(host);
     this.browsers = new BrowsersOf(host);
+    this.automations = new Automations(host);
   }
 
   readonly read = (): DeckState => this.state;
@@ -83,13 +86,24 @@ export class Deck {
     const { kind, ...about } = what;
     const chat = await this.host.call<Listed>(kind === "task" ? "start_task" : "start_conversation", { ...about, text, files });
     if (kind === "task") await this.refresh();
+    return this.begun(chat);
+  };
+
+  /** Run an automation, and say which conversation it is. `workspaceId` is for one of no project. */
+  readonly runAutomation = async (id: string, workspaceId: string | null, values: Record<string, string>): Promise<string> => {
+    const chat = await this.host.call<Listed>("run_automation", { id, workspaceId, values });
+    if (chat.task) await this.refresh();
+    return this.begun(chat);
+  };
+
+  /** Now rather than with the next reading, because it is about to be shown. */
+  private begun(chat: Listed): string {
     const { known } = this.state;
-    // Now rather than with the next reading, because it is about to be shown.
     if (known && !known.chats?.some((c) => c.session === chat.session)) {
       this.set({ known: { ...known, chats: [...(known.chats ?? []), chat] } });
     }
     return chat.session;
-  };
+  }
 
   /** Set another agent to work on a task, and say which conversation it is. */
   readonly addAgent = async (task: string, text: string, files: string[] = []): Promise<string> => {
@@ -331,6 +345,7 @@ export class Deck {
       if (round !== this.round || gone) return;
       this.set({ link: { at: "open", core } });
       for (const chat of this.chats.values()) chat.restart();
+      this.automations.changed();
       this.shells.restart();
       await this.refresh();
     } catch (why) {
@@ -370,6 +385,9 @@ export class Deck {
       }
       case "browser://changed":
         this.browsers.changed((heard.data as { workspaceId: string }).workspaceId);
+        break;
+      case "runs://changed":
+        this.automations.changed();
         break;
       case "sessions://changed":
       case "workspaces://changed":

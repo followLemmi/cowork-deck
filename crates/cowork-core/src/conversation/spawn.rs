@@ -892,6 +892,7 @@ impl Conversations {
             session,
             runs: Some((runtime, profile.filter(|_| chosen).map(|p| p.id))),
             review: false,
+            automation: None,
         });
         if let (Err(_), Some(task)) = (&begun, task) {
             // Nothing was made yet but the note that it is to be.

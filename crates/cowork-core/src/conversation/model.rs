@@ -226,6 +226,9 @@ pub struct Listed {
     /// It reviews the changes of the task its parent works on.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub review: bool,
+    /// The automation it is a run of, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
     /// The messages of other sessions that wait for it, by their ids.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,

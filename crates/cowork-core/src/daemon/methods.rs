@@ -70,6 +70,7 @@ pub const OWN: &[&str] = &[
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
+    "list_automations", "run_automation",
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -270,6 +271,7 @@ pub const HERE: &[&str] = &[
     "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
+    "list_automations", "run_automation",
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
@@ -544,6 +546,14 @@ impl Attached {
             }
 
             "list_tasks" => now(ok(self.daemon.conversations.tasks())),
+            "list_automations" => work(move || ok(daemon.automations())),
+            "run_automation" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { id: String, #[serde(default)] workspace_id: Option<String>, #[serde(default)] values: std::collections::HashMap<String, String> }
+                let p: P = read(params)?;
+                work(move || daemon.run_automation(&p.id, p.workspace_id, p.values))
+            }
             "start_task" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]

@@ -1519,3 +1519,60 @@ async fn a_round_cut_off_by_a_restart_waits_for_the_person() {
     assert!(round.phase == Phase::Held && round.why.unwrap().contains("cut off"));
     drop(dir);
 }
+
+fn automation(id: &str, works: bool) -> crate::model::Skill {
+    serde_json::from_value(serde_json::json!({ "id": id, "name": "Nightly", "icon": "x", "prompt": "", "workspaceId": "w", "works": works })).unwrap()
+}
+
+impl Deck {
+    async fn run(&self, sk: &crate::model::Skill, prompt: &str) -> Arc<Conversation> {
+        self.all.clear_runs(&sk.id);
+        let id = ulid::Ulid::generate().to_string();
+        let listed = self.all.begin_run(sk, Some("w".into()), prompt.into(), "Started by its schedule.".into(), id).unwrap();
+        assert_eq!((listed.title.as_str(), listed.automation.as_deref()), ("Nightly", Some(sk.id.as_str())));
+        self.all.get(&listed.session).unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_only_reads_is_a_chat_and_old_ones_make_room() {
+    let (deck, _dir, _) = Deck::with_project();
+    let sk = automation("k", false);
+    let first = deck.run(&sk, "hello").await;
+    assert_eq!(rest(&first).await, ["(Started by its schedule.)", "> hello", "hello"]);
+    let mine = deck.run(&sk, "hello").await;
+    rest(&mine).await;
+    mine.send("and then?".into(), false).unwrap();
+    rest(&mine).await;
+    assert!(!deck.all.at_run("k"));
+    let other = deck.run(&automation("other", false), "hang").await;
+    assert!(deck.all.at_run("other") && !deck.all.at_run("k"));
+    for _ in 0..9 {
+        { let run = deck.run(&sk, "hello").await; rest(&run).await; }
+    }
+    assert!(deck.all.get(&first.session()).is_err(), "the oldest went");
+    assert!(deck.all.get(&mine.session()).is_ok(), "one a person went on with stays");
+    assert!(deck.all.get(&other.session()).is_ok(), "and so does another automation's");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_may_change_code_is_a_task_and_leaves_no_empty_copy() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let sk = automation("k", true);
+    let nothing = deck.run(&sk, "hello").await;
+    rest(&nothing).await;
+    let copies = || std::fs::read_dir(shop.with_file_name("shop-tasks")).map_or(0, |d| d.count());
+    assert_eq!(copies(), 1);
+    let wrote = deck.run(&sk, "write-a").await;
+    rest(&wrote).await;
+    assert_eq!(copies(), 1, "the one that changed nothing was put away");
+    { let run = deck.run(&sk, "hello").await; rest(&run).await; }
+    assert_eq!(copies(), 2, "and the one that did was not");
+    let done = |c: &Conversation| {
+        let id = lock(&c.state).meta.work.clone().unwrap().task;
+        deck.all.tasks().into_iter().find(|t| t.id == id).unwrap().done_ms.is_some()
+    };
+    assert!(done(&nothing) && !done(&wrote));
+    let no_project = deck.all.begin_run(&sk, None, "hello".into(), String::new(), "s".into());
+    assert!(no_project.is_err());
+}

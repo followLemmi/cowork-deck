@@ -9,9 +9,10 @@ import { fakeChats, HERE, SERVER } from "./fake-chats";
 import { fakeShells } from "./fake-shell";
 import type { Program, WebTab } from "./browser";
 import type { Heard, Host, NotAttached } from "./host";
+import { fakeAutomations } from "./fake-automations";
 import { fakeGithub, HUB } from "./fake-github";
 import { fakeJira } from "./fake-jira";
-import type { Info, JiraAccount, JiraProject, Placed, Reported, Tracker, Workspace } from "./model";
+import type { Info, JiraAccount, JiraProject, Listed, Placed, Reported, Tracker, Workspace } from "./model";
 import type { Machine } from "./Machines";
 
 const MIN = 60_000;
@@ -115,6 +116,11 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   let tell = (_: Heard) => {};
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"));
   Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira(ask.has("lists")));
+  Object.assign(machines, fakeAutomations(ask.has("empty"), (a, workspaceId, text) => {
+    const head = chats[a.works ? "start_task" : "start_conversation"]({ workspaceId, text }) as Listed;
+    Object.assign(head, { title: a.name, automation: a.id });
+    return head;
+  }, (event) => tell({ kind: "event", event, data: null })));
   let goal = ask.has("goal");
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;

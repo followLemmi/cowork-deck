@@ -104,6 +104,7 @@ impl Conversations {
             session: None,
             runs: None,
             review: false,
+            automation: None,
         });
         if let (Ok(_), Some(account), Some(issue)) = (&begun, &jira, &named) {
             // Only a convenience: without it the person is asked again.
@@ -163,6 +164,7 @@ impl Conversations {
             session: None,
             runs: None,
             review: false,
+            automation: None,
         })
     }
 

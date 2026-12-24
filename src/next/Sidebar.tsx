@@ -4,7 +4,7 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Place } from "./App";
 import { Look } from "./Look";
-import { waitingFor, type Goal, type Session, type Workspace } from "./model";
+import { newestRuns, waitingFor, type Goal, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { Button, Icon, Mark } from "./parts";
 
@@ -43,7 +43,8 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
   const lists = useLists();
-  const sessions = all.filter((s) => !over(s) || (place.at === "session" && place.id === s.id));
+  const newest = newestRuns(all);
+  const sessions = all.filter((s) => (!over(s) && newest.includes(s)) || (place.at === "session" && place.id === s.id));
   const waiting = waitingFor(sessions);
   // One on another machine counts with those it started there.
   const working = sessions.filter((s) => s.kind === "chat" && !s.review && s.status === "working").length
@@ -67,7 +68,8 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
         <span className="cut" title={s.title}>{s.title}</span>
-        {s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
+        {s.automation ? <span className="kind" title="A run of an automation"><Icon name="clock" /></span>
+          : s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
         {s.parent && depth === 0 && <span className="kind dim" title={`Started by ${all.find((p) => p.id === s.parent)?.title ?? "a session that is gone"}`}><Icon name="tree" /></span>}
         {s.agent && <span className="kind dim" title={`Agent ${s.agent}`}>{s.agent}</span>}
         {apart && s.workspace && <span className="swatch" role="img" aria-label={`In ${s.workspace.name}`} title={s.workspace.name} style={{ background: s.workspace.color }} />}
@@ -105,6 +107,12 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
           <Icon name="board" />
           <span className="cut">Work</span>
         </button>
+        {canChat && (
+          <button type="button" className="row" aria-current={place.at === "automations" || undefined} onClick={() => go({ at: "automations" })}>
+            <Icon name="clock" />
+            <span className="cut">Automations</span>
+          </button>
+        )}
         {canChat && (
           <button type="button" className="row" aria-current={place.at === "new" || undefined} onClick={() => go({ at: "new", workspace: null })}>
             <Icon name="plus" />
