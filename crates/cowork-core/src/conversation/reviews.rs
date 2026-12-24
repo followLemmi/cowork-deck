@@ -214,6 +214,7 @@ impl Conversations {
             session: None,
             runs,
             review: true,
+            automation: None,
         })?;
         self.get(&listed.session)
     }
@@ -403,7 +404,7 @@ fn offer(task: &Task) -> Waiting {
 
 impl Conversation {
     /// What its agent said since it was last spoken to, all of it.
-    fn last_words(&self) -> String {
+    pub(super) fn last_words(&self) -> String {
         let mut st = lock(&self.state);
         let mut said: Vec<String> = self.log(&mut st).all().rev().filter(|i| i.parent.is_none())
             .take_while(|i| !matches!(i.body, Body::Person { .. }))

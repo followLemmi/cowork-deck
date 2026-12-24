@@ -152,6 +152,9 @@ pub struct RunStarted {
     /// `Claude` — the only thing the deck has ever launched.
     #[serde(rename = "cliKind", default, skip_serializing_if = "Option::is_none")]
     pub cli_kind: Option<String>,
+    /// When it was due, for a run that was not on time: it ran late, or was skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<i64>,
 }
 
 /// Where this run's transcript is *now*.
@@ -212,6 +215,8 @@ pub struct RunClosed {
 /// and cannot disagree with itself — the same rule `KnownTrackerProvider`
 /// follows in `model.rs`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+// They are written and read one at a time, and never kept many of.
+#[allow(clippy::large_enum_variant)]
 #[serde(tag = "t", rename_all = "camelCase")]
 pub enum RunEvent {
     Started(RunStarted),
@@ -271,6 +276,9 @@ pub struct RunRecord {
     /// were — the deck has never launched anything else.
     #[serde(rename = "cliKind", default, skip_serializing_if = "Option::is_none")]
     pub cli_kind: Option<String>,
+    /// See [`RunStarted::due`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<i64>,
 }
 
 impl RunRecord {
@@ -292,6 +300,7 @@ impl RunRecord {
             prompt: e.prompt,
             continues_run_id: e.continues_run_id,
             cli_kind: e.cli_kind,
+            due: e.due,
             transcript_path: None,
             cleared: false,
             result: None,
@@ -325,6 +334,7 @@ impl RunRecord {
             prompt: self.prompt.clone(),
             continues_run_id: self.continues_run_id.clone(),
             cli_kind: self.cli_kind.clone(),
+            due: self.due,
         })];
         if let Some(path) = &self.transcript_path {
             out.push(RunEvent::Transcript(RunTranscript {
@@ -565,6 +575,7 @@ mod tests {
             prompt: Some("do the thing".into()),
             continues_run_id: None,
             cli_kind: Some("claude".into()),
+            due: None,
         })
     }
 

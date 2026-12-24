@@ -796,11 +796,25 @@ profile names Codex and its rules let Codex work on it. The deck speaks to `code
   typed into is refused for that reason.
 - **Not there yet:** its subagents, which are turned off, and the project's memory.
 
-## Schedules
+## Automations
 
-A scenario on a schedule runs whether or not anybody is attached, in the workspace it is pinned to. Its
-session waits at the prompt afterwards and is closed when the next run starts. A run is skipped while
-the one before it is still working or waiting for an answer.
+An automation is a saved prompt, what starts it, and the record of its runs. It is kept as the scenario
+it was in the old window (`skills.json`, `schedule_state.json` and the run journal), so those that exist
+are there without being brought over. `list_automations` answers each with when it runs next and its
+newest run, `run_automation` runs one now, and `save_skill`, `remove_skill`, `list_runs` and
+`delete_skill_history` are the app's.
+
+- **A run is a session.** A chat, which only reads, unless the automation says `works`: then it is a task
+  with a copy of its own. A scenario from before there was that choice only reads until a person changes it.
+- **A schedule runs whether or not anybody is attached**, in the one project it names. The run is over when
+  its agent stops; what is said in the session afterwards does not change the record.
+- **A run that was missed** while the machine was off happens once when it is back, if it is less than
+  twelve hours late. Later than that it is skipped. Either way the record has `due`, the time it should
+  have run, and a skipped one the reason `missed`.
+- **A scheduled run is skipped** while one before it is still working or waits for an answer.
+- **Old runs make room** when the next begins. A copy of the project in which nothing changed goes, and so
+  does the session of the tenth run before it. One that changed something stays, and so does one that a
+  person went on talking with. The record keeps the last thing each agent said.
 
 ### Ports
 

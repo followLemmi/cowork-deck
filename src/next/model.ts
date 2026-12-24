@@ -99,6 +99,8 @@ export interface Listed {
   unread?: string[];
   /** It reviews the changes of the task its parent works on. */
   review?: boolean;
+  /** The automation it is a run of, by its id. */
+  automation?: string | null;
 }
 
 /** One that a session here started on another machine, as `list_far` has it. */
@@ -359,6 +361,8 @@ export interface Session {
   unread?: string[];
   /** It reviews the changes of the task its parent works on. */
   review?: boolean;
+  /** The automation it is a run of, by its id. */
+  automation?: string | null;
 }
 
 /** How a process ended outranks what it was doing: the last word of an agent that
@@ -585,6 +589,7 @@ export function sessionsOf(known: Known): Session[] {
       spent: c.spent ?? 0,
       unread: c.unread,
       review: c.review,
+      automation: c.automation,
     };
   });
   const planned = (known.tasks ?? []).filter((t) => t.planned).map((t): Session => ({
@@ -665,6 +670,13 @@ export function byStatus(sessions: Session[]): { status: Status; sessions: Sessi
   return STATUSES
     .map((status) => ({ status, sessions: sessions.filter((s) => s.status === status) }))
     .filter((group) => group.sessions.length > 0);
+}
+
+/** Without the runs of an automation that a newer one followed, unless they want
+ *  something or left work behind. The automation's page has them all. */
+export function newestRuns(sessions: Session[]): Session[] {
+  const newest = new Map(sessions.filter((s) => s.automation).map((s) => [s.automation, Math.max(...sessions.filter((o) => o.automation === s.automation).map((o) => o.startedMs))]));
+  return sessions.filter((s) => !s.automation || !!s.task || s.status === "needsYou" || s.status === "working" || s.startedMs === newest.get(s.automation));
 }
 
 /** How many sessions wait for a person, whatever the reason. */

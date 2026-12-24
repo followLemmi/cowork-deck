@@ -202,7 +202,8 @@ request is offered. A project says how many there are and what each looks for.
 Heavy commands wait in one queue per host, whichever agent asked.
 
 **Automation** — a saved prompt, what starts it, and the record of its runs. It takes the
-place of scenario, schedule and journal as three separate things.
+place of scenario, schedule and journal as three separate things. A run is a **chat** that only
+reads, or a **task** where the automation may change code.
 
 ## Two words this project avoids
 
