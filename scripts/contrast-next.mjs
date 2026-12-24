@@ -60,6 +60,7 @@ for (const theme of ["dark", "light"]) {
     ["the bare window", window, ["fg", "mid", "work"], []],
     ["the stage", stage, ["fg", "mid", "dim", "accent", ...STATES], []],
     ["code and fields on the stage", on("hover", stage), ["fg", "mid", "accent", "err"], []],
+    ["an open file", [...stage, ...on("hover", stage)], ["fg", "dim", "code-word", "code-text", "code-number", "code-type", "code-name"], []],
     ["the solid stage", [c("solid")], ["fg", "mid", "dim", ...STATES], []],
     ["a sheet", sheet, ["fg", "mid", "dim"], STATES],
     // `.codeline`, which is a sheet with this much of a colour in it.

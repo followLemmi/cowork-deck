@@ -3,6 +3,7 @@
 mod sync_cmd;
 mod memory_cmd;
 mod commands;
+mod editors;
 mod next;
 mod tasks_cmd;
 mod single_instance;

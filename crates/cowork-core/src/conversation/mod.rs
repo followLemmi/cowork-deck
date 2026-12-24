@@ -48,7 +48,7 @@ mod stages;
 pub mod runtime;
 mod spawn;
 mod task;
-mod tasks;
+pub(crate) mod tasks;
 mod tracker;
 pub mod tree;
 

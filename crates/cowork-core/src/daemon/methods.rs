@@ -17,6 +17,7 @@
 use super::sessions::{Info, Kind, Writer};
 use super::Daemon;
 use crate::conversation::model::{Reply, Words};
+use crate::conversation::tasks::Whose;
 use crate::core::launch::{which_claude, LaunchRequest};
 use crate::core::sessions::CaptureOnClose;
 use crate::core::{tracker, transcript};
@@ -56,7 +57,7 @@ pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
-    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
+    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
@@ -256,7 +257,7 @@ pub const HERE: &[&str] = &[
     "session_activity", "session_snapshots",
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
-    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "list_files", "read_file", "write_file", "finish_task", "remove_task", "check_task", "add_agent",
+    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
@@ -564,21 +565,41 @@ impl Attached {
                 let OneTask { task } = read(params)?;
                 work(move || daemon.conversations.changes_of(&task))
             }
-            "list_files" => {
-                let OneTask { task } = read(params)?;
-                work(move || daemon.conversations.files_of(&task))
-            }
             "read_file" => {
                 #[derive(Deserialize)]
-                struct P { task: String, path: String }
+                struct P { #[serde(flatten)] of: Whose, path: String, #[serde(default)] was: Option<String> }
                 let p: P = read(params)?;
-                work(move || daemon.conversations.read_file(&p.task, &p.path))
+                work(move || daemon.conversations.read_file(&p.of, &p.path, p.was.as_deref()))
             }
             "write_file" => {
                 #[derive(Deserialize)]
-                struct P { task: String, path: String, text: String, from: String }
+                struct P { #[serde(flatten)] of: Whose, path: String, text: String, from: String }
                 let p: P = read(params)?;
-                work(move || daemon.conversations.write_file(&p.task, &p.path, &p.text, &p.from))
+                work(move || daemon.conversations.write_file(&p.of, &p.path, &p.text, &p.from))
+            }
+            "list_folder" => {
+                #[derive(Deserialize)]
+                struct P { #[serde(flatten)] of: Whose, #[serde(default)] path: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.list_folder(&p.of, &p.path))
+            }
+            "find_files" => {
+                #[derive(Deserialize)]
+                struct P { #[serde(flatten)] of: Whose, sought: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.find_files(&p.of, &p.sought))
+            }
+            "search_files" => {
+                #[derive(Deserialize)]
+                struct P { #[serde(flatten)] of: Whose, sought: String, #[serde(default)] word: bool }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.search_files(&p.of, &p.sought, p.word))
+            }
+            "find_definition" => {
+                #[derive(Deserialize)]
+                struct P { #[serde(flatten)] of: Whose, path: String, name: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.find_definition(&p.of, &p.path, &p.name))
             }
             "read_patch" => {
                 #[derive(Deserialize)]

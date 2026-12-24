@@ -5,6 +5,7 @@
  *  image is a link, because loading one tells whoever it belongs to that it was
  *  read. */
 import { lexer, type Token, type Tokens } from "marked";
+import { namesFile, OpenCode } from "./code";
 import { createContext, memo, useContext, type MouseEvent, type ReactNode } from "react";
 
 /** Opens a page in the person's browser. */
@@ -25,12 +26,20 @@ export function webPage(raw: string): string | null {
 export function Link({ to, children }: { to: string; children: ReactNode }) {
   const open = useContext(OpenLink);
   const href = webPage(to);
-  if (!href) return <span className="mono">{children}</span>;
+  if (!href) return <Named text={to}>{children}</Named>;
   const click = (e: MouseEvent) => {
     e.preventDefault();
     if (e.button < 2) open(href);
   };
   return <a href={href} title={href} rel="noreferrer" onClick={click} onAuxClick={click}>{children}</a>;
+}
+
+/** Text that may be the name of a file, which then opens. */
+function Named({ text, children }: { text: string; children?: ReactNode }) {
+  const open = useContext(OpenCode);
+  const file = open && namesFile(text);
+  const shown = children ? <span className="mono">{children}</span> : <code>{text}</code>;
+  return file ? <button type="button" className="names-file" title={`Open ${file.path}`} onClick={() => open(file.path, file.line)}>{shown}</button> : shown;
 }
 
 function inline(tokens: Token[] | undefined, raw: string): ReactNode {
@@ -41,7 +50,7 @@ function inline(tokens: Token[] | undefined, raw: string): ReactNode {
       case "strong": return <strong key={i}>{inside()}</strong>;
       case "em": return <em key={i}>{inside()}</em>;
       case "del": return <del key={i}>{inside()}</del>;
-      case "codespan": return <code key={i}>{t.text}</code>;
+      case "codespan": return <Named key={i} text={t.text} />;
       case "br": return <br key={i} />;
       case "link": return <Link key={i} to={t.href}>{inside()}</Link>;
       case "image": return <Link key={i} to={t.href}>{t.text || "Image"}</Link>;

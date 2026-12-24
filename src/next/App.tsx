@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AddProject } from "./AddProject";
 import { AgentsPage } from "./Agents";
 import { Others } from "./Started";
@@ -70,12 +70,17 @@ export type Place =
   | { at: "recipe"; workspace: string }
   /** `from`: the session it was opened from, which is told what is pointed at. */
   | { at: "browser"; workspace: string; from?: string }
+  /** The files of a project, or of a task's copy of it. */
+  | { at: "code"; workspace: string; task?: string; path?: string; line?: number; on?: string }
   /** `workspace`: one that has no folder on this machine yet. */
   | { at: "add"; workspace?: string }
   | { at: "machines" };
 
 /** Choose among some issues which to start together. None if there are not two to start. */
 export type SeveralOf = (cards: { account: string; card: JiraCard }[], chosen: boolean, of?: string) => (() => void) | null;
+
+/** With the editor in it, which nothing else needs. */
+const CodePage = lazy(() => import("./CodePage"));
 
 const OVERVIEW: Place = { at: "overview" };
 
@@ -155,8 +160,8 @@ export function App({ deck, looking, wanted, seen }: {
   }
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
-  const projectOf = place.at === "recipe" || place.at === "browser" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
-  const here = (place.at === "session" && !current) || ((place.at === "recipe" || place.at === "browser") && !projectOf)
+  const projectOf = place.at === "recipe" || place.at === "browser" || place.at === "code" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
+  const here = (place.at === "session" && !current) || ((place.at === "recipe" || place.at === "browser" || place.at === "code") && !projectOf)
     || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
@@ -212,6 +217,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "new": return { name: p.several ? "Start several" : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
       case "browser": return { name: `Browser of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="globe" /> };
+      case "code": return { name: p.path?.slice(p.path.lastIndexOf("/") + 1) ?? `Code of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="file" /> };
       case "add": return { name: "Add a project", sign: <Icon name="folder" /> };
       case "machines": return { name: "Machines", sign: <Icon name="machine" /> };
       default: return { name: "Overview", sign: <Icon name="overview" /> };
@@ -258,6 +264,16 @@ export function App({ deck, looking, wanted, seen }: {
             settle={(workspace) => go({ at: "recipe", workspace })} />
         ) : here.at === "recipe" && projectOf ? <RecipePage key={projectOf.id} deck={deck} workspace={projectOf} />
           : here.at === "browser" && projectOf ? <BrowserPage key={projectOf.id} deck={deck} workspace={projectOf} from={here.from} go={go} />
+          : here.at === "code" && projectOf ? (() => {
+            const task = here.task ? sessions.find((s) => s.task?.id === here.task && !s.agent) : undefined;
+            return (
+              <Suspense fallback={null}>
+                <CodePage key={`${tabOn} ${here.task ?? projectOf.id}`} deck={deck} of={here.task ? { task: here.task } : { workspaceId: projectOf.id }} place={here} go={go}
+                  name={task?.title ?? projectOf.name} sub={task?.task ? `The task's copy, on ${task.task.copy.branch}` : projectOf.path} root={task?.task?.copy.path ?? projectOf.path}
+                  back={task && (() => go({ at: "session", id: task.id }))} />
+              </Suspense>
+            );
+          })()
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
               machine={elsewhere ?? undefined}

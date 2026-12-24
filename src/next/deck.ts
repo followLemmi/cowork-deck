@@ -7,6 +7,7 @@ import { Shells } from "./shell";
 import { BrowsersOf } from "./browser";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
+import type { Declared, Listing, Names, Opened, Spots, Whose } from "./code";
 import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraRelation, JiraSpent, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
@@ -147,11 +148,15 @@ export class Deck {
   readonly lookAtTask = (task: string) => this.host.call<Standing>("look_at_task", { task });
   readonly readChanges = (task: string) => this.host.call<Changes>("read_changes", { task });
   readonly readPatch = (task: string, path: string, was: string | null) => this.host.call<Patch>("read_patch", { task, path, was });
-  readonly listFiles = (task: string) => this.host.call<string[]>("list_files", { task });
-  readonly readFile = (task: string, path: string) => this.host.call<string>("read_file", { task, path });
+  readonly listFolder = (of: Whose, path: string) => this.host.call<Listing>("list_folder", { ...of, path });
+  readonly findFiles = (of: Whose, sought: string) => this.host.call<Names>("find_files", { ...of, sought });
+  readonly searchFiles = (of: Whose, sought: string, word = false) => this.host.call<Spots>("search_files", { ...of, sought, word });
+  readonly findDefinition = (of: Whose, path: string, name: string) => this.host.call<Declared>("find_definition", { ...of, path, name });
+  /** `was`: the mark of what is known of it, which is not sent again. */
+  readonly readFile = (of: Whose, path: string, was: string | null) => this.host.call<Opened>("read_file", { ...of, path, was });
   /** `text` is what a person made of `from`. */
-  readonly writeFile = (task: string, path: string, text: string, from: string) =>
-    this.host.call<Written>("write_file", { task, path, text, from });
+  readonly writeFile = (of: Whose, path: string, text: string, from: string) =>
+    this.host.call<Written>("write_file", { ...of, path, text, from });
   /** Its copy is still there afterwards if something in it is not committed. */
   readonly finishTask = (task: string) => this.host.call<Standing>("finish_task", { task });
   /** With what is not committed only if that is `meant`. */
