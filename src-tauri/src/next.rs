@@ -248,6 +248,18 @@ async fn shown(app: &AppHandle, title: String, body: String) -> bool {
     false
 }
 
+/// The code editors on this machine.
+#[tauri::command]
+async fn deck_editors() -> Vec<crate::editors::Editor> {
+    tauri::async_runtime::spawn_blocking(crate::editors::all).await.unwrap_or_default()
+}
+
+/// Open a file of this machine in one of them.
+#[tauri::command]
+async fn deck_edit(editor: String, folder: String, path: String, line: u32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::editors::open(&editor, &folder, &path, line)).await.map_err(|e| e.to_string())?
+}
+
 /// Run the new window until it is closed. The sessions go on without it.
 pub fn run(mut context: tauri::Context) {
     for window in &mut context.config_mut().app.windows {
@@ -268,7 +280,7 @@ pub fn run(mut context: tauri::Context) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Deck::default())
-        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward, deck_notify])
+        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward, deck_notify, deck_editors, deck_edit])
         .run(context)
         .expect("error while running cowork-deck");
 }

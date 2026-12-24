@@ -36,6 +36,11 @@
   --err: #f8938a;
   --done: #6fcb9b;
   --idle: #a6abb3;
+  --code-word: #c4a6ff;
+  --code-text: #94d3a2;
+  --code-number: #f3b779;
+  --code-type: #74cfdc;
+  --code-name: #8ab6ff;
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
@@ -65,6 +70,11 @@
   --err: #a82d22;
   --done: #14663b;
   --idle: #525862;
+  --code-word: #6b3fb5;
+  --code-text: #17663b;
+  --code-number: #8b4506;
+  --code-type: #0b6070;
+  --code-name: #1f4fa8;
   --shadow: 0 12px 32px rgba(24, 34, 56, 0.14), 0 1px 3px rgba(24, 34, 56, 0.1);
 }
 

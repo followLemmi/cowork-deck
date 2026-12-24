@@ -1,6 +1,5 @@
 import { expect, it } from "vitest";
 import { adrift, commentOn, hunksOf, lineOf, messageFor, placeOf, type Comment } from "../../src/next/changes";
-import { found } from "../../src/next/EditFile";
 
 const PATCH = "@@ -3,3 +3,4 @@ function pay() {\n a\n-b\n+c\n+d\n e\n@@ -20 +21 @@\n-x\n+y\n\\ No newline at end of file\n";
 
@@ -30,14 +29,6 @@ it("tells the agent the file, the line and what is on it", () => {
   expect(messageFor([c(1, "Keep it."), c(2, "Name it.")]))
     .toBe("About your changes:\n\n**1.** src/a.ts, line 4 before the change:\n\n> b\n\nKeep it.\n\n**2.** src/a.ts, line 4:\n\n> c\n\nName it.");
 });
-
-it("finds a file by parts of its name, its last part before its folders", () => {
-  const files = ["src/retry/index.ts", "src/refunds/retry.ts", "tests/refunds/retry.test.ts", "README.md"];
-  expect(found(files, "retry")).toEqual(["src/refunds/retry.ts", "tests/refunds/retry.test.ts", "src/retry/index.ts"]);
-  expect(found(files, "tests RETRY")).toEqual(["tests/refunds/retry.test.ts"]);
-  expect(found(files, " ")).toEqual([]);
-});
-
 it("finds the line a note is about again, and says so where it is gone", () => {
   const note = (line: number | null, code: string) => ({ id: "n", path: "pay.ts", line, code, text: "Wrong.", serious: false, asked: false });
   const hunks = hunksOf("@@ -1,2 +1,4 @@\n+x\n a\n+b\n+x\n");

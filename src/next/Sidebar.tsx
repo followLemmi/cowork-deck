@@ -161,6 +161,11 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
                     onClick={() => go({ at: "browser", workspace: w.id })}><Icon name="globe" /></Button>
                 )}
                 {canTask && w.path && (
+                  <Button className="square add" aria-label={`Code of ${w.name}`} title={`Code of ${w.name}`}
+                    aria-current={(place.at === "code" && !place.task && place.workspace === w.id) || undefined}
+                    onClick={() => go({ at: "code", workspace: w.id })}><Icon name="file" /></Button>
+                )}
+                {canTask && w.path && (
                   <Button className="square add" aria-label={`Settings of ${w.name}`} title={`Settings of ${w.name}`}
                     aria-current={(place.at === "recipe" && place.workspace === w.id) || undefined}
                     onClick={() => go({ at: "recipe", workspace: w.id })}><Icon name="recipe" /></Button>

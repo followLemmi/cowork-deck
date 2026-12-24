@@ -684,10 +684,24 @@ is not in it. Once the copy is gone, it is what the branch holds. `read_patch{ta
 file's lines as git writes them, up to 256 KB. The agent's own index is not touched: git compares with a
 temporary one.
 
-A person can also edit the copy's files by hand: `list_files{task}`, `read_file{task, path}` and
-`write_file{task, path, text, from}`, where `from` is the text the person began with. If the file is
+### Reading and editing files
+
+A person can look through the files of a project, by its `workspaceId`, or of a task's copy, by its
+`task`. Every method below takes one of the two. Nothing is indexed (ADR-0018), so each question is
+answered from the files as they are.
+
+- `list_folder{path}` is what is in one folder, with what git ignores marked.
+- `find_files{sought}` finds files by parts of their path, the best 60 first.
+- `search_files{sought, word}` finds a text, up to 300 lines. Capitals count if there are any in it.
+- `find_definition{path, name}` finds the lines that look like a declaration of `name` in the language of
+  the file at `path`. `known: false` says that its language has no row in the table, and that these are
+  all the places the name is in.
+- `read_file{path, was}` gives the text, the full path and a `mark`, which changes whenever the file does.
+  With the last mark as `was` the text comes only if it is another one, so a window can ask often.
+
+`write_file{path, text, from}` saves a file, where `from` is the text the person began with. If the file is
 something else by then, git puts both changes together. Where they are about the same lines, nothing is
-written, and the answer is `saved: false` with what the file holds now. A path is held to the copy, links
+written, and the answer is `saved: false` with what the file holds now. A path is held to the folder, links
 followed, and git's own files are left out. A file over 1 MB, one that is not UTF-8 text and one with
 mixed line breaks are refused, since they could not be written back as they were.
 

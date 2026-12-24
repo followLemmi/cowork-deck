@@ -7,7 +7,7 @@ use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
 use crate::work::recipe::Recipe;
-use crate::work::{watch, Checked, Issue, Joined, Task};
+use crate::work::{files, look, watch, Checked, Issue, Joined, Task};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -20,6 +20,15 @@ const ABOUT_ISSUE: &str = "The person wants to talk about an issue in their trac
 
 const FROM_CHAT: &str = "This task comes out of a chat the person had with an agent. That agent could change \
     nothing; you can. What was said in it, oldest first:";
+
+/// Whose files are meant: a task's copy, or the folder of a project.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Whose {
+    Task { task: String },
+    #[serde(rename_all = "camelCase")]
+    Project { workspace_id: String },
+}
 
 impl Conversations {
     pub fn tasks(&self) -> Vec<Task> {
@@ -214,16 +223,39 @@ impl Conversations {
         self.shared.tasks.patch(id, path, was).map_err(failed)
     }
 
-    pub fn files_of(&self, id: &str) -> Result<Vec<String>, WireError> {
-        self.shared.tasks.files(id).map_err(failed)
+    /// The folder that is looked through: a project's or a task's.
+    fn root_of(&self, of: &Whose) -> Result<std::path::PathBuf, WireError> {
+        match of {
+            Whose::Task { task } => self.shared.tasks.root(task).map_err(failed),
+            Whose::Project { workspace_id } => Ok(self.folder(workspace_id)?.into()),
+        }
     }
 
-    pub fn read_file(&self, id: &str, path: &str) -> Result<String, WireError> {
-        self.shared.tasks.read_file(id, path).map_err(failed)
+    pub fn read_file(&self, of: &Whose, path: &str, was: Option<&str>) -> Result<files::Opened, WireError> {
+        files::read(&self.root_of(of)?, path, was).map_err(failed)
     }
 
-    pub fn write_file(&self, id: &str, path: &str, text: &str, from: &str) -> Result<crate::work::files::Written, WireError> {
-        self.shared.tasks.write_file(id, path, text, from).map_err(failed)
+    pub fn write_file(&self, of: &Whose, path: &str, text: &str, from: &str) -> Result<files::Written, WireError> {
+        match of {
+            Whose::Task { task } => self.shared.tasks.write_file(task, path, text, from),
+            Whose::Project { .. } => files::write(&self.root_of(of)?, path, text, from),
+        }.map_err(failed)
+    }
+
+    pub fn list_folder(&self, of: &Whose, path: &str) -> Result<look::Listing, WireError> {
+        look::list(&self.root_of(of)?, path).map_err(failed)
+    }
+
+    pub fn find_files(&self, of: &Whose, sought: &str) -> Result<look::Names, WireError> {
+        look::find(&self.root_of(of)?, sought).map_err(failed)
+    }
+
+    pub fn search_files(&self, of: &Whose, sought: &str, word: bool) -> Result<look::Places, WireError> {
+        look::search(&self.root_of(of)?, sought, word).map_err(failed)
+    }
+
+    pub fn find_definition(&self, of: &Whose, path: &str, name: &str) -> Result<look::Declared, WireError> {
+        look::declared(&self.root_of(of)?, path, name).map_err(failed)
     }
 
     /// Set a task down as done and delete its copy, or leave the copy if it holds what
