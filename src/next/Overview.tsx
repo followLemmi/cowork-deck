@@ -1,6 +1,6 @@
 /** Every session by what it needs, the ones that wait for a person first. */
 import { useContext, useState } from "react";
-import { ago, byStatus, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session } from "./model";
+import { ago, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session } from "./model";
 import { Elsewhere } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Place } from "./App";
@@ -184,7 +184,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
   openGoal: (goal: Goal) => void;
 }) {
   // A review counts as its task's work, unless it asks something itself.
-  const sessions = all.filter((s) => !s.review || s.status === "needsYou");
+  const sessions = newestRuns(all).filter((s) => !s.review || s.status === "needsYou");
   const lists = useLists()?.all;
   const waiting = lists?.list(FAVOURITES)?.items.filter((i) => !lists.isDone(i)) ?? [];
   if (sessions.length === 0 && projects === 0) {
@@ -223,7 +223,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
                 <button type="button" className="line" onClick={() => go({ at: "session", id: s.id })}>
                   <Mark status={status} label={false} />
                   <span className="name cut">{s.title}</span>
-                  {s.scheduled && <span className="dim" title="Started by its schedule"><Icon name="clock" /></span>}
+                  {(s.scheduled || s.automation) && <span className="dim" title={s.automation ? "A run of an automation" : "Started by its schedule"}><Icon name="clock" /></span>}
                   {/* The folder of a chat about nothing in particular is nobody's business. */}
                   <span className="place cut" title={s.cwd}>{s.workspace?.name ?? (s.kind === "chat" ? "" : s.cwd)}</span>
                   <span className="when">{ago(s.startedMs, now)}</span>

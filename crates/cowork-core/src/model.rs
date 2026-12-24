@@ -413,6 +413,11 @@ pub struct Skill {
     /// serialized so unscheduled scenarios keep their old on-disk shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<Schedule>,
+    /// Its runs may change code: each is a task, in a copy of its own. Else a run is a
+    /// chat, which only reads. Those written before there was a choice only read until
+    /// a person says otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub works: bool,
     /// True when `workspace_id` above was *inferred* by the #249 migration
     /// rather than chosen by anybody — see `scheduler::pin_scheduled`.
     ///

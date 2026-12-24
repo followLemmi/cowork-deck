@@ -172,6 +172,22 @@ pub fn open(
     workspace_id: Option<&str>,
     prompt: Option<&str>,
 ) {
+    // What the deck launches in a terminal is `claude`: `start_session` resolves
+    // nothing else.
+    open_in(session, launch, cwd, workspace_id, prompt, Some(crate::activity::model::CliKind::Claude.as_str()), None)
+}
+
+/// The same for a run in any runtime, by its id. `due` is when it should have run, if
+/// it runs late.
+pub fn open_in(
+    session: &str,
+    launch: &ScenarioLaunch,
+    cwd: &str,
+    workspace_id: Option<&str>,
+    prompt: Option<&str>,
+    cli_kind: Option<&str>,
+    due: Option<i64>,
+) {
     if !recording() {
         return;
     }
@@ -227,10 +243,10 @@ pub fn open(
         params,
         prompt,
         continues_run_id: continues,
-        // Every session the deck launches is `claude` today — `start_session`
-        // resolves nothing else — and recording it is what lets a history read
-        // back later say what ran a run rather than only that something did.
-        cli_kind: Some(crate::activity::model::CliKind::Claude.as_str().to_string()),
+        // What lets a history read back later say what ran a run rather than only
+        // that something did.
+        cli_kind: cli_kind.map(str::to_string),
+        due,
     }));
     if let Ok(mut m) = open_runs().lock() {
         m.insert(session.to_string(), OpenRun {
@@ -327,6 +343,29 @@ pub fn close(session: &str, status: RunStatus) {
     });
 }
 
+/// Whether a record is open for this session.
+pub fn is_open(session: &str) -> bool {
+    current_run(session).is_some()
+}
+
+/// Close the record of a session whose words are the daemon's own to know, where
+/// [`close`] reads them off a transcript. Nothing if it has none open.
+pub fn finish(session: &str, status: RunStatus, result: Option<String>, reason: Option<String>) {
+    let Some((open, _)) = take_for_close(session) else { return };
+    let result_source = if result.is_some() { ResultSource::Transcript } else { ResultSource::None };
+    append(RunEvent::Closed(RunClosed {
+        version: RUN_JOURNAL_VERSION,
+        run_id: open.run_id,
+        at: now_ms(),
+        status,
+        result,
+        reason,
+        tokens: None,
+        result_source,
+    }));
+    announce(&open.skill_id);
+}
+
 /// The record a live session belongs to.
 fn current_run(session: &str) -> Option<String> {
     Some(open_runs().lock().ok()?.get(session)?.run_id.clone())
@@ -341,7 +380,9 @@ fn take_open(session: &str) -> Option<OpenRun> {
 /// Started and closed in one go, with no `sessionId`, because there was never a
 /// session. "The schedule silently did nothing" is precisely what people open a
 /// history to find out, so the reason travels with the record.
-pub fn failed_to_launch(skill_id: &str, workspace_id: Option<&str>, reason: &str) {
+///
+/// `due` is when it should have, if that is some time ago.
+pub fn failed_to_launch(skill_id: &str, workspace_id: Option<&str>, reason: &str, due: Option<i64>) {
     if !recording() {
         return;
     }
@@ -382,6 +423,7 @@ pub fn failed_to_launch(skill_id: &str, workspace_id: Option<&str>, reason: &str
         // a fiction in the record, which is the rule this function already
         // follows for the scenario's own name.
         cli_kind: None,
+        due,
     }));
     append(RunEvent::Closed(RunClosed {
         version: RUN_JOURNAL_VERSION,
@@ -710,7 +752,7 @@ mod tests {
     #[test]
     fn a_fire_that_launched_nothing_is_one_closed_record() {
         let _g = fresh(true);
-        failed_to_launch("s1", Some("w"), "no-workspace");
+        failed_to_launch("s1", Some("w"), "no-workspace", None);
 
         let runs = store_now().runs();
         assert_eq!(runs.len(), 1);
@@ -723,7 +765,7 @@ mod tests {
     #[test]
     fn recording_off_records_no_failed_fire_either() {
         let _g = fresh(false);
-        failed_to_launch("s1", Some("w"), "no-workspace");
+        failed_to_launch("s1", Some("w"), "no-workspace", None);
         assert!(lines().is_empty());
     }
 }

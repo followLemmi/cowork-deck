@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AddProject } from "./AddProject";
 import { AgentsPage } from "./Agents";
+import { AutomationsPage } from "./AutomationsPage";
 import { Others } from "./Started";
 import { FilesOf } from "./attach";
 import { useNoStrayDrops } from "./drop-files";
@@ -61,6 +62,8 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "agents" }
+  /** `id`: one of them, or `new`. `run`: it is about to be run. */
+  | { at: "automations"; id?: string; run?: boolean }
   /** `from`: the list it was opened from. `source`: where to look, if not where one was last. */
   | { at: "work"; issue?: string; site?: string; from?: string; source?: { account: string; project: string; name: string } }
   | { at: "list"; id: string; fresh?: boolean }
@@ -213,6 +216,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "work": return { name: now?.name ?? p.source?.name ?? "Work", sign: <Icon name={now?.issue ? "issue" : "board"} /> };
       case "list": return { name: gathered.lists?.find((l) => l.id === p.id)?.name ?? "Overview", sign: <Icon name={p.id === FAVOURITES ? "star" : "checks"} /> };
       case "agents": return { name: "Agents", sign: <Icon name="tree" /> };
+      case "automations": return { name: "Automations", sign: <Icon name="clock" /> };
       case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
       case "new": return { name: p.several ? "Start several" : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
@@ -280,6 +284,7 @@ export function App({ deck, looking, wanted, seen }: {
               added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
+          : here.at === "automations" ? <AutomationsPage deck={deck} id={here.id} run={here.run} workspaces={known.workspaces} sessions={sessions} now={now} go={go} />
           : here.at === "work" ? null
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} several={several} />
           : here.at === "finished" ? <FinishedPlans go={go} />

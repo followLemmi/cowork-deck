@@ -55,6 +55,9 @@ pub struct Meta {
     /// It reviews the changes of the task its parent works on.
     #[serde(default)]
     pub review: bool,
+    /// The automation it is a run of, by its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
 }
 
 fn before_there_were_two() -> String {
