@@ -38,6 +38,8 @@ export interface CallFailed {
   message: string;
 }
 
+export interface Editor { id: string; name: string }
+
 export interface Host {
   /** Connect, or connect anew. Rejects with {@link NotAttached}. */
   attach(heard: (heard: Heard) => void): Promise<Core>;
@@ -53,6 +55,10 @@ export interface Host {
   forward(port: number): Promise<number>;
   /** Stop opening it here. */
   unforward(port: number): Promise<void>;
+  /** The code editors on this machine, the one to offer first. */
+  editors(): Promise<Editor[]>;
+  /** Open a file of this machine in one of them, with `folder` around it. */
+  edit(editor: string, folder: string, path: string, line: number): Promise<void>;
 }
 
 /** The text of whatever was thrown: one of the two above, or a defect. */

@@ -14,6 +14,7 @@ pub mod changes;
 pub mod copy;
 pub mod files;
 pub mod goals;
+pub mod look;
 pub mod profiles;
 pub mod queues;
 pub mod recipe;
@@ -473,20 +474,20 @@ impl Tasks {
         changes::patch(&self.copy_now(id)?, path, was)
     }
 
-    pub fn files(&self, id: &str) -> Result<Vec<String>, String> {
-        files::list(&self.get(id)?.copy)
-    }
-
-    pub fn read_file(&self, id: &str, path: &str) -> Result<String, String> {
-        files::read(&self.get(id)?.copy, path)
+    /// Where its files are.
+    pub fn root(&self, id: &str) -> Result<PathBuf, String> {
+        let root = PathBuf::from(self.get(id)?.copy.path);
+        if !root.join(".git").exists() {
+            return Err("The task's copy is gone, so there is no file to open.".into());
+        }
+        Ok(root)
     }
 
     pub fn write_file(&self, id: &str, path: &str, text: &str, from: &str) -> Result<files::Written, String> {
         let entry = self.entry(id)?;
         // The copy is not deleted from under it.
         let _hands = lock(&entry.hands);
-        let copy = lock(&entry.task).copy.clone();
-        files::write(&copy, path, text, from)
+        files::write(&self.root(id)?, path, text, from)
     }
 
     /// Set it down as done, and delete its copy unless there are changes in it that

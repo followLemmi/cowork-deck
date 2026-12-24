@@ -1,5 +1,5 @@
 /** A conversation with an agent, and the place to go on with it. */
-import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AskCard } from "./AskCard";
 import { Beside, useBeside } from "./Agents";
 import { ChangesPage } from "./ChangesPage";
@@ -7,6 +7,7 @@ import type { Place } from "./App";
 import type { Chat, Head, Mode } from "./chat";
 import { Within, type Attached } from "./attach";
 import { Composer } from "./Composer";
+import { OpenCode, pathIn } from "./code";
 import { addToDraft } from "./drafts";
 import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
@@ -147,6 +148,14 @@ const MODES: Record<Mode, readonly [string, string]> = {
   edits: ["Works freely in its copy", "It edits and runs what it needs in the task's own copy. What reaches beyond it goes by the project's rules."],
 };
 
+/** `does` by one identity, so that what was drawn with it need not be drawn again. */
+function useStable<A extends unknown[]>(does: ((...a: A) => void) | null) {
+  const now = useRef(does);
+  now.current = does;
+  const same = useCallback((...a: A) => now.current?.(...a), []);
+  return does ? same : null;
+}
+
 export function ChatPage({ deck, session: s, canTask, go }: {
   deck: Deck;
   session: Session;
@@ -203,6 +212,12 @@ export function ChatPage({ deck, session: s, canTask, go }: {
     || !!task && sessions.some((o) => o.task?.id === task.id && o.id !== s.id);
   const [beside, setBeside] = useBeside();
   const showing = several && beside && !changes;
+  /** The files it works on: of its task's copy while that is there, and of its project otherwise. */
+  const inCopy = task && standing?.here ? task : null;
+  const root = inCopy ? inCopy.copy.path : s.workspace?.path;
+  const openCode = (path?: string, line?: number) => { if (s.workspace) go({ at: "code", workspace: s.workspace.id, ...(inCopy ? { task: inCopy.id } : {}), path, line }); };
+  // An agent beside the first has a copy of its own, which is not looked through.
+  const openNamed = useStable(root && !s.agent ? (path: string, line?: number) => { const at = pathIn(root, s.cwd, path); if (at) openCode(at, line); } : null);
   const working = head && (head.busy || head.state === "working");
   return (
     <div className={`session chat ${showing ? "has-beside" : ""}`}>
@@ -236,15 +251,16 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           <Button className="square" aria-label="Agents of this run" title="Agents of this run" aria-pressed={beside} onClick={() => setBeside(!beside)}><Icon name="tree" /></Button>
         )}
         {s.workspace && !s.agent && <ToBrowser of={s.workspace} from={s.id} go={go} />}
+        {root && !s.agent && canTask && <Button className="square" aria-label="Code" title={inCopy ? "Files of its copy" : `Files of ${s.workspace!.name}`} onClick={() => openCode()}><Icon name="file" /></Button>}
         {inShell && <ShellToggle deck={deck} beside={inShell} />}
         {!task && !s.review && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
         {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
       </header>
       {changes && task ? (
-        <ChangesPage deck={deck} task={task.id} passes={task.round?.passes ?? []} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} send={(text) => send(text).then(() => seeChanges(false))} />
+        <ChangesPage deck={deck} task={task.id} passes={task.round?.passes ?? []} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} edit={(path) => openCode(path)} send={(text) => send(text).then(() => seeChanges(false))} />
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>
-          <Within value={s.id}><Blocks items={items} cwd={s.cwd} /></Within>
+          <Within value={s.id}><OpenCode value={canTask ? openNamed : null}><Blocks items={items} cwd={s.cwd} /></OpenCode></Within>
           {head && <Doing head={head} />}
           {task?.checked && task.round?.phase !== "checking" && <Checks checked={task.checked} />}
           {task?.round && !s.agent && <RoundCard deck={deck} task={task} round={task.round} open={open} see={() => seeChanges(true)} />}

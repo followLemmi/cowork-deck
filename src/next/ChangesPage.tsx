@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { adrift, commentOn, hunksOf, lineName, lineOf, messageFor, notesFrom, placeOf, unsent, type Changed, type Changes, type Comment, type Line, type Note, type Patch } from "./changes";
 import type { Deck } from "./deck";
-import { EditFile, OpenFile, unsaved } from "./EditFile";
+import { unsaved } from "./code";
 import { messageOf } from "./host";
 import type { Pass } from "./model";
 import { Button, Icon } from "./parts";
@@ -16,7 +16,7 @@ const OPEN = 12;
 
 /** Looked at again when the agent comes to rest, and now and then while it works. What
  *  was there stays until the next answer is. */
-function useChanges(deck: Deck, task: string, working: boolean, edited: boolean) {
+function useChanges(deck: Deck, task: string, working: boolean) {
   const [changes, set] = useState<Changes | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -36,8 +36,7 @@ function useChanges(deck: Deck, task: string, working: boolean, edited: boolean)
     };
     void look();
     return () => { left = true; clearTimeout(timer); };
-    // What a person edits changes it too.
-  }, [deck, task, working, edited]);
+  }, [deck, task, working]);
   return { changes, problem };
 }
 
@@ -200,7 +199,7 @@ function File({ deck, task, base, file, begin, comments, notes, keep, edit }: {
   );
 }
 
-export function ChangesPage({ deck, task, passes, session, working, uncommitted, here, send }: {
+export function ChangesPage({ deck, task, passes, session, working, uncommitted, here, edit, send }: {
   deck: Deck;
   task: string;
   /** Its reviews, for what they left on the lines. */
@@ -211,11 +210,12 @@ export function ChangesPage({ deck, task, passes, session, working, uncommitted,
   uncommitted: number;
   /** Its copy is there, so that files can be edited. */
   here: boolean;
+  /** To its files, or to one of them. */
+  edit: (path?: string) => void;
   /** Tell the agent, and go back to the conversation. */
   send: (text: string) => Promise<unknown>;
 }) {
-  const [editing, edit] = useState<string | null>(null);
-  const { changes, problem } = useChanges(deck, task, working, editing !== null);
+  const { changes, problem } = useChanges(deck, task, working);
   const [comments, set] = useState<Comment[]>(() => unsent.get(session) ?? []);
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -251,8 +251,7 @@ export function ChangesPage({ deck, task, passes, session, working, uncommitted,
   // A file that is back as it was has nowhere to show what was said about it.
   const gone = changes ? comments.filter((c) => !files.some((f) => f.path === c.path)) : [];
   const elsewhere = changes ? notes.all.filter((n) => !files.some((f) => f.path === n.finding.path)) : [];
-  if (editing !== null) return <EditFile key={editing} deck={deck} task={task} path={editing} close={() => edit(null)} />;
-  const left = here ? unsaved(task) : [];
+  const left = here ? unsaved({ task }) : [];
   return (
     <div className="page scroll changes">
       <div className="all">
@@ -287,7 +286,7 @@ export function ChangesPage({ deck, task, passes, session, working, uncommitted,
             ))}
           </section>
         )}
-        {here && <OpenFile deck={deck} task={task} open={edit} />}
+        {here && <p><Button look="edged" onClick={() => edit()}>All its files</Button></p>}
         {gone.length > 0 && (
           <section className="sheet file" aria-label="On files that are not changed any more">
             {gone.map((c, i) => (
