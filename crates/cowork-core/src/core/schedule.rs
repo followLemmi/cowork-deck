@@ -79,7 +79,10 @@ impl Core {
         // Nor does one that failed while starting: that run was opened and closed in
         // the journal by the launch itself, with the reason.
         if outcome != "launched" && outcome != FAILED_TO_START {
-            crate::run_journal::failed_to_launch(&skill_id, workspace_id.as_deref(), &outcome);
+            crate::run_journal::failed_to_launch(
+                &skill_id, workspace_id.as_deref(), &outcome,
+                crate::scheduler::overdue(occurrence_ms, chrono::Utc::now().timestamp_millis()),
+            );
         }
         Ok(())
     }

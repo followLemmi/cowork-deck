@@ -64,6 +64,8 @@ pub enum TickAction {
     Arm(NaiveDateTime),
     /// Emit a fire for this occurrence.
     Fire(NaiveDateTime),
+    /// It was missed, too long ago to be made up for. That is written down.
+    Skip(NaiveDateTime),
     /// Nothing owed.
     Idle,
 }
@@ -178,7 +180,21 @@ pub fn from_epoch_ms(ms: i64, version: u8) -> Option<NaiveDateTime> {
 /// occurrence; anything further behind was owed from a period when the app was
 /// closed or parked.
 pub fn is_catch_up(occurrence: NaiveDateTime, now: NaiveDateTime) -> bool {
-    (now - occurrence).num_seconds() > 120
+    (now - occurrence).num_seconds() > LATE_S
+}
+
+const LATE_S: i64 = 120;
+
+/// How late a run may still be made up for. A review of last night's work is wanted in
+/// the morning; one of last week's on a machine that was off since is not.
+const TOO_LATE: Duration = Duration::hours(12);
+
+/// The outcome of an occurrence that was missed and not made up for.
+pub const MISSED: &str = "missed";
+
+/// When a run was due, if that is long enough ago to be worth saying.
+pub fn overdue(occurrence_ms: i64, now_ms: i64) -> Option<i64> {
+    (now_ms - occurrence_ms > LATE_S * 1000).then_some(occurrence_ms)
 }
 
 /// Decide what to do with one scenario this tick.
@@ -201,6 +217,7 @@ pub fn decide(
     }
     match from_epoch_ms(run.last_attempt, run.version) {
         Some(dt) if dt >= occ => TickAction::Idle,
+        _ if now - occ >= TOO_LATE => TickAction::Skip(occ),
         _ => TickAction::Fire(occ),
     }
 }
@@ -268,6 +285,7 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
         let mut soonest: Option<NaiveDateTime> = None;
         let mut changed = false;
         let mut due = Vec::new();
+        let mut missed = Vec::new();
 
         for sk in &skills {
             // Not scheduled right now — off, or the schedule was removed. Clear
@@ -319,6 +337,17 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
                         preset: Some(fingerprint(&sched.preset)), version: SCHEDULE_STATE_VERSION });
                     changed = true;
                 }
+                TickAction::Skip(occ) => {
+                    let occurrence_ms = to_epoch_ms(occ);
+                    missed.push((sk.id.clone(), occurrence_ms));
+                    let prev_run = state.get(&sk.id).and_then(|r| r.last_run);
+                    state.insert(sk.id.clone(), ScheduleRun {
+                        last_attempt: occurrence_ms,
+                        last_run: prev_run,
+                        last_outcome: Some(MISSED.to_string()),
+                        preset: Some(fingerprint(&sched.preset)), version: SCHEDULE_STATE_VERSION });
+                    changed = true;
+                }
                 TickAction::Idle => {}
             }
             let nxt = next_occurrence(&sched.preset, now);
@@ -349,9 +378,13 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
                     "Could not save schedule state ({e}). \
                      Until this is fixed, scheduled scenarios will not fire."));
                 due.clear();
+                missed.clear();
             }
         }
 
+        for (skill, occurrence_ms) in missed {
+            crate::run_journal::failed_to_launch(&skill, None, MISSED, Some(occurrence_ms));
+        }
         for fire in due {
             events.schedule_fire(fire);
         }
@@ -396,6 +429,7 @@ mod tests {
                 defaults: Default::default(),
                 enabled: true,
             }),
+            works: false,
             pinned_by_migration: false,
         }
     }
@@ -788,6 +822,21 @@ mod tests {
     }
 
     /// Already handled this occurrence, next one is in the future.
+    /// Off over a weekend, a daily run is worth nothing by Monday noon. One is written
+    /// down as missed, and the next is on time.
+    #[test]
+    fn a_run_missed_by_twelve_hours_is_skipped_and_said() {
+        let p = SchedulePreset::Daily { hour: 9, minute: 0 };
+        let friday = run_at(&p, dt(2026, 7, 24, 9, 0));
+        let at = |h, m| decide(&p, Some(&friday), dt(2026, 7, 27, h, m));
+        assert_eq!(at(20, 59), TickAction::Fire(dt(2026, 7, 27, 9, 0)));
+        assert_eq!(at(21, 0), TickAction::Skip(dt(2026, 7, 27, 9, 0)));
+        assert_eq!(at(8, 0), TickAction::Skip(dt(2026, 7, 26, 9, 0)));
+        let now = 1_700_000_000_000;
+        assert_eq!(overdue(now - 60_000, now), None);
+        assert_eq!(overdue(now - 3_600_000, now), Some(now - 3_600_000));
+    }
+
     #[test]
     fn an_up_to_date_schedule_stays_idle() {
         let p = SchedulePreset::Daily { hour: 9, minute: 0 };

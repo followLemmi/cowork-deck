@@ -83,33 +83,70 @@ impl Deckd {
     }
 }
 
-/// The whole of "runs unattended": nobody is attached, the schedule came due while
-/// the machine was off, and the agent is started with its prompt filled in.
+/// Speaks as much of the protocol as a run needs: it writes down what it was asked and
+/// answers with it.
+const TALKING: &str = r#"#!/bin/sh
+echo $$ > "$HOME/pid"
+while read -r line; do case "$line" in
+  *'"initialize"'*) echo '{"type":"control_response","response":{"subtype":"success","request_id":"first","response":{}}}';;
+  *'"type":"user"'*)
+    printf '%s\n' "$line" >> "$HOME/asked"
+    echo '{"type":"system","subtype":"init","session_id":"sid"}'
+    echo '{"type":"assistant","message":{"content":[{"type":"text","text":"The build is fine."}]}}'
+    echo '{"type":"result","subtype":"success","is_error":false}';;
+esac; done
+"#;
+
+/// The whole of "runs unattended": nobody is attached, and two schedules came due while
+/// the machine was off. One is made up for, and one is too long ago.
 #[test]
-fn a_schedule_runs_with_no_client_attached_and_ends_with_the_daemon() {
+fn a_schedule_runs_with_no_client_attached_and_says_what_became_of_it() {
+    use chrono::Timelike;
+    let hour = 3_600_000_i64;
+    let now = chrono::Local::now();
+    // The hourly one was due three minutes ago, the daily one thirteen hours ago.
+    let long_ago = now - chrono::Duration::hours(13);
+    let last = now.timestamp_millis() - 100 * hour;
+    let hourly = (now.minute() + 57) % 60;
     let mut deckd = start(|home, dir| {
         let at = home.to_str().unwrap();
         let put = |name: &str, v: Value| std::fs::write(dir.join(name), v.to_string()).unwrap();
+        std::fs::write(home.join("claude"), TALKING).unwrap();
         put("workspaces.json", json!([{ "id": "w", "name": "w", "path": at, "color": "#fff" }]));
         put("skills.json", json!([{
             "id": "k", "name": "Nightly", "icon": "x", "prompt": "check {{what}}", "workspaceId": "w",
-            "schedule": { "preset": { "kind": "hourly", "minute": 0 }, "defaults": { "what": "the build" }, "enabled": true },
+            "schedule": { "preset": { "kind": "hourly", "minute": hourly }, "defaults": { "what": "the build" }, "enabled": true },
+        }, {
+            "id": "old", "name": "Morning", "icon": "x", "prompt": "wake up", "workspaceId": "w",
+            "schedule": { "preset": { "kind": "daily", "hour": long_ago.hour(), "minute": long_ago.minute() }, "defaults": {}, "enabled": true },
         }]));
         put("schedule_state.json", json!({
-            "k": { "lastAttempt": 1_700_000_000_000_i64, "lastRun": null, "lastOutcome": null, "preset": "hourly:0", "v": 2 },
+            "k": { "lastAttempt": last, "lastRun": null, "lastOutcome": null, "preset": format!("hourly:{hourly}"), "v": 2 },
+            "old": { "lastAttempt": last, "lastRun": null, "lastOutcome": null, "preset": format!("daily:{}:{}", long_ago.hour(), long_ago.minute()), "v": 2 },
         }));
     });
-    let asked = wait("the agent", || std::fs::read_to_string(deckd.home.path().join("asked")).ok());
-    assert_eq!(asked.trim(), "check the build");
+    let asked = wait("the agent", || std::fs::read_to_string(deckd.home.path().join("asked")).ok().filter(|s| s.ends_with('\n')));
+    assert!(asked.contains("check the build"), "{asked}");
     let pid: i32 = wait("its pid", || std::fs::read_to_string(deckd.home.path().join("pid")).ok()?.trim().parse().ok());
 
-    let all = deckd.call("list_sessions");
-    assert_eq!(all["sessions"].as_array().unwrap().len(), 1, "{all}");
-    assert_eq!(all["sessions"][0]["scheduledSkillId"], "k");
-    wait("the outcome", || (deckd.call("load_schedule_state")["k"]["lastOutcome"] == "launched").then_some(()));
+    let run = wait("the run to be over", || {
+        let all = deckd.call("list_automations");
+        Some(all[0]["last"].clone()).filter(|r| r["status"] == "ended")
+    });
+    assert_eq!((&run["trigger"], &run["result"], &run["cliKind"]), (&json!("schedule"), &json!("The build is fine."), &json!("claude")), "{run}");
+    let late = run["startedAt"].as_i64().unwrap() - run["due"].as_i64().expect("it ran late and says so");
+    assert!((2 * 60_000..5 * 60_000).contains(&late), "{late}");
 
-    let (ok, said) = deckd.run(&["status"]);
-    assert!(ok && said.contains("is running") && said.contains("agent"), "{said}");
+    let all = deckd.call("list_conversations");
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    assert_eq!((&all[0]["automation"], &all[0]["title"], &all[0]["session"]), (&json!("k"), &json!("Nightly"), &run["sessionId"]));
+
+    let all = deckd.call("list_automations");
+    let missed = &all[1]["last"];
+    assert_eq!((&missed["status"], &missed["reason"], &missed["sessionId"]), (&json!("failed-to-launch"), &json!("missed"), &Value::Null), "{missed}");
+    assert!(all[1]["nextMs"].as_i64().unwrap() > now.timestamp_millis() && missed["due"].as_i64().unwrap() < now.timestamp_millis() - 12 * hour);
+    let state = deckd.call("load_schedule_state");
+    assert_eq!((&state["k"]["lastOutcome"], &state["old"]["lastOutcome"]), (&json!("launched"), &json!("missed")));
 
     unsafe { libc::kill(deckd.child.id() as i32, libc::SIGTERM) };
     assert!(wait("it to stop", || deckd.child.try_wait().unwrap()).success());

@@ -14,6 +14,7 @@ export const OUTCOME_TEXT: Record<string, string> = {
   "no-local-path": "the workspace has no folder on this machine",
   "claude-not-found": "Claude Code was not found",
   "failed-to-start": "the session did not start",
+  missed: "the machine was off, and more than twelve hours had passed",
 };
 
 /** What a row says a run ended as.

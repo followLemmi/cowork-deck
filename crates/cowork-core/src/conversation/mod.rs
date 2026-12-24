@@ -42,6 +42,7 @@ pub mod machine;
 pub mod model;
 pub mod plan;
 mod reviews;
+mod runs;
 mod process;
 pub mod queue;
 mod stages;
@@ -176,6 +177,8 @@ struct Beginning {
     runs: Option<(Arc<dyn Runtime>, Option<String>)>,
     /// It reviews a task's changes. See [`reviews`].
     review: bool,
+    /// The automation it is a run of. See [`runs`].
+    automation: Option<String>,
 }
 
 pub struct Conversation {
@@ -469,7 +472,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None })
+        self.begin(Beginning { title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None })
     }
 
     /// Where a workspace is on this machine.
@@ -483,7 +486,7 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs, review } = new;
+        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation } = new;
         let (runtime, profile) = match runs {
             Some(runs) => runs,
             None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
@@ -511,6 +514,7 @@ impl Conversations {
             worked_ms: 0,
             model: None,
             review,
+            automation,
         };
         let c = Conversation::new(&self.shared, meta, runtime);
         {
@@ -560,6 +564,7 @@ impl Conversations {
     fn forget(&self, session: &str) -> Result<(), WireError> {
         let c = self.get(session)?;
         self.shared.browsers.forget_agent(session);
+        crate::run_journal::finish(session, crate::runs::RunStatus::Interrupted, None, Some("its session was removed".into()));
         let pids = {
             let mut st = lock(&c.state);
             st.removed = true;
@@ -635,6 +640,7 @@ fn tend(all: Weak<Conversations>) {
         let mut rested = HashSet::new();
         for c in all.each() {
             c.tend(Instant::now());
+            c.note_run();
             let mut st = lock(&c.state);
             if std::mem::take(&mut st.rested) {
                 rested.extend(st.meta.work.as_ref().map(|w| w.task.clone()));
@@ -791,6 +797,7 @@ impl State {
             parent_on: self.meta.origin.as_ref().and_then(|o| o.machine.clone()),
             spent: self.meta.spent,
             review: self.meta.review,
+            automation: self.meta.automation.clone(),
             unread: self.meta.queue.iter().filter(|q| q.from.is_some()).map(|q| q.id.clone()).collect(),
         }
     }
