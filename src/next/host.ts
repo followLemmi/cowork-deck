@@ -49,6 +49,8 @@ export interface Host {
   open(url: string): void;
   /** Draw everything in the window `by` times as large. */
   zoom(by: number): void;
+  /** Say on the dock or the taskbar how many sessions need the person. */
+  badge(count: number): void;
   /** Tell the person outside the window, and whether they clicked on it. Resolves when
    *  the notification is gone, which may be hours later. */
   notify(title: string, body: string): Promise<boolean>;

@@ -684,9 +684,15 @@ export function newestRuns(sessions: Session[]): Session[] {
   return sessions.filter((s) => !s.automation || !!s.task || s.status === "needsYou" || s.status === "working" || s.startedMs === newest.get(s.automation));
 }
 
-/** How many sessions wait for a person, whatever the reason. */
-export function waitingFor(sessions: Session[]): number {
-  return sessions.filter((s) => s.status === "needsYou" || s.status === "failed").length;
+/** Those that wait for a person. A review that failed is its task's to tell of. */
+export function wanting(sessions: Session[]): Session[] {
+  return newestRuns(sessions).filter((s) => s.status === "needsYou" || (s.status === "failed" && !s.review));
+}
+
+/** The one to look at next, going round from the one on the screen. */
+export function nextWanting(sessions: Session[], on: string | null): Session | null {
+  const all = wanting(sessions);
+  return all[(all.findIndex((s) => s.id === on) + 1) % all.length] ?? null;
 }
 
 /** "just now", "12 min", "3 h", "5 days". */

@@ -267,6 +267,12 @@ fn deck_zoom(window: tauri::WebviewWindow, by: f64) -> Result<(), String> {
     window.set_zoom(by.clamp(0.5, 3.0)).map_err(|e| e.to_string())
 }
 
+/// How many sessions need the person, on the dock or the taskbar. None is no number.
+#[tauri::command]
+fn deck_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), String> {
+    window.set_badge_count((count > 0).then_some(i64::from(count))).map_err(|e| e.to_string())
+}
+
 /// Run the new window until it is closed. The sessions go on without it.
 pub fn run(mut context: tauri::Context) {
     for window in &mut context.config_mut().app.windows {
@@ -287,7 +293,7 @@ pub fn run(mut context: tauri::Context) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Deck::default())
-        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward, deck_notify, deck_editors, deck_edit, deck_zoom])
+        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward, deck_notify, deck_editors, deck_edit, deck_zoom, deck_badge])
         .run(context)
         .expect("error while running cowork-deck");
 }

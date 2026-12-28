@@ -556,6 +556,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const attached = new Map<string, { file: Attached; data: string }>();
   const named = (ids: unknown) => ((ids ?? []) as string[]).map((id) => attached.get(id)!.file);
   let always: boolean | null = null;
+  let recorded = true;
   const notes: { of: string; job: string; state: NonNullable<NoteOf["last"]>["state"]; upto: number }[] = [];
   /** A note is of the task, whichever of its agents it is asked for beside. */
   const noteSubject = (session: string) => get(session).head.task ?? session;
@@ -722,9 +723,14 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       setTimeout(() => { note.state = "done"; tell("memory://changed", null); }, 2500);
       return noteOf(String(session));
     },
-    load_ui_state: () => ({ captureOnClose: always }),
+    load_ui_state: () => ({ captureOnClose: always, recordScenarioRuns: recorded }),
     memory_forget_capture_answer() { always = null; return null; },
-    save_ui_state({ ui }) { always = (ui as { captureOnClose: boolean }).captureOnClose; return null; },
+    save_ui_state({ ui }) {
+      const to = ui as { captureOnClose?: boolean; recordScenarioRuns?: boolean };
+      always = to.captureOnClose ?? always;
+      recorded = to.recordScenarioRuns ?? recorded;
+      return null;
+    },
     memory_read_note: ({ file }) => ({ path: file, markdown: NOTE }),
     look_at_task: ({ task }) => tasks.get(String(task))!.standing,
     finish_task({ task }) {
