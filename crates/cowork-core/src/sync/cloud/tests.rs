@@ -262,6 +262,7 @@ fn a_removed_machine_hears_nothing_new_and_the_rest_go_on() {
 fn a_code_is_for_one_machine_and_the_recovery_key_for_whoever_lost_all() {
     on_each(|server| {
         let (mut a, recovery) = Desk::first(server, "desktop");
+        a.member.set_every(true).unwrap();
         a.put("plans.json", "[]");
         a.sync(server);
         let code = a.member.code(server).unwrap();
@@ -278,6 +279,7 @@ fn a_code_is_for_one_machine_and_the_recovery_key_for_whoever_lost_all() {
         a.put("plans.json", "[1]");
         a.sync(server);
         let mut back = Desk::next(server, &Door::read(&recovery.to_string()).unwrap(), "new");
+        back.member.set_every(true).unwrap();
         back.sync(server);
         assert_eq!(back.get("plans.json").as_deref(), Some("[1]"));
 

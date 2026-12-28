@@ -62,12 +62,13 @@ impl Daemon {
         }
     }
 
-    /// Let in a machine this one reaches, with a code nobody has to type.
+    /// Let in a machine this one reaches, with a code nobody has to type. It shares nothing
+    /// of its own until somebody chooses that there.
     pub(super) fn add_to_vault(&self, machine: &str) -> Result<(), String> {
         let far = self.conversations.far();
         let machine = far.machine(machine)?;
         let code = self.core.invite_to_vault()?;
-        far.call(&machine, "join_vault", json!({ "code": code, "every": self.core.shares_every()? })).map_err(|e| e.to_string())?;
+        far.call(&machine, "join_vault", json!({ "code": code, "every": false })).map_err(|e| e.to_string())?;
         Ok(())
     }
 }
