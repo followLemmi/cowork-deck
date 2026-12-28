@@ -1576,3 +1576,60 @@ async fn a_run_that_may_change_code_is_a_task_and_leaves_no_empty_copy() {
     let no_project = deck.all.begin_run(&sk, None, "hello".into(), String::new(), "s".into());
     assert!(no_project.is_err());
 }
+
+/// What waits for its note, as `[who]` and words.
+fn waits_for_a_note(deck: &Deck) -> Vec<(String, String)> {
+    let jobs = crate::memory::queue::Queue::new(deck.dir.path().to_path_buf()).jobs();
+    jobs.into_iter().map(|j| {
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&j.transcript_path).unwrap()).unwrap();
+        (j.session_id, kept["text"].as_str().unwrap().replace('\n', " "))
+    }).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_task_leaves_one_note_whatever_runtime_worked_on_it() {
+    let (deck, _dir) = codex();
+    let (c, task) = deck.task(None, "make it fast");
+    rest(&c).await;
+    let session = c.session();
+    let of = deck.all.note_of(&session).unwrap();
+    assert_eq!((of.not, of.always, of.fresh, of.last), (None, None, true, None));
+    deck.all.finish_task(&task.id).unwrap();
+    assert!(waits_for_a_note(&deck).is_empty(), "nobody agreed to it");
+
+    let of = deck.all.leave_note(&session).unwrap();
+    assert!(!of.fresh && of.last.is_some_and(|l| l.state == crate::memory::queue::JobState::Queued));
+    let first = "[about] make it fast  [person] make it fast  [agent] hello";
+    assert_eq!(waits_for_a_note(&deck), [(task.id.clone(), first.to_string())]);
+    deck.all.leave_note(&session).unwrap();
+    assert_eq!(waits_for_a_note(&deck).len(), 1, "it has nothing new to tell");
+
+    // From here on every one, and only what is new of this one.
+    deck.all.shared.core.save_ui_state(&crate::model::UiStatePatch { capture_on_close: Some(true), ..Default::default() }).unwrap();
+    c.send("and small".into(), false).unwrap();
+    rest(&c).await;
+    deck.all.finish_task(&task.id).unwrap();
+    assert_eq!(waits_for_a_note(&deck)[1].1, "[about] make it fast  [person] and small  [agent] hello");
+    deck.all.finish_task(&task.id).unwrap();
+    assert_eq!(waits_for_a_note(&deck).len(), 2);
+
+    // What was said goes to the service of the one that writes it, so the rules hold for it.
+    let rules = crate::work::rules::Rules { runtimes: vec!["codex".into()], ..Default::default() };
+    deck.all.save_rules("w", rules).unwrap();
+    assert!(deck.all.note_of(&session).unwrap().not.unwrap().contains("do not let Claude Code"));
+    assert!(deck.all.leave_note(&session).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_can_leave_a_note_and_go() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let c = deck.chat("one");
+    rest(&c).await;
+    deck.all.leave_note(&c.session()).unwrap();
+    deck.all.remove(&c.session()).unwrap();
+    assert_eq!(waits_for_a_note(&deck)[0].1, "[about] one  [person] one  [agent] hello");
+
+    let nowhere = deck.start("one");
+    rest(&nowhere).await;
+    assert!(deck.all.note_of(&nowhere.session()).unwrap().not.unwrap().contains("no project"));
+}

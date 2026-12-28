@@ -6,7 +6,6 @@
 
 use super::chat::Verdict;
 use super::log::Log;
-use crate::work::profiles::Profile;
 use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Spent, Start};
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
@@ -17,44 +16,36 @@ const GATE: &str = "gate";
 /// The name of our hook after a command, which says it is over.
 const RAN: &str = "ran";
 
-/// How it is started, after the program's name. `told` is from
-/// [`super::instructions::instructions`].
-fn args(told: String, memory: Vec<String>, tools: Option<&(String, Vec<String>)>, settings: Option<String>, resume: Option<&str>, profile: Option<&Profile>) -> Vec<String> {
+/// How it is started, after the program's name.
+fn args(start: &Start) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
         "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
         // What its agent may do unasked is our hook's to say, and it stands above this.
         "--permission-mode", "default",
     ].map(String::from).into();
-    if let Some(model) = profile.and_then(|p| p.model.as_deref()) {
+    if let Some(model) = start.profile.and_then(|p| p.model.as_deref()) {
         args.extend(["--model".into(), model.into()]);
     }
-    // Only the last of two such prompts is taken, so they go in one.
-    let mut prompt = told;
-    let mut memory = memory.into_iter();
-    while let Some(arg) = memory.next() {
-        if arg == "--append-system-prompt" {
-            prompt.push_str("\n\n");
-            prompt.push_str(&memory.next().unwrap_or_default());
-        } else {
-            args.push(arg);
-        }
+    let mut servers = serde_json::Map::new();
+    if let Some(memory) = &start.memory {
+        servers.insert(crate::memory::SERVER.into(), json!({ "command": memory.program, "args": memory.args }));
     }
-    if let Some((program, given)) = tools {
+    if let Some((program, given)) = &start.tools {
         // Longer than a call that waits for sessions ever takes.
-        let server = json!({ "command": program, "args": given, "timeout": 3_600_000 });
-        // Beside the memory's, which is one more value of the same flag.
-        if args.len() < 2 || args[args.len() - 2] != "--mcp-config" {
-            args.push("--mcp-config".into());
-        }
-        args.push(json!({ "mcpServers": { super::spawn::SERVER: server } }).to_string());
+        servers.insert(super::spawn::SERVER.into(), json!({ "command": program, "args": given, "timeout": 3_600_000 }));
     }
-    // After the memory's `--mcp-config`, which takes everything up to the next flag.
-    args.extend(["--append-system-prompt".into(), prompt]);
-    if let Some(settings) = settings {
-        args.extend(["--settings".into(), settings]);
+    // Beside the person's own, which `--strict-mcp-config` would switch off. It takes
+    // everything up to the next flag.
+    if !servers.is_empty() {
+        args.extend(["--mcp-config".into(), json!({ "mcpServers": servers }).to_string()]);
     }
-    if let Some(session) = resume {
+    args.extend(["--append-system-prompt".into(), start.instructions.clone()]);
+    if let Some(command) = &start.recall {
+        let settings = json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": command }] }] } });
+        args.extend(["--settings".into(), settings.to_string()]);
+    }
+    if let Some(session) = start.resume {
         args.extend(["--resume".into(), session.into()]);
     }
     args
@@ -200,9 +191,7 @@ impl Runtime for ClaudeCode {
     }
 
     fn open(&self, start: &Start) -> Result<Opened, String> {
-        let memory = crate::memory::session_args(start.workspace);
-        let args = args(start.instructions.clone(), memory, start.tools.as_ref(), recall(start.core, start.session, start.workspace), start.resume, start.profile);
-        Ok(Opened { args, link: Box::<Reader>::default(), door: None })
+        Ok(Opened { args: args(start), link: Box::<Reader>::default(), door: None })
     }
 
     fn endpoint(&self, address: &str) -> Vec<(String, String)> {
@@ -228,16 +217,6 @@ impl Runtime for ClaudeCode {
     fn forgotten(&self, complaint: &str) -> bool {
         forgotten(complaint)
     }
-}
-
-/// The hook that adds what memory has on a message to it. See
-/// [`crate::hooks::build_settings_json`].
-fn recall(core: &crate::core::Core, session: &str, workspace: Option<&str>) -> Option<String> {
-    if core.listener_port == 0 {
-        return None;
-    }
-    let command = crate::hooks::memory_command(&core.reporter_path, core.listener_port, session, workspace);
-    Some(json!({ "hooks": { "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": command }] }] } }).to_string())
 }
 
 /// What has to be remembered between two messages.
@@ -606,6 +585,7 @@ fn subagent(title: Option<String>, agent_type: Option<String>) -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::work::profiles::Profile;
 
     /// Three turns recorded from Claude Code 2.1.353, with ids, paths and figures
     /// taken out: two files read and a question, a subagent and a refused command,
@@ -703,15 +683,19 @@ mod tests {
         assert!(!log.subagent_running());
     }
 
+    fn memory() -> crate::memory::Server {
+        crate::memory::Server { program: "/app/cowork_memory".into(), args: vec!["mcp".into()] }
+    }
+
     #[test]
-    fn the_two_prompts_are_one_and_nothing_is_taken_for_a_server() {
-        let memory = ["--mcp-config", "{}", "--append-system-prompt", "Remember."].map(String::from).to_vec();
-        let args = args(super::super::instructions::instructions(None, ""), memory, None, None, Some("abc"), None);
+    fn all_it_is_told_is_one_prompt_and_nothing_is_taken_for_a_server() {
+        let instructions = super::super::instructions::instructions(None, "", true);
+        let args = args(&Start { instructions, memory: Some(memory()), resume: Some("abc"), ..Start::default() });
         assert_eq!(args.iter().filter(|a| *a == "--append-system-prompt").count(), 1);
         assert!(args.windows(2).any(|w| w == ["--permission-mode", "default"]));
         assert!(!args.iter().any(|a| a == "--model"));
         let at = args.iter().position(|a| a == "--append-system-prompt").unwrap();
-        assert!(args[at + 1].contains(super::super::instructions::CHAT) && args[at + 1].contains("Remember."));
+        assert!(args[at + 1].contains(super::super::instructions::CHAT) && args[at + 1].contains("search_memory"));
         let servers = args.iter().position(|a| a == "--mcp-config").unwrap();
         assert!(args[servers + 2].starts_with("--"));
         assert_eq!(args[args.len() - 2..], ["--resume", "abc"]);
@@ -720,7 +704,7 @@ mod tests {
     #[test]
     fn a_profile_chooses_the_model_and_the_endpoint() {
         let profile = Profile { name: "Work".into(), model: Some("claude-sonnet-5-5".into()), ..Profile::default() };
-        let args = args(super::super::instructions::instructions(None, ""), Vec::new(), None, None, None, Some(&profile));
+        let args = args(&Start { profile: Some(&profile), ..Start::default() });
         assert!(args.windows(2).any(|w| w == ["--model", "claude-sonnet-5-5"]));
         assert_eq!(ClaudeCode.endpoint("https://llm.example.com"), [("ANTHROPIC_BASE_URL".to_string(), "https://llm.example.com".to_string())]);
     }
@@ -757,19 +741,18 @@ mod tests {
     }
 
     #[test]
-    fn the_deck_s_tools_go_beside_the_memory_s_in_one_flag() {
-        let tools = ("/app/cowork_report".to_string(), vec!["tools".to_string(), "4100".into(), "word".into()]);
-        let memory: Vec<String> = ["--mcp-config", "{\"m\":1}", "--append-system-prompt", "Remember."].map(String::from).into();
-        let with = args("Told.".into(), memory, Some(&tools), None, None, None);
+    fn the_deck_s_tools_and_the_memory_s_go_beside_the_person_s_own() {
+        let tools = Some(("/app/cowork_report".to_string(), vec!["tools".to_string(), "4100".into(), "word".into()]));
+        let with = args(&Start { memory: Some(memory()), tools: tools.clone(), ..Start::default() });
         let at = with.iter().position(|a| a == "--mcp-config").unwrap();
-        assert_eq!(with.iter().filter(|a| *a == "--mcp-config").count(), 1);
-        assert_eq!(with[at + 1], "{\"m\":1}");
-        let server: Value = serde_json::from_str(&with[at + 2]).unwrap();
-        assert_eq!(server["mcpServers"]["cowork"]["args"], json!(["tools", "4100", "word"]));
-        assert_eq!(with[at + 3], "--append-system-prompt");
-        let alone = args("Told.".into(), Vec::new(), Some(&tools), None, None, None);
-        assert!(alone.windows(2).any(|w| w[0] == "--mcp-config" && w[1].contains("cowork_report")));
-        assert!(!args("Told.".into(), Vec::new(), None, None, None, None).contains(&"--mcp-config".to_string()));
+        let servers: Value = serde_json::from_str(&with[at + 1]).unwrap();
+        assert_eq!(servers["mcpServers"]["cowork"]["args"], json!(["tools", "4100", "word"]));
+        assert_eq!(servers["mcpServers"]["cowork-memory"], json!({ "command": "/app/cowork_memory", "args": ["mcp"] }));
+        assert_eq!(with[at + 2], "--append-system-prompt");
+        assert!(!with.iter().any(|a| a == "--strict-mcp-config" || a == "--settings"));
+        assert!(!args(&Start::default()).contains(&"--mcp-config".to_string()));
+        let recalls = args(&Start { recall: Some("ask memory".into()), ..Start::default() });
+        assert!(recalls.windows(2).any(|w| w[0] == "--settings" && w[1].contains("UserPromptSubmit") && w[1].contains("ask memory")));
     }
 
     #[test]

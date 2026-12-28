@@ -19,7 +19,6 @@ use super::door::Door;
 use super::log::Log;
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Spent, Start};
-use crate::work::profiles::Profile;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -28,6 +27,12 @@ use std::path::Path;
 const PATIENCE: u64 = 24 * 60 * 60;
 /// The provider a profile's endpoint and key make, by our name for it.
 const PROVIDER: &str = "cowork";
+/// [`crate::memory::SERVER`] as it is called here: this makes `_` of a `-` in some of the
+/// names it says.
+const MEMORY: &str = "cowork_memory";
+/// How long it waits for what memory has on a message, in seconds. The command gives up
+/// before that.
+const RECALL: u64 = 10;
 /// What it uses with a key and no other endpoint.
 const OPENAI: &str = "https://api.openai.com/v1";
 
@@ -48,7 +53,7 @@ impl Runtime for Codex {
 
     fn capabilities(&self) -> Capabilities {
         // Its subagents are turned off, since nothing here shows them yet.
-        Capabilities { resume: true, interrupt: true, gate: true, asks: false, ran: true, subagents: false, memory: false }
+        Capabilities { resume: true, interrupt: true, gate: true, asks: false, ran: true, subagents: false, memory: true }
     }
 
     fn locate(&self) -> Option<(String, Vec<(String, String)>)> {
@@ -60,12 +65,12 @@ impl Runtime for Codex {
 
     fn open(&self, start: &Start) -> Result<Opened, String> {
         // It is what keeps the agent to the rules, so without it there is none.
-        if !Path::new(&start.core.reporter_path).is_file() {
+        if !Path::new(start.reporter).is_file() {
             return Err("Codex cannot be held to the rules here: cowork_report, which comes with cowork-deck, is missing.".into());
         }
         let door = Door::open().map_err(|e| format!("Codex cannot be held to the rules here: {e}."))?;
-        let command = door.command(&start.core.reporter_path);
-        let args = args(&command, start.tools.as_ref(), start.profile);
+        let command = door.command(start.reporter);
+        let args = args(&command, start);
         Ok(Opened { args, link: Box::new(Talk::new(command, start)), door: Some(door) })
     }
 
@@ -101,17 +106,26 @@ fn toml(text: &str) -> String {
     Value::from(text).to_string()
 }
 
-fn args(command: &str, tools: Option<&(String, Vec<String>)>, profile: Option<&Profile>) -> Vec<String> {
+fn args(command: &str, start: &Start) -> Vec<String> {
+    let server = |name: &str, program: &str, given: &[String], more: &str| {
+        let given = given.iter().map(|a| toml(a)).collect::<Vec<_>>().join(",");
+        format!("mcp_servers.{name}={{command={},args=[{given}]{more}}}", toml(program))
+    };
     let mut set = vec![
         format!("hooks.PreToolUse=[{{hooks=[{{type=\"command\",command={},timeout={PATIENCE},onFailure=\"block\"}}]}}]", toml(command)),
         "features.multi_agent=false".to_string(),
     ];
-    if let Some((program, given)) = tools {
-        let given = given.iter().map(|a| toml(a)).collect::<Vec<_>>().join(",");
-        // Longer than a call that waits for sessions ever takes.
-        set.push(format!("mcp_servers.{}={{command={},args=[{given}],tool_timeout_sec=3600}}", super::spawn::SERVER, toml(program)));
+    if let Some(recall) = &start.recall {
+        set.push(format!("hooks.UserPromptSubmit=[{{hooks=[{{type=\"command\",command={},timeout={RECALL}}}]}}]", toml(recall)));
     }
-    if let Some(p) = profile.filter(|p| p.endpoint.is_some() || p.credential.is_some()) {
+    if let Some(memory) = &start.memory {
+        set.push(server(MEMORY, &memory.program, &memory.args, ""));
+    }
+    if let Some((program, given)) = &start.tools {
+        // Longer than a call that waits for sessions ever takes.
+        set.push(server(super::spawn::SERVER, program, given, ",tool_timeout_sec=3600"));
+    }
+    if let Some(p) = start.profile.filter(|p| p.endpoint.is_some() || p.credential.is_some()) {
         let key = p.credential.as_ref().map(|c| format!(",env_key={}", toml(&c.variable))).unwrap_or_default();
         set.push(format!("model_provider={}", toml(PROVIDER)));
         set.push(format!(
@@ -125,6 +139,8 @@ fn args(command: &str, tools: Option<&(String, Vec<String>)>, profile: Option<&P
 struct Talk {
     /// Our hook, as it is to be found in its list of them.
     command: String,
+    /// And the one that is asked what memory has on a message.
+    recall: Option<String>,
     cwd: String,
     task: bool,
     resume: Option<String>,
@@ -155,6 +171,7 @@ impl Talk {
     fn new(command: String, start: &Start) -> Talk {
         Talk {
             command,
+            recall: start.recall.clone(),
             cwd: start.cwd.into(),
             task: start.task,
             resume: start.resume.map(String::from),
@@ -213,9 +230,16 @@ impl Talk {
     }
 
     /// The conversation begun or gone on with, now that it is known to have our hook.
-    fn begin(&self, key: &str, hash: &str) -> Value {
-        // The hook once more: its trust alone is taken for none.
+    /// Each hook by what it calls it, with its hash. Without the one that
+    /// recalls, it only has to look things up itself.
+    fn begin(&self, (key, hash): (&str, &str), recalls: Option<(&str, &str)>) -> Value {
+        // The hooks once more: their trust alone is taken for none.
         let hook = json!({ "type": "command", "command": self.command, "timeout": PATIENCE, "onFailure": "block" });
+        let mut hooks = json!({ "PreToolUse": [{ "hooks": [hook] }], "state": { key: { "trusted_hash": hash } } });
+        if let (Some(command), Some((key, hash))) = (&self.recall, recalls) {
+            hooks["UserPromptSubmit"] = json!([{ "hooks": [{ "type": "command", "command": command, "timeout": RECALL }] }]);
+            hooks["state"][key] = json!({ "trusted_hash": hash });
+        }
         let mut params = json!({
             "cwd": self.cwd,
             "approvalPolicy": "untrusted",
@@ -223,7 +247,7 @@ impl Talk {
             // A task's agent may do what the hook lets it, as with any other runtime.
             "sandbox": if self.task { "danger-full-access" } else { "read-only" },
             "developerInstructions": self.instructions,
-            "config": { "hooks": { "PreToolUse": [{ "hooks": [hook] }], "state": { key: { "trusted_hash": hash } } } },
+            "config": { "hooks": hooks },
         });
         if let Some(model) = &self.model {
             params["model"] = json!(model);
@@ -260,10 +284,13 @@ impl Talk {
                 request("hooks", "hooks/list", json!({ "cwds": [self.cwd] })),
             ]),
             ("hooks", None) => {
-                let all = m["result"]["data"].as_array().into_iter().flatten().flat_map(|d| d["hooks"].as_array().into_iter().flatten());
-                let ours = all.into_iter().find(|h| h["command"] == *self.command && h["enabled"] != false);
-                match ours.and_then(|h| Some((h["key"].as_str()?, h["currentHash"].as_str()?))) {
-                    Some((key, hash)) => Heard::Tell(vec![self.begin(key, hash)]),
+                let known = |command: &str| {
+                    let mut all = m["result"]["data"].as_array().into_iter().flatten().flat_map(|d| d["hooks"].as_array().into_iter().flatten());
+                    let h = all.find(|h| h["command"] == *command && h["enabled"] != false)?;
+                    Some((h["key"].as_str()?, h["currentHash"].as_str()?))
+                };
+                match known(&self.command) {
+                    Some(gate) => Heard::Tell(vec![self.begin(gate, self.recall.as_deref().and_then(known))]),
                     None => failed("this Codex does not run cowork-deck's hook, so it cannot be held to the rules. \
                         Update it, and see that hooks are not turned off in its config.toml.".into()),
                 }
@@ -594,6 +621,7 @@ fn in_our_words(tool: &str, input: &Value, cwd: &Path) -> (String, Value) {
         "list_mcp_resources" | "list_mcp_resource_templates" => ("ListMcpResourcesTool".into(), input.clone()),
         "read_mcp_resource" => ("ReadMcpResourceTool".into(), input.clone()),
         "request_user_input" => ("AskUserQuestion".into(), input.clone()),
+        _ if tool.starts_with(&format!("mcp__{MEMORY}__")) => (tool.replacen(MEMORY, crate::memory::SERVER, 1), input.clone()),
         _ => (tool.into(), input.clone()),
     }
 }
@@ -617,7 +645,7 @@ fn only_a_shell(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::work::profiles::{Credential, Source};
+    use crate::work::profiles::{Credential, Profile, Source};
 
     #[test]
     fn a_patch_is_an_edit_of_every_file_it_touches() {
@@ -641,16 +669,42 @@ mod tests {
 
     #[test]
     fn a_profile_with_an_endpoint_or_a_key_is_a_provider_of_its_own() {
-        assert!(!args("hook", None, None).iter().any(|a| a.contains("model_provider")));
+        let args = |tools: Option<(String, Vec<String>)>, profile: Option<&Profile>| args("hook", &Start { tools, profile, ..Start::default() });
+        assert!(!args(None, None).iter().any(|a| a.contains("model_provider")));
         let tools = ("/app/cowork_report".to_string(), vec!["tools".to_string(), "4100".into(), "word".into()]);
-        assert_eq!(args("hook", Some(&tools), None).last().unwrap(),
+        assert_eq!(args(Some(tools), None).last().unwrap(),
             r#"mcp_servers.cowork={command="/app/cowork_report",args=["tools","4100","word"],tool_timeout_sec=3600}"#);
         let key = Credential { variable: "KEY".into(), from: Source::Variable { name: "X".into() } };
         let profile = Profile { name: "My \"own\"".into(), endpoint: Some("https://llm.example.com/v1".into()), credential: Some(key.clone()), ..Profile::default() };
-        assert_eq!(args("hook", None, Some(&profile)).last().unwrap(),
+        assert_eq!(args(None, Some(&profile)).last().unwrap(),
             r#"model_providers.cowork={name="My \"own\"",base_url="https://llm.example.com/v1",wire_api="responses",env_key="KEY"}"#);
         let profile = Profile { endpoint: None, credential: Some(key), ..profile };
-        assert!(args("hook", None, Some(&profile)).last().unwrap().contains(OPENAI));
+        assert!(args(None, Some(&profile)).last().unwrap().contains(OPENAI));
+    }
+
+    #[test]
+    fn memory_reaches_it_and_is_known_by_our_names() {
+        let memory = crate::memory::Server { program: "/app/cowork_memory".into(), args: vec!["--root".into(), "/a \"b\"".into(), "mcp".into()] };
+        let start = Start { reporter: "/app/cowork_report", memory: Some(memory), recall: Some("ask memory".into()), ..Start::default() };
+        let args = args("hook", &start);
+        assert!(args.contains(&r#"mcp_servers.cowork_memory={command="/app/cowork_memory",args=["--root","/a \"b\"","mcp"]}"#.to_string()), "{args:?}");
+        assert!(args.contains(&r#"hooks.UserPromptSubmit=[{hooks=[{type="command",command="ask memory",timeout=10}]}]"#.to_string()), "{args:?}");
+        let (tool, input) = in_our_words("mcp__cowork_memory__search_memory", &json!({ "query": "x" }), Path::new("/w"));
+        assert_eq!(super::super::chat::may(&tool, &input), Verdict::Yes);
+
+        // It is trusted to run both, or only the one that keeps it to the rules.
+        let hooks = |all: Value| {
+            let mut talk = Talk::new("hook".into(), &start);
+            let heard = talk.answered(&json!({ "id": "hooks", "result": { "data": [{ "hooks": all }] } }));
+            let Heard::Tell(said) = heard else { panic!("{heard:?}") };
+            said[0]["params"]["config"]["hooks"].clone()
+        };
+        let gate = json!({ "key": "g", "currentHash": "1", "command": "hook" });
+        let both = hooks(json!([gate, { "key": "m", "currentHash": "2", "command": "ask memory" }]));
+        assert_eq!(both["state"], json!({ "g": { "trusted_hash": "1" }, "m": { "trusted_hash": "2" } }));
+        assert_eq!(both["UserPromptSubmit"][0]["hooks"][0]["command"], "ask memory");
+        let one = hooks(json!([gate]));
+        assert_eq!((one["state"].as_object().unwrap().len(), one["UserPromptSubmit"].is_null()), (1, true));
     }
 
     #[test]
@@ -667,7 +721,7 @@ mod tests {
     #[test]
     fn a_recorded_turn_becomes_items() {
         let fresh = Talk {
-            command: String::new(), cwd: "/work/shop".into(), task: true, resume: None, instructions: String::new(), model: None,
+            command: String::new(), recall: None, cwd: "/work/shop".into(), task: true, resume: None, instructions: String::new(), model: None,
             first: "first".into(), thread: None, turn: None, stop: false, began: HashMap::new(), items: HashMap::new(),
             asked: HashMap::new(), passed: HashSet::new(), services: HashMap::new(), spent: None,
         };
