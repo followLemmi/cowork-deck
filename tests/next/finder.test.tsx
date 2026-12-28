@@ -32,7 +32,7 @@ beforeEach(async () => {
     return call(method, params);
   }) as typeof host.call;
   host.badge = (n) => { badges.push(n); };
-  act(() => root.render(<Window hostFor={() => host} />));
+  act(() => root.render(<Window hostFor={(machine) => (machine ? fakeHost(new URLSearchParams(), machine) : host)} />));
   await wait(600);
 });
 afterEach(() => {
