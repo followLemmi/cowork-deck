@@ -10,6 +10,7 @@ import { messageOf } from "./host";
 import { FieldInput, type Whose } from "./FieldInput";
 import { timeOf, type JiraCard, type JiraMove, type OpenedIssue } from "./jira-board";
 import { givenOf, isEmpty, sayField, type FieldValue, type JiraField } from "./jira-fields";
+import { Described } from "./Described";
 import { Link, Markdown } from "./Markdown";
 import { useDrop } from "./drop-files";
 import { ago, type JiraAccount } from "./model";
@@ -195,7 +196,7 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
                 <div className="ends"><Button onClick={() => redraft(null)}>Cancel</Button><Button look="filled" type="submit" disabled={busy || !draft.title.trim()}>Save</Button></div>
               </form>
             )
-            : issue.body ? <div className="md"><Markdown text={issue.body} /></div> : <p className="dim">It has no description.</p>}
+            : issue.body ? <Described text={issue.body} html={tracker === "GitHub"} /> : <p className="dim">It has no description.</p>}
           {parts.length > 0 && (
             <section>
               <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span>{begins && <Button className="h3-act" onClick={begins}>Start several</Button>}</h3>

@@ -35,7 +35,7 @@ export function Link({ to, children }: { to: string; children: ReactNode }) {
 }
 
 /** Text that may be the name of a file, which then opens. */
-function Named({ text, children }: { text: string; children?: ReactNode }) {
+export function Named({ text, children }: { text: string; children?: ReactNode }) {
   const open = useContext(OpenCode);
   const file = open && namesFile(text);
   const shown = children ? <span className="mono">{children}</span> : <code>{text}</code>;
