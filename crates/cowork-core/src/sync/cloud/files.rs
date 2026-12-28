@@ -28,7 +28,7 @@ pub fn kind(path: &str) -> Option<Kind> {
     }
     let md = |p: &str| p.ends_with(".md");
     match parts[..] {
-        ["identity.json" | "plans.json"] => Some(Kind::Json),
+        ["plans.json"] => Some(Kind::Json),
         ["scenarios", s] => s.ends_with(".json").then_some(Kind::Json),
         ["Diaries", _, "room.json"] => Some(Kind::Json),
         ["Diaries", _, d] => md(d).then_some(Kind::Lines),
@@ -48,6 +48,15 @@ pub fn project(path: &str) -> Option<&str> {
     }
 }
 
+/// The project a file belongs to by where it is, or by what a scenario says.
+pub fn owner(path: &str, text: &str) -> Option<String> {
+    if path.starts_with("scenarios/") {
+        let of: Value = serde_json::from_str(text).ok()?;
+        return of.get("workspaceId").and_then(Value::as_str).map(str::to_string);
+    }
+    project(path).map(str::to_string)
+}
+
 /// The projects whose own files travel, and what the others are called.
 #[derive(Debug, Clone, Default)]
 pub struct Choice {
@@ -65,15 +74,11 @@ impl Choice {
 
     /// What of `text` may leave this machine, if anything.
     pub fn sends(&self, path: &str, text: &str) -> Option<String> {
-        if project(path).is_some_and(|p| !self.on.contains(p)) {
+        if path.starts_with("scenarios/") && serde_json::from_str::<Value>(text).is_err() {
             return None;
         }
-        if path.starts_with("scenarios/") {
-            let of: Value = serde_json::from_str(text).ok()?;
-            let project = of.get("workspaceId").and_then(Value::as_str);
-            if project.is_some_and(|p| !self.on.contains(p)) {
-                return None;
-            }
+        if owner(path, text).is_some_and(|p| !self.on.contains(&p)) {
+            return None;
         }
         if !text.lines().any(|l| self.hides(path, l)) {
             return Some(text.into());
@@ -139,14 +144,14 @@ mod tests {
     #[test]
     fn only_what_is_named_travels() {
         for (path, is) in [
-            ("identity.json", Kind::Json), ("plans.json", Kind::Json), ("scenarios/a.json", Kind::Json),
+            ("plans.json", Kind::Json), ("scenarios/a.json", Kind::Json),
             ("ws/workspace.json", Kind::Json), ("ws/Facts.md", Kind::Lines), ("ws/Sessions/2026-12/28 note.md", Kind::Note),
             ("Diaries/reviewer/2026-12.md", Kind::Lines), ("Diaries/reviewer/room.json", Kind::Json),
         ] {
             assert_eq!(kind(path), Some(is), "{path}");
         }
         for path in [
-            "workspaces.json", "device.key", "jira-accounts.json", "relay.json", "hosts.json", ".sync/state.json", "runs.jsonl",
+            "workspaces.json", "identity.json", "device.key", "jira-accounts.json", "relay.json", "hosts.json", ".sync/state.json", "runs.jsonl",
             "runs/m/runs.jsonl", "conversations/a/Facts.md", "browser/ws/workspace.json", "ws/Sessions/a.txt", "ws/other.md",
             "../x/Facts.md", "ws/Sessions/../../../.bashrc.md", "/etc/Facts.md", "ws//Sessions/a.md", "ws/Sessions/.hidden.md", "ws\\x/Facts.md", "",
         ] {

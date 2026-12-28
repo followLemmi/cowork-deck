@@ -7,6 +7,7 @@ import { Shells } from "./shell";
 import { BrowsersOf } from "./browser";
 import { Automations } from "./automations";
 import { Notes } from "./notes";
+import { Sync } from "./sync";
 import { Memory, type Fetching } from "./memory";
 import { Pulls } from "./pulls";
 import type { Agent, Working } from "./agents";
@@ -65,6 +66,7 @@ export class Deck {
   readonly automations: Automations;
   readonly notes: Notes;
   readonly memory: Memory;
+  readonly sync = new Sync(this);
   readonly pulls: Pulls;
 
   constructor(readonly host: Host) {
@@ -412,6 +414,9 @@ export class Deck {
         break;
       case "runs://changed":
         this.automations.changed();
+        break;
+      case "vault://changed":
+        void this.sync.load();
         break;
       case "memory://changed":
         this.notes.changed();

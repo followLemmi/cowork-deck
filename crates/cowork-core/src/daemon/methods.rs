@@ -69,6 +69,7 @@ pub const OWN: &[&str] = &[
     "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
     "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
     "read_notices", "save_notices",
+    "read_vault", "make_vault", "join_vault", "leave_vault", "erase_vault", "sync_vault", "invite_to_vault", "add_to_vault", "renew_vault_key", "remove_from_vault", "share_project", "bring_project", "answer_alike",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
@@ -270,6 +271,7 @@ pub const HERE: &[&str] = &[
     "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
     "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
     "read_notices", "save_notices",
+    "read_vault", "make_vault", "join_vault", "leave_vault", "erase_vault", "sync_vault", "invite_to_vault", "add_to_vault", "renew_vault_key", "remove_from_vault", "share_project", "bring_project", "answer_alike",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
@@ -342,7 +344,7 @@ impl Attached {
     fn at_the_machine(&self) -> Result<(), WireError> {
         match self.device {
             None => Ok(()),
-            Some(_) => Err(WireError::new(Code::Failed, "devices are paired and unpaired at the machine itself")),
+            Some(_) => Err(WireError::new(Code::Failed, "who else gets in is decided at the machine itself")),
         }
     }
 
@@ -805,6 +807,69 @@ impl Attached {
                     daemon.ear.workspaces_changed();
                     Ok(())
                 })
+            }
+            // The sync between the person's machines. What lets another one in, or ends it
+            // for all, is done at the machine itself.
+            "read_vault" => {
+                read::<Nothing>(params)?;
+                work(move || daemon.core.read_vault())
+            }
+            "make_vault" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { every: bool }
+                let p: P = read(params)?;
+                work(move || daemon.core.make_vault(p.every).inspect(|_| daemon.step_soon()))
+            }
+            "join_vault" => {
+                #[derive(Deserialize)]
+                struct P { code: String, every: bool }
+                let p: P = read(params)?;
+                work(move || daemon.core.join_vault(&p.code, p.every).inspect(|_| daemon.step_soon()))
+            }
+            "leave_vault" => {
+                read::<Nothing>(params)?;
+                work(move || daemon.core.leave_vault(false).inspect(|_| daemon.step_soon()))
+            }
+            "erase_vault" => {
+                read::<Nothing>(params)?;
+                self.at_the_machine()?;
+                work(move || daemon.core.leave_vault(true).inspect(|_| daemon.step_soon()))
+            }
+            "sync_vault" => {
+                read::<Nothing>(params)?;
+                work(move || { daemon.step(true); daemon.core.read_vault() })
+            }
+            "invite_to_vault" | "renew_vault_key" => {
+                read::<Nothing>(params)?;
+                self.at_the_machine()?;
+                let invite = method == "invite_to_vault";
+                work(move || if invite { daemon.core.invite_to_vault() } else { daemon.core.renew_vault_key().inspect(|_| daemon.step_soon()) })
+            }
+            "add_to_vault" | "remove_from_vault" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { machine: String }
+                let P { machine } = read(params)?;
+                let add = method == "add_to_vault";
+                work(move || if add { daemon.add_to_vault(&machine) } else { daemon.core.remove_from_vault(&machine) }.inspect(|_| daemon.step_soon()))
+            }
+            "share_project" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { #[serde(default)] workspace_id: Option<String>, travels: bool }
+                let p: P = read(params)?;
+                work(move || daemon.core.share_project(p.workspace_id.as_deref(), p.travels).inspect(|_| daemon.step_soon()))
+            }
+            "bring_project" => {
+                let OneProject { workspace_id } = read(params)?;
+                work(move || daemon.core.bring_project(&workspace_id).inspect(|_| daemon.step_soon()))
+            }
+            "answer_alike" => {
+                #[derive(Deserialize)]
+                struct P { came: String, mine: String, same: bool }
+                let p: P = read(params)?;
+                work(move || daemon.core.answer_alike(&p.came, &p.mine, p.same).inspect(|_| daemon.step_soon()))
             }
             // Who may connect is decided at the machine itself, never by one of the
             // devices it lets in.

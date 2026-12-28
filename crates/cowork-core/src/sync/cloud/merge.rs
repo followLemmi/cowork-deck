@@ -30,11 +30,22 @@ pub fn lines(base: &str, mine: &str, theirs: &str, keep: impl Fn(&str) -> bool) 
         }
         gap = false;
     }
+    // Of empty lines nobody can say whose they are, and two machines that each held to
+    // their own would write the file over and over.
+    if same_lines(&out.join("\n"), theirs) {
+        return theirs.into();
+    }
     let mut text = out.join("\n");
     if !text.is_empty() {
         text.push('\n');
     }
     text
+}
+
+/// Whether two texts are the same but for their empty lines.
+pub fn same_lines(a: &str, b: &str) -> bool {
+    let full = |text: &str| text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect::<Vec<_>>();
+    full(a) == full(b)
 }
 
 /// A record in JSON, field by field. Of a field both changed, `mine` stays.
@@ -126,6 +137,12 @@ fn list(base: &[Value], mine: &[Value], theirs: &[Value]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_that_differ_in_empty_lines_only_do_not_go_back_and_forth() {
+        assert_eq!(lines("", "- a\n\n- b\n", "- a\n- b\n", |_| false), "- a\n- b\n");
+        assert_eq!(lines("- a\n- b\n", "- a\n- b\n", "- a\n\n- b\n", |_| false), "- a\n\n- b\n");
+    }
     use serde_json::json;
 
     const NO: fn(&str) -> bool = |_| false;

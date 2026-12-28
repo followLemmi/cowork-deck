@@ -20,6 +20,8 @@ import { StartSeveral, type Picked, type Several } from "./StartSeveral";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { SettingsPage, useAppearance } from "./Settings";
+import { wants } from "./sync";
+import { SyncPage } from "./SyncPage";
 import { Finder, useFinderKeys, type Found } from "./Finder";
 import { Button, Icon, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
@@ -87,6 +89,7 @@ export type Place =
   /** `workspace`: one that has no folder on this machine yet. */
   | { at: "add"; workspace?: string }
   | { at: "machines" }
+  | { at: "sync" }
   /** Of the window and the machine; those of a project are `recipe`. */
   | { at: "settings" };
 
@@ -155,6 +158,10 @@ export function App({ deck, looking, wanted, seen }: {
 
   const lists = useMemo(() => new Lists(deck), [deck]);
   const gathered = useSyncExternalStore(lists.watch, lists.read);
+  const synced = useSyncExternalStore(deck.sync.watch, deck.sync.read);
+  useEffect(() => { if (connected) void deck.sync.load(); }, [deck, connected]);
+  // A plan may have come from another computer.
+  useEffect(() => { if (connected && synced?.on) void lists.refresh(); }, [lists, connected, synced]);
   const sites = JSON.stringify(jira.map((a) => [a.id, a.site]));
   useEffect(() => (connected && jira.length ? lists.begin(jira) : undefined), [lists, connected, sites]);
   useEffect(() => { if (connected && jira.length) void lists.begun(sessions); }, [lists, connected, sites, sessions]);
@@ -257,6 +264,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "code": return { name: p.path?.slice(p.path.lastIndexOf("/") + 1) ?? `Code of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="file" /> };
       case "add": return { name: "Add a project", sign: <Icon name="folder" /> };
       case "settings": return { name: "Settings", sign: <Icon name="settings" /> };
+      case "sync": return { name: "Sync", sign: <Icon name="again" /> };
       case "machines": return { name: "Machines", sign: <Icon name="machine" /> };
       default: return { name: "Overview", sign: <Icon name="overview" /> };
     }
@@ -285,7 +293,7 @@ export function App({ deck, looking, wanted, seen }: {
         ...(canTask ? [{ ...page({ at: "recipe", workspace: w.id }, "recipe rules project", false), about: "Project" }] : []),
         ...(canChat ? [{ ...page({ at: "browser", workspace: w.id }, "web project", false), about: "Project" }] : []),
       ]),
-      page({ at: "add" }, "folder clone repository", false), ...(looking ? [page({ at: "machines" }, "remote pair", false)] : []), page({ at: "settings" }, "theme size notifications"),
+      page({ at: "add" }, "folder clone repository", false), ...(looking ? [page({ at: "machines" }, "remote pair", false)] : []), ...(synced?.on || synced?.server ? [page({ at: "sync" }, "computers cloud vault encrypted recovery", false)] : []), page({ at: "settings" }, "theme size notifications"),
     ];
   };
   return (
@@ -297,7 +305,7 @@ export function App({ deck, looking, wanted, seen }: {
     <Others value={others}>
     <div className="shell">
       {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} hosted={!!reach?.code.length} place={here} go={go} find={() => find(true)}
+      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={here} go={go} find={() => find(true)}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
@@ -352,6 +360,7 @@ export function App({ deck, looking, wanted, seen }: {
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} several={several} />
           : here.at === "finished" ? <FinishedPlans go={go} />
           : here.at === "settings" ? <SettingsPage deck={deck} reach={reach} lookAgain={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} workspaces={known.workspaces.filter((w) => w.path)} machines={!!looking} go={go} />
+          : here.at === "sync" ? <SyncPage deck={deck} workspaces={known.workspaces} near={looking && !looking.current ? looking.machines.read().hosts : []} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>

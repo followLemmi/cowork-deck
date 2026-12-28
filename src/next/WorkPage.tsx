@@ -84,8 +84,8 @@ export function WorkPage(p: Page) {
   return <Sourced {...p} trackers={() => manage(true)} />;
 }
 
-/** An issue that is open, or {@link NEW}, and the account it is looked at by. */
-interface Stop { at: string; key: string }
+/** An issue that is open, or {@link NEW}, and the account it is looked at by. `null`: whoever has what was asked for. */
+interface Stop { at: string | null; key: string }
 
 function Sourced({ deck, accounts, reach, now, asked, seen, work, several, from, trackers }: Page & { trackers: () => void }) {
   const [last, setLast] = useState((): Last => (asked?.source ? { ...asked.source } : lastOf()));
@@ -96,10 +96,18 @@ function Sourced({ deck, accounts, reach, now, asked, seen, work, several, from,
   const aside = useContext(Aside);
   /** What was opened, one from another, with the last in sight. */
   const [trail, tread] = useState<Stop[]>([]);
-  const open = trail[trail.length - 1] ?? null;
+  const top = trail[trail.length - 1];
   const opener = useRef<HTMLElement | null>(null);
   const known = accounts.find((a) => a.id === last.account);
   const account = known ?? accounts[0];
+  const hub = isHub(account.id);
+  /** Who is asked for an issue that is named. One of Jira does not say whose it is. */
+  const holder = ({ site, key }: { key: string; site?: string }) =>
+    site ? (site === account.site ? account : accounts.find((a) => a.site === site)) : key.includes("/") === hub ? account : accounts.find((a) => key.includes("/") === isHub(a.id));
+  // Accounts become known one after another, so whose it is may be learnt later than that it is open.
+  const held = asked?.issue ? holder({ key: asked.issue, site: asked.site })?.id ?? (reach ? account.id : undefined) : undefined;
+  const at = top?.at ?? held;
+  const open = top && at ? { at, key: top.key } : null;
   const project = (known && last.project) ?? "";
   const show = (key: string, at = open?.at ?? account.id) => {
     if (aside({ at: "work", issue: key, site: accounts.find((a) => a.id === at)?.site, ...(project ? { source: { account: account.id, project, name: now_.name } } : {}) })) return;
@@ -110,11 +118,10 @@ function Sourced({ deck, accounts, reach, now, asked, seen, work, several, from,
   const add = (from: Seed) => { plant(from); tread((was) => [...was, { at: open?.at ?? account.id, key: NEW }]); };
   const first = trail.length === 1 && trail[0].key === asked?.issue;
   const back = () => (from && first ? from.go() : tread((was) => was.slice(0, -1)));
-  useEffect(() => { if (!open) opener.current?.focus(); }, [open]);
+  useEffect(() => { if (!open) opener.current?.focus(); }, [!open]);
   const [sprint, setSprint] = useState<{ id: number; name: string } | null>(null);
   const [turn, setTurn] = useState(0);
   const every = project === EVERY_PROJECT;
-  const hub = isHub(account.id);
   const now_: Source = { account: account.id, project, name: every ? everyOf(account).name : last.name || project || "Reading them" };
 
   const go = (to: Last) => {
@@ -126,12 +133,9 @@ function Sourced({ deck, accounts, reach, now, asked, seen, work, several, from,
   };
   const choose = (to: Source) => { look(""); keep((k) => wentTo(k, to)); go({ ...to, board: undefined }); };
 
-  /** Who is asked for an issue that is named. One of Jira does not say whose it is. */
-  const holder = ({ site, key }: { key: string; site?: string }) =>
-    site ? (site === account.site ? account : accounts.find((a) => a.site === site)) : key.includes("/") === hub ? account : accounts.find((a) => key.includes("/") === isHub(a.id));
   const begun = useRef(false);
   useEffect(() => {
-    if (asked?.issue) tread([{ at: holder({ key: asked.issue, site: asked.site })?.id ?? account.id, key: asked.issue }]);
+    if (asked?.issue) tread([{ at: null, key: asked.issue }]);
     // To Work from Work is to its list.
     else if (begun.current) tread([]);
     if (begun.current) look("");
@@ -222,7 +226,7 @@ function Sourced({ deck, accounts, reach, now, asked, seen, work, several, from,
           }} />
       )}
       {open && open.key !== NEW && (
-        <JiraIssue key={trail.length + open.key} called={(title) => call({ key: open.key, title })} deck={deck} account={by} id={open.key} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
+        <JiraIssue key={`${trail.length} ${open.at} ${open.key}`} called={(title) => call({ key: open.key, title })} deck={deck} account={by} id={open.key} now={now} add={(card) => add({ project: card.project, parent: { key: card.key, title: card.title, kind: card.kind } })} show={show} turn={turn}
           back={{ to: trail.length > 1 ? shortKey(trail[trail.length - 2].key) || "Milestone" : from && first ? from.to : now_.name, go: back }} changed={() => setTurn((n) => n + 1)} work={work && ((card) => work(by.id, card))} several={several && ((cards, of) => several(cards.map((card) => ({ account: by.id, card })), false, of))} />
       )}
     </div>

@@ -123,6 +123,11 @@ indexer is a sidecar because `ort` links ONNX Runtime — ADR-0003.
 
 ## Sync
 
+There are two. **The vault** (ADR-0032) is the one that is offered: what a person's machines share, encrypted,
+on a server that cannot read it. A **door** is a way into it: a code for one machine, or the recovery key. An
+**epoch** is the time between two removals of a machine, each with a key of its own. What follows is of the
+older one, through a git repository, which only the old window has.
+
 **Config directory** — where the deck keeps workspaces, scenarios, the journal and the
 corpus. It is *also* the sync repository (ADR-0006), and one instance per config directory is
 the rule a lock in it enforces (ADR-0012).

@@ -90,6 +90,8 @@ jobs:
     env:
       COWORK_RELAY_URL: ${{ secrets.COWORK_RELAY_URL }}
       COWORK_RELAY_TOKEN: ${{ secrets.COWORK_RELAY_TOKEN }}
+      COWORK_SYNC_URL: ${{ secrets.COWORK_SYNC_URL }}
+      COWORK_SYNC_TOKEN: ${{ secrets.COWORK_SYNC_TOKEN }}
     steps:
       - uses: actions/checkout@v7
 
