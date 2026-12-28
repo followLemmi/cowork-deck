@@ -29,6 +29,7 @@ import { PlanIn, type Planning } from "./Plan";
 import { PlannedPage } from "./PlannedPage";
 import { MemoryPage } from "./MemoryPage";
 import { titleOf } from "./memory";
+import { PullsPage } from "./PullsPage";
 import { SessionPage } from "./SessionPage";
 import { Sidebar } from "./Sidebar";
 import { TabStrip } from "./TabStrip";
@@ -68,12 +69,14 @@ export type Place =
   | { at: "automations"; id?: string; run?: boolean }
   /** `file`: one of them, `new` or `rooms`. */
   | { at: "memory"; file?: string }
+  /** `number`: one of them, in `workspace`. */
+  | { at: "pulls"; workspace?: string; number?: number }
   /** `from`: the list it was opened from. `source`: where to look, if not where one was last. */
   | { at: "work"; issue?: string; site?: string; from?: string; source?: { account: string; project: string; name: string } }
   | { at: "list"; id: string; fresh?: boolean }
   | { at: "finished" }
   | { at: "session"; id: string }
-  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked; several?: Several }
+  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked; several?: Several; /** What a chat is to begin with, and where that is kept as a draft. */ ask?: { id: string; text: string } }
   | { at: "recipe"; workspace: string }
   /** `from`: the session it was opened from, which is told what is pointed at. */
   | { at: "browser"; workspace: string; from?: string }
@@ -222,6 +225,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "agents": return { name: "Agents", sign: <Icon name="tree" /> };
       case "automations": return { name: "Automations", sign: <Icon name="clock" /> };
       case "memory": return { name: p.file === "new" ? "Write it down" : p.file === "rooms" ? "Rooms for lessons" : (p.file && titleOf(p.file)) || "Memory", sign: <Icon name="memory" /> };
+      case "pulls": return { name: p.number ? `${project(p.workspace) ?? "Pull request"} #${p.number}` : "Pull requests", sign: <Icon name="pull" /> };
       case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
       case "new": return { name: p.several ? "Start several" : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
@@ -241,7 +245,7 @@ export function App({ deck, looking, wanted, seen }: {
     <Others value={others}>
     <div className="shell">
       {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} place={here} go={go}
+      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} hosted={!!reach?.code.length} place={here} go={go}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
@@ -266,7 +270,7 @@ export function App({ deck, looking, wanted, seen }: {
             started={(task) => { const s = sessionsOf(deck.read().known!).find((s) => s.task?.id === task && !s.agent); go(s ? { at: "session", id: s.id } : OVERVIEW); }}
             talk={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
         ) : here.at === "new" ? (
-          <New key={here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
+          <New ask={here.ask} key={here.ask?.id ?? here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} deck={deck} canTask={canTask}
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
             join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue, site) => go({ at: "work", issue, site })}
@@ -291,6 +295,7 @@ export function App({ deck, looking, wanted, seen }: {
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "automations" ? <AutomationsPage deck={deck} id={here.id} run={here.run} workspaces={known.workspaces} sessions={sessions} now={now} go={go} />
           : here.at === "memory" ? <MemoryPage key={`${tabOn} ${here.file ?? ""}`} deck={deck} file={here.file} workspaces={known.workspaces} now={now} go={go} />
+          : here.at === "pulls" ? <PullsPage key={`${tabOn} ${here.workspace} ${here.number}`} deck={deck} reach={reach} workspace={here.workspace} number={here.number} workspaces={known.workspaces} sessions={sessions} now={now} go={go} />
           : here.at === "work" ? null
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} several={several} />
           : here.at === "finished" ? <FinishedPlans go={go} />

@@ -5,10 +5,11 @@ import { filesIn, sizeOf, upload } from "./attach";
 import type { Deck } from "./deck";
 import { Face } from "./Face";
 import { FieldInput, type Whose } from "./FieldInput";
-import { shortKey } from "./github";
+import { isHub, shortKey } from "./github";
 import { messageOf } from "./host";
 import type { JiraChange, JiraComment, JiraRelation, JiraSpent, OpenedIssue } from "./jira-board";
 import type { Chosen, JiraField } from "./jira-fields";
+import { Described } from "./Described";
 import { Link, Markdown } from "./Markdown";
 import { Button, Icon } from "./parts";
 
@@ -143,7 +144,7 @@ export function Comment({ deck, account, id, busy, does, when, comment: c }: Omi
           </span>
         )}
       </div>
-      {draft === null ? <div className="md"><Markdown text={c.body} /></div> : (
+      {draft === null ? <Described text={c.body} html={isHub(account)} /> : (
         <form onSubmit={(e) => { e.preventDefault(); if (draft.trim() && !busy) void does(() => deck.rewriteJiraComment(account, id, c.id, draft)).then((ok) => { if (ok) write(null); }); }}>
           <textarea aria-label="Comment again" rows={4} autoFocus value={draft} onChange={(e) => write(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); write(null); } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form!.requestSubmit(); }} />

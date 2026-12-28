@@ -21,6 +21,8 @@ interface Props {
   canTask: boolean;
   /** A tracker is connected, so there is something to put in a plan. */
   listed?: boolean;
+  /** Some project here is from GitHub. */
+  hosted?: boolean;
   place: Place;
   go: (to: Place) => void;
   /** Which machine this is, under the header. */
@@ -38,7 +40,7 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, listed, place, go, machine }: Props) {
+export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, listed, hosted, place, go, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
@@ -117,6 +119,12 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
           <button type="button" className="row" aria-current={place.at === "memory" || undefined} onClick={() => go({ at: "memory" })}>
             <Icon name="memory" />
             <span className="cut">Memory</span>
+          </button>
+        )}
+        {hosted && (
+          <button type="button" className="row" aria-current={place.at === "pulls" || undefined} onClick={() => go({ at: "pulls" })}>
+            <Icon name="pull" />
+            <span className="cut">Pull requests</span>
           </button>
         )}
         {canChat && (
