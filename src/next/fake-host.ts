@@ -76,7 +76,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     read_notices: () => ({ level: notices }),
     save_notices: ({ level }) => ({ level: (notices = String(level)) }),
     list_devices: () => devices,
-    pair_device: () => ({ code: "7PVX-YW9B", ticket: `${"d00d".padEnd(64, "f")}:7PVX-YW9B`, expiresInS: 600 }),
+    pair_device: () => ({ code: "7PVX-YW9B", ticket: `${"d00d".padEnd(64, "f")}:7PVX-YW9B${ask.has("relay") ? ":key@https://relay.example" : ""}`, expiresInS: 600 }),
     revoke_device: ({ id }) => {
       const was = devices.some((d) => d.id === id);
       devices = devices.filter((d) => d.id !== id);

@@ -55,6 +55,17 @@ branch `prototype/phone`). Android was not tried.
 - **Notifications** reach a page on the home screen while it is closed, by Web Push. The machine encrypts them for the
   phone. Apple learns when, how long, from which address and for which phone, and not what they say.
 
+## Notifications on a phone
+
+**The phone gives each of its machines the address to push to and the key to sign with** ([#722](https://github.com/followLemmi/cowork-deck/issues/722)).
+A page may be told by one sender only, and a phone may be paired with several machines, so the sender is the phone's and
+not a machine's. Whoever has the two can put a message on that phone, and nothing more.
+
+**A machine tells the phone while its person is at no client.** That a window is attached says nothing: it stays open on
+a desk that was left. So each client says whether somebody is at it, which is one that is in front and was touched in
+the last two minutes. What happens while somebody is there is held for four minutes, and told if they left meanwhile
+without seeing to it.
+
 **Whoever serves the page can take over what the phone may do**, by serving another one. Encryption does not help
 against that. So the page is only static files on our own domain, with no script of anybody else and a policy that
 forbids one; it is deployed by hand; and the phone can be taken off on the machine like any other device. A friend who

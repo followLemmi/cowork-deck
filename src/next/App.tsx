@@ -11,7 +11,7 @@ import { Elsewhere, usePages } from "./elsewhere";
 import { NOWHERE } from "./everywhere";
 import { BrowserPage } from "./BrowserPage";
 import { ChatPage } from "./ChatPage";
-import { Connecting, Failed } from "./Link";
+import { Connecting, Failed, type To } from "./Link";
 import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
@@ -25,6 +25,7 @@ import { wants } from "./sync";
 import { SyncPage } from "./SyncPage";
 import { TalkPage } from "./TalkPage";
 import { Finder, useFinderKeys, type Found } from "./Finder";
+import { PhoneMachines } from "./PhoneMachines";
 import { Phone, useNarrow, type Way } from "./Phone";
 import { Button, Icon, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
@@ -140,9 +141,12 @@ export function App({ deck, looking, wanted, seen }: {
   const copies = machines.find((m) => m.machine === looking?.current)?.talks ?? talks;
   /** The session of a place, wherever it is held. */
   const at = (id: string) => sessions.find((s) => s.id === id) ?? talks.find((s) => s.id === id) ?? (known && [...sessions, ...talks].find((s) => s.id === wentOn(known, id)));
+  const { phone } = deck.host;
+  // A phone has no machine of its own, so each of them is called by its name.
+  const elsewhere = looking?.current ? looking.machines.read().hosts.find((h) => h.id === looking.current)?.name ?? "the other machine" : phone?.machines()[0]?.name ?? null;
   // Another machine that cannot be had leaves the way back to this one open.
-  const back = looking?.current ? () => looking.choose(null) : undefined;
-  const elsewhere = looking?.current ? looking.machines.read().hosts.find((h) => h.id === looking.current)?.name ?? "the other machine" : null;
+  const to: To[] = !looking ? [] : phone ? apart.map((m) => ({ name: `Show ${m.name}`, go: () => looking.choose(m.machine) }))
+    : looking.current ? [{ name: "Back to this machine", go: () => looking.choose(null) }] : [];
   const pages = usePages(deck.host, elsewhere);
   const others = useMemo(() => ({
     sessions,
@@ -210,11 +214,11 @@ export function App({ deck, looking, wanted, seen }: {
     if (away) away.open(); else if (to) show(to.id);
   });
 
-  if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
+  if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} to={to} machine={elsewhere}>{phone && <PhoneMachines phone={phone} />}</Failed>;
   if (!known) {
     return state.problem
-      ? <Failed why={{ kind: "refused", message: state.problem }} retry={() => void deck.connect()} back={back} machine={elsewhere} />
-      : <Connecting back={back} />;
+      ? <Failed why={{ kind: "refused", message: state.problem }} retry={() => void deck.connect()} to={to} machine={elsewhere} />
+      : <Connecting to={to} />;
   }
   // A session that was closed elsewhere leaves nothing to be on.
   const current = place.at === "session" ? at(place.id) ?? undefined : undefined;
@@ -318,7 +322,7 @@ export function App({ deck, looking, wanted, seen }: {
         ...(canChat ? [{ ...page({ at: "new", workspace: w.id }, "task chat session project", false), about: "Project" }] : []),
         { ...page({ at: "code", workspace: w.id }, "files project", false), name: `Code of ${w.name}`, about: "Project" },
         ...(canTask ? [{ ...page({ at: "recipe", workspace: w.id }, "recipe rules project", false), about: "Project" }] : []),
-        ...(canChat ? [{ ...page({ at: "browser", workspace: w.id }, "web project", false), about: "Project" }] : []),
+        ...(canChat && !phone ? [{ ...page({ at: "browser", workspace: w.id }, "web project", false), about: "Project" }] : []),
       ]),
       page({ at: "add" }, "folder clone repository", false), ...(looking ? [page({ at: "machines" }, "remote pair", false)] : []), ...(synced?.on || synced?.server ? [page({ at: "sync" }, "computers cloud vault encrypted recovery", false)] : []), page({ at: "settings" }, "theme size notifications"),
     ];
@@ -372,7 +376,7 @@ export function App({ deck, looking, wanted, seen }: {
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} several={several} />
           : here.at === "finished" ? <FinishedPlans go={go} />
           : here.at === "settings" ? <SettingsPage deck={deck} reach={reach} lookAgain={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} workspaces={known.workspaces.filter((w) => w.path)} machines={!!looking} go={go} />
-          : here.at === "sync" ? <SyncPage deck={deck} workspaces={known.workspaces} near={looking && !looking.current ? looking.machines.read().hosts : []} />
+          : here.at === "sync" ? <SyncPage deck={deck} workspaces={known.workspaces} near={looking && !looking.current && !phone ? looking.machines.read().hosts : []} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>

@@ -105,6 +105,20 @@ it("lets a machine in by a code, with what that allows said, and unpairs at the 
   expect(reaching()).toEqual([]);
 });
 
+it("shows a phone a picture, or says that it needs a relay", async () => {
+  await click("Machines");
+  await click("Pair a phone");
+  expect(page.querySelector(".invitation")!.textContent).toContain("only through a relay");
+  act(() => root.unmount());
+  root = createRoot(page);
+  act(() => root.render(<Root hostFor={(machine) => fakeHost(new URLSearchParams("relay"), machine)} />));
+  await wait(400);
+  await click("Machines");
+  await click("Pair a phone");
+  expect(page.querySelector('.invitation svg[role="img"] path')!.getAttribute("d")!.length).toBeGreaterThan(1000);
+  expect(page.querySelector(".invitation")!.textContent).toContain("Point the phone's camera at it");
+});
+
 it("says plainly when another machine no longer lets this one in, and goes back", async () => {
   await click("Machines");
   type(page.querySelector<HTMLInputElement>("#ticket")!, `${"ab".repeat(32)}:7PVX-YW9B`);

@@ -53,6 +53,9 @@ fill by hand from any board.
 - **Memory:** notes, facts and lessons as Markdown on your disk, written by a cheap model when a session
   ends, searched on your machine, and given to every agent.
 - **Other machines:** pair one once, by code or over SSH, and work on it from here with no ports opened.
+- **Your phone:** point its camera at the code on the Machines page. It shows the same sessions, answers
+  what an agent asks, and is told of a question while the page is closed. How it is built:
+  [phone/README.md](phone/README.md).
 - **A project's own rules:** its GitHub account, checks, reviewers, and what agents may do in it.
 
 <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd> goes to anything by name, and <kbd>Ctrl</kbd>/<kbd>⌘</kbd>

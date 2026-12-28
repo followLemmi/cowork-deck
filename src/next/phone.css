@@ -206,7 +206,9 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .blank.new { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; height: 100%; text-align: left; overflow-y: auto; }
 .phone .blank.new h2 { font-size: 28px; font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
 .phone .blank.new .composer { margin-top: auto; }
-.phone .blank.new textarea { min-height: 72px; }
+.phone .blank.new .writing { flex-wrap: wrap; }
+.phone .blank.new textarea { order: -1; flex: 1 0 100%; min-height: 64px; padding: 8px 10px; }
+.phone .blank.new .writing > :last-child { margin-left: auto; }
 [data-keys="up"] .phone .blank.new { padding-bottom: 8px; }
 .phone .about { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 8px; }
 .phone .about select { height: 38px; border-radius: 19px; padding-left: 14px; }
@@ -334,13 +336,15 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .chosen .go .button { justify-content: center; min-height: 46px; border-radius: 23px; }
 
 /* The machines: a name, and what is known of it under it. */
-.phone .machines .list li { flex-wrap: wrap; gap: 0 10px; min-height: 60px; padding: 8px 8px 8px 14px; border-radius: 18px; }
-.phone .machines .list .name { flex: 1 0 100%; }
-.phone .machines .list li > .mono { display: none; }
-.phone .machines .row-of { flex-wrap: wrap; }
-.phone .machines .row-of > :is(input, .pick, code) { flex: 1 0 100%; }
-.phone .machines .row-of > .button { flex: 1; justify-content: center; }
-.phone .machines :is(input, select) { height: 46px; border-radius: 15px; font-size: 16px; }
+:is(.phone, main.blank, .first) .machines .list li { flex-wrap: wrap; gap: 0 10px; min-height: 60px; padding: 8px 8px 8px 14px; border-radius: 18px; }
+:is(.phone, main.blank, .first) .machines .list .name { flex: 1 0 100%; }
+:is(.phone, main.blank, .first) .machines .list li > .mono { display: none; }
+:is(.phone, main.blank, .first) .machines .row-of { flex-wrap: wrap; }
+:is(.phone, main.blank, .first) .machines .row-of > :is(input, .pick, code) { flex: 1 0 100%; }
+:is(.phone, main.blank, .first) .machines .row-of > .button { flex: 1; justify-content: center; }
+:is(.phone, main.blank, .first) .machines :is(input, select) { height: 46px; border-radius: 15px; font-size: 16px; }
+main.blank:has(.machines) .button { min-height: 44px; padding-inline: 18px; border-radius: 15px; font-size: 16px; }
+main.blank .machines { text-align: left; }
 
 .phone .settings-row > .choice { flex: 1 0 100%; display: grid; }
 .phone .settings-row .segments button { padding-inline: 4px; }

@@ -145,9 +145,9 @@ it("says why a file did not get into the shell", async () => {
 });
 
 it("names the machine that cannot be reached", () => {
-  act(() => root.render(<Failed why={{ kind: "unreachable", message: "no" }} retry={() => {}} machine="desk" />));
+  act(() => root.render(<Failed why={{ kind: "unreachable", message: "no" }} to={[]} retry={() => {}} machine="desk" />));
   expect(page.querySelector("h1")!.textContent).toBe("desk cannot be reached");
-  act(() => root.render(<Failed why={{ kind: "refused", message: "no" }} retry={() => {}} machine="desk" />));
+  act(() => root.render(<Failed why={{ kind: "refused", message: "no" }} to={[]} retry={() => {}} machine="desk" />));
   expect(page.querySelector("h1")!.textContent).toBe("The background service on desk did not answer properly");
 });
 
