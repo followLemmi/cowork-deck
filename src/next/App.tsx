@@ -25,6 +25,7 @@ import { wants } from "./sync";
 import { SyncPage } from "./SyncPage";
 import { TalkPage } from "./TalkPage";
 import { Finder, useFinderKeys, type Found } from "./Finder";
+import { Phone, useNarrow, type Way } from "./Phone";
 import { Button, Icon, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
 import { issueIn, NO_REACH, type Reach } from "./github";
@@ -124,6 +125,7 @@ export function App({ deck, looking, wanted, seen }: {
   const on = place.at === "session" ? place.id : null;
   useEffect(() => { seen?.(on); }, [seen, on]);
   const now = useNow();
+  const narrow = useNarrow();
   useNoStrayDrops();
   useAppearance(deck.host);
   const { link, known } = state;
@@ -321,23 +323,7 @@ export function App({ deck, looking, wanted, seen }: {
       page({ at: "add" }, "folder clone repository", false), ...(looking ? [page({ at: "machines" }, "remote pair", false)] : []), ...(synced?.on || synced?.server ? [page({ at: "sync" }, "computers cloud vault encrypted recovery", false)] : []), page({ at: "settings" }, "theme size notifications"),
     ];
   };
-  return (
-    <ListsIn value={lists}>
-    <Aside value={aside}>
-    <Elsewhere value={elsewhere}>
-    <OpenLink value={pages.open}>
-    <FilesOf value={deck.host}>
-    <Others value={others}>
-    <div className="shell">
-      {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} talks={copies} all={machines} current={looking?.current} visit={looking?.visit} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={current && here.at === "session" ? { at: "session", id: current.id } : here} go={go} find={() => find(true)}
-        machine={looking && <>
-          <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
-          {looking.current && <Ports host={deck.host} />}
-        </>} />
-      <main className={`stage${tabs.length > 1 ? " tabbed" : ""}`}>
-        {tabs.length > 1 && <TabStrip tabs={tabs} on={tabOn} look={signOf} turn={turn} close={close} />}
-        <div className="on-stage">
+  const stage = <>
         {/* Work is kept as it was left, to come back to the same place. */}
         {tabs.filter((t) => t.work).map((t) => {
           const from = gathered.lists?.find((l) => l.id === t.work!.from);
@@ -399,9 +385,9 @@ export function App({ deck, looking, wanted, seen }: {
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} queue={known.queues?.find((q) => q.tasks.includes(current.task!.id)) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
           : current ? <SessionPage key={current.id} deck={deck} session={current} go={go} />
-          : <Overview projects={known.workspaces} sessions={sessions} abroad={abroad} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
-        </div>
-        {nobody ? (
+          : narrow ? null : <Overview projects={known.workspaces} sessions={sessions} abroad={abroad} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
+  </>;
+  const notice = nobody ? (
           <p className="notice glass" role="status">Nobody needs you now.</p>
         ) : pages.problem ? (
           <p className="notice glass" role="alert"><Mark status="failed" label={false} />{pages.problem}<Button look="edged" onClick={pages.close}>Close</Button></p>
@@ -409,10 +395,47 @@ export function App({ deck, looking, wanted, seen }: {
           <p className="notice glass" role="status">{gathered.done.said}<Button look="edged" onClick={gathered.done.undo}>Undo</Button></p>
         ) : gathered.problem && here.at !== "list" ? (
           <p className="notice glass" role="alert"><Mark status="failed" label={false} />{gathered.problem}<Button look="edged" onClick={lists.calm}>Close</Button></p>
-        ) : <Notice state={state} retry={() => void deck.refresh()} />}
+        ) : <Notice state={state} retry={() => void deck.refresh()} />;
+  const ways = (): [string, Way[]][] => {
+    const way = (to: Place, name?: string): Way => { const of = signOf({ id: 0, place: to }); return { sign: of.sign, name: name ?? of.name, go: () => go(to) }; };
+    return [
+      ["", [...(jira.length || canChat ? [way({ at: "work" })] : []), ...(reach?.code.length ? [way({ at: "pulls" })] : []), ...(canChat ? [way({ at: "agents" }), way({ at: "automations" }), way({ at: "memory" })] : [])]],
+      ["Plans", jira.length ? (gathered.lists ?? []).map((l) => way({ at: "list", id: l.id })) : []],
+      ["Goals", goals.map((g) => ({ name: g.title, sign: <Icon name="goal" />, go: () => openGoal(g) }))],
+      ["Projects", [...(canTask ? known.workspaces.filter((w) => w.path).map((w) => ({ ...way({ at: "recipe", workspace: w.id }, w.name), sign: <Icon name="folder" /> })) : []), { ...way({ at: "add" }), sign: <Icon name="plus" /> }]],
+      ["Cowork", [...(looking ? [way({ at: "machines" })] : []), ...(synced?.on || synced?.server ? [way({ at: "sync" })] : []), way({ at: "settings" })]],
+    ];
+  };
+  return (
+    <ListsIn value={lists}>
+    <Aside value={aside}>
+    <Elsewhere value={elsewhere}>
+    <OpenLink value={pages.open}>
+    <FilesOf value={deck.host}>
+    <Others value={others}>
+    {narrow ? (
+      <Phone machines={machines.length ? machines : [{ machine: null, name: "This machine", state, deck, workspaces: known.workspaces, sessions, talks: copies, goals }]} current={looking?.current ?? null}
+        place={here} deck={deck} now={now} ways={ways()} canChat={canChat} go={go} visit={(machine, to) => looking?.visit(machine, to)} find={() => find(true)} notice={notice}>
+        {stage}
+      </Phone>
+    ) : (
+    <div className="shell">
+      {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
+      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} talks={copies} all={machines} current={looking?.current} visit={looking?.visit} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={current && here.at === "session" ? { at: "session", id: current.id } : here} go={go} find={() => find(true)}
+        machine={looking && <>
+          <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
+          {looking.current && <Ports host={deck.host} />}
+        </>} />
+      <main className={`stage${tabs.length > 1 ? " tabbed" : ""}`}>
+        {tabs.length > 1 && <TabStrip tabs={tabs} on={tabOn} look={signOf} turn={turn} close={close} />}
+        <div className="on-stage">
+        {stage}
+        </div>
+        {notice}
       </main>
-      {finding && <Finder from={findable} close={() => find(false)} />}
     </div>
+    )}
+    {finding && <Finder from={findable} close={() => find(false)} />}
     </Others>
     </FilesOf>
     </OpenLink>

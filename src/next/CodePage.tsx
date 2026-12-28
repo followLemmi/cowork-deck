@@ -8,6 +8,7 @@ import * as editor from "./editor";
 import { Elsewhere } from "./elsewhere";
 import { messageOf, type Editor } from "./host";
 import { Button, Icon } from "./parts";
+import { OnPhone } from "./Phone";
 
 const MAC = /^Mac/.test(navigator.platform);
 /** How often to look whether somebody else changed the open file. */
@@ -74,8 +75,10 @@ export default function CodePage({ deck, of, name, sub, root, back, place, go }:
   };
   const left = unsaved(of).filter((p) => p !== path);
   const [, again] = useState(0);
+  const phone = useContext(OnPhone);
   return (
     <div className="reader" ref={page} onKeyDownCapture={keys}>
+      {phone && target && <button type="button" hidden className="back" onClick={() => (trail.was.length ? step("was") : go({ ...place, path: undefined, line: undefined, on: undefined }))} />}
       <aside className="reader-side" aria-label="Files">
         <header>
           <h2 className="cut" title={name}>{back ? <button type="button" onClick={back} title="Back to the session"><Icon name="left" /><span className="cut">{name}</span></button> : name}</h2>
