@@ -32,9 +32,33 @@ marked with where it is, and the list can be narrowed to one machine. What is ne
 has the project.
 
 **A phone is a client like the window.** It runs `src/next` in the browser, is paired by a code shown on the
-machine, and talks to the machine through the relay, which cannot read it. There is no app in a store. This part
-waits for a prototype, which has to show that a phone's browser keeps such a connection, comes back after sleep,
-and can keep its key.
+machine, and talks to the machine through the relay, which cannot read it. There is no app in a store. A prototype
+showed that this holds on iOS; what it found is below. The pages are laid out for a phone, not made narrower.
+
+## What the prototype found
+
+On an iPhone with iOS 27, against a machine behind a home router, on 29 December 2026 ([#717](https://github.com/followLemmi/cowork-deck/issues/717),
+branch `prototype/phone`). Android was not tried.
+
+- **The connection.** iroh in WebAssembly reaches a daemon through our relay, unchanged on the daemon's side.
+  Pairing took 1.0 s and connecting 0.9 to 1.1 s. The module is 1.1 MB compressed. A browser has no direct way, so
+  everything goes through the relay and counts towards its limits.
+- **Coming back.** After 41 to 53 s out of sight the connection was gone, and was made again in about 1 s once the
+  page was shown. After 15 s and less it had held. An answer written meanwhile was there whole, because a client reads
+  the conversation anew and not what it missed. From the home network to the mobile one it went on. The page has to
+  ask whether the line is alive when it is shown, and to begin with a new endpoint when it is not: an old one waits
+  before it tries the relay again, once for 3.9 s.
+- **The key** is in IndexedDB. A page on the home screen was granted lasting storage; one that stays in Safari
+  loses what it stored after seven days without a visit. The two do not share storage, so pairing belongs to the
+  page on the home screen. A code in the fragment of the address survives “Add to Home Screen”, and no
+  server is sent it.
+- **Notifications** reach a page on the home screen while it is closed, by Web Push. The machine encrypts them for the
+  phone. Apple learns when, how long, from which address and for which phone, and not what they say.
+
+**Whoever serves the page can take over what the phone may do**, by serving another one. Encryption does not help
+against that. So the page is only static files on our own domain, with no script of anybody else and a policy that
+forbids one; it is deployed by hand; and the phone can be taken off on the machine like any other device. A friend who
+does not want to trust us with that serves the same files from a place of their own.
 
 ## Consequences
 
@@ -43,8 +67,8 @@ and can keep its key.
   the person to find out, and the app says so when a device is paired.
 - A lesson of a project that was removed from a machine still names it, and is not held back.
 - Turning "all" off does not call back what other machines already have.
-- Whoever serves the page a phone runs could change it to read the phone's key. The prototype has to
-  say how that is limited before this is given to anybody else.
+- Whoever serves the page a phone runs is trusted with the machines it is paired with, as above.
+- The address of the page cannot change without pairing every phone again, since the key belongs to the address.
 
 ## Alternatives considered
 
