@@ -140,7 +140,7 @@ release. No released app attaches yet.
 ## Notifications
 
 A session that needs an answer, stopped with an error or finished is told of once. While a window is
-attached that window does it, for every machine it has been switched to since it was opened, and not for
+attached that window does it, for every machine it reaches, and not for
 the session on its screen. While no window is attached the daemon does it on its own machine, with
 `notify-send` on Linux and `osascript` on macOS; a server with neither stays silent. What to tell of is
 chosen in the menu at the top of the sidebar, and kept in `notices.json` on the machine the window is on.
@@ -171,7 +171,10 @@ cowork-deckd status --on <machine id>   # from a paired machine: is it there, an
 ```
 
 The new window does the same on its Machines page, and `pair` keeps the machine in `hosts.json`: the
-window then offers it under the sidebar's header, with whether the connection is direct, relayed or over SSH. While
+window connects to every machine in it when it starts, and once a minute tries those that did not answer. The
+sidebar has a group for each, which can be folded away, with whether the connection is direct, relayed or over
+SSH; the overview, the finder and the count of what needs you are of all of them (ADR-0034). Opening something
+of a machine makes it the one that is looked at, and the pages at the top of the sidebar are of that one. While
 another machine is looked at, its daemon answers everything; what is paired is still this machine's own.
 
 The connection goes straight between the two machines where it can, and through a relay where it cannot.

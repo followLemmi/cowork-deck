@@ -48,10 +48,11 @@ const SERVER = "5e7a0c".padEnd(64, "0");
 it("looks at another machine and back, and says which way it is reached", async () => {
   expect([...machine().options].map((o) => o.textContent)).toEqual(["This machine · workstation", "build-server"]);
   expect(workspaces()).toContain("relay");
-  await pickMachine(SERVER);
-  expect(workspaces()).toEqual(["deploy"]);
-  expect(page.querySelector(".machine .route")?.textContent).toBe("relayed");
   await wait(2000);
+  await pickMachine(SERVER);
+  expect(page.querySelector('.sidebar [aria-label="New in deploy"]')).not.toBeNull();
+  await click("New");
+  expect(page.querySelector<HTMLSelectElement>(".new select")!.selectedOptions[0].textContent).toBe("deploy");
   expect(page.querySelector(".machine .route")?.textContent).toBe("direct");
   await pickMachine("");
   expect(workspaces()).toContain("relay");
@@ -148,6 +149,8 @@ it("says why a machine of another kind is not set up", async () => {
 
 it("opens a port of the machine looked at in this machine's browser, and stops", async () => {
   const opened: string[] = [];
+  act(() => root.unmount());
+  root = createRoot(page);
   act(() => root.render(<Root hostFor={(m) => {
     const host = fakeHost(new URLSearchParams(), m);
     return { ...host, open: (url: string) => opened.push(url) };
@@ -170,4 +173,74 @@ it("opens a port of the machine looked at in this machine's browser, and stops",
   await click("Stop opening 5173 here");
   expect(chips()).toEqual(["5173node", "8080java"]);
   expect(page.querySelector('[aria-label="Ports"] .open')).toBeNull();
+});
+
+const groups = () => [...page.querySelectorAll<HTMLElement>(".sidebar .on-machine")];
+const projects = (group: HTMLElement) => [...group.querySelectorAll("section section > h2 .cut")].map((h) => h.textContent);
+const rowOf = (group: HTMLElement) => group.querySelector<HTMLButtonElement>("li .row")!;
+
+it("lists every machine at once, and goes to the one a session is on when it is opened", async () => {
+  expect(groups().map((g) => g.querySelector("h2 .cut")!.textContent)).toEqual(["workstation", "build-server"]);
+  await wait(400);
+  const [here, there] = groups();
+  expect(projects(here)).toContain("relay");
+  expect(projects(there)).toEqual(["deploy"]);
+  const title = rowOf(there).querySelector(".cut")!.textContent;
+  act(() => rowOf(there).click());
+  await wait(400);
+  expect(machine().value).toBe(SERVER);
+  expect(page.querySelector("main h2")!.textContent).toBe(title);
+  // Nothing in the list moved.
+  expect(groups().map((g) => g.ariaLabel ?? g.getAttribute("aria-label"))).toEqual(["On this machine", "On build-server"]);
+  expect(rowOf(groups()[1]).getAttribute("aria-current")).toBe("true");
+  act(() => rowOf(groups()[0]).click());
+  await wait(400);
+  expect(machine().value).toBe("");
+});
+
+it("folds a machine away, and remembers it", async () => {
+  await wait(400);
+  act(() => groups()[1].querySelector<HTMLButtonElement>(".fold")!.click());
+  expect(projects(groups()[1])).toEqual([]);
+  act(() => root.unmount());
+  root = createRoot(page);
+  act(() => root.render(<Root hostFor={(m) => fakeHost(new URLSearchParams(), m)} />));
+  await wait(800);
+  expect(projects(groups()[1])).toEqual([]);
+  expect(projects(groups()[0])).toContain("relay");
+});
+
+it("begins on the machine that has the project, with what was written so far", async () => {
+  await wait(400);
+  await click("New");
+  const text = page.querySelector("textarea")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, "Look at the disk");
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const pick = page.querySelector<HTMLSelectElement>(".new .pick select")!;
+  expect([...pick.querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["workstation", "build-server"]);
+  act(() => { pick.value = "0 deploy"; pick.dispatchEvent(new Event("change", { bubbles: true })); });
+  await wait(400);
+  expect(machine().value).toBe(SERVER);
+  expect(page.querySelector("textarea")!.value).toBe("Look at the disk");
+  expect(page.querySelector<HTMLSelectElement>(".new .pick select")!.value).toBe("deploy");
+});
+
+it("says that a machine is off, tries it again, and goes on with the rest", async () => {
+  act(() => root.unmount());
+  root = createRoot(page);
+  let on = false;
+  act(() => root.render(<Root hostFor={(m) => {
+    const host = fakeHost(new URLSearchParams(), m);
+    const attach = host.attach.bind(host);
+    if (m) host.attach = (heard) => (on ? attach(heard) : Promise.reject({ kind: "unreachable", message: "build-server did not answer" }));
+    return host;
+  }} />));
+  await wait(800);
+  expect(groups()[1].textContent).toContain("Off or out of reach");
+  expect(projects(groups()[0])).toContain("relay");
+  on = true;
+  await wait(61_000);
+  expect(projects(groups()[1])).toEqual(["deploy"]);
 });

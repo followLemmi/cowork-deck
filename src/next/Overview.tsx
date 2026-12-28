@@ -170,9 +170,11 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
   );
 }
 
-export function Overview({ projects, sessions: all, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, openGoal }: {
+export function Overview({ projects, sessions: all, abroad = [], goals, heavy = [], machine, saveLimits, deck, canChat, now, go, openGoal }: {
   projects?: Workspace[];
   sessions: Session[];
+  /** Those on the other machines, with where that is. */
+  abroad?: { s: Session; on: string; open: () => void }[];
   goals: Goal[];
   heavy?: Heavy[];
   machine?: MachineState | null;
@@ -184,7 +186,9 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
   openGoal: (goal: Goal) => void;
 }) {
   // A review counts as its task's work, unless it asks something itself.
-  const sessions = newestRuns(all).filter((s) => !s.review || s.status === "needsYou");
+  const shown = (all: Session[]) => newestRuns(all).filter((s) => !s.review || s.status === "needsYou");
+  const sessions = [...shown(all), ...shown(abroad.map((a) => a.s))];
+  const away = new Map(abroad.map((a) => [a.s.id, a]));
   const [older, again] = useOlder(deck);
   const lists = useLists()?.all;
   const waiting = lists?.list(FAVOURITES)?.items.filter((i) => !lists.isDone(i)) ?? [];
@@ -221,12 +225,12 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
           <ul className="sheet">
             {sessions.map((s) => (
               <li key={s.id}>
-                <button type="button" className="line" onClick={() => go({ at: "session", id: s.id })}>
+                <button type="button" className="line" onClick={() => { const a = away.get(s.id); if (a) a.open(); else go({ at: "session", id: s.id }); }}>
                   <Mark status={status} label={false} />
                   <span className="name cut">{s.title}</span>
                   {(s.scheduled || s.automation) && <span className="dim" title={s.automation ? "A run of an automation" : "Started by its schedule"}><Icon name="clock" /></span>}
                   {/* The folder of a chat about nothing in particular is nobody's business. */}
-                  <span className="place cut" title={s.cwd}>{s.workspace?.name ?? (s.kind === "chat" ? "" : s.cwd)}</span>
+                  <span className="place cut" title={s.cwd}>{[s.workspace?.name ?? (s.kind === "chat" ? "" : s.cwd), away.get(s.id)?.on].filter(Boolean).join(" on ")}</span>
                   <span className="when">{ago(s.startedMs, now)}</span>
                 </button>
               </li>
