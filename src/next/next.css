@@ -98,7 +98,6 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 [data-theme="light"] .menu .segments [aria-pressed="true"] { background: var(--raised); }
 .choice { display: grid; gap: 5px; }
 
-.look { position: relative; }
 .menu { position: absolute; z-index: 5; top: calc(100% + 6px); right: 0; width: 232px; display: grid; gap: 12px; padding: 12px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2), var(--shadow); }
 
 /* --- states --- */
@@ -1371,6 +1370,18 @@ div.goes-to .ends .grow { flex: 1; }
 .memory-room .field { max-width: 280px; }
 .memory-lack > span:has(+ .button) { flex: 1 1 300px; max-width: none; }
 .memory-fact .name { font-weight: 500; }
+
+/* Settings. */
+.settings-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; min-height: 50px; padding: 9px 12px 9px 14px; }
+.settings-what { flex: 1 1 220px; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.settings-what .name { font-weight: 500; }
+.settings-what .dim, .settings-lead { font-size: 13px; text-wrap: pretty; }
+.settings-what .mono { font-size: 12.5px; }
+.settings-lead { margin: -4px 2px 10px; }
+.sheet + .settings-lead { margin: 10px 2px 0; }
+.settings-row .segments button { padding: 0 13px; }
+.settings-to { margin-left: auto; color: var(--dim); }
+.settings .trackers > section + section { margin-top: 26px; }
 
 /* Pull requests. */
 .pulls-why { margin-top: 12px; overflow-wrap: anywhere; }

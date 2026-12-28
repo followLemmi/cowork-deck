@@ -1,0 +1,185 @@
+/** What holds for the window and the whole machine. What holds for one project is in
+ *  that project's own settings, which are reached from here as well. */
+import { useContext, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { Place } from "./App";
+import { appearance, apply, look, onSystemChange, resolved, sizeBy, SIZES, watchAppearance } from "./appearance";
+import type { Deck } from "./deck";
+import { useMachine } from "./elsewhere";
+import type { Reach } from "./github";
+import { messageOf, type Host } from "./host";
+import type { Workspace } from "./model";
+import { NoticesIn } from "./notices";
+import { Button, Choice, Icon } from "./parts";
+import { TrackerAccounts } from "./Trackers";
+
+const MAC = /^Mac/.test(navigator.platform);
+
+/** Keep the window as it is chosen to look, and its size at hand: Ctrl with plus, minus
+ *  and nought, by where the keys are. On a Mac it is Command, and Ctrl with minus goes
+ *  back in the code. */
+export function useAppearance(host: Host): void {
+  const now = useSyncExternalStore(watchAppearance, appearance);
+  useEffect(() => {
+    apply(now);
+    return onSystemChange(() => apply(now));
+  }, [now]);
+  useEffect(() => host.zoom(now.size), [host, now.size]);
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      if (!(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.altKey) return;
+      const { size } = appearance();
+      const to = e.code === "Equal" || e.code === "NumpadAdd" ? sizeBy(size, 1)
+        : e.code === "Minus" || e.code === "NumpadSubtract" ? (e.shiftKey ? null : sizeBy(size, -1))
+        : (e.code === "Digit0" || e.code === "Numpad0") && !e.shiftKey ? 1 : null;
+      if (to === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      look({ size: to });
+    };
+    window.addEventListener("keydown", press, true);
+    return () => window.removeEventListener("keydown", press, true);
+  }, []);
+}
+
+/** `ConfigPaths` in the core. */
+interface Kept { dir: string; files: { name: string; exists: boolean }[] }
+
+function Row({ name, about, children }: { name: string; about?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="settings-row">
+      <span className="settings-what"><span className="name">{name}</span>{about && <span className="dim">{about}</span>}</span>
+      {children}
+    </div>
+  );
+}
+
+export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, machines, go }: {
+  deck: Deck;
+  reach: Reach | null;
+  lookAgain: () => Promise<unknown>;
+  /** There is another account of Jira, or one less. */
+  changed: () => void;
+  workspaces: Workspace[];
+  /** Whether others can be paired from here. */
+  machines: boolean;
+  go: (to: Place) => void;
+}) {
+  return (
+    <div className="page scroll settings">
+      <h2 className="title">Settings</h2>
+      <Looks />
+      <Told />
+      <Remembers deck={deck} />
+      <section className="group trackers"><TrackerAccounts deck={deck} reach={reach} look={lookAgain} changed={changed} /></section>
+      {workspaces.length > 0 && (
+        <section className="group" aria-label="Projects">
+          <h3>Projects</h3>
+          <p className="dim settings-lead">Who works on one and how, what they may do without asking, and its tracker.</p>
+          <ul className="sheet">
+            {workspaces.map((w) => (
+              <li key={w.id}>
+                <button type="button" className="line" onClick={() => go({ at: "recipe", workspace: w.id })}>
+                  <span className="swatch" style={{ background: w.color }} /><span className="name cut">{w.name}</span><span className="settings-to"><Icon name="chevron" /></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <About deck={deck} machines={machines} go={go} />
+    </div>
+  );
+}
+
+function Looks() {
+  const now = useSyncExternalStore(watchAppearance, appearance);
+  const id = useId();
+  return (
+    <section className="group" aria-labelledby={id}>
+      <h3 id={id}>Appearance</h3>
+      <div className="sheet">
+        <Row name="Theme">
+          <Choice label="Theme" hidden value={now.theme} onChange={(theme) => look({ theme })} options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]} />
+        </Row>
+        <Row name="Surfaces">
+          <Choice label="Surfaces" hidden value={resolved(now).glass ? "glass" : "solid"} onChange={(to) => look({ glass: to === "glass" })} options={[["glass", "Glass"], ["solid", "Solid"]]} />
+        </Row>
+        <Row name="Size" about={`Also with ${MAC ? "⌘" : "Ctrl"} and plus, minus or 0`}>
+          <Choice label="Size" hidden value={String(now.size)} onChange={(to) => look({ size: Number(to) })} options={SIZES.map((s) => [String(s), `${Math.round(s * 100)}%`] as const)} />
+        </Row>
+      </div>
+    </section>
+  );
+}
+
+function Told() {
+  const notices = useContext(NoticesIn);
+  if (!notices) return null;
+  return (
+    <section className="group" aria-label="Notifications">
+      <h3>Notifications</h3>
+      <div className="sheet">
+        <Row name="Tell me" about="While you look elsewhere">
+          <Choice label="Notifications" hidden value={notices.level} onChange={notices.choose} options={[["all", "Everything"], ["needed", "When I am needed"], ["none", "Nothing"]]} />
+        </Row>
+      </div>
+    </section>
+  );
+}
+
+type Always = "ask" | "yes" | "no";
+
+function Remembers({ deck }: { deck: Deck }) {
+  const machine = useMachine();
+  const [always, set] = useState<Always | null>(null);
+  const [problem, say] = useState<string | null>(null);
+  useEffect(() => {
+    let left = false;
+    deck.host.call<{ captureOnClose?: boolean | null }>("load_ui_state").then(({ captureOnClose: on }) => { if (!left) set(on == null ? "ask" : on ? "yes" : "no"); }, () => {});
+    return () => { left = true; };
+  }, [deck]);
+  if (!always) return null;
+  const choose = (to: Always) => {
+    const was = always;
+    set(to);
+    say(null);
+    (to === "ask" ? deck.notes.forget() : deck.notes.answer(to === "yes")).catch((why) => { set(was); say(messageOf(why)); });
+  };
+  return (
+    <section className="group" aria-label="Memory">
+      <h3>Memory</h3>
+      <div className="sheet">
+        <Row name="A note after every task" about={`Claude Code writes it on ${machine} with its cheap model, which counts towards your limits`}>
+          <Choice label="A note after every task" hidden value={always} onChange={choose} options={[["ask", "Ask me"], ["yes", "Always"], ["no", "Never"]]} />
+        </Row>
+      </div>
+      {problem && <p className="bad settings-lead" role="alert">{problem}</p>}
+    </section>
+  );
+}
+
+function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to: Place) => void }) {
+  const machine = useMachine();
+  const { link } = useSyncExternalStore(deck.watch, deck.read);
+  const [kept, set] = useState<Kept | null>(null);
+  const [problem, say] = useState<string | null>(null);
+  useEffect(() => {
+    let left = false;
+    deck.host.call<Kept>("config_paths").then((k) => { if (!left) set(k); }, () => {});
+    return () => { left = true; };
+  }, [deck]);
+  // A file is what can be pointed at in a file manager, and it opens the folder around it.
+  const file = kept?.files.find((f) => f.exists);
+  const show = () => { say(null); deck.host.call("reveal_path", { path: `${kept!.dir}/${file!.name}` }).catch((why) => say(messageOf(why))); };
+  return (
+    <section className="group" aria-label="This installation">
+      <h3>This installation</h3>
+      <div className="sheet">
+        {machines && <Row name="Other machines" about="Work on another machine from here, or on this one from elsewhere"><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
+        {link.at === "open" && <Row name="Version" about={link.core.outdated ? "Of an earlier release. It goes on for the sake of its sessions, and is replaced once they end." : undefined}><span className="mono dim">{link.core.version}</span></Row>}
+        {kept && <Row name="Where everything is kept" about={<span className="mono">{kept.dir}</span>}>{file && machine === "this machine" && <Button look="edged" onClick={show}>Show</Button>}</Row>}
+      </div>
+      {problem && <p className="bad settings-lead" role="alert">{problem}</p>}
+    </section>
+  );
+}

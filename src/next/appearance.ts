@@ -1,5 +1,5 @@
-/** Light or dark, and whether glass is glass. The choice is this screen's and not
- *  the daemon's, so it is kept in the window. */
+/** How this window looks. The choice is this screen's and not the daemon's, so it is
+ *  kept in the window. */
 
 export type Theme = "system" | "light" | "dark";
 
@@ -7,7 +7,11 @@ export interface Appearance {
   theme: Theme;
   /** `null` follows the system. */
   glass: boolean | null;
+  /** How large everything is drawn, one of {@link SIZES}. */
+  size: number;
 }
+
+export const SIZES = [0.9, 1, 1.1, 1.25, 1.5] as const;
 
 const KEY = "cowork.appearance";
 const DARK = "(prefers-color-scheme: dark)";
@@ -17,22 +21,45 @@ const prefers = (query: string): boolean => window.matchMedia?.(query).matches ?
 
 export function saved(): Appearance {
   try {
-    const { theme, glass } = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Appearance>;
+    const { theme, glass, size } = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Appearance>;
     return {
       theme: theme === "light" || theme === "dark" ? theme : "system",
       glass: typeof glass === "boolean" ? glass : null,
+      size: SIZES.find((s) => s === size) ?? 1,
     };
   } catch {
-    return { theme: "system", glass: null };
+    return { theme: "system", glass: null, size: 1 };
   }
 }
 
-export function save(to: Appearance): void {
+/** The next size up or down, or the same at the end. */
+export const sizeBy = (size: number, by: 1 | -1): number =>
+  SIZES[Math.max(0, Math.min(SIZES.length - 1, SIZES.indexOf(size as 1) + by))];
+
+const watchers = new Set<() => void>();
+let chosen: { raw: string | null; is: Appearance } | null = null;
+
+/** The same object until something else is chosen. */
+export function appearance(): Appearance {
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(KEY); } catch { return chosen?.is ?? saved(); }
+  if (!chosen || chosen.raw !== raw) chosen = { raw, is: saved() };
+  return chosen.is;
+}
+export const watchAppearance = (tell: () => void): (() => void) => {
+  watchers.add(tell);
+  return () => { watchers.delete(tell); };
+};
+
+export function look(change: Partial<Appearance>): void {
+  const to = { ...appearance(), ...change };
   try {
     localStorage.setItem(KEY, JSON.stringify(to));
   } catch {
     // It holds until the window closes.
+    chosen = { raw: null, is: to };
   }
+  for (const tell of watchers) tell();
 }
 
 /** What the two choices come to here and now. */

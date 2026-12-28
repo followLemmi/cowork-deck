@@ -69,6 +69,8 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   let notices = "all";
   const machines: Record<string, (p: Record<string, unknown>) => unknown> = {
     this_device: () => HERE,
+    config_paths: () => ({ dir: "/home/dev/.config/cowork-deck", files: [{ name: "skills.json", exists: false }, { name: "workspaces.json", exists: true }] }),
+    reveal_path: () => null,
     list_hosts: () => hosts,
     read_notices: () => ({ level: notices }),
     save_notices: ({ level }) => ({ level: (notices = String(level)) }),
@@ -189,6 +191,9 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     },
     async edit(editor, folder, path, line) {
       console.info(`editor: ${editor} ${folder} ${path}:${line}`);
+    },
+    zoom(by) {
+      document.documentElement.style.zoom = String(by);
     },
     async notify(title, body) {
       console.info(`notification: ${title}. ${body}`);
@@ -350,6 +355,9 @@ function otherMachine(lets: boolean, bySsh: boolean): Host {
     },
     async edit(editor, folder, path, line) {
       console.info(`editor: ${editor} ${folder} ${path}:${line}`);
+    },
+    zoom(by) {
+      document.documentElement.style.zoom = String(by);
     },
     async notify(title, body) {
       console.info(`notification: ${title}. ${body}`);
