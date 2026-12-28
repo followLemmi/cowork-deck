@@ -265,10 +265,6 @@ impl Core {
         act(&mut self.vault_member().map_err(said)?, &server).map_err(said)
     }
 
-    pub(crate) fn shares_every(&self) -> Result<bool, String> {
-        self.vault_member().map(|m| m.every()).map_err(said)
-    }
-
     /// A code for one more machine.
     pub fn invite_to_vault(&self) -> Result<String, String> {
         self.in_vault(|m, server| m.code(server)).map(|door| door.to_string())
@@ -828,6 +824,48 @@ mod tests {
         b.sync(&server);
         assert!(b.get("p1/Talks/01A/0000.jsonl").contains("hello again") && b.get("p1/Talks/01A/talk.json").contains("\"pieces\":1"));
         quiet(&server, &[&a, &b]);
+    }
+
+    #[test]
+    fn a_machine_that_shares_only_what_it_chose_keeps_the_rest_apart() {
+        let (server, home, work) = (Fake::default(), Desk::new(), Desk::new());
+        let scenario = |id: &str, of: Option<&str>| Skill {
+            id: id.into(), name: id.into(), icon: "i".into(), prompt: "p".into(), workspace_id: of.map(Into::into), works: false, pinned_by_migration: false, schedule: None,
+        };
+        home.has("h1", "Garden", None).put("plans.json", "{\"of\":\"home\"}");
+        home.core.save_skill(scenario("sh", None)).unwrap();
+        talk(&home, "01H", None, &["at home"]);
+        work.has("w1", "Payroll", None).has("w2", "Notes", None).put("plans.json", "{\"of\":\"work\"}").put("w1/Facts.md", "- secret\n");
+        work.core.save_skill(scenario("sw", None)).unwrap();
+        work.core.save_skill(scenario("s2", Some("w2"))).unwrap();
+        talk(&work, "01W", None, &["at work"]);
+
+        home.core.make_vault_at(&server, true).unwrap();
+        home.sync(&server);
+        let code = home.core.vault_member().unwrap().code(&server).unwrap().to_string();
+        work.core.join_vault_at(&server, &code, false).unwrap();
+        quiet(&server, &[&work, &home, &work]);
+        assert_eq!((home.projects().len(), home.core.skills().len()), (1, 1), "nothing of work is at home");
+        assert!(home.get("plans.json").contains("home") && !home.dir.path().join("Talks/01W").exists());
+        assert!(work.get("plans.json").contains("work") && !work.dir.path().join("Talks/01H").exists());
+        assert!(work.core.skills().iter().all(|s| s.id != "sh"));
+
+        work.core.share_project(Some("w2"), true).unwrap();
+        quiet(&server, &[&work, &home]);
+        assert_eq!(home.projects().len(), 2);
+        assert!(home.core.skills().iter().any(|s| s.id == "s2") && home.core.skills().iter().all(|s| s.id != "sw"));
+        assert!(!home.dir.path().join("w1").exists());
+
+        // One that is taken out of its project is only where that was done.
+        work.core.save_skill(scenario("s2", None)).unwrap();
+        quiet(&server, &[&work, &home]);
+        assert!(home.core.skills().iter().all(|s| s.id != "s2") && work.core.skills().iter().any(|s| s.id == "s2" && s.workspace_id.is_none()));
+
+        // What was passed over comes once everything is shared here too.
+        work.core.share_project(None, true).unwrap();
+        quiet(&server, &[&work, &home, &work]);
+        assert!(work.core.skills().iter().any(|s| s.id == "sh") && home.core.skills().iter().any(|s| s.id == "sw"));
+        assert!(work.dir.path().join("Talks/01H").exists() && home.dir.path().join("w1").exists());
     }
 
     #[test]

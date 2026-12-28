@@ -38,9 +38,11 @@ export function SyncPage({ deck, workspaces, near }: {
     <div className="page scroll settings sync">
       <h2 className="title">Sync</h2>
       <p className="lead">
-        Your projects and conversations, what is remembered, your plans and automations, the same on every computer of yours. Everything
-        is encrypted before it leaves, and the server cannot read it. The files of a project and your passwords are never sent.
+        Copies of the projects you choose, with their conversations and what is remembered, on your other computers too. They are there
+        while this one is off. Everything is encrypted before it leaves, and the server cannot read it. The files of a project and your
+        passwords are never sent.
       </p>
+      {!state.on && <p className="lead">Nothing leaves this computer until you choose a project. To work on a computer that is on, pair it under Machines. That needs no sync.</p>}
       {(problem ?? state.problem) && <p className="bad" role="alert">{problem ?? state.problem}</p>}
       {key && <Recovery value={key} done={() => show(null)} />}
       {state.on ? <>
@@ -57,29 +59,19 @@ export function SyncPage({ deck, workspaces, near }: {
 interface At { deck: Deck; state: Shared; busy: boolean; act: Act; /** It is this machine that is looked at. */ here: boolean }
 
 function Begin({ deck, busy, act, here, show }: At & { show: (key: string) => void }) {
-  const [which, choose] = useState<"every" | "some">("every");
   const [code, write] = useState("");
-  const every = which === "every";
   const join = (e: FormEvent) => {
     e.preventDefault();
-    void act(() => deck.sync.act("join_vault", { code, every }));
+    void act(() => deck.sync.act("join_vault", { code, every: false }));
   };
   return (
     <>
-      <section className="group" aria-label="Projects">
-        <div className="sheet">
-          <div className="settings-row">
-            <span className="settings-what"><span className="name">Projects to share</span><span className="dim">Each can be changed later</span></span>
-            <Choice label="Projects to share" hidden value={which} onChange={choose} options={WHICH} />
-          </div>
-        </div>
-      </section>
       <div className="sync-ways">
         {here && (
           <section className="sheet" aria-labelledby="sync-first">
             <h3 id="sync-first">This is my first computer</h3>
-            <p className="dim">The others are added from here afterwards.</p>
-            <Button look="filled" disabled={busy} onClick={() => void act(async () => show(await deck.sync.act<string>("make_vault", { every })))}>Turn on</Button>
+            <p className="dim">Projects and other computers are added afterwards.</p>
+            <Button look="filled" disabled={busy} onClick={() => void act(async () => show(await deck.sync.act<string>("make_vault", { every: false })))}>Turn on</Button>
           </section>
         )}
         <section className="sheet" aria-labelledby="sync-next">
@@ -184,7 +176,7 @@ function Projects({ deck, state, busy, act, workspaces }: At & { workspaces: Wor
       <h3>Projects</h3>
       <div className="sheet">
         <div className="settings-row">
-          <span className="settings-what"><span className="name">Share</span></span>
+          <span className="settings-what"><span className="name">Share</span><span className="dim">{state.every ? "Also plans, and automations and chats about no project" : "Only these. Plans, and automations and chats about no project, stay here"}</span></span>
           <Choice label="Projects to share" hidden value={state.every ? "every" : "some"} onChange={(to) => share(null, to === "every")} options={WHICH} />
         </div>
         {workspaces.map((w) => (

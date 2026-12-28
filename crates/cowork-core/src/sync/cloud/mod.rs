@@ -331,6 +331,10 @@ impl Member {
     }
 
     pub fn set_every(&mut self, every: bool) -> Result<(), Refusal> {
+        if every && !self.state.every {
+            // What is of no project was passed over until now.
+            self.state.cursor = 0;
+        }
         self.state.every = every;
         self.save()
     }
@@ -628,10 +632,24 @@ impl Member {
         save(&self.root, &state)
     }
 
+    /// Whether a file is of no project and this machine shares only those it chose. It
+    /// neither sends such a file nor takes one.
+    fn passes_over(&self, path: &str, text: Option<&str>) -> Result<bool, Refusal> {
+        if self.state.every || path.starts_with(DIR) {
+            return Ok(false);
+        }
+        // Of one that was deleted, what it said last is asked.
+        let was = if text.is_none() && path.starts_with("scenarios/") { read_file(&self.base_at(path))? } else { None };
+        Ok(files::loose(path, text.or(was.as_deref()).unwrap_or_default()))
+    }
+
     /// Take one record in.
     fn take(&mut self, path: &str, version: u64, said: Said, choice: &mut Choice, moved: &mut Moved) -> Result<(), Refusal> {
         // One a later release has a use for.
         let Some(kind) = files::kind(path) else { return Ok(()) };
+        if self.passes_over(path, match &said { Said::File(text) => Some(text), _ => None })? {
+            return Ok(());
+        }
         let of = match &said { Said::File(text) => files::owner(path, text), _ => files::project(path).map(str::to_string) };
         if let Some(of) = of.filter(|of| self.state.away.contains_key(of)) {
             if path.ends_with("/workspace.json") {
@@ -731,7 +749,7 @@ impl Member {
     /// in the meantime, which is to be read first.
     fn push(&mut self, server: &dyn Server, choice: &Choice, moved: &mut Moved) -> Result<bool, Refusal> {
         let found = files::scan(&self.root).map_err(disk("The files to sync could not be read"))?;
-        moved.odd = found.odd.iter().filter(|p| files::project(p).is_none_or(|p| choice.on.contains(p))).cloned().collect();
+        moved.odd = found.odd.iter().filter(|p| files::project(p).map_or(self.state.every, |p| choice.on.contains(p))).cloned().collect();
         let mut out: Vec<(String, Said)> = Vec::new();
 
         let mut own: BTreeMap<String, String> = self.state.machines.iter().map(|(id, m)| (device_path(id), text(m))).collect();
@@ -743,6 +761,13 @@ impl Member {
         }
 
         for (path, mine) in &found.texts {
+            if self.passes_over(path, Some(mine))? {
+                // A scenario that was taken out of its project is not in it anywhere else either.
+                if self.state.known.get(path).is_some_and(|k| k.said.is_some()) && !self.passes_over(path, None)? {
+                    out.push((path.clone(), Said::Deleted));
+                }
+                continue;
+            }
             if files::owner(path, mine).is_some_and(|p| self.state.away.contains_key(&p)) {
                 continue;
             }
@@ -770,7 +795,7 @@ impl Member {
             return Err(Refusal::Said("Every synced file is gone from this machine, so nothing was deleted elsewhere. Put them back, or turn the sync off here and on again to get them.".into()));
         }
         for (path, k) in &self.state.known {
-            if k.said.is_some() && files::talk(path).is_none() && !there(path) {
+            if k.said.is_some() && files::talk(path).is_none() && !there(path) && !self.passes_over(path, None)? {
                 let left = files::project(path).is_some_and(|p| !path.starts_with(DIR) && !choice.on.contains(p));
                 out.push((path.clone(), if left { Said::Withdrawn } else { Said::Deleted }));
             }
