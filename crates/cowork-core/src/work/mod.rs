@@ -417,6 +417,10 @@ impl Tasks {
         self.change(id, |task| task.issue = Some(issue))
     }
 
+    pub fn rename(&self, id: &str, title: &str) -> Result<(), String> {
+        self.change(id, |task| task.title = title.to_string())
+    }
+
     pub fn round(&self, id: &str, how: impl FnOnce(&mut Option<reviews::Round>)) -> Result<(), String> {
         self.change(id, |task| {
             let was = task.round.as_ref().is_some_and(reviews::Round::going);
