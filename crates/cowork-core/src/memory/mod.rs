@@ -78,6 +78,9 @@ pub fn init(app_dir: PathBuf, sink: Events) {
 /// app somebody opened to get their sessions back.
 pub fn recover_wrapup_queue() {
     let Some(q) = wrapup_queue() else { return };
+    if let Some(d) = dir().get() {
+        forget_told(d, &q.jobs());
+    }
     match q.recover() {
         Ok(out) => {
             if out.requeued > 0 || out.failed > 0 {
@@ -183,6 +186,9 @@ fn drain_now() {
                     cost.output_tokens,
                     cost.usd.map(|u| format!(", ${u:.4}")).unwrap_or_default(),
                 );
+            }
+            if job.told {
+                let _ = std::fs::remove_file(&job.transcript_path);
             }
             (c.note, c.cost)
         })
@@ -295,6 +301,7 @@ pub fn enqueue_on_close(
         cli_kind,
         transcript_path: path,
         session_name,
+        told: false,
     };
     match q.enqueue(&req) {
         Ok(_) => {
@@ -310,6 +317,61 @@ pub fn enqueue_on_close(
             // and that is not a reason to keep the tile on screen.
             eprintln!("warning: could not queue a note for a closing session ({e})");
             false
+        }
+    }
+}
+
+/// Where what was said waits for its note, for conversations the deck keeps itself.
+const TOLD: &str = "told";
+
+/// Put a note about a conversation of the deck's own on the queue, and begin on it.
+///
+/// `said` is written down first, in a file only this user reads: the conversation may be
+/// deleted before its turn comes. `about` is the task or the chat the note is of. That
+/// the person agreed to it is the caller's to know.
+pub fn enqueue_told(root: &std::path::Path, about: &str, workspace_id: &str, name: String, said: &[transcript::Told]) -> Result<String, String> {
+    let digest = transcript::assemble_told(&name, said, capture::DIGEST_CHARS);
+    let kept = keep_told(root, &digest).map_err(|e| format!("what was said could not be written down ({e})"))?;
+    let req = queue::EnqueueRequest {
+        session_id: about.to_string(),
+        workspace_id: workspace_id.to_string(),
+        cli_kind: None,
+        transcript_path: kept.to_string_lossy().into_owned(),
+        session_name: Some(name),
+        told: true,
+    };
+    let job = Queue::new(root.to_path_buf()).enqueue(&req).map_err(|e| {
+        let _ = std::fs::remove_file(&kept);
+        format!("the note could not be put on the queue ({e})")
+    })?;
+    announce();
+    spawn_drain();
+    Ok(job)
+}
+
+fn keep_told(root: &std::path::Path, digest: &transcript::Digest) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let dir = root.join(TOLD);
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{}.json", ulid::Ulid::generate()));
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        how.mode(0o600);
+    }
+    how.open(&path)?.write_all(&serde_json::to_vec(digest)?)?;
+    Ok(path)
+}
+
+/// Delete what no job is going to read any more. One that was given up on may still be
+/// tried again.
+fn forget_told(root: &std::path::Path, jobs: &[queue::WrapupJob]) {
+    let wanted: Vec<&str> = jobs.iter().filter(|j| j.told && j.state != queue::JobState::Done).map(|j| j.transcript_path.as_str()).collect();
+    for file in std::fs::read_dir(root.join(TOLD)).into_iter().flatten().flatten() {
+        if !wanted.contains(&&*file.path().to_string_lossy()) {
+            let _ = std::fs::remove_file(file.path());
         }
     }
 }
@@ -475,54 +537,30 @@ fn reindexing() -> &'static std::sync::atomic::AtomicBool {
     &REINDEXING
 }
 
-/// What a launched session is told about memory: the MCP server to run, and the
-/// sentence saying when to reach for it.
-///
-/// Empty when there is nothing to offer — no sidecar staged — and an empty list
-/// adds no arguments, so the launch path needs no branch of its own.
-///
-/// # Only Claude, and by construction rather than by choice
-///
-/// `--mcp-config` and `--append-system-prompt` are Claude Code's flags. That is
-/// not a limitation this function has to guard, because `Core::start_session`
-/// resolves `which_claude()` unconditionally: **the deck launches Claude Code and
-/// nothing else today.** `CliKind` exists because the *activity* readers and the
-/// stored layout anticipate other CLIs, and the README's roadmap says so plainly
-/// — "read first … then run".
-///
-/// When the running half of #330 lands, this is where the per-CLI question
-/// arrives, and it will not be "which flags" but "is there any way to tell this
-/// CLI at all" — with an answer that has to be legible rather than a session
-/// quietly having no memory.
-///
-/// # What one of these costs
-///
-/// A process per session, measured at **5.6 MB RSS** idle — it loads no model
-/// until a tool call needs one. Six tiles is some 33 MB, which sounds like a lot
-/// against the app's own ~100 MB until you notice that each of those six tiles
-/// also has a Node runtime behind it, an order of magnitude larger. So it is
-/// registered unconditionally rather than gated on the corpus having anything in
-/// it: gating would need the index's state on the launch path, and #35 is
-/// explicit that memory stays off it.
-pub fn session_args(workspace_id: Option<&str>) -> Vec<String> {
-    let Some(s) = indexer() else { return Vec::new() };
-    if !s.is_staged() {
-        return Vec::new();
-    }
-    let Some(root) = dir().get() else { return Vec::new() };
-    mcp_flags(s.program(), root, workspace_id)
+/// The memory's MCP server as it is started for an agent. How a runtime is told of it
+/// is its adapter's to know (ADR-0020).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Server {
+    pub program: String,
+    pub args: Vec<String>,
 }
 
-/// The flags themselves, given what they name.
+/// What the server is called, and so what its tools' names begin with.
+pub const SERVER: &str = "cowork-memory";
+
+/// The server for an agent in a workspace, beside [`MEMORY_INSTRUCTION`] which says when
+/// to use it. `None` when no sidecar is staged, and an agent does without.
 ///
-/// Split from [`session_args`] so the shape can be asserted without a wired-up
-/// process: everything above it is a `OnceLock` and a `stat`, and everything
-/// interesting is here.
-fn mcp_flags(
-    program: &std::path::Path,
-    root: &std::path::Path,
-    workspace_id: Option<&str>,
-) -> Vec<String> {
+/// One is a process per session, measured at **5.6 MB RSS** idle: it loads no model until
+/// a tool call needs one. So it is there whether or not the corpus holds anything:
+/// asking would need the index on the launch path, and #35 is explicit that memory
+/// stays off it.
+pub fn server(workspace_id: Option<&str>) -> Option<Server> {
+    let s = indexer().filter(|s| s.is_staged())?;
+    Some(server_at(s.program(), dir().get()?, workspace_id))
+}
+
+fn server_at(program: &std::path::Path, root: &std::path::Path, workspace_id: Option<&str>) -> Server {
     let mut args =
         vec!["--root".to_string(), root.to_string_lossy().into_owned(), "mcp".to_string()];
     // Omitted for a session with no workspace, which the server reads as "the
@@ -532,24 +570,7 @@ fn mcp_flags(
         args.push("--scope".to_string());
         args.push(id.to_string());
     }
-    let config = serde_json::json!({
-        "mcpServers": {
-            "cowork-memory": {
-                "command": program.to_string_lossy(),
-                "args": args,
-            }
-        }
-    });
-
-    vec![
-        // Additive. Deliberately **not** with `--strict-mcp-config`, which would
-        // switch off every MCP server the person configured for themselves —
-        // this adds one, it does not take over.
-        "--mcp-config".to_string(),
-        config.to_string(),
-        "--append-system-prompt".to_string(),
-        MEMORY_INSTRUCTION.to_string(),
-    ]
+    Server { program: program.to_string_lossy().into_owned(), args }
 }
 
 /// What a session is told, and the shortest useful version of it.
@@ -1030,30 +1051,16 @@ mod tests {
 
     // ----- what a session is told -----
 
-    fn flags(workspace: Option<&str>) -> Vec<String> {
-        mcp_flags(
-            std::path::Path::new("/apps/cowork/cowork_memory"),
-            std::path::Path::new("/home/dev/.config/cowork-deck"),
-            workspace,
-        )
-    }
-
-    fn config_of(flags: &[String]) -> serde_json::Value {
-        let at = flags.iter().position(|f| f == "--mcp-config").expect("the flag");
-        serde_json::from_str(&flags[at + 1]).expect("a JSON config")
+    fn args_for(workspace: Option<&str>) -> Vec<String> {
+        let (program, root) = ("/apps/cowork/cowork_memory", "/home/dev/.config/cowork-deck");
+        let server = server_at(std::path::Path::new(program), std::path::Path::new(root), workspace);
+        assert_eq!(server.program, program);
+        server.args
     }
 
     #[test]
-    fn a_session_is_told_where_the_server_is_and_which_project_it_is_for() {
-        let f = flags(Some("ws-1"));
-        let server = &config_of(&f)["mcpServers"]["cowork-memory"];
-        assert_eq!(server["command"], "/apps/cowork/cowork_memory");
-        let args: Vec<&str> =
-            server["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
-        assert_eq!(
-            args,
-            vec!["--root", "/home/dev/.config/cowork-deck", "mcp", "--scope", "ws-1"],
-        );
+    fn a_session_is_told_which_project_it_is_for() {
+        assert_eq!(args_for(Some("ws-1")), ["--root", "/home/dev/.config/cowork-deck", "mcp", "--scope", "ws-1"]);
     }
 
     /// A tile that belongs to no project still reaches the shared lessons, and
@@ -1061,19 +1068,8 @@ mod tests {
     #[test]
     fn a_session_with_no_workspace_is_given_no_scope() {
         for none in [None, Some(""), Some("   ")] {
-            let f = flags(none);
-            let args = config_of(&f)["mcpServers"]["cowork-memory"]["args"].clone();
-            let args: Vec<&str> =
-                args.as_array().unwrap().iter().map(|a| a.as_str().unwrap()).collect();
-            assert_eq!(args, vec!["--root", "/home/dev/.config/cowork-deck", "mcp"], "{none:?}");
+            assert_eq!(args_for(none), ["--root", "/home/dev/.config/cowork-deck", "mcp"], "{none:?}");
         }
-    }
-
-    /// This adds a server; it does not take over. `--strict-mcp-config` would
-    /// switch off every MCP server the person configured for themselves.
-    #[test]
-    fn it_never_switches_off_the_persons_own_mcp_servers() {
-        assert!(!flags(Some("ws-1")).iter().any(|f| f == "--strict-mcp-config"));
     }
 
     /// The tool is only half of it: #35's decision is "MCP **plus** a
@@ -1081,15 +1077,46 @@ mod tests {
     /// for is a tool it does not reach for.
     #[test]
     fn a_session_is_also_told_when_to_use_it() {
-        let f = flags(Some("ws-1"));
-        let at = f.iter().position(|x| x == "--append-system-prompt").expect("the flag");
-        let text = &f[at + 1];
+        let text = MEMORY_INSTRUCTION;
         assert!(text.contains("search_memory"), "it names the tool: {text}");
         assert!(text.contains("before changing code"), "and says when: {text}");
         // #462: and the case it used to be silent on, which is the one a person
         // asks a memory most often.
         assert!(text.contains("what did we do yesterday"), "and says recall: {text}");
         assert!(text.contains("`since`/`until`"), "and how to ask for a period: {text}");
+    }
+
+    /// What was said is there for a job until it is done, only this user can read it, and
+    /// the conversation itself may be gone by then.
+    #[test]
+    fn what_was_said_is_kept_until_its_note_is_written() {
+        use transcript::{Role, Told};
+        let root = corpus("told");
+        let said = [
+            Told { who: "person".into(), role: Role::Person, text: "why is it slow".into() },
+            Told { who: "agent".into(), role: Role::Assistant, text: "the index is missing".into() },
+        ];
+        enqueue_told(&root, "task-1", "ws-1", "Make it fast".into(), &said).unwrap();
+        let q = Queue::new(root.clone());
+        let job = q.jobs().remove(0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&job.transcript_path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::write(root.join(TOLD).join("left.json"), "").unwrap();
+        forget_told(&root, &q.jobs());
+        assert_eq!(std::fs::read_dir(root.join(TOLD)).unwrap().count(), 1, "what no job reads is deleted");
+
+        let reply = r#"{"topic":"slow query","title":"A slow query","tldr":"The index was missing."}"#;
+        let asked = std::cell::RefCell::new(String::new());
+        let ask = |p: &str| { *asked.borrow_mut() = p.to_string(); Ok((reply.to_string(), None)) };
+        let done = capture::run_with(&job, &corpus::Corpus::new(root.clone()), &[], &ask).unwrap();
+        for part in ["[about]\nMake it fast", "[person]\nwhy is it slow", "[agent]\nthe index is missing"] {
+            assert!(asked.borrow().contains(part), "{part} is in {}", asked.borrow());
+        }
+        assert!(std::fs::read_to_string(done.note.unwrap()).unwrap().contains("The index was missing."));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// It competes for attention with the person's own `CLAUDE.md` and their

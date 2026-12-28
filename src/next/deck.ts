@@ -6,6 +6,7 @@ import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import { BrowsersOf } from "./browser";
 import { Automations } from "./automations";
+import { Notes } from "./notes";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
 import type { Declared, Listing, Names, Opened, Spots, Whose } from "./code";
@@ -60,11 +61,13 @@ export class Deck {
   readonly shells: Shells;
   readonly browsers: BrowsersOf;
   readonly automations: Automations;
+  readonly notes: Notes;
 
   constructor(readonly host: Host) {
     this.shells = new Shells(host);
     this.browsers = new BrowsersOf(host);
     this.automations = new Automations(host);
+    this.notes = new Notes(host);
   }
 
   readonly read = (): DeckState => this.state;
@@ -388,6 +391,9 @@ export class Deck {
         break;
       case "runs://changed":
         this.automations.changed();
+        break;
+      case "memory://changed":
+        this.notes.changed();
         break;
       case "sessions://changed":
       case "workspaces://changed":

@@ -96,12 +96,12 @@ message. Erasing exists at one granularity, one scenario's history wholesale.
 
 ## Memory
 
-**Note** — what a closed session leaves behind, written by a model, markdown on disk under
+**Note** — what a finished task leaves behind, one of all who worked on it, written by a model, markdown on disk under
 the workspace's directory. It is somebody's notes, indexed — not a record of truth. Its
 `## TL;DR` is what a search reads first.
 
-**Capture** — the one model call per closed session that writes the note: consented at the
-close, owed to a queue, and charged to the user's own account. ADR-0014.
+**Capture** — the one model call that writes the note: consented when the task is done, owed to
+a queue, and charged to the user's own account. ADR-0014, ADR-0027.
 
 **Fact** — a durable claim, one line in `Facts.md`, appended and never rewritten. Replacing
 one marks the old line and puts the new one under it, so the corpus can still say when it

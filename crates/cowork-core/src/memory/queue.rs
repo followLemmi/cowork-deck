@@ -131,6 +131,10 @@ pub struct EnqueueRequest {
     /// something a person recognises instead of an id.
     #[serde(rename = "sessionName", default, skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
+    /// Whether `transcriptPath` is a [`super::transcript::Digest`] the deck wrote of a
+    /// conversation of its own, which needs no reader for any CLI's log.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
 }
 
 /// A job enters the queue.
@@ -154,6 +158,10 @@ pub struct JobQueued {
     pub transcript_path: String,
     #[serde(rename = "sessionName", default, skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
+    /// Whether `transcriptPath` is a [`super::transcript::Digest`] the deck wrote of a
+    /// conversation of its own, which needs no reader for any CLI's log.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub told: bool,
 }
 
 /// A job is picked up. One of these is one attempt, spent whether or not the
@@ -298,6 +306,9 @@ pub struct WrapupJob {
     pub cli: crate::activity::model::CliKind,
     #[serde(rename = "sessionName")]
     pub session_name: Option<String>,
+    /// See [`EnqueueRequest::told`].
+    #[serde(skip)]
+    pub told: bool,
     pub state: JobState,
     /// How many times this job has been started, which is what
     /// [`MAX_ATTEMPTS`] is measured against.
@@ -387,6 +398,7 @@ pub fn fold_events(content: &str) -> Vec<WrapupJob> {
                         e.cli_kind.as_deref().unwrap_or_default(),
                     ),
                     session_name: e.session_name,
+                    told: e.told,
                     state: JobState::Queued,
                     attempts: 0,
                     last_error: None,
@@ -516,6 +528,7 @@ impl Queue {
             cli_kind: req.cli_kind.clone(),
             transcript_path: req.transcript_path.clone(),
             session_name: req.session_name.clone(),
+            told: req.told,
         }))?;
         Ok(job_id)
     }
@@ -868,6 +881,7 @@ mod tests {
             cli_kind: Some("claude".into()),
             transcript_path: format!("/tmp/{session}.jsonl"),
             session_name: Some("relay".into()),
+            told: false,
         }
     }
 
@@ -1294,6 +1308,7 @@ mod tests {
             cli_kind: None,
             transcript_path: "/tmp/other.jsonl".into(),
             session_name: None,
+            told: false,
         }))
         .unwrap();
         assert_eq!(q.jobs().len(), 1);

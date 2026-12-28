@@ -37,6 +37,7 @@ pub mod far;
 mod files;
 pub mod heavy;
 mod instructions;
+mod notes;
 mod log;
 pub mod machine;
 pub mod model;
@@ -515,6 +516,7 @@ impl Conversations {
             model: None,
             review,
             automation,
+            noted: 0,
         };
         let c = Conversation::new(&self.shared, meta, runtime);
         {

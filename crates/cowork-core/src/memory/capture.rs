@@ -117,7 +117,7 @@ const DEADLINE: Duration = Duration::from_secs(180);
 ///
 /// Characters, not bytes: the same rule ADR-0003 names as the port's standing
 /// hazard, and a budget counted in bytes silently halves on Cyrillic.
-const DIGEST_CHARS: usize = 24_000;
+pub(super) const DIGEST_CHARS: usize = 24_000;
 
 /// How much of an unparseable reply a failed job keeps.
 ///
@@ -391,25 +391,6 @@ fn checked(summary: &Summary) -> Result<(), String> {
 
 // ----------------------------------------------------------------- the call
 
-/// Where `claude` is, discovered the way a session discovers it.
-///
-/// Through `which::discover` rather than a bare `Command::new("claude")`: an app
-/// launched from Finder or the Dock inherits the display session's minimal PATH,
-/// which is how #332 became a released bug. The resolution also carries the
-/// login shell's PATH when it needed one, and `Resolution::command` applies it.
-fn claude() -> Option<which::Resolution> {
-    which::discover(
-        &["claude"],
-        &which::under_home(&[
-            ".claude/local/claude",
-            ".local/bin/claude",
-            ".bun/bin/claude",
-            ".npm-global/bin/claude",
-        ]),
-        &which::version_runs,
-    )
-}
-
 fn model() -> String {
     std::env::var("COWORK_MEMORY_CAPTURE_MODEL")
         .ok()
@@ -473,7 +454,7 @@ pub fn ask_cheaply(system: &str, prompt_body: &str) -> Result<String, String> {
 }
 
 fn ask_with(system: &str, prompt_body: &str) -> Result<(String, Option<CaptureCost>), String> {
-    let Some(resolution) = claude() else {
+    let Some(resolution) = crate::core::launch::which_claude() else {
         return Err("claude was not found on this machine".to_string());
     };
     // A scratch directory, not the person's repository: `--restricted` ignores
@@ -550,12 +531,19 @@ pub fn run_with(
     // log is a property of the session's CLI, and an `Err` names a reason a
     // person could act on. Crucially it is never "the session was empty" — a
     // reader that did not understand the format must not be able to say that.
-    let digest = transcript::read(
-        job.cli,
-        &job.session_id,
-        Some(job.transcript_path.as_str()),
-        DIGEST_CHARS,
-    )?;
+    let digest = if job.told {
+        std::fs::read(&job.transcript_path)
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+            .map_err(|e| format!("what was said in it could not be read ({e})"))?
+    } else {
+        transcript::read(
+            job.cli,
+            &job.session_id,
+            Some(job.transcript_path.as_str()),
+            DIGEST_CHARS,
+        )?
+    };
     if !digest.is_substantive() {
         // A success that writes nothing, and — the point of checking here — a
         // success that costs nothing.
@@ -876,6 +864,7 @@ mod tests {
             transcript_path: transcript.to_string_lossy().into_owned(),
             cli: crate::activity::model::CliKind::Claude,
             session_name: Some("relay".into()),
+            told: false,
             state: super::super::queue::JobState::Running,
             attempts: 1,
             last_error: None,
