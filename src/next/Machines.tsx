@@ -269,7 +269,7 @@ export function MachinesPage({ looking }: { looking: Looking }) {
               <Button look="edged" onClick={() => copy(invitation.ticket)}>{copied ? "Copied" : "Copy"}</Button>
             </div>
             <p>The code in it is <strong className="mono">{invitation.code}</strong>. It is good once, for {Math.round(invitation.expiresInS / 60)} minutes.</p>
-            <p className="warn">A machine paired with it can do here all that you can: run commands, and read and change files.</p>
+            <p className="warn">A machine paired with it can do here all that you can: run commands, and read and change files. If one of them is your employer's, make sure they allow it.</p>
           </div>
         ) : (
           <Button look="edged" disabled={busy} onClick={() => void act(async () => { setCopied(false); setInvitation(await machines.invite()); })}>

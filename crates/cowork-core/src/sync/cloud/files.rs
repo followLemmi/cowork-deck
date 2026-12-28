@@ -75,6 +75,12 @@ pub fn owner(path: &str, text: &str) -> Option<String> {
     project(path).map(str::to_string)
 }
 
+/// Whether a file is of no project. Those travel between machines that share all they
+/// have, since nobody chose them otherwise. A lesson says itself whose it is.
+pub fn loose(path: &str, text: &str) -> bool {
+    path == "plans.json" || path.starts_with(&format!("{FOLDER}/")) || path.starts_with("scenarios/") && owner(path, text).is_none()
+}
+
 /// The projects whose own files travel, and what the others are called.
 #[derive(Debug, Clone, Default)]
 pub struct Choice {
@@ -177,6 +183,16 @@ mod tests {
             "ws/Talks/a.json", "ws/Talks/../talk.json", "ws/Talks/01ABC/other.json", "ws/a/Talks/01ABC/talk.json", "Talks/Facts.md",
         ] {
             assert_eq!(kind(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn what_is_of_no_project_is_told_apart() {
+        for (path, text, is) in [
+            ("plans.json", "{}", true), ("scenarios/1.json", "{}", true), ("Talks/01A/talk.json", "{}", true),
+            ("scenarios/1.json", "{\"workspaceId\":\"shop\"}", false), ("shop/Facts.md", "", false), ("shop/Talks/01A/talk.json", "{}", false), ("Diaries/r/2026-12.md", "", false),
+        ] {
+            assert_eq!(loose(path, text), is, "{path}");
         }
     }
 

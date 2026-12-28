@@ -57,7 +57,6 @@ const toSync = async () => {
 it("is turned on, shows the recovery key once, and lets another computer in", async () => {
   await open();
   await toSync();
-  await click("I choose");
   await click("Turn on");
   expect(last("make_vault")).toEqual({ every: false });
   expect(group("Recovery key").textContent).toContain("KQ4R-");
@@ -71,6 +70,10 @@ it("is turned on, shows the recovery key once, and lets another computer in", as
   await wait(50);
   expect(last("share_project")).toEqual({ workspaceId: called.find(([m]) => m === "share_project")![1]!.workspaceId, travels: true });
   expect(row("handbook").querySelector("input")!.checked).toBe(true);
+  expect(row("Only these").textContent).toContain("Plans");
+  await click("All, and new ones");
+  expect(last("share_project")).toEqual({ workspaceId: null, travels: true });
+  expect(row("Also plans")).toBeTruthy();
 });
 
 it("is joined with a code from another one, and says when the code is no good", async () => {
@@ -86,6 +89,7 @@ it("is joined with a code from another one, and says when the code is no good", 
   expect(page.querySelector('.sync [role="alert"]')?.textContent).toContain("not open any more");
   type("m7td qx4k 2rnb ve6j hw3p a5gc ylf7");
   await click("Join");
+  expect(last("join_vault")!.every).toBe(false);
   expect(page.querySelector('.sync [role="alert"]')).toBeNull();
   expect(group("Computers").textContent).toContain("travel-laptop");
 });
