@@ -22,6 +22,8 @@ Installing `cowork-deckd`, keeping it running under systemd or launchd, and upda
 
 ## Manual checks
 
+Of the window before this one, `cowork-deck --old`. They go when it does (#569).
+
 What a test cannot see: whether the string this hangs on is the string the installed
 Claude Code actually prints, whether a record survives the window closing, whether a screen
 reader says the right thing. Each one is a checklist to work through in a real window, with
@@ -48,5 +50,4 @@ triage roles), [`domain.md`](agents/domain.md) (single-context: one `CONTEXT.md`
 
 ## Images — [`images/`](images/README.md)
 
-The README's screenshots, shot from [`harness/`](../harness) — the app with its backend
-replaced by fixtures, so a re-shoot is a re-shoot and nobody's paths are published.
+The README's screenshots, of the interface over invented data.

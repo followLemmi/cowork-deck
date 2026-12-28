@@ -73,7 +73,7 @@ it("walks the list with the arrows, and stops at its ends", async () => {
 
 it("says what to do about a connection that cannot be made", async () => {
   await open("fail=inUse");
-  expect(page.querySelector("h1")?.textContent).toBe("cowork-deck is already open");
+  expect(page.querySelector("h1")?.textContent).toBe("The old window is still open");
   expect(button("Try again")).toBeTruthy();
 });
 

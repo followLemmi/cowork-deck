@@ -1,7 +1,7 @@
 //! The new window (ADR-0021): a client of the daemon, and nothing more.
 //!
-//! Started by `cowork-deck --next`, beside the app that is there today, until it
-//! does all that one does. It starts no core, so it takes no configuration directory
+//! What `cowork-deck` opens. The window before it is `cowork-deck --old`, for one
+//! release more (#569). This one starts no core, so it takes no configuration directory
 //! and has no second-instance guard: two of these are two clients of one daemon.
 //!
 //! The frontend's whole access to the machine is [`deck_attach`] and [`deck_call`],
@@ -27,9 +27,13 @@ use tauri::{AppHandle, Manager, State};
 
 const PAGE: &str = "next.html";
 
-/// Whether this launch asks for the new window.
+/// Whether this launch opens this window: always, unless it asks for the old one.
 pub fn wanted() -> bool {
-    std::env::args_os().skip(1).any(|a| a == "--next")
+    chosen(std::env::args_os().skip(1))
+}
+
+fn chosen(mut args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    !args.any(|a| a == "--old")
 }
 
 /// The connection to each machine, by its id or `""` for this one, as the page
@@ -302,6 +306,15 @@ pub fn run(mut context: tauri::Context) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `--next` is how it was asked for before it was the default.
+    #[test]
+    fn this_window_opens_unless_the_old_one_is_asked_for() {
+        let with = |args: &[&str]| chosen(args.iter().map(Into::into));
+        assert!(with(&[]));
+        assert!(with(&["--next"]));
+        assert!(!with(&["--old"]));
+    }
 
     /// `src/next/host.ts` is written against these.
     #[test]

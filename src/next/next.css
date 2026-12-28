@@ -173,7 +173,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 /* What scrolls is cut where the bar begins, so nothing shows above it. */
 .session { height: 100%; padding-top: 8px; display: flex; flex-direction: column; }
 .session > .page { flex: 1 1 0; min-height: 0; }
-.session .bar { position: absolute; z-index: 1; inset: 8px 8px auto; display: flex; align-items: center; gap: 16px; min-height: 44px; padding: 7px 16px; border-radius: 12px; }
+.session .bar { position: absolute; z-index: 1; inset: 8px 8px auto; display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 7px 16px; border-radius: 12px; container-type: inline-size; }
 .session .bar h2 { flex: 1; min-width: 9em; font-weight: 600; }
 .session .bar .session-name { flex: 1; min-width: 9em; display: flex; align-items: center; gap: 4px; }
 .session .bar .session-name h2 { flex: 0 1 auto; min-width: 0; }
@@ -195,6 +195,13 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .session .bar .square { flex: none; margin: -7px -9px -7px -8px; }
 .sure { display: flex; align-items: center; gap: 6px; margin: -7px -9px -7px 0; white-space: nowrap; }
 .sure .button { height: 26px; }
+/* What can be read elsewhere goes before a button does. */
+@container (max-width: 1040px) { .session .bar :is(.place, .holds) { display: none; } }
+@container (max-width: 900px) {
+  .session .bar :is(h2, .session-name) { min-width: 6em; }
+  .session .bar :is(.branch, .word .in-words, .parent .cut) { display: none; }
+}
+@container (max-width: 720px) { .session .bar .pull { display: none; } }
 /* The question needs the room, and the title says what it is about. */
 .bar:has(.sure) > :is(.place, .branch, .word, .button) { display: none; }
 
@@ -926,8 +933,12 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .face.nobody { background: none; }
 /* Nobody can have it, which is no lack. */
 .face.nobody.never { visibility: hidden; }
+/* A window of the usual size is under this: the title comes before the kind. */
+@container (max-width: 860px) {
+  .outline:not(.gathered) :is(.kind, .share i) { display: none; }
+}
 @container (max-width: 640px) {
-  .outline :is(.kind, .share i) { display: none; }
+  .outline .share i { display: none; }
 }
 .jira-files { display: grid; gap: 4px; }
 .jira-issue article { margin-bottom: 14px; }
