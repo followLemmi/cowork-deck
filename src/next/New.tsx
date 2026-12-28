@@ -20,7 +20,7 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
-export function New({ workspaces, workspace, chat, joining, jira, ask, deck, canTask, start, join, issues, settle, codeOf, back }: {
+export function New({ workspaces, workspace, chat, joining, jira, ask, deck, canTask, start, join, issues, settle, codeOf, back, machines }: {
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
   workspace: string | null;
@@ -44,6 +44,8 @@ export function New({ workspaces, workspace, chat, joining, jira, ask, deck, can
   codeOf?: (account: string, project: string) => Promise<string | null>;
   /** Back to an issue on the Work page. */
   back?: (key: string, site: string) => void;
+  /** Where there are several: what this one is called, and the projects of the others. */
+  machines?: { here: string; others: { name: string; workspaces: Workspace[]; go: (workspace: string) => void }[] };
 }) {
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
@@ -94,9 +96,17 @@ export function New({ workspaces, workspace, chat, joining, jira, ask, deck, can
           <label>
             {kind === "task" ? "in" : "about"}
             <span className="pick">
-              <select value={id} onChange={(e) => { choose(e.target.value); pick(""); localStorage.setItem(LAST, e.target.value); }}>
-                {here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              <select value={id} onChange={(e) => {
+                // It begins where the project is. What was written goes along.
+                const [, there, of] = /^(\d+) (.+)$/.exec(e.target.value) ?? [];
+                if (there) return machines!.others[Number(there)].go(of);
+                choose(e.target.value); pick(""); localStorage.setItem(LAST, e.target.value); }}>
+                {machines ? <optgroup label={machines.here}>{here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</optgroup>
+                  : here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                 {kind === "chat" && <option value="">nothing in particular</option>}
+                {machines?.others.map((m, n) => (
+                  <optgroup key={n} label={m.name}>{m.workspaces.filter((w) => w.path).map((w) => <option key={w.id} value={`${n} ${w.id}`}>{w.name}</option>)}</optgroup>
+                ))}
               </select>
               <Icon name="chevron" />
             </span>

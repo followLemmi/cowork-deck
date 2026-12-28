@@ -2,6 +2,8 @@
  *  this one either way (ADR-0023). What is paired is always this machine's to say,
  *  so all of it is asked of this machine's daemon, whichever one is looked at. */
 import { useEffect, useState, useSyncExternalStore } from "react";
+import type { Place } from "./App";
+import type { Everywhere } from "./everywhere";
 import type { Host, Way } from "./host";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
@@ -113,8 +115,10 @@ export interface Looking {
   /** The id of the one shown, or `null` for this one. */
   current: string | null;
   choose: (machine: string | null) => void;
-  /** Show a session of one. */
-  visit: (machine: string | null, session: string) => void;
+  /** Show something of one. */
+  visit: (machine: string | null, to: Place) => void;
+  /** What goes on on all of them. */
+  all: Everywhere;
 }
 
 /** How to show the machine of key `id`: `null` for this one, and nothing for one that
@@ -123,7 +127,7 @@ export function wayTo({ me, hosts }: MachinesState, id: string): string | null |
   return id === me?.id ? null : hosts.find((h) => h.id === id)?.id;
 }
 
-const WAYS: Record<Way, { name: string; means: string }> = {
+export const WAYS: Record<Way, { name: string; means: string }> = {
   direct: { name: "direct", means: "Straight to the machine" },
   relayed: { name: "relayed", means: "Through a relay, which cannot read what passes" },
   ssh: { name: "SSH", means: "Over SSH, because neither a direct connection nor the relay got through. They are tried first each time it reconnects." },
