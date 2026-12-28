@@ -41,6 +41,8 @@ export interface CallFailed {
 export interface Editor { id: string; name: string }
 
 export interface Host {
+  /** PROTOTYPE (#717): how long a lost connection is left alone. */
+  pause?: number;
   /** Connect, or connect anew. Rejects with {@link NotAttached}. */
   attach(heard: (heard: Heard) => void): Promise<Core>;
   /** Call a method of the daemon. Rejects with {@link CallFailed}. */

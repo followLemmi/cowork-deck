@@ -1,0 +1,15 @@
+/* PROTOTYPE (#717). The desk's layout, with its list as a page of its own. */
+.phone-pair { max-width: 460px; margin: 0 auto; padding: calc(40px + env(safe-area-inset-top)) 20px; display: grid; gap: 14px; }
+.phone-pair textarea { width: 100%; font: 16px ui-monospace, monospace; padding: 10px; border-radius: 10px; color: var(--fg); background: var(--raised); border: 0; }
+.phone-log { position: fixed; right: 8px; top: calc(4px + env(safe-area-inset-top)); z-index: 90; font: 11px ui-monospace, monospace; }
+.phone-log > button { float: right; padding: 4px 8px; border-radius: 8px; background: var(--raised); color: var(--dim); }
+.phone-log ol { clear: both; list-style: none; margin: 4px 0 0; padding: 8px; width: min(94vw, 460px); max-height: 60vh; overflow: auto; border-radius: 10px; background: var(--raised); overflow-wrap: anywhere; }
+.phone-list { display: none; }
+@media (max-width: 760px) {
+  .phone .shell { grid-template-columns: minmax(0, 1fr); }
+  .phone .shell { height: 100dvh; grid-template-rows: minmax(0, 1fr); }
+  .phone .sidebar { display: none; }
+  .phone.listing .sidebar { display: flex; position: fixed; inset: 0; z-index: 60; padding-top: env(safe-area-inset-top); background: var(--raised); }
+  .phone-list { display: grid; place-items: center; position: fixed; left: 14px; bottom: calc(112px + env(safe-area-inset-bottom)); z-index: 80; width: 44px; height: 44px; border-radius: 22px; font-size: 18px; color: var(--fg); background: var(--raised); box-shadow: 0 2px 12px #0006; }
+  .phone textarea, .phone input { font-size: 16px; }
+}
