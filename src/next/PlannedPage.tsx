@@ -9,6 +9,7 @@ import { issueName } from "./New";
 import { through } from "./Overview";
 import { shortKey } from "./github";
 import { Button, Choice, Icon, Mark } from "./parts";
+import { SessionName } from "./SessionName";
 
 export function PlannedPage({ deck, session: s, sessions, goal: inGoal, queue: together, goTask, started }: {
   deck: Deck;
@@ -62,7 +63,7 @@ export function PlannedPage({ deck, session: s, sessions, goal: inGoal, queue: t
   return (
     <div className="session planned">
       <header className="bar glass">
-        <h2 className="cut" title={s.title}>{s.title}</h2>
+        <SessionName key={s.id} deck={deck} session={s} />
         <span className="place cut">{s.workspace?.name}</span>
         {task.issue && (
           <span className="pull issue" title={task.issue.title}>

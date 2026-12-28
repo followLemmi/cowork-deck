@@ -14,7 +14,7 @@ import { fakeMemory } from "./fake-memory";
 import { fakePulls } from "./fake-pulls";
 import { fakeGithub, HUB } from "./fake-github";
 import { fakeJira } from "./fake-jira";
-import type { Info, JiraAccount, JiraProject, Listed, Placed, Reported, Tracker, Task, Workspace } from "./model";
+import type { Github, Info, JiraAccount, JiraProject, Listed, Placed, Reported, Tracker, Task, Workspace } from "./model";
 import type { Machine } from "./Machines";
 
 const MIN = 60_000;
@@ -274,6 +274,13 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void, co
       return at;
     },
     add_project: ({ path, workspaceId }) => add(String(path), workspaceId),
+    describe_project: ({ workspaceId, name, color, github }) => {
+      const w = workspaces.find((w) => w.id === workspaceId)!;
+      if (github && !(github as Github).gitName !== !(github as Github).gitEmail) throw failed("Commits need a name and an email address together.");
+      Object.assign(w, { name, color, github });
+      tell("workspaces://changed");
+      return { ...w };
+    },
     clone_project: ({ url, within, workspaceId }) => {
       const name = /[/:]([^/:]+?)(\.git)?$/.exec(String(url))?.[1];
       if (!name || !/^(https:|ssh:|git@)/.test(String(url))) throw failed("That is not the address of a repository. It begins with https:// or ssh://, or is like git@host:owner/name.");

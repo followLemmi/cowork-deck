@@ -16,7 +16,7 @@ import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraR
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
 import type { Reach } from "./github";
-import type { Exit, Far, Folder, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Queue, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
+import type { Exit, Far, Folder, Github, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Queue, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -207,6 +207,14 @@ export class Deck {
     await this.refresh();
     return made;
   };
+  /** What a project is called, its colour, and the account it goes to GitHub as. */
+  readonly describeProject = async (workspaceId: string, name: string, color: string, github: Github | null): Promise<Workspace> => {
+    const now = await this.host.call<Workspace>("describe_project", { workspaceId, name, color, github });
+    await this.refresh();
+    return now;
+  };
+  /** A session, or a planned task by its own id. */
+  readonly renameSession = (session: string, title: string) => this.after("rename_conversation", { session, title });
   /** Fetch a repository into a folder of its own in `within`, and make a project of it. */
   readonly cloneProject = async (url: string, within: string, workspaceId?: string): Promise<Workspace> => {
     const made = await this.host.call<Workspace>("clone_project", { url, within, workspaceId });

@@ -18,6 +18,7 @@ import { going, type Checked, type Issue, type Pull, type Session, type Standing
 import { issueName } from "./New";
 import { below, STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { SessionName } from "./SessionName";
 import { RoundCard } from "./Round";
 import { atWorkBelow, Others, StopWhich } from "./Started";
 import { ShellPanel, ShellToggle } from "./ShellPanel";
@@ -235,7 +236,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   return (
     <div className={`session chat ${showing ? "has-beside" : ""}`}>
       <header className="bar glass">
-        <h2 className="cut" title={s.title}>{s.title}</h2>
+        <SessionName key={s.id} deck={deck} session={s} />
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
         {parent && (
           <button type="button" className="parent" title={s.parentOn ? `Started by a session on ${s.parentOn.name}` : `Started by “${parent}”`} aria-label={`Started by ${parent}`} disabled={!toParent} onClick={toParent || undefined}>

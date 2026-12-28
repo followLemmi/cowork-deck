@@ -926,6 +926,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       changed(f, asks.length ? { asks } : { asks, state: "working", activity: "thinking" });
       if (asks.length === 0) write(f, "Thank you. That is what I needed to know.");
     },
+    rename_conversation({ session, title }) {
+      const f = all.get(String(session));
+      if (f) f.head.title = String(title);
+      const task = tasks.get(f && !f.head.agent ? f.head.task ?? "" : String(session));
+      if (task) task.title = String(title);
+      tell("sessions://changed", null);
+    },
     remove_conversation({ session }) {
       const f = get(session);
       clearTimeout(f.timer);
