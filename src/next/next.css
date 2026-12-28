@@ -456,6 +456,16 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .add-project .asked { display: grid; gap: 8px; margin-top: 16px; color: var(--mid); }
 .add-project > .dim { margin-top: 12px; }
 .sidebar .add-one { margin-top: 10px; }
+/* A machine over its projects, where there are several. */
+.sidebar .on-machine { margin-top: 14px; padding-top: 6px; border-top: 0.75px solid var(--line-2); }
+.sidebar .on-machine > h2 { padding: 2px 8px 0 5px; gap: 8px; color: var(--fg); }
+.sidebar .on-machine .fold { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; height: 26px; padding: 0 6px; border-radius: 7px; font-weight: 600; text-align: left; }
+.sidebar .on-machine .fold .icon { width: 10px; flex: none; color: var(--dim); }
+.sidebar .on-machine .fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.sidebar .on-machine .why { padding: 2px 8px 6px 30px; font-size: 12.5px; }
+.sidebar .on-machine section:first-of-type > h2 { padding-top: 6px; }
+.on-machine .route { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 400; color: var(--dim); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.on-machine .route.direct { color: var(--done); }
 
 /* --- a recipe --- */
 

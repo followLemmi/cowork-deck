@@ -1,8 +1,10 @@
 /** Where everything is: each goal with its sessions, whichever projects they are in, and
  *  each workspace with the others. A row keeps its
  *  place whatever happens to the session; what needs a person is `Overview`'s. */
-import type { KeyboardEvent, ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Place } from "./App";
+import type { OnMachine } from "./everywhere";
+import { WAYS } from "./Machines";
 import { newestRuns, wanting, type Goal, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { FindButton } from "./Finder";
@@ -33,7 +35,17 @@ interface Props {
   find?: () => void;
   /** Which machine this is, under the header. */
   machine?: ReactNode;
+  /** Every machine that is reached, where there are others than this one. */
+  all?: OnMachine[];
+  /** The one that is looked at, of which everything above is. */
+  current?: string | null;
+  visit?: (machine: string | null, to: Place) => void;
 }
+
+/** What of the list survives another machine being looked at, which draws all of it anew. */
+const kept = { top: 0, within: false };
+const FOLDED = "cowork.folded";
+const HERE = "here";
 
 /** Arrows go from row to row, so that the list is not walked by Tab alone. */
 function walk(e: KeyboardEvent<HTMLElement>): void {
@@ -46,17 +58,13 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, talks = [], far = [], goals = [], openGoal, canChat, canTask, synced, listed, hosted, place, go, find, machine }: Props) {
+/** The goals and the projects of one machine, each with its sessions. */
+function Projects({ workspaces, sessions: all, talks = [], goals = [], openGoal, canChat, canTask, place, go, add }: Pick<Props, "workspaces" | "sessions" | "talks" | "goals" | "openGoal" | "canChat" | "canTask" | "place" | "go"> & { /** Between those of a project and those of none. */ add?: ReactNode }) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
-  const lists = useLists();
   const newest = newestRuns(all);
   const sessions = all.filter((s) => (!over(s) && newest.includes(s)) || (place.at === "session" && place.id === s.id));
-  const waiting = wanting(all).length;
-  // One on another machine counts with those it started there.
-  const working = sessions.filter((s) => s.kind === "chat" && !s.review && s.status === "working").length
-    + far.reduce((n, s) => n + (s.away ? 0 : s.atWork ?? Number(s.status === "working")), 0);
   // What a session of a goal started is with it, or its own would be somewhere else.
   const goalOf = (s: Session, up = 0): string | null => {
     const own = s.task?.goal && goals.some((g) => g.id === s.task!.goal) ? s.task.goal : null;
@@ -95,6 +103,129 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], goals
       .flatMap((s) => under(s, 0));
   };
   return (
+    <>
+        {goals.filter((g) => of.has(g.id)).map((g) => {
+          const tasks = all.filter((s) => s.task?.goal === g.id && !s.agent && !s.review);
+          const far = g.far?.total ? g.far : { done: tasks.filter((s) => s.status === "done").length, total: tasks.length };
+          return (
+            <section key={g.id} aria-label={`Goal ${g.title}`}>
+              <button type="button" className="goal-name" title={g.title} aria-current={(g.item && place.at === "work" && place.issue === g.item.key) || undefined} onClick={() => openGoal?.(g)}>
+                <Icon name="goal" /><span className="cut">{g.title}</span><span className="tally" title={`${far.done} of ${far.total} done`}>{far.done}/{far.total}</span>
+              </button>
+              <ul>{rows(of.get(g.id)!, true)}</ul>
+            </section>
+          );
+        })}
+        {workspaces.map((w) => {
+          const here = free.filter((s) => s.workspace?.id === w.id);
+          return (
+            <section key={w.id} aria-label={w.name}>
+              <h2 title={w.path} className={here.length ? "" : "empty"}>
+                <span className="swatch" style={{ background: w.color }} />
+                <span className="cut">{w.name}</span>
+                {canChat && w.path && (
+                  <Button className="square add" aria-label={`Browser of ${w.name}`} title={`Browser of ${w.name}`}
+                    aria-current={(place.at === "browser" && place.workspace === w.id) || undefined}
+                    onClick={() => go({ at: "browser", workspace: w.id })}><Icon name="globe" /></Button>
+                )}
+                {canTask && w.path && (
+                  <Button className="square add" aria-label={`Code of ${w.name}`} title={`Code of ${w.name}`}
+                    aria-current={(place.at === "code" && !place.task && place.workspace === w.id) || undefined}
+                    onClick={() => go({ at: "code", workspace: w.id })}><Icon name="file" /></Button>
+                )}
+                {canTask && w.path && (
+                  <Button className="square add" aria-label={`Settings of ${w.name}`} title={`Settings of ${w.name}`}
+                    aria-current={(place.at === "recipe" && place.workspace === w.id) || undefined}
+                    onClick={() => go({ at: "recipe", workspace: w.id })}><Icon name="recipe" /></Button>
+                )}
+                {canChat && w.path && (
+                  <Button className="square add" aria-label={`New in ${w.name}`} title={`New in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
+                )}
+              </h2>
+              {!w.path && (
+                <button type="button" className="row dim" aria-current={(place.at === "add" && place.workspace === w.id) || undefined} onClick={() => go({ at: "add", workspace: w.id })}>
+                  <Icon name="folder" /><span className="cut">Choose its folder here</span>
+                </button>
+              )}
+              {here.length > 0 && <ul>{rows(here)}</ul>}
+            </section>
+          );
+        })}
+        {add}
+        {elsewhere.length > 0 && (
+          <section aria-label="Without a workspace">
+            <h2><span className="swatch none" /><span className="cut">Without a workspace</span></h2>
+            <ul>{rows(elsewhere)}</ul>
+          </section>
+        )}
+    </>
+  );
+}
+
+/** A machine's name over what is on it, or why nothing is. */
+function MachineGroup({ of: { machine, name, state, workspaces, sessions, talks, goals }, folded, fold, place, go, openGoal, canAdd, children }: {
+  of: OnMachine; folded: boolean; fold: () => void; place: Place; go: (to: Place) => void; openGoal?: (goal: Goal) => void; canAdd: boolean; children?: ReactNode;
+}) {
+  const { link, known, way } = state;
+  const waiting = wanting(sessions).length;
+  const why = link.at === "failed" ? link.why.kind === "unreachable" ? "Off or out of reach" : link.why.message : !known ? "Connecting" : null;
+  return (
+    <section className="on-machine" aria-label={machine ? `On ${name}` : "On this machine"}>
+      <h2>
+        <button type="button" className="fold" aria-expanded={!folded} title={machine ? name : `${name}, this machine`} onClick={fold}>
+          <Icon name="chevron" /><span className="cut">{name}</span>
+        </button>
+        {canAdd && <Button className="square add" aria-label={`Add a project on ${name}`} title={`Add a project on ${name}`} onClick={() => go({ at: "add" })}><Icon name="plus" /></Button>}
+        {folded && waiting > 0 && <span className="count" aria-label={`${waiting} need you`}>{waiting}</span>}
+        {machine && link.at === "open" && way && <span className={`route ${way}`} title={WAYS[way].means}>{WAYS[way].name}</span>}
+      </h2>
+      {!folded && (why ? <p className="dim why" title={link.at === "failed" ? link.why.message : undefined}>{why}</p>
+        : children ?? <Projects workspaces={workspaces} sessions={sessions} talks={talks} goals={goals} openGoal={openGoal} canChat={known!.chats !== null} canTask={known!.tasks !== null} place={place} go={go} />)}
+    </section>
+  );
+}
+
+/** Where a goal of a machine that is not looked at is shown: in its tracker, or by what is next in it. */
+function placeOfGoal(g: Goal, sessions: Session[]): Place | null {
+  if (g.item) return { at: "work", issue: g.item.key, site: g.item.site };
+  const of = g.tasks.map((t) => sessions.find((s) => s.task?.id === t && !s.agent)).filter((s): s is Session => !!s);
+  const next = of.find((s) => s.status !== "done") ?? of[0];
+  return next ? { at: "session", id: next.id } : null;
+}
+
+const NOT_HERE: Place = { at: "overview" };
+
+function foldedOnes(): string[] {
+  try { return JSON.parse(localStorage.getItem(FOLDED) ?? "[]") as string[]; } catch { return []; }
+}
+
+export function Sidebar({ workspaces, sessions: all, talks = [], far = [], goals = [], openGoal, canChat, canTask, synced, listed, hosted, place, go, find, machine, all: machines = [], current = null, visit }: Props) {
+  const lists = useLists();
+  const together = machines.length > 1 && !!visit;
+  const waiting = together ? machines.reduce((n, m) => n + wanting(m.sessions).length, 0) : wanting(all).length;
+  // One on another machine counts with those it started there.
+  const working = newestRuns(all).filter((s) => s.kind === "chat" && !s.review && s.status === "working").length
+    + far.reduce((n, s) => n + (s.away ? 0 : s.atWork ?? Number(s.status === "working")), 0);
+  const [folded, setFolded] = useState(foldedOnes);
+  const fold = (key: string) => {
+    const now = folded.includes(key) ? folded.filter((k) => k !== key) : [...folded, key];
+    setFolded(now);
+    localStorage.setItem(FOLDED, JSON.stringify(now));
+  };
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const list = nav.current!;
+    list.scrollTop = kept.top;
+    if (kept.within) list.querySelector<HTMLElement>("[aria-current]")?.focus({ preventScroll: true });
+    return () => { kept.within = list.contains(document.activeElement); };
+  }, []);
+  const own = <Projects workspaces={workspaces} sessions={all} talks={talks} goals={goals} openGoal={openGoal} canChat={canChat} canTask={canTask} place={place} go={go} add={together ? undefined : (
+        <button type="button" className="row dim add-one" aria-current={(place.at === "add" && !place.workspace) || undefined} onClick={() => go({ at: "add" })}>
+          <Icon name="folder" />
+          <span className="cut">Add a project</span>
+        </button>
+  )} />;
+  return (
     <aside className="sidebar glass">
       <header>
         <h1>Cowork</h1>
@@ -102,7 +233,7 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], goals
         <Button className="square" aria-label="Settings" title="Settings" aria-pressed={place.at === "settings"} onClick={() => go({ at: "settings" })}><Icon name="settings" /></Button>
       </header>
       {machine}
-      <nav aria-label="Sessions" onKeyDown={walk}>
+      <nav ref={nav} aria-label="Sessions" onKeyDown={walk} onScroll={(e) => { kept.top = e.currentTarget.scrollTop; }}>
         <button type="button" className="row" aria-current={place.at === "overview" || undefined} onClick={() => go({ at: "overview" })}>
           <Icon name="overview" />
           <span className="cut">Overview</span>
@@ -173,63 +304,15 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], goals
             )}
           </section>
         )}
-        {goals.filter((g) => of.has(g.id)).map((g) => {
-          const tasks = all.filter((s) => s.task?.goal === g.id && !s.agent && !s.review);
-          const far = g.far?.total ? g.far : { done: tasks.filter((s) => s.status === "done").length, total: tasks.length };
+        {!together ? own : machines.map((m) => {
+          const key = m.machine ?? HERE;
+          const looked = m.machine === current;
+          const to = looked ? go : (to: Place) => visit!(m.machine, to);
           return (
-            <section key={g.id} aria-label={`Goal ${g.title}`}>
-              <button type="button" className="goal-name" title={g.title} aria-current={(g.item && place.at === "work" && place.issue === g.item.key) || undefined} onClick={() => openGoal?.(g)}>
-                <Icon name="goal" /><span className="cut">{g.title}</span><span className="tally" title={`${far.done} of ${far.total} done`}>{far.done}/{far.total}</span>
-              </button>
-              <ul>{rows(of.get(g.id)!, true)}</ul>
-            </section>
+              <MachineGroup key={key} of={m} folded={folded.includes(key)} fold={() => fold(key)} place={looked ? place : NOT_HERE} go={to} canAdd={m.state.link.at === "open"}
+                openGoal={(g) => { const next = placeOfGoal(g, m.sessions); if (next) to(next); }}>{looked ? own : undefined}</MachineGroup>
           );
         })}
-        {workspaces.map((w) => {
-          const here = free.filter((s) => s.workspace?.id === w.id);
-          return (
-            <section key={w.id} aria-label={w.name}>
-              <h2 title={w.path} className={here.length ? "" : "empty"}>
-                <span className="swatch" style={{ background: w.color }} />
-                <span className="cut">{w.name}</span>
-                {canChat && w.path && (
-                  <Button className="square add" aria-label={`Browser of ${w.name}`} title={`Browser of ${w.name}`}
-                    aria-current={(place.at === "browser" && place.workspace === w.id) || undefined}
-                    onClick={() => go({ at: "browser", workspace: w.id })}><Icon name="globe" /></Button>
-                )}
-                {canTask && w.path && (
-                  <Button className="square add" aria-label={`Code of ${w.name}`} title={`Code of ${w.name}`}
-                    aria-current={(place.at === "code" && !place.task && place.workspace === w.id) || undefined}
-                    onClick={() => go({ at: "code", workspace: w.id })}><Icon name="file" /></Button>
-                )}
-                {canTask && w.path && (
-                  <Button className="square add" aria-label={`Settings of ${w.name}`} title={`Settings of ${w.name}`}
-                    aria-current={(place.at === "recipe" && place.workspace === w.id) || undefined}
-                    onClick={() => go({ at: "recipe", workspace: w.id })}><Icon name="recipe" /></Button>
-                )}
-                {canChat && w.path && (
-                  <Button className="square add" aria-label={`New in ${w.name}`} title={`New in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
-                )}
-              </h2>
-              {!w.path && (
-                <button type="button" className="row dim" aria-current={(place.at === "add" && place.workspace === w.id) || undefined} onClick={() => go({ at: "add", workspace: w.id })}>
-                  <Icon name="folder" /><span className="cut">Choose its folder here</span>
-                </button>
-              )}
-              {here.length > 0 && <ul>{rows(here)}</ul>}
-            </section>
-          );
-        })}
-        <button type="button" className="row dim add-one" aria-current={(place.at === "add" && !place.workspace) || undefined} onClick={() => go({ at: "add" })}>
-          <Icon name="folder" />
-          <span className="cut">Add a project</span>
-        </button>
-        {elsewhere.length > 0 && (
-          <section aria-label="Without a workspace">
-            <h2><span className="swatch none" /><span className="cut">Without a workspace</span></h2>
-            <ul>{rows(elsewhere)}</ul>
-          </section>
-        )}
       </nav>
     </aside>
   );
