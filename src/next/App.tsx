@@ -19,6 +19,7 @@ import { New } from "./New";
 import { StartSeveral, type Picked, type Several } from "./StartSeveral";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
+import { SettingsPage, useAppearance } from "./Settings";
 import { Button, Icon, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
 import { NO_REACH, type Reach } from "./github";
@@ -84,7 +85,9 @@ export type Place =
   | { at: "code"; workspace: string; task?: string; path?: string; line?: number; on?: string }
   /** `workspace`: one that has no folder on this machine yet. */
   | { at: "add"; workspace?: string }
-  | { at: "machines" };
+  | { at: "machines" }
+  /** Of the window and the machine; those of a project are `recipe`. */
+  | { at: "settings" };
 
 /** Choose among some issues which to start together. None if there are not two to start. */
 export type SeveralOf = (cards: { account: string; card: JiraCard }[], chosen: boolean, of?: string) => (() => void) | null;
@@ -115,6 +118,7 @@ export function App({ deck, looking, wanted, seen }: {
   useEffect(() => { seen?.(on); }, [seen, on]);
   const now = useNow();
   useNoStrayDrops();
+  useAppearance(deck.host);
   const { link, known } = state;
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);
   // Another machine that cannot be had leaves the way back to this one open.
@@ -232,6 +236,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "browser": return { name: `Browser of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="globe" /> };
       case "code": return { name: p.path?.slice(p.path.lastIndexOf("/") + 1) ?? `Code of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="file" /> };
       case "add": return { name: "Add a project", sign: <Icon name="folder" /> };
+      case "settings": return { name: "Settings", sign: <Icon name="settings" /> };
       case "machines": return { name: "Machines", sign: <Icon name="machine" /> };
       default: return { name: "Overview", sign: <Icon name="overview" /> };
     }
@@ -299,6 +304,7 @@ export function App({ deck, looking, wanted, seen }: {
           : here.at === "work" ? null
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} several={several} />
           : here.at === "finished" ? <FinishedPlans go={go} />
+          : here.at === "settings" ? <SettingsPage deck={deck} reach={reach} lookAgain={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} workspaces={known.workspaces.filter((w) => w.path)} machines={!!looking} go={go} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? (
             <PlanIn.Provider value={planning}>
