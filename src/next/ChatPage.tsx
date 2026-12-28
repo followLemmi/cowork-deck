@@ -248,7 +248,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           {task?.issue && <IssueChip issue={task.issue} />}
           {task?.pull && <PullChip pull={task.pull} />}
         </>}
-        <span className={`word is-${s.status}`}><Mark status={s.status} label={false} />{STATUS_WORD[s.status]}</span>
+        <span className={`word is-${s.status}`} title={STATUS_WORD[s.status]}><Mark status={s.status} label={false} /><span className="in-words">{STATUS_WORD[s.status]}</span></span>
         {task && !s.agent && <>
           {(standing || changes) && (
             <Button look="edged" onClick={() => seeChanges(!changes)}>{changes ? "Conversation" : "Changes"}</Button>
