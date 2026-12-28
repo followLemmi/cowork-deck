@@ -781,4 +781,16 @@ mod tests {
         assert!(format!("{host}:ABCD:no-relay-here").parse::<Ticket>().is_err());
         assert!(format!("{host}:ABCD:tok@relay.example.com").parse::<Ticket>().is_err());
     }
+
+    /// The page of a phone cannot depend on this crate, which is not for a browser.
+    #[test]
+    fn a_phone_speaks_as_this_does() {
+        let phone = include_str!("../../../cowork-phone/src/lib.rs");
+        let says = |line: String| assert!(phone.contains(&line), "cowork-phone does not say {line}");
+        for (name, is) in [("ALPN", ALPN), ("PAIR_ALPN", PAIR_ALPN)] {
+            says(format!("const {name}: &[u8] = b{:?};", std::str::from_utf8(is).unwrap()));
+        }
+        says(format!("const PROTOCOL: u32 = {};", crate::wire::hello::PROTOCOL));
+        says(format!("const SHUT_OUT: [u32; 2] = [{NOT_PAIRED}, {REVOKED}];"));
+    }
 }

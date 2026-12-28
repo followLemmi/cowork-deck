@@ -393,7 +393,7 @@ export class Deck {
     this.set({ link: { at: "lost" } });
     setTimeout(() => {
       if (round === this.round) void this.connect();
-    }, PAUSE);
+    }, this.host.pause ?? PAUSE);
   }
 
   private hear(heard: Extract<Heard, { kind: "event" }>): void {

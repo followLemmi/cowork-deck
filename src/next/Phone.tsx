@@ -134,16 +134,17 @@ function Now({ rows, machines, now, open }: HomeProps) {
 }
 
 function Sessions({ rows, machines, now, open, go, begin, find }: HomeProps & { begin: (on: OnMachine, workspace: string) => void; find: () => void }) {
-  const [only, choose] = useState<string | null>(null);
+  const [only, choose] = useState<Deck | null>(null);
   const many = machines.length > 1;
-  const shown = machines.filter((m) => only === null || m.name === only);
+  const shown = machines.filter((m) => only === null || m.deck === only);
   const [past, showPast] = useState(false);
   return <>
     <h1>Sessions</h1>
     <button type="button" className="p-find" onClick={find}><Icon name="search" />Find anything</button>
     {many && (
       <div className="p-chips" role="group" aria-label="Machines">
-        {[null, ...machines.map((m) => m.name)].map((name) => <button key={name ?? ""} type="button" aria-pressed={only === name} onClick={() => choose(name)}>{name ?? "All machines"}</button>)}
+        <button type="button" aria-pressed={!only} onClick={() => choose(null)}>All machines</button>
+        {machines.map((m) => <button key={m.machine ?? ""} type="button" aria-pressed={only === m.deck} onClick={() => choose(m.deck)}>{m.name}</button>)}
       </div>
     )}
     {shown.map((on) => {
@@ -287,8 +288,8 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
     if (home) trail.current = [];
     else if (same(way[way.length - 2], place)) way.pop();
     else if (!same(way[way.length - 1], place)) {
-      // From one session to another is no step deeper.
-      if (place.at === "session" && way[way.length - 1]?.at === "session") way.pop();
+      // From one session to another is no step deeper, nor is one that was begun just now.
+      if (place.at === "session" && /^(session|new)$/.test(way[way.length - 1]?.at ?? "")) way.pop();
       way.push(place);
     }
   }, [home, place]);

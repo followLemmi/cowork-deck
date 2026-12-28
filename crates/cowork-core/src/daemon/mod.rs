@@ -25,6 +25,7 @@ mod road;
 mod sessions;
 pub mod stdio;
 pub mod notices;
+mod push;
 mod unattended;
 mod vault;
 
@@ -45,6 +46,7 @@ use crate::wire::hello::Hello;
 use crate::wire::hub::Hub;
 use crate::wire::server;
 use sessions::Sessions;
+use std::collections::HashSet;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -62,6 +64,8 @@ pub struct Ear {
     due: Mutex<mpsc::Sender<FirePayload>>,
     /// For [`Daemon::tell_when_alone`], once it is asked for.
     alone: OnceLock<mpsc::Sender<(Instant, StatePayload)>>,
+    /// For [`Daemon::tell_phones`].
+    phones: OnceLock<mpsc::Sender<(Instant, StatePayload)>>,
     /// For [`Daemon::keep_in_step`]: a round is wanted now, and whether it is to be told
     /// of in any case.
     step: OnceLock<mpsc::Sender<bool>>,
@@ -71,7 +75,7 @@ impl Ear {
     /// And the runs that come due, in order, for [`Daemon::launch_due`].
     pub fn new() -> (Arc<Ear>, mpsc::Receiver<FirePayload>) {
         let (due, to_launch) = mpsc::channel();
-        (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due), alone: OnceLock::new(), step: OnceLock::new() }), to_launch)
+        (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due), alone: OnceLock::new(), phones: OnceLock::new(), step: OnceLock::new() }), to_launch)
     }
 }
 
@@ -81,8 +85,10 @@ impl EventSink for Ear {
     fn session_state(&self, e: StatePayload) {
         self.sessions.note_state(&e);
         // Only passed on here: the conversation that says so is held meanwhile.
-        if let Some(alone) = self.alone.get() {
-            let _ = alone.send((Instant::now(), e.clone()));
+        for teller in [&self.alone, &self.phones] {
+            if let Some(teller) = teller.get() {
+                let _ = teller.send((Instant::now(), e.clone()));
+            }
         }
         // What was said is on the person's other machines by the time they get there.
         if !matches!(e.state, crate::model::SessionState::Working) {
@@ -127,6 +133,10 @@ pub struct Daemon {
     leaving: tokio::sync::Notify,
     /// The other machines that may connect, once it is open to them.
     peers: OnceLock<Arc<Peers>>,
+    /// The clients with a person at them, by name, as they say themselves.
+    present: Mutex<HashSet<String>>,
+    /// The devices that are told while there is none.
+    phones: push::Phones,
 }
 
 /// What the id of a shell beside a session begins with. The session's own follows.
@@ -169,7 +179,8 @@ impl Daemon {
                     daemon.close_left_shells();
                 }
             });
-            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() }
+            let phones = push::Phones::open(&core.store().dir);
+            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(), present: Default::default(), phones }
         })
     }
 
@@ -204,33 +215,66 @@ impl Daemon {
         let ask = notices::Ask {
             level: Box::new(move || notices::read(&at).level),
             alone: Box::new(move || here.ear.hub.nobody()),
-            find: Box::new(move |session, state| {
-                let all = daemon.conversations.list();
-                let waits = |p: &String| all.iter().any(|c| c.session == *p && c.state == crate::model::SessionState::Working);
-                // One that a session here started on another machine wants whoever is here.
-                if let Some(c) = daemon.conversations.far_child(session).filter(|c| c.now.state == state) {
-                    let heard = state == crate::model::SessionState::Done && waits(&c.origin.parent);
-                    return (!heard).then_some((c.title, Some(c.machine.name)));
-                }
-                let c = all.iter().find(|c| c.session == session && c.state == state)?.clone();
-                // What a review comes to is told of its task, and the round goes on after a fix.
-                let round = |t: &String| daemon.conversations.tasks().iter().any(|x| x.id == *t && x.round.as_ref().is_some_and(|r| r.going()));
-                if state == crate::model::SessionState::Done && (c.review || c.task.as_ref().is_some_and(round)) {
-                    return None;
-                }
-                // What a helper has finished is the task's first agent's to hear of.
-                if c.agent.is_some() && state == crate::model::SessionState::Done {
-                    return None;
-                }
-                // And what a session started for itself is for that one, while it is at it.
-                if state == crate::model::SessionState::Done && c.parent.as_ref().is_some_and(waits) {
-                    return None;
-                }
-                let project = daemon.core.workspaces().ok()?.into_iter().find(|w| Some(&w.id) == c.workspace_id.as_ref());
-                Some((c.title, project.map(|w| w.name)))
-            }),
+            find: Box::new(move |session, state| daemon.worth_telling(session, state)),
         };
         std::thread::spawn(move || notices::tell(heard, notices::PAUSE, ask, say));
+    }
+
+    /// A session's title and project, if a person is to be told that it is in `state`.
+    fn worth_telling(&self, session: &str, state: crate::model::SessionState) -> Option<notices::About> {
+        let all = self.conversations.list();
+        let waits = |p: &String| all.iter().any(|c| c.session == *p && c.state == crate::model::SessionState::Working);
+        // One that a session here started on another machine wants whoever is here.
+        if let Some(c) = self.conversations.far_child(session).filter(|c| c.now.state == state) {
+            let heard = state == crate::model::SessionState::Done && waits(&c.origin.parent);
+            return (!heard).then_some((c.title, Some(c.machine.name)));
+        }
+        let c = all.iter().find(|c| c.session == session && c.state == state)?.clone();
+        // What a review comes to is told of its task, and the round goes on after a fix.
+        let round = |t: &String| self.conversations.tasks().iter().any(|x| x.id == *t && x.round.as_ref().is_some_and(|r| r.going()));
+        if state == crate::model::SessionState::Done && (c.review || c.task.as_ref().is_some_and(round)) {
+            return None;
+        }
+        // What a helper has finished is the task's first agent's to hear of.
+        if c.agent.is_some() && state == crate::model::SessionState::Done {
+            return None;
+        }
+        // And what a session started for itself is for that one, while it is at it.
+        if state == crate::model::SessionState::Done && c.parent.as_ref().is_some_and(waits) {
+            return None;
+        }
+        let project = self.core.workspaces().ok()?.into_iter().find(|w| Some(&w.id) == c.workspace_id.as_ref());
+        Some((c.title, project.map(|w| w.name)))
+    }
+
+    /// Tell the phones that asked for it of a session that wants a person, while the
+    /// person is at no client.
+    pub fn tell_phones(self: &Arc<Self>) {
+        let (tx, heard) = mpsc::channel();
+        if self.ear.phones.set(tx).is_err() {
+            return;
+        }
+        let daemon = self.clone();
+        std::thread::spawn(move || {
+            let ask = push::Ask {
+                level: &|| notices::read(&daemon.core.store().dir).level,
+                here: &|| !daemon.present().is_empty(),
+                none: &|| daemon.phones.none(),
+                find: &|session, state| daemon.worth_telling(session, state),
+            };
+            push::tell(heard, notices::PAUSE, push::PATIENCE, ask, |session, what, (title, project)| {
+                let on = crate::peer::machine_name();
+                let place = project.map_or_else(|| on.clone(), |p| format!("{p} on {on}"));
+                daemon.phones.send(&push::Said {
+                    title, body: format!("{what} · {place}"),
+                    machine: daemon.peers().ok().map(|p| p.id().to_string()), session: Some(session.into()),
+                });
+            });
+        });
+    }
+
+    fn present(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.present.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Have `say` remind a person, by a title and a text, of the issues they asked to be
@@ -243,7 +287,9 @@ impl Daemon {
                     if daemon.core.is_done(&i.which.site, &i.which.key) {
                         continue;
                     }
-                    say(&i.title, &i.note.map_or_else(|| format!("You asked to be reminded · {}", i.which.key), |n| format!("{n} · {}", i.which.key)));
+                    let body = i.note.map_or_else(|| format!("You asked to be reminded · {}", i.which.key), |n| format!("{n} · {}", i.which.key));
+                    say(&i.title, &body);
+                    daemon.phones.send(&push::Said { title: i.title, body, machine: None, session: None });
                 }
             }
             std::thread::sleep(std::time::Duration::from_secs(60));
@@ -359,6 +405,7 @@ impl Daemon {
             self.ear.hub.join(conn.peer());
         }
         conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone(), device })).await;
+        self.present().remove(&name);
         if !self.core.session_owners.release_window(&name).is_empty() {
             self.ear.hub.sessions_changed();
         }

@@ -595,3 +595,30 @@ async fn a_daemon_asks_another_for_the_sake_of_its_sessions_and_is_no_client_of_
     ours.hosts.remove(&machine.id).unwrap();
     assert!(ask("far_projects", json!({})).await.unwrap_err().to_string().contains("any more"));
 }
+
+/// A phone says where it is told, and is not told any more once it is taken off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_that_is_taken_off_is_not_told_any_more() {
+    let deck = deck(In::Peer).await;
+    let phone = json!({
+        "endpoint": "https://push.example.com/a",
+        "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+        "public": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8", "private": "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw",
+    });
+    let (here, _arrivals) = deck.over_socket().await;
+    assert_eq!(here.call("save_push", phone.clone()).await.unwrap_err().message, "this is for a paired device to ask");
+    let (there, _more) = deck.client().await;
+    there.call("save_push", phone).await.unwrap();
+    assert!(!deck.daemon.phones.none());
+
+    there.call("i_am_here", json!({ "here": true })).await.unwrap();
+    assert_eq!(deck.daemon.present().len(), 1);
+    let devices = here.call("list_devices", Value::Null).await.unwrap();
+    here.call("revoke_device", json!({ "id": devices[0]["id"] })).await.unwrap();
+    assert!(deck.daemon.phones.none());
+    for _ in 0..200 {
+        if deck.daemon.present().is_empty() { return }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("it is still thought to be looked at");
+}
