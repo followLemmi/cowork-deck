@@ -79,7 +79,8 @@ removed machine. What was written before is not encrypted again: the removed mac
 **A project travels only if the person said so**, for each or for all of them when they turned the sync on,
 and its lessons stay with it. Rules, recipes, agent
 profiles and limits never travel: they decide what may be done on *that* machine, and a machine must not
-become less strict because another one is. Conversations, transcripts and the journal of runs stay too.
+become less strict because another one is. The journal of runs stays too. Conversations
+stayed at first, and travel since [ADR-0033](0033-conversations-are-on-every-machine.md).
 Credentials are not in any of these files.
 
 ### One project that both machines had

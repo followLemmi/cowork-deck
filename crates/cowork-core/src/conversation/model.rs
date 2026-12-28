@@ -232,6 +232,9 @@ pub struct Listed {
     /// The messages of other sessions that wait for it, by their ids.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,
+    /// It went on in another conversation, and nothing was said in it since.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gone_on: Option<super::talks::GoneOn>,
 }
 
 /// Cut a text to what is kept, between two characters.

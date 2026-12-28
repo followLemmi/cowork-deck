@@ -38,8 +38,8 @@ export function SyncPage({ deck, workspaces, near }: {
     <div className="page scroll settings sync">
       <h2 className="title">Sync</h2>
       <p className="lead">
-        Your projects, what is remembered about them, your plans and automations, the same on every computer of yours. Everything is
-        encrypted before it leaves, and the server cannot read it. Code, conversations and passwords are never sent.
+        Your projects and conversations, what is remembered, your plans and automations, the same on every computer of yours. Everything
+        is encrypted before it leaves, and the server cannot read it. The files of a project and your passwords are never sent.
       </p>
       {(problem ?? state.problem) && <p className="bad" role="alert">{problem ?? state.problem}</p>}
       {key && <Recovery value={key} done={() => show(null)} />}

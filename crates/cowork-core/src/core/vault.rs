@@ -14,7 +14,7 @@ use crate::sync::adopt::normalise_repo;
 use crate::sync::cloud::http::{self, Http};
 use crate::sync::cloud::keys::Door;
 use crate::sync::cloud::wire::{Refusal, Server};
-use crate::sync::cloud::{merge, Member};
+use crate::sync::cloud::{files, merge, Member};
 use crate::sync::identity;
 use crate::sync::projection::{merge_skill, merge_workspace, project_skill, project_workspace, WireSkill, WireWorkspace};
 use serde::de::DeserializeOwned;
@@ -46,6 +46,8 @@ struct Last {
 pub struct Came {
     pub projects: bool,
     pub memory: bool,
+    /// Conversations of other machines.
+    pub talks: bool,
     /// Anything a person sees on the page about it.
     pub told: bool,
 }
@@ -169,7 +171,11 @@ impl Core {
 
     fn vault_member(&self) -> Result<Member, Refusal> {
         let dir = self.store().dir.clone();
-        Member::load(&dir).map_err(Refusal::Said)?.ok_or_else(|| Refusal::Said("The sync is not on here.".into()))
+        self.member_at(&dir).map_err(Refusal::Said)?.ok_or_else(|| Refusal::Said("The sync is not on here.".into()))
+    }
+
+    fn member_at(&self, dir: &Path) -> Result<Option<Member>, String> {
+        Ok(Member::load(dir)?.map(|m| m.with_talks(Box::new(crate::conversation::talks::Held::of(dir)))))
     }
 
     fn stored(&self) -> Result<Stored, Refusal> {
@@ -344,7 +350,7 @@ impl Core {
         let mut came = Came::default();
         let before = taken(&self.vault.last).clone();
         let mut last = Last { problem: None, ..before.clone() };
-        match Member::load(&dir) {
+        match self.member_at(&dir) {
             Ok(None) => return came,
             Err(why) => last.problem = Some(why),
             Ok(Some(mut m)) => {
@@ -389,6 +395,7 @@ impl Core {
             let moved = m.exchange(server, &off(m, &before.projects))?;
             odd = moved.odd;
             came.memory |= moved.received.iter().any(|p| p.ends_with(".md") || p.starts_with("Diaries/"));
+            came.talks |= moved.received.iter().any(|p| files::talk(p).is_some());
             came.told |= moved.received.contains("plans.json");
             self.take_in(m, Some(&before), came)?;
 
@@ -772,6 +779,74 @@ mod tests {
         assert!(!a.core.sync_vault_at(&server).told, "it is said once");
     }
 
+    /// A conversation as the daemon keeps it, with these lines said in it.
+    fn talk(d: &Desk, session: &str, project: Option<&str>, said: &[&str]) {
+        let meta = serde_json::json!({
+            "session": session, "title": "About it", "workspaceId": project, "cwd": "/somewhere/secret", "startedMs": 1, "state": "done",
+            "runtimeSession": null, "queue": [], "held": false,
+        });
+        let items: String = said.iter().enumerate().map(|(id, text)| format!("{}\n", serde_json::json!({ "id": id, "kind": "text", "text": text }))).collect();
+        d.put(&format!("conversations/{session}.json"), &meta.to_string()).put(&format!("conversations/{session}.jsonl"), &items);
+    }
+
+    #[test]
+    fn conversations_travel_with_their_project_and_only_from_where_they_are_held() {
+        let (server, a, b) = (Fake::default(), Desk::new(), Desk::new());
+        a.has("p1", "Shop", None).has("p2", "Secret", None);
+        talk(&a, "01A", Some("p1"), &["hello"]);
+        talk(&a, "01B", None, &["about nothing"]);
+        talk(&a, "01C", Some("p2"), &["not for others"]);
+        a.core.make_vault_at(&server, true).unwrap();
+        a.core.share_project(Some("p2"), false).unwrap();
+        a.sync(&server);
+        let code = a.core.vault_member().unwrap().code(&server).unwrap().to_string();
+        b.core.join_vault_at(&server, &code, true).unwrap();
+        assert!(b.sync(&server).talks);
+        assert!(b.get("p1/Talks/01A/0000.jsonl").contains("hello") && b.get("Talks/01B/0000.jsonl").contains("about nothing"));
+        assert!(b.get("p1/Talks/01A/talk.json").contains("About it") && !b.get("p1/Talks/01A/talk.json").contains("secret"));
+        assert!(!b.dir.path().join("p2").exists());
+        quiet(&server, &[&a, &b]);
+
+        // What is said later follows, and what was sent is not sent again.
+        let long = "x".repeat(150_000);
+        talk(&a, "01A", Some("p1"), &["hello", &long, &long, "more"]);
+        a.sync(&server);
+        assert!(b.sync(&server).talks);
+        assert!(b.get("p1/Talks/01A/0001.jsonl").contains("more"));
+        quiet(&server, &[&a, &b]);
+
+        // It goes with the one it is of, and stays where its project is not shared any more.
+        std::fs::remove_file(a.dir.path().join("conversations/01B.json")).unwrap();
+        a.core.share_project(Some("p1"), false).unwrap();
+        a.sync(&server);
+        b.sync(&server);
+        assert!(!b.dir.path().join("Talks/01B").exists() && b.get("p1/Talks/01A/0000.jsonl").contains("hello"));
+        quiet(&server, &[&a, &b]);
+        a.core.share_project(Some("p1"), true).unwrap();
+        talk(&a, "01A", Some("p1"), &["hello again"]);
+        a.sync(&server);
+        b.sync(&server);
+        assert!(b.get("p1/Talks/01A/0000.jsonl").contains("hello again") && b.get("p1/Talks/01A/talk.json").contains("\"pieces\":1"));
+        quiet(&server, &[&a, &b]);
+    }
+
+    #[test]
+    fn conversations_of_one_project_that_both_had_are_together_afterwards() {
+        for (mine, theirs) in [("aa", "zz"), ("zz", "aa")] {
+            let (server, a, b) = (Fake::default(), Desk::new(), Desk::new());
+            a.has(theirs, "Shop", Some(REPO));
+            b.has(mine, "shop", Some(REPO));
+            talk(&a, "01A", Some(theirs), &["of a"]);
+            talk(&b, "01B", Some(mine), &["of b"]);
+            meet(&server, &a, &b);
+            b.answer(&server, true);
+            quiet(&server, &[&b, &a]);
+            quiet(&server, &[&b, &a]);
+            assert!(b.get(&format!("{mine}/Talks/01A/0000.jsonl")).contains("of a"), "{mine}");
+            assert!(a.get(&format!("{theirs}/Talks/01B/0000.jsonl")).contains("of b"), "{mine}");
+        }
+    }
+
     /// As the daemon does it, where the server of `cloud/` runs: see `sync::cloud::tests`.
     #[test]
     fn through_the_real_server() {
@@ -784,6 +859,8 @@ mod tests {
         }
         a.has("zz", "Shop", Some(REPO)).put("zz/Facts.md", "- of a\n");
         b.has("aa", "Shop", Some(REPO)).put("aa/Facts.md", "- of b\n");
+        let long: String = (0..60_000).map(|n| format!("{} ", n * 7919)).collect();
+        talk(&a, "01A", Some("zz"), &["said on a", &long, "and more"]);
         let key = a.core.make_vault(true).unwrap();
         a.core.sync_vault();
         b.core.join_vault(&a.core.invite_to_vault().unwrap(), true).unwrap();
@@ -799,6 +876,7 @@ mod tests {
             assert!(facts.contains("- of a") && facts.contains("- of b"), "{facts}");
             assert_eq!((d.projects().len(), d.shown().machines.len()), (1, 2));
         }
+        assert!(b.get("aa/Talks/01A/0000.jsonl").contains("said on a") && b.get("aa/Talks/01A/0001.jsonl").contains("and more"));
         let new = a.core.renew_vault_key().unwrap();
         let c = Desk::new();
         c.put("sync-server.json", &a.get("sync-server.json"));

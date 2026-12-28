@@ -8,7 +8,7 @@ import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { NoteOf } from "./notes";
 import type { Changed } from "./changes";
-import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Planned, Profile, Pull, Queue, Recipe, Review, Rules, Standing, Task } from "./model";
+import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Planned, Profile, Pull, Queue, Recipe, Review, Rules, Standing, TalkOne, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -317,7 +317,7 @@ const said = (): Letter[] => ([
   ["t1", "Take euros on the build server", BUSY, "Take payments in euros everywhere", "The endpoint is up. The load test starts once the certificate is renewed, which needs a person."],
 ] as const).map(([from, fromTitle, to, toTitle, text], i) => ({ id: `s${i}`, root: BUSY, from, fromTitle, to, toTitle, text, atMs: Date.now() - (20 - i * 7) * MIN }));
 
-export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false) {
+export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false, elsewhere = false) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
@@ -554,6 +554,16 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     changed(f, { queue: f.head.queue.filter((q) => q !== waiting), unread: f.head.unread?.filter((m) => m !== id) });
     return waiting;
   };
+  const talk = (n: number, title: string, workspaceId: string | null, minutes: number, more: Partial<TalkOne>, said: New[]): TalkOne & { said: New[] } => ({
+    session: `t${n}`, title, workspaceId, cwd: "", startedMs: Date.now() - (minutes + 20) * MIN, state: "done", machine: "travel-laptop", lastMs: Date.now() - minutes * MIN, onTask: false, ...more, said,
+  });
+  const talks = elsewhere ? [
+    talk(1, "Why refunds are sent twice", "relay", 95, {}, [{ kind: "person", text: "Support says some refunds are sent twice. Why?" }, read("src/settle.ts"), { kind: "text", text: ANSWER }]),
+    talk(2, "Round prices the same everywhere", "harbor", 3, { state: "working", onTask: true }, [
+      { kind: "person", text: "Prices are rounded in three places, and not the same. Make it one." }, read("src/price.ts"), { kind: "text", text: "Two of them round half up and one to even. I keep the rule of the invoice." },
+    ]),
+    talk(3, "Name the next release", null, 60 * 30, {}, [{ kind: "person", text: "Give me ten names for a release about search." }, { kind: "text", text: "Lantern, Compass, Lodestar, Beacon, Index, Finder, Trail, Atlas, Signpost, Thread." }]),
+  ] : [];
   const attached = new Map<string, { file: Attached; data: string }>();
   const named = (ids: unknown) => ((ids ?? []) as string[]).map((id) => attached.get(id)!.file);
   let always: boolean | null = null;
@@ -591,7 +601,22 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       return null;
     },
     list_far: () => ({ sessions: distant, waiting: [] }),
+    list_talks: () => talks.map(({ said: _, ...t }) => t),
+    go_on({ session, text, files }) {
+      const at = talks.findIndex((t) => t.session === session);
+      const [from] = talks.splice(at, 1);
+      const f = add(from.title, from.workspaceId, 0, [...from.said, { kind: "note", text: `From here on it is on this computer. Before, it was on ${from.machine}.` }]);
+      begin(f, String(text), "thinking", named(files));
+      tell("sessions://changed", null);
+      return f.head;
+    },
     async read_conversation({ session, since }) {
+      const talk = talks.find((t) => t.session === session);
+      if (talk) {
+        if (Number(since) > 0) await new Promise(() => {});
+        const { said, ...head } = talk;
+        return { ...head, busy: talk.state === "working", activity: null, stopping: false, asks: [], queue: [], held: false, runtime: "Claude Code", mode: "reads", items: said.map((i, id) => ({ ...i, id })), rev: 1, more: false };
+      }
       const f = get(session);
       if (f.rev <= Number(since)) await new Promise<void>((r) => f.wake.add(r));
       get(session);
