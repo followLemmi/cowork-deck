@@ -429,6 +429,11 @@ impl Far {
 }
 
 impl Conversations {
+    /// The machines sessions here may reach, and the way to them.
+    pub fn far(&self) -> &Far {
+        &self.shared.far
+    }
+
     /// Let sessions here reach those of other machines, and go on with the ones there
     /// are.
     pub fn open_road(self: &Arc<Self>, road: Arc<dyn Road>) {

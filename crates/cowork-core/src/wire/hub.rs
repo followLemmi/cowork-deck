@@ -41,6 +41,10 @@ impl Hub {
         self.all(names::BROWSER_CHANGED, serde_json::json!({ "workspaceId": workspace }));
     }
 
+    pub fn vault_changed(&self) {
+        self.all(names::VAULT_CHANGED, ());
+    }
+
     /// Under the lock throughout, so that every client hears events in one order.
     /// Queueing one never waits.
     fn all(&self, name: &str, data: impl Serialize) {

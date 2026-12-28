@@ -74,13 +74,26 @@ removed machine. What was written before is not encrypted again: the removed mac
 - projects by name, colour, GitHub login and repository, never by path;
 - facts, session notes, lessons and the rooms they are in;
 - scenarios, with their schedules off on a machine where nobody switched them on;
-- plans and Favourites;
-- which projects are one and the same (ADR-0007).
+- plans and Favourites.
 
-**A project travels only if the person chose it**, and its lessons stay with it. Rules, recipes, agent
+**A project travels only if the person said so**, for each or for all of them when they turned the sync on,
+and its lessons stay with it. Rules, recipes, agent
 profiles and limits never travel: they decide what may be done on *that* machine, and a machine must not
 become less strict because another one is. Conversations, transcripts and the journal of runs stay too.
 Credentials are not in any of these files.
+
+### One project that both machines had
+
+Each made an id of its own for it, and sessions, tasks, rules and folders on both are kept under that id. So
+no machine renames anything. The one that is asked, and answers that they are one, remembers which id of the
+vault is which of its own, and translates where a record is sealed and opened. If both were in the vault
+already, the lower id stays, so that two machines that answer at once choose the same one.
+
+ADR-0007 asks before two projects become one, and so does this. Its ledger of answers is of the git sync
+and does not travel here, as each machine answers for itself.
+
+A project removed from one machine is not deleted in the vault: the others may have work in it. That machine
+remembers that it does without it.
 
 ### When two machines changed the same thing
 
