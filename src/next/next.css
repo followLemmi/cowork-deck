@@ -652,17 +652,19 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .machine-queue .name.mono { font: 12.5px/1.4 "Geist Mono", ui-monospace, monospace; }
 .progress.near > span { background: var(--wait); }
 .progress.out > span { background: var(--err); }
-.usage li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 16px; padding: 11px 14px; }
+.usage li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 4px 16px; padding: 11px 14px; }
 .usage .who { display: grid; align-content: start; gap: 2px; }
 .usage .who .name { font-weight: 500; }
 .usage .who .dim { display: inline-block; }
 .usage .who .dim::first-letter { text-transform: uppercase; }
 .usage .windows { display: grid; gap: 6px; }
-.usage .window { display: grid; grid-template-columns: minmax(0, 1fr) 88px 84px 146px; align-items: center; gap: 14px; }
-.usage .window .progress { height: 5px; }
+.usage .window { display: grid; grid-template-columns: minmax(104px, 1fr) minmax(24px, 88px) 72px 132px; align-items: center; gap: 12px; }
+.usage .window .progress { width: auto; min-width: 0; height: 5px; }
 .usage .window > .dim { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .usage .share { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage .share.whole { grid-column: 2 / 4; white-space: normal; }
+.usage .share.whole:has(+ .dim:empty) { grid-column: 2 / -1; }
+.usage .share.whole + .dim:empty { display: none; }
 .usage .share.near, .usage .share.out { font-weight: 550; }
 .this-machine .held { padding: 0 2px; color: var(--mid); line-height: 1.6; }
 .this-machine .held .button { margin-left: 2px; color: var(--accent); }
@@ -1373,6 +1375,12 @@ div.goes-to .ends .grow { flex: 1; }
 .memory .line > .icon { color: var(--dim); }
 .memory-passage { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; color: var(--mid); overflow-wrap: anywhere; }
 .memory-of { flex: none; max-width: 160px; }
+.older-about { margin-top: 8px; padding: 0 14px; }
+.older { display: flex; align-items: center; gap: 11px; min-height: 46px; padding: 8px 8px 8px 14px; }
+.older .icon { flex: none; width: 14px; color: var(--mid); }
+.older .name { flex: 1; font-weight: 500; }
+.older .place { max-width: 26%; color: var(--mid); }
+.older .when { min-width: 52px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
 .memory-owed, .memory-fact { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 8px 10px 8px 14px; }
 .memory-owed .name { font-weight: 500; }
 .memory-why { font-size: 13px; overflow-wrap: anywhere; text-wrap: pretty; }

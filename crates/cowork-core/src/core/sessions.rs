@@ -152,6 +152,10 @@ impl Core {
         self.events.session_owner(OwnerPayload { session, owner: holder.to_string() });
     }
 
+    pub(crate) fn runs_in_a_terminal(&self, session: &str) -> bool {
+        self.pty.is_live(session)
+    }
+
     /// End a session and forget everything that was kept under its id.
     pub fn close_session(&self, session: &str, capture: Option<CaptureOnClose>) {
         // First of all, and it is a parameter of this command rather than a call the

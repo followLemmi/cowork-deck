@@ -1,12 +1,13 @@
 /** Every session by what it needs, the ones that wait for a person first. */
 import { useContext, useState } from "react";
-import { ago, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session } from "./model";
+import { ago, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session, type Workspace } from "./model";
 import { Elsewhere } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
 import { Button, Icon, Mark } from "./parts";
 import { FAVOURITES, idOf, isDue, lies, sayDay, useLists, type Item } from "./lists";
+import { OlderPart, useOlder } from "./Older";
 import { UsagePart } from "./Usage";
 
 /** Whether a task is through: its pull request merged, or it marked done. */
@@ -170,8 +171,7 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
 }
 
 export function Overview({ projects, sessions: all, goals, heavy = [], machine, saveLimits, deck, canChat, now, go, openGoal }: {
-  /** How many there are. */
-  projects?: number;
+  projects?: Workspace[];
   sessions: Session[];
   goals: Goal[];
   heavy?: Heavy[];
@@ -185,9 +185,10 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
 }) {
   // A review counts as its task's work, unless it asks something itself.
   const sessions = newestRuns(all).filter((s) => !s.review || s.status === "needsYou");
+  const [older, again] = useOlder(deck);
   const lists = useLists()?.all;
   const waiting = lists?.list(FAVOURITES)?.items.filter((i) => !lists.isDone(i)) ?? [];
-  if (sessions.length === 0 && projects === 0) {
+  if (sessions.length === 0 && projects?.length === 0 && !older.length) {
     return (
       <div className="blank">
         <h2>Begin with a project</h2>
@@ -199,7 +200,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
       </div>
     );
   }
-  if (sessions.length === 0 && !waiting.length) {
+  if (sessions.length === 0 && !waiting.length && !older.length) {
     return (
       <div className="blank">
         <h2>Nothing is running</h2>
@@ -233,6 +234,7 @@ export function Overview({ projects, sessions: all, goals, heavy = [], machine, 
           </ul>
         </section>
       ))}
+      {deck && <OlderPart deck={deck} older={older} again={again} workspaces={projects ?? []} now={now} open={(id) => go({ at: "session", id })} />}
       {deck && <UsagePart deck={deck} now={now} />}
       {machine && <ThisMachine machine={machine} save={saveLimits} />}
     </div>

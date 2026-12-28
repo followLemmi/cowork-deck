@@ -1,6 +1,7 @@
 /** The invented daemon's conversations. An agent in one answers whatever it is told,
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
+import type { Older } from "./Older";
 import type { Agent, Letter, Working } from "./agents";
 import { subject } from "./blocks";
 import type { Ask, Head, Item, Of, Sender } from "./chat";
@@ -316,7 +317,7 @@ const said = (): Letter[] => ([
   ["t1", "Take euros on the build server", BUSY, "Take payments in euros everywhere", "The endpoint is up. The load test starts once the certificate is renewed, which needs a person."],
 ] as const).map(([from, fromTitle, to, toTitle, text], i) => ({ id: `s${i}`, root: BUSY, from, fromTitle, to, toTitle, text, atMs: Date.now() - (20 - i * 7) * MIN }));
 
-export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false) {
+export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
@@ -557,6 +558,10 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const named = (ids: unknown) => ((ids ?? []) as string[]).map((id) => attached.get(id)!.file);
   let always: boolean | null = null;
   let recorded = true;
+  const older: Older[] = left ? [
+    { session: "o1", title: "Why does the search miss the last note", workspaceId: "atlas", cwd: "/home/dev/work/atlas", atMs: Date.now() - 3 * 3_600_000 },
+    { session: "o2", title: "Try the new linter", workspaceId: null, cwd: "/home/dev/work/scratch", atMs: Date.now() - 9 * 86_400_000 },
+  ] : [];
   const notes: { of: string; job: string; state: NonNullable<NoteOf["last"]>["state"]; upto: number }[] = [];
   /** A note is of the task, whichever of its agents it is asked for beside. */
   const noteSubject = (session: string) => get(session).head.task ?? session;
@@ -931,6 +936,17 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       if (asked && answers) put(f, { kind: "tool", tool: asked.tool, input: { ...asked.input, answers }, progress: "done", output: "" });
       changed(f, asks.length ? { asks } : { asks, state: "working", activity: "thinking" });
       if (asks.length === 0) write(f, "Thank you. That is what I needed to know.");
+    },
+    list_older: () => older.map((o) => ({ ...o })),
+    leave_older({ session }) { older.splice(older.findIndex((o) => o.session === session), 1); return null; },
+    take_older({ session }) {
+      const [o] = older.splice(older.findIndex((o) => o.session === session), 1);
+      const f = add(o.title, o.workspaceId, 0, [
+        { kind: "person", text: "Why does the search miss the last note?" }, { kind: "text", text: "It is indexed only when the next one is written." },
+        { kind: "note", text: "This was a session in a terminal, and goes on here. What its tools did is not shown. As a chat it reads the code and changes nothing: make a task of it for that." },
+      ]);
+      tell("sessions://changed", null);
+      return f.head;
     },
     rename_conversation({ session, title }) {
       const f = all.get(String(session));

@@ -272,6 +272,14 @@ impl Store {
         Self::write_vec(&self.layout_path(), &merged)
     }
 
+    /// Take one session off the layout, whichever window has it.
+    pub fn leave_layout(&self, session: &str) -> std::io::Result<()> {
+        let mut all: Vec<SessionEntry> = Self::try_read_vec(&self.layout_path())?;
+        let had = all.len();
+        all.retain(|e| e.session_id != session);
+        if all.len() == had { Ok(()) } else { Self::write_vec(&self.layout_path(), &all) }
+    }
+
     /// Write down which conversation each session is in, over whatever the file
     /// already says, for every id in `ids`.
     ///
