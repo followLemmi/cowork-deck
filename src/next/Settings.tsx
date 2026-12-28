@@ -10,6 +10,7 @@ import { messageOf, type Host } from "./host";
 import type { Workspace } from "./model";
 import { NoticesIn } from "./notices";
 import { Button, Choice, Icon } from "./parts";
+import { wants } from "./sync";
 import { TrackerAccounts } from "./Trackers";
 
 const MAC = /^Mac/.test(navigator.platform);
@@ -190,6 +191,7 @@ function Journal({ deck }: { deck: Deck }) {
 function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to: Place) => void }) {
   const machine = useMachine();
   const { link } = useSyncExternalStore(deck.watch, deck.read);
+  const sync = useSyncExternalStore(deck.sync.watch, deck.sync.read);
   const [kept, set] = useState<Kept | null>(null);
   const [problem, say] = useState<string | null>(null);
   useEffect(() => {
@@ -204,6 +206,11 @@ function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to:
     <section className="group" aria-label="This installation">
       <h3>This installation</h3>
       <div className="sheet">
+        {sync && (sync.on || sync.server) && (
+          <Row name="Sync" about={sync.on ? sync.problem ?? wants(sync) ?? `On, with ${sync.machines.length === 1 ? "no other computer yet" : sync.machines.filter((m) => !m.me).map((m) => m.name).join(", ")}` : "The same projects, memory and plans on every computer of yours"}>
+            <Button look="edged" onClick={() => go({ at: "sync" })}>{sync.on ? "Open" : "Set up"}</Button>
+          </Row>
+        )}
         {machines && <Row name="Other machines" about="Work on another machine from here, or on this one from elsewhere"><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
         {link.at === "open" && <Row name="Version" about={link.core.outdated ? "Of an earlier release. It goes on for the sake of its sessions, and is replaced once they end." : undefined}><span className="mono dim">{link.core.version}</span></Row>}
         {kept && <Row name="Where everything is kept" about={<span className="mono">{kept.dir}</span>}>{file && machine === "this machine" && <Button look="edged" onClick={show}>Show</Button>}</Row>}

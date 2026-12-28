@@ -84,6 +84,33 @@ struct State {
     leaving: BTreeSet<String>,
     /// Files came that the rest of the app has not taken in yet.
     pending: bool,
+    /// What a project is called in the vault, and here, where that is not the same. Both
+    /// machines had it before they met.
+    names: BTreeMap<String, String>,
+    /// Projects that travel and that this machine does without, with what they are called.
+    away: BTreeMap<String, String>,
+    /// Every project here is to travel, but for those a person said no to.
+    every: bool,
+    kept: BTreeSet<String>,
+    /// Pairs, as they are called here, that a person said are not one project.
+    apart: BTreeSet<(String, String)>,
+}
+
+/// What is left of a project's own record, for a machine that does without it.
+fn title(text: &str) -> Option<String> {
+    let of: serde_json::Value = serde_json::from_str(text).ok()?;
+    of.get("name").and_then(|n| n.as_str()).map(str::to_string)
+}
+
+/// A record with the id of the project in it changed, where it has one.
+fn reword(path: &str, text: &str, name: impl Fn(&str) -> Option<String>) -> String {
+    let field = if path.starts_with("scenarios/") { "workspaceId" } else if path.ends_with("/workspace.json") { "id" } else { return text.into() };
+    let Ok(mut of) = serde_json::from_str::<serde_json::Value>(text) else { return text.into() };
+    match of.get(field).and_then(|v| v.as_str()).and_then(name) {
+        Some(other) => of[field] = other.into(),
+        None => return text.into(),
+    }
+    serde_json::to_string_pretty(&of).expect("it is plain data")
 }
 
 /// What a round did.
@@ -148,6 +175,7 @@ impl Member {
             state: State {
                 vault, token: Key::fresh(), box_key, machines: [(me.clone(), machine)].into(), me, recovery: None,
                 cursor: 0, known: BTreeMap::new(), on: BTreeSet::new(), leaving: BTreeSet::new(), pending: false,
+                names: BTreeMap::new(), away: BTreeMap::new(), every: false, kept: BTreeSet::new(), apart: BTreeSet::new(),
             },
         }
     }
@@ -283,15 +311,182 @@ impl Member {
     /// keeps what it has.
     pub fn choose(&mut self, project: &str, travels: bool) -> Result<(), Refusal> {
         if travels {
+            self.state.kept.remove(project);
             self.state.leaving.remove(project);
             if self.state.on.insert(project.into()) {
                 // It may be in the vault from another machine already.
                 self.state.cursor = 0;
             }
-        } else if self.state.on.remove(project) {
-            self.state.leaving.insert(project.into());
+        } else {
+            self.state.kept.insert(project.into());
+            if self.state.on.remove(project) {
+                self.state.leaving.insert(project.into());
+            }
         }
         self.save()
+    }
+
+    /// Whether every project here travels, also those to come, but for [`Member::kept`].
+    pub fn every(&self) -> bool {
+        self.state.every
+    }
+
+    pub fn set_every(&mut self, every: bool) -> Result<(), Refusal> {
+        self.state.every = every;
+        self.save()
+    }
+
+    /// The projects a person said no to, here or on another machine.
+    pub fn kept(&self) -> &BTreeSet<String> {
+        &self.state.kept
+    }
+
+    /// The projects that travel and are not on this machine, by what they are called.
+    pub fn away(&self) -> &BTreeMap<String, String> {
+        &self.state.away
+    }
+
+    /// Whether the record of a file came or went from here, and there is one no more.
+    pub fn gone(&self, path: &str) -> bool {
+        self.state.known.get(path).is_some_and(|k| k.said.is_none()) && !self.root.join(path).exists()
+    }
+
+    /// The projects that travel, whose record was here and was taken away by whoever
+    /// removed the project from this machine.
+    pub fn let_go(&self) -> Vec<String> {
+        let said = |p: &String| self.state.known.get(&format!("{p}/workspace.json")).is_some_and(|k| k.said.is_some());
+        self.state.on.iter().filter(|p| said(p) && !self.root.join(p).join("workspace.json").exists()).cloned().collect()
+    }
+
+    /// Do without a project on this machine. The others keep it, and hear nothing of this.
+    pub fn part(&mut self, project: &str) -> Result<(), Refusal> {
+        let name = read_file(&self.base_at(&format!("{project}/workspace.json")))?.as_deref().and_then(title);
+        let there = self.shared(project);
+        self.drop_known(project)?;
+        self.state.names.remove(&there);
+        self.state.on.remove(project);
+        self.state.on.insert(there.clone());
+        self.state.away.insert(there.clone(), name.unwrap_or(there));
+        self.save()
+    }
+
+    /// And have it here after all.
+    pub fn bring_back(&mut self, project: &str) -> Result<(), Refusal> {
+        if self.state.away.remove(project).is_some() {
+            self.state.cursor = 0;
+        }
+        self.save()
+    }
+
+    /// Whether somebody said that these are two projects.
+    pub fn is_apart(&self, a: &str, b: &str) -> bool {
+        self.state.apart.contains(&pair(a, b))
+    }
+
+    pub fn keep_apart(&mut self, a: &str, b: &str) -> Result<(), Refusal> {
+        self.state.apart.insert(pair(a, b));
+        self.save()
+    }
+
+    /// `came`, which is of another machine, and `mine` are one project. It stays what it
+    /// is called here, with its sessions and its folder, and in the vault there is one.
+    pub fn same(&mut self, server: &dyn Server, off: &BTreeSet<String>, came: &str, mine: &str) -> Result<(), Refusal> {
+        if came == mine || !self.state.on.contains(came) || self.state.names.values().any(|l| l == came) {
+            return Err(Refusal::Said("This was answered already.".into()));
+        }
+        // Whatever is known here of either is there as well, so nothing below loses any.
+        self.exchange(server, off)?;
+        let both = self.state.on.contains(mine);
+        // Two machines may answer at once, so which one stays is not up to who asks.
+        if both && self.shared(mine).as_str() < came {
+            self.choose(came, false)?;
+            self.exchange(server, off)?;
+        } else {
+            if both {
+                self.choose(mine, false)?;
+                self.exchange(server, off)?;
+            }
+            // It comes again under the other name, so a copy of it is not needed.
+            let mut copies = Vec::new();
+            for (path, k) in self.state.known.iter().filter(|(p, _)| files::project(p) == Some(came)) {
+                let at = self.root.join(path);
+                if read_file(&at)?.is_some_and(|text| k.said == Some(hash(&text))) {
+                    copies.push(at);
+                }
+            }
+            self.drop_known(came)?;
+            self.drop_known(mine)?;
+            self.state.names.retain(|_, here| here != mine);
+            self.state.names.insert(came.into(), mine.into());
+            self.state.on.remove(came);
+            self.state.on.insert(mine.into());
+            self.state.kept.remove(mine);
+            self.state.cursor = 0;
+            // Only from here on, or a crash would tell the others that they were deleted.
+            self.save()?;
+            for at in copies {
+                let _ = std::fs::remove_file(at);
+            }
+        }
+        let _ = std::fs::remove_file(self.root.join(came).join("workspace.json"));
+        crate::sync::identity::apply(&self.root, came, mine);
+        self.exchange(server, off).map(|_| ())
+    }
+
+    /// Forget what was agreed on of a project, and of the scenarios that are its own.
+    fn drop_known(&mut self, project: &str) -> Result<(), Refusal> {
+        let mut out = Vec::new();
+        for path in self.state.known.keys().filter(|p| !p.starts_with(DIR)) {
+            let of = if path.starts_with("scenarios/") {
+                read_file(&self.base_at(path))?.and_then(|text| files::owner(path, &text))
+            } else {
+                files::project(path).map(str::to_string)
+            };
+            if of.as_deref() == Some(project) {
+                out.push(path.clone());
+            }
+        }
+        for path in out {
+            let _ = std::fs::remove_file(self.base_at(&path));
+            self.state.known.remove(&path);
+        }
+        Ok(())
+    }
+
+    /// What a project is called in the vault.
+    fn shared(&self, project: &str) -> String {
+        self.state.names.iter().find(|(_, here)| *here == project).map_or_else(|| project.into(), |(there, _)| there.clone())
+    }
+
+    fn path_there(&self, path: &str) -> String {
+        match (files::project(path), path.split_once('/')) {
+            (Some(p), Some((_, rest))) if !path.starts_with(DIR) => format!("{}/{rest}", self.shared(p)),
+            _ => path.into(),
+        }
+    }
+
+    /// Where a record of the vault is here. Nowhere, if a project here has that name and
+    /// is another one there.
+    fn path_here(&self, path: &str) -> Option<String> {
+        let (Some(p), Some((_, rest))) = (files::project(path), path.split_once('/')) else { return Some(path.into()) };
+        match self.state.names.get(p) {
+            Some(here) => Some(format!("{here}/{rest}")),
+            None if self.state.names.values().any(|here| here == p) => None,
+            None => Some(path.into()),
+        }
+    }
+
+    fn sealed(&self, path: &str, said: &Said, version: u64) -> String {
+        let there = self.path_there(path);
+        let said = match said {
+            Said::File(text) => Said::File(reword(path, text, |p| self.state.names.iter().find(|(_, here)| *here == p).map(|(there, _)| there.clone()))),
+            other => other.clone(),
+        };
+        self.state.vault.seal(&there, &said, version)
+    }
+
+    fn record(&self, path: &str) -> String {
+        self.state.vault.record(&self.path_there(path))
     }
 
     /// Files came in an earlier round and were not taken in.
@@ -346,7 +541,11 @@ impl Member {
             // One that is not from this vault's machines is as if it were not there.
             came.extend(page.records.into_iter().filter_map(|r| {
                 let (path, said) = self.state.vault.open(&r.id, r.version, r.epoch, &r.sealed)?;
-                Some((path, r.version, said))
+                let said = match said {
+                    Said::File(text) => Said::File(reword(&path, &text, |p| self.state.names.get(p).cloned())),
+                    other => other,
+                };
+                Some((self.path_here(&path)?, r.version, said))
             }));
             if !page.more {
                 break;
@@ -436,6 +635,16 @@ impl Member {
     fn take(&mut self, path: &str, version: u64, said: Said, choice: &mut Choice, moved: &mut Moved) -> Result<(), Refusal> {
         // One a later release has a use for.
         let Some(kind) = files::kind(path) else { return Ok(()) };
+        let of = match &said { Said::File(text) => files::owner(path, text), _ => files::project(path).map(str::to_string) };
+        if let Some(of) = of.filter(|of| self.state.away.contains_key(of)) {
+            if path.ends_with("/workspace.json") {
+                match &said {
+                    Said::File(text) => { self.state.away.insert(of.clone(), title(text).unwrap_or(of)); }
+                    _ => { self.state.away.remove(&of); self.state.on.remove(&of); }
+                }
+            }
+            return Ok(());
+        }
         if let Some(p) = files::project(path) {
             if self.state.leaving.contains(p) {
                 // This machine is about to say that it does not travel.
@@ -445,10 +654,12 @@ impl Member {
             }
             match said {
                 Said::Withdrawn => {
+                    self.state.kept.insert(p.into());
                     self.state.on.remove(p);
                     choice.on.remove(p);
                 }
                 Said::File(_) => {
+                    self.state.kept.remove(p);
                     self.state.on.insert(p.into());
                     choice.on.insert(p.into());
                 }
@@ -532,12 +743,18 @@ impl Member {
         }
 
         for (path, mine) in &found.texts {
+            if files::owner(path, mine).is_some_and(|p| self.state.away.contains_key(&p)) {
+                continue;
+            }
             let known = self.state.known.get(path).and_then(|k| k.said.as_deref());
             match choice.sends(path, mine) {
                 Some(sent) if known == Some(&hash(&sent)) => {}
                 Some(sent) => {
-                    let same = known.is_some() && files::kind(path) == Some(Kind::Json)
-                        && read_file(&self.base_at(path))?.is_some_and(|base| merge::same_json(&base, &sent));
+                    let same = known.is_some() && read_file(&self.base_at(path))?.is_some_and(|base| match files::kind(path) {
+                        Some(Kind::Json) => merge::same_json(&base, &sent),
+                        Some(Kind::Lines) => merge::same_lines(&base, &sent),
+                        _ => false,
+                    });
                     if !same {
                         out.push((path.clone(), Said::File(sent)));
                     }
@@ -566,12 +783,12 @@ impl Member {
             let mut writes = Vec::new();
             for (path, said) in rest.iter().take(wire::AT_ONCE) {
                 let expected = self.state.known.get(path).map_or(0, |k| k.version);
-                let sealed = self.state.vault.seal(path, said, expected + 1);
+                let sealed = self.sealed(path, said, expected + 1);
                 load += sealed.len();
                 if load > wire::LOAD && !writes.is_empty() {
                     break;
                 }
-                writes.push(Write { id: self.state.vault.record(path), expected, epoch: self.state.vault.epoch(), sealed });
+                writes.push(Write { id: self.record(path), expected, epoch: self.state.vault.epoch(), sealed });
             }
             let written = match self.with(server, |at| at.write(&writes)) {
                 Err(Refusal::Epoch) => {
@@ -603,6 +820,10 @@ impl Member {
         }
         Ok(all)
     }
+}
+
+fn pair(a: &str, b: &str) -> (String, String) {
+    if a <= b { (a.into(), b.into()) } else { (b.into(), a.into()) }
 }
 
 fn recovery() -> (Door, Recovery) {

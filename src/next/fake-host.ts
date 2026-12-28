@@ -6,6 +6,7 @@
  *  machine is `machine`: a server with one project, reached through a relay at
  *  first and then directly. */
 import { fakeChats, HERE, SERVER } from "./fake-chats";
+import { fakeSync } from "./fake-sync";
 import { fakeShells } from "./fake-shell";
 import type { Program, WebTab } from "./browser";
 import type { Heard, Host, NotAttached } from "./host";
@@ -125,6 +126,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     Object.assign(head, { title: a.name, automation: a.id });
     return head;
   }, (event) => tell({ kind: "event", event, data: null })));
+  Object.assign(machines, fakeSync(ask.has("sync"), projects, (event) => tell({ kind: "event", event, data: null })));
   let goal = ask.has("goal");
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;

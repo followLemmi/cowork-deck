@@ -18,6 +18,7 @@ pub mod schedule;
 pub mod sessions;
 pub mod tracker;
 pub mod transcript;
+pub mod vault;
 mod workspaces;
 pub mod worktrees;
 
@@ -92,6 +93,8 @@ pub struct Core {
     pub jira: crate::jira::Accounts,
     /// Issues the person gathered by hand.
     pub lists: crate::lists::Lists,
+    /// What this machine shares with the person's others.
+    vault: vault::Vault,
 }
 
 /// What the machine around the core decides, and the core only passes on to the
@@ -142,6 +145,7 @@ impl Core {
             usage_reported,
             jira,
             lists,
+            vault: Default::default(),
         }
     }
 }

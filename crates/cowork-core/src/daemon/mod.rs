@@ -26,6 +26,7 @@ mod sessions;
 pub mod stdio;
 pub mod notices;
 mod unattended;
+mod vault;
 
 #[cfg(test)]
 mod tests;
@@ -117,6 +118,8 @@ pub struct Daemon {
     leaving: tokio::sync::Notify,
     /// The other machines that may connect, once it is open to them.
     peers: OnceLock<Arc<Peers>>,
+    /// For [`Daemon::keep_in_step`]: a round is wanted now.
+    step: OnceLock<mpsc::Sender<()>>,
 }
 
 /// What the id of a shell beside a session begins with. The session's own follows.
@@ -159,7 +162,7 @@ impl Daemon {
                     daemon.close_left_shells();
                 }
             });
-            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() }
+            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(), step: OnceLock::new() }
         })
     }
 
