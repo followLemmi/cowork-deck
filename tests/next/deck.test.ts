@@ -36,6 +36,7 @@ function daemon() {
     forward: async (port) => port,
     unforward: async () => {}, editors: async () => [], edit: async () => {},
     zoom: () => {},
+    badge: () => {},
     notify: async () => false,
   };
   return Object.assign(it, { host });

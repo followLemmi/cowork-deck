@@ -29,6 +29,7 @@ function daemon(chat: string, machine: string | null, told: [string, string][], 
       return answers[method]();
     },
     zoom: () => {},
+    badge: () => {},
     notify: async (title: string, body: string) => { told.push([title, body]); return click.does; },
     open() {}, forward: async (p: number) => p, unforward: async () => {},
   } as unknown as Host;

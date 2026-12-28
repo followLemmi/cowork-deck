@@ -14,15 +14,16 @@ import { Connecting, Failed } from "./Link";
 import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
-import { farOf, sessionsOf, type Goal, type JiraAccount, type Session } from "./model";
+import { farOf, nextWanting, sessionsOf, wanting, STATUS_WORD, type Goal, type JiraAccount, type Session } from "./model";
 import { New } from "./New";
 import { StartSeveral, type Picked, type Several } from "./StartSeveral";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { SettingsPage, useAppearance } from "./Settings";
+import { Finder, useFinderKeys, type Found } from "./Finder";
 import { Button, Icon, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
-import { NO_REACH, type Reach } from "./github";
+import { issueIn, NO_REACH, type Reach } from "./github";
 import { WorkPage } from "./WorkPage";
 import { FAVOURITES, idOf, Lists, ListsIn } from "./lists";
 import { FinishedPlans, ListPage } from "./ListPage";
@@ -166,6 +167,25 @@ export function App({ deck, looking, wanted, seen }: {
   }).map((g) => ({ site: g.item!.site, key: g.item!.key })));
   useEffect(() => { if (connected && jira.length) lists.follow(JSON.parse(followed) as { site: string; key: string }[]); }, [lists, connected, sites, followed]);
 
+  const [finding, find] = useState(false);
+  const [nobody, saidNobody] = useState(false);
+  useEffect(() => {
+    if (!nobody) return;
+    const timer = setTimeout(() => saidNobody(false), 2500);
+    return () => clearTimeout(timer);
+  }, [nobody]);
+  /** To where a session is looked at already, if it is. */
+  const show = (id: string) => {
+    const there = tabs.find((t) => t.place.at === "session" && t.place.id === id);
+    if (there) turn(there.id); else go({ at: "session", id });
+  };
+  useFinderKeys(() => { if (known) find((was) => !was); }, () => {
+    find(false);
+    const to = nextWanting(sessions, on);
+    saidNobody(!to);
+    if (to) show(to.id);
+  });
+
   if (link.at === "failed") return <Failed why={link.why} retry={() => void deck.connect()} back={back} machine={elsewhere} />;
   if (!known) {
     return state.problem
@@ -241,6 +261,33 @@ export function App({ deck, looking, wanted, seen }: {
       default: return { name: "Overview", sign: <Icon name="overview" /> };
     }
   };
+  /** Everything that has a name, for the finder. What needs the person is first, and then what was begun last. */
+  const findable = (written: string): Found[] => {
+    const needed = new Set(wanting(sessions).map((s) => s.id));
+    const begun = [...sessions].sort((a, b) => Number(needed.has(b.id)) - Number(needed.has(a.id)) || Number(a.status === "done") - Number(b.status === "done") || b.startedMs - a.startedMs);
+    const page = (to: Place, words = "", first = true): Found => ({ id: `to ${JSON.stringify(to)}`, ...signOf({ id: 0, place: to }), words, first, go: () => go(to) });
+    const named = jira.length > 0 ? issueIn(written.trim()) : null;
+    return [
+      ...(named ? [{ id: "issue", name: `Open ${named.key}`, about: named.site ?? "In your tracker", sign: <Icon name="issue" />, only: true, go: () => go({ at: "work", issue: named.key, site: named.site }) }] : []),
+      ...begun.map((s, n): Found => ({
+        id: `s ${s.id}`, name: s.title, about: [needed.has(s.id) || s.status === "done" ? STATUS_WORD[s.status] : null, s.workspace?.name].filter(Boolean).join(" · "),
+        words: `${STATUS_WORD[s.status]} ${s.task?.issue?.id ?? ""} ${s.task?.copy.branch ?? ""}`, sign: <Mark status={s.status} />, first: needed.has(s.id) || (n < 8 && s.status !== "done"), go: () => show(s.id),
+      })),
+      ...others.far.flatMap((s): Found[] => { const to = others.open(s.id, s.on); return to ? [{ id: `f ${s.on?.id} ${s.id}`, name: s.title, about: s.on?.name, sign: <Mark status={s.status} />, go: to }] : []; }),
+      page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat session"), page({ at: "agents" })] : []), page({ at: "work" }, "board issues jira github"),
+      ...(canChat ? [page({ at: "automations" }, "scenarios schedule"), page({ at: "memory" }, "notes facts lessons")] : []),
+      ...(reach?.code.length ? [page({ at: "pulls" }, "github pr")] : []),
+      ...(jira.length ? [FAVOURITES, ...(gathered.lists ?? []).map((l) => l.id).filter((id) => id !== FAVOURITES)].filter((id) => gathered.lists?.some((l) => l.id === id)).map((id): Found => ({ ...page({ at: "list", id }, "plan", false), about: "Plan" })) : []),
+      ...goals.map((g): Found => ({ id: `g ${g.id}`, name: g.title, about: "Goal", sign: <Icon name="goal" />, go: () => openGoal(g) })),
+      ...known.workspaces.filter((w) => w.path).flatMap((w): Found[] => [
+        ...(canChat ? [{ ...page({ at: "new", workspace: w.id }, "task chat session project", false), about: "Project" }] : []),
+        { ...page({ at: "code", workspace: w.id }, "files project", false), name: `Code of ${w.name}`, about: "Project" },
+        ...(canTask ? [{ ...page({ at: "recipe", workspace: w.id }, "recipe rules project", false), about: "Project" }] : []),
+        ...(canChat ? [{ ...page({ at: "browser", workspace: w.id }, "web project", false), about: "Project" }] : []),
+      ]),
+      page({ at: "add" }, "folder clone repository", false), ...(looking ? [page({ at: "machines" }, "remote pair", false)] : []), page({ at: "settings" }, "theme size notifications"),
+    ];
+  };
   return (
     <ListsIn value={lists}>
     <Aside value={aside}>
@@ -250,7 +297,7 @@ export function App({ deck, looking, wanted, seen }: {
     <Others value={others}>
     <div className="shell">
       {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} hosted={!!reach?.code.length} place={here} go={go}
+      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} listed={jira.length > 0} hosted={!!reach?.code.length} place={here} go={go} find={() => find(true)}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
@@ -318,7 +365,9 @@ export function App({ deck, looking, wanted, seen }: {
           : current ? <SessionPage key={current.id} deck={deck} session={current} go={go} />
           : <Overview projects={known.workspaces.length} sessions={sessions} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
         </div>
-        {pages.problem ? (
+        {nobody ? (
+          <p className="notice glass" role="status">Nobody needs you now.</p>
+        ) : pages.problem ? (
           <p className="notice glass" role="alert"><Mark status="failed" label={false} />{pages.problem}<Button look="edged" onClick={pages.close}>Close</Button></p>
         ) : gathered.done ? (
           <p className="notice glass" role="status">{gathered.done.said}<Button look="edged" onClick={gathered.done.undo}>Undo</Button></p>
@@ -326,6 +375,7 @@ export function App({ deck, looking, wanted, seen }: {
           <p className="notice glass" role="alert"><Mark status="failed" label={false} />{gathered.problem}<Button look="edged" onClick={lists.calm}>Close</Button></p>
         ) : <Notice state={state} retry={() => void deck.refresh()} />}
       </main>
+      {finding && <Finder from={findable} close={() => find(false)} />}
     </div>
     </Others>
     </FilesOf>
