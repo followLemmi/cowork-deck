@@ -98,7 +98,7 @@ function One({ deck: { pulls }, at, number, sessions, now, go }: Props & { at: W
     pulls.diff(at.id, number).then((d) => { if (!left) show(d); }, failed);
     return () => { left = true; };
   }, [pulls, at.id, number, head]);
-  const back = <Button className="square" aria-label="All pull requests" title="All pull requests" onClick={() => go({ at: "pulls" })}><Icon name="left" /></Button>;
+  const back = <Button className="square back" aria-label="All pull requests" title="All pull requests" onClick={() => go({ at: "pulls" })}><Icon name="left" /></Button>;
   if (!p) {
     return (
       <div className="page scroll automations pulls">
