@@ -213,6 +213,12 @@ export class Deck {
     await this.refresh();
     return now;
   };
+  /** Make a chat of a session the terminal window left, and say which. */
+  readonly takeOlder = async (session: string): Promise<string> => {
+    const made = await this.host.call<Listed>("take_older", { session });
+    await this.refresh();
+    return made.session;
+  };
   /** A session, or a planned task by its own id. */
   readonly renameSession = (session: string, title: string) => this.after("rename_conversation", { session, title });
   /** Fetch a repository into a folder of its own in `within`, and make a project of it. */
