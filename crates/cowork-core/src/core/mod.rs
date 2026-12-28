@@ -48,6 +48,9 @@ pub struct Core {
     pub watchers: std::sync::Arc<crate::tasks::watch::TaskWatchers>,
     /// In-memory account tokens, keyed by (host, login). See `workspace_token`.
     gh_tokens: Mutex<std::collections::HashMap<(String, String), String>>,
+    /// Who the workspaces bound to nobody are reached as, by id. As long-lived as
+    /// `gh_repos`, and cleared with it.
+    gh_accounts: Mutex<std::collections::HashMap<String, crate::model::WorkspaceGithub>>,
     /// Per-workspace repository facts: `owner/name` and the default branch, as
     /// `gh` resolved them from the workspace's folder. Resolved once per
     /// workspace per app run — the same lifetime and the same "in memory only,
@@ -129,6 +132,7 @@ impl Core {
             scheduler_ready: Default::default(),
             watchers: std::sync::Arc::new(crate::tasks::watch::TaskWatchers::new()),
             gh_tokens: Default::default(),
+            gh_accounts: Default::default(),
             gh_repos: Default::default(),
             session_envs: Default::default(),
             shells: Default::default(),
@@ -179,6 +183,10 @@ impl Core {
     /// Account tokens, in memory only. See `workspace_token`.
     pub fn gh_tokens(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<(String, String), String>> {
         taken(&self.gh_tokens)
+    }
+
+    pub(crate) fn gh_accounts(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, crate::model::WorkspaceGithub>> {
+        taken(&self.gh_accounts)
     }
 
     /// Per-workspace repository facts, as `gh` resolved them.

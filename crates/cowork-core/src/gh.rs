@@ -71,12 +71,35 @@ pub fn parse_auth_status(json: &str) -> Vec<GhAccount> {
     out
 }
 
+/// Parse what `gh auth status` prints for a person. `--json` came with 2.81, and a
+/// distribution's own `gh` stays older than that for years: Ubuntu 26.04 has 2.46.
+/// Accounts that can be told apart came with 2.40, so nothing older is read.
+fn parse_auth_text(text: &str) -> Vec<GhAccount> {
+    let mut out: Vec<GhAccount> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        let said = [("Logged in to ", "success"), ("Failed to log in to ", "error"), ("Timeout trying to log in to ", "timeout")];
+        if let Some((rest, state)) = said.iter().find_map(|(words, state)| Some((line.split_once(words)?.1, *state))) {
+            let mut words = rest.split_whitespace();
+            if let (Some(host), Some("account"), Some(login)) = (words.next(), words.next(), words.next()) {
+                out.push(GhAccount { host: host.into(), login: login.into(), active: false, scopes: Vec::new(), state: state.into() });
+            }
+        } else if let Some(of) = out.last_mut() {
+            if let Some(active) = line.strip_prefix("- Active account: ") {
+                of.active = active == "true";
+            } else if let Some(scopes) = line.strip_prefix("- Token scopes: ") {
+                of.scopes = scopes.split(',').map(|s| s.trim().trim_matches('\'').to_string()).filter(|s| !s.is_empty() && s != "none").collect();
+            }
+        }
+    }
+    out
+}
+
 /// Successful discoveries only; a miss stays retryable, so installing gh
 /// does not require an app restart.
 static GH_CACHE: std::sync::OnceLock<crate::which::Resolution> = std::sync::OnceLock::new();
 
 /// Shared discovery (see `which.rs`): override, PATH, installer directories,
-/// login shell. A candidate only counts if it can do `auth status --json` —
+/// login shell. A candidate only counts if it knows one account from another —
 /// see `usable_gh`.
 pub fn which_gh() -> Option<crate::which::Resolution> {
     if let Ok(p) = std::env::var("COWORK_GH_PATH") {
@@ -97,26 +120,18 @@ pub fn which_gh() -> Option<crate::which::Resolution> {
     Some(GH_CACHE.get_or_init(|| found).clone())
 }
 
-/// gh qualifies if it runs AND knows `auth status --json`: a distro-packaged
-/// gh on the GUI PATH can be years older than the one the user's shell sees,
-/// and it answers the account listing with "unknown flag" — outwardly
-/// indistinguishable from "no accounts". Only that answer disqualifies: a
-/// healthy gh with zero accounts also exits non-zero.
+/// gh qualifies if it runs AND can hand out the token of one named account, which
+/// 2.40 was the first to do. One older than that may sit on the GUI's PATH while
+/// the user's shell sees a newer one, so the search goes on past it. Asked of its
+/// help, which touches neither the network nor the keyring.
 fn usable_gh(r: &crate::which::Resolution) -> bool {
     if !crate::which::version_runs(r) {
         return false;
     }
-    // `gh auth status` talks to the network and the keyring, and a locked
-    // keyring on Linux can hang it behind a dialog (see `token`). The probe
-    // is bounded for that reason, and a timeout rejects the candidate:
-    // better a false "gh not found" than a frozen window.
     let mut cmd = r.command();
-    cmd.args(["auth", "status", "--json", "hosts"]);
-    match crate::which::output_with_deadline(cmd, std::time::Duration::from_secs(5)) {
-        Some(o) if o.status.success() => true,
-        Some(o) => !String::from_utf8_lossy(&o.stderr).contains("unknown flag"),
-        None => false,
-    }
+    cmd.args(["auth", "token", "--help"]);
+    crate::which::output_with_deadline(cmd, std::time::Duration::from_secs(5))
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).contains("--user"))
 }
 
 /// Separates "no accounts" from "the listing failed": an empty parse with a
@@ -150,19 +165,24 @@ pub fn status() -> GhStatus {
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .and_then(|s| s.lines().next().map(|l| l.trim().to_string()));
-    // Bounded like the discovery probe, and for the same keyring reason —
-    // but here a timeout becomes a visible error, not a rejected candidate.
-    let mut listing = resolved.command();
-    listing.args(["auth", "status", "--json", "hosts"]);
-    let (accounts, error) =
-        match crate::which::output_with_deadline(listing, std::time::Duration::from_secs(10)) {
-            Some(o) => accounts_or_error(
-                &String::from_utf8_lossy(&o.stdout),
-                &String::from_utf8_lossy(&o.stderr),
-                o.status.success(),
-            ),
-            None => (Vec::new(), Some("gh did not answer in time (locked keyring?)".to_string())),
-        };
+    // `gh auth status` talks to the network and the keyring, and a locked keyring
+    // on Linux can hang it behind a dialog (see `token`), so it is bounded.
+    let ask = |more: &[&str]| {
+        let mut listing = resolved.command();
+        listing.args(["auth", "status"]).args(more);
+        crate::which::output_with_deadline(listing, std::time::Duration::from_secs(10))
+            .map(|o| (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.success()))
+    };
+    let answer = match ask(&["--json", "hosts"]) {
+        Some((_, err, false)) if err.contains("unknown flag") => ask(&[]).map(|(out, err, ok)| {
+            // Which of the two it is printed to depends on whether all is well.
+            let accounts = parse_auth_text(&format!("{out}\n{err}"));
+            if accounts.is_empty() { accounts_or_error("", &err, ok) } else { (accounts, None) }
+        }),
+        Some((out, err, ok)) => Some(accounts_or_error(&out, &err, ok)),
+        None => None,
+    };
+    let (accounts, error) = answer.unwrap_or_else(|| (Vec::new(), Some("gh did not answer in time (locked keyring?)".to_string())));
     GhStatus { path: Some(resolved.program.clone()), version, accounts, error }
 }
 
@@ -336,6 +356,15 @@ mod tests {
         assert_eq!(accs[1].login, "followLemmi");
         assert!(!accs[1].active);
         assert_eq!(accs[1].scopes, vec!["gist", "read:org"]);
+    }
+
+    #[test]
+    fn reads_the_accounts_of_a_gh_that_has_no_json() {
+        let said = "github.com\n  ✓ Logged in to github.com account one (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: gho_****\n  - Token scopes: 'gist', 'read:org'\n\n  ✓ Logged in to github.com account two (keyring)\n  - Active account: false\n  - Token scopes: none\n\ngit.work\n  X Failed to log in to git.work account three (/home/a/hosts.yml)\n  - Active account: true\n  - The token in keyring is invalid.\n";
+        let all = parse_auth_text(said);
+        let short: Vec<_> = all.iter().map(|a| (a.host.as_str(), a.login.as_str(), a.active, a.scopes.len(), a.state.as_str())).collect();
+        assert_eq!(short, [("github.com", "one", true, 2, "success"), ("github.com", "two", false, 0, "success"), ("git.work", "three", true, 0, "error")]);
+        assert!(parse_auth_text("You are not logged into any GitHub hosts. To log in, run: gh auth login").is_empty());
     }
 
     #[test]

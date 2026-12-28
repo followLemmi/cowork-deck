@@ -20,7 +20,7 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
-export function New({ workspaces, workspace, chat, joining, jira, deck, canTask, start, join, issues, settle, codeOf, back }: {
+export function New({ workspaces, workspace, chat, joining, jira, ask, deck, canTask, start, join, issues, settle, codeOf, back }: {
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
   workspace: string | null;
@@ -31,6 +31,8 @@ export function New({ workspaces, workspace, chat, joining, jira, deck, canTask,
   deck?: Deck;
   /** The issue a task is to be the work of. */
   jira?: Picked;
+  /** What a chat is to begin with. */
+  ask?: { id: string; text: string };
   canTask: boolean;
   start: (what: Start, text: string, files: string[]) => Promise<unknown>;
   join?: (task: string, text: string, files: string[]) => Promise<unknown>;
@@ -46,7 +48,7 @@ export function New({ workspaces, workspace, chat, joining, jira, deck, canTask,
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
   const [chosen, choose] = useState(() => workspace ?? localStorage.getItem(LAST) ?? "");
-  const [last, setKind] = useState(() => (localStorage.getItem(KIND) === "chat" ? "chat" : "task"));
+  const [last, setKind] = useState(() => (ask || localStorage.getItem(KIND) === "chat" ? "chat" : "task"));
   const kind: Kind = canTask && here.length > 0 ? (last as Kind) : "chat";
   const id = here.some((w) => w.id === chosen) ? chosen : kind === "task" ? here[0].id : "";
   const at = here.find((w) => w.id === id);
@@ -54,8 +56,8 @@ export function New({ workspaces, workspace, chat, joining, jira, deck, canTask,
   const open = useIssues(kind === "task" && !chat && !joining && !several ? id : "", issues);
   const [issue, pick] = useState("");
   const from = open.find((i) => i.id === issue);
-  const draft = chat ? `task:${chat.id}` : from ? `issue:${id}:${from.id}` : "new";
-  useState(() => { if (chat) addToDraft(draft, "Do what we agreed.", true); });
+  const draft = chat ? `task:${chat.id}` : from ? `issue:${id}:${from.id}` : ask?.id ?? "new";
+  useState(() => { if (chat) addToDraft(draft, "Do what we agreed.", true); else if (ask) addToDraft(draft, ask.text, true); });
 
   if (jira) return <FromJira deck={deck} jira={jira} workspaces={here} start={start} codeOf={codeOf} back={back} />;
   if (joining?.task && join) {
