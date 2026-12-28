@@ -3,7 +3,6 @@
  *  place whatever happens to the session; what needs a person is `Overview`'s. */
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Place } from "./App";
-import { Look } from "./Look";
 import { newestRuns, waitingFor, type Goal, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { Button, Icon, Mark } from "./parts";
@@ -89,7 +88,7 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
     <aside className="sidebar glass">
       <header>
         <h1>Cowork</h1>
-        <Look />
+        <Button className="square" aria-label="Settings" title="Settings" aria-pressed={place.at === "settings"} onClick={() => go({ at: "settings" })}><Icon name="settings" /></Button>
       </header>
       {machine}
       <nav aria-label="Sessions" onKeyDown={walk}>

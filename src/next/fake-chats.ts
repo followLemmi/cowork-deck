@@ -722,6 +722,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       setTimeout(() => { note.state = "done"; tell("memory://changed", null); }, 2500);
       return noteOf(String(session));
     },
+    load_ui_state: () => ({ captureOnClose: always }),
+    memory_forget_capture_answer() { always = null; return null; },
     save_ui_state({ ui }) { always = (ui as { captureOnClose: boolean }).captureOnClose; return null; },
     memory_read_note: ({ file }) => ({ path: file, markdown: NOTE }),
     look_at_task: ({ task }) => tasks.get(String(task))!.standing,

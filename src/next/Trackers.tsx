@@ -20,6 +20,18 @@ export function Trackers({ deck, reach, look, changed, leave }: {
   /** Back to the work, where there is any. */
   leave?: () => void;
 }) {
+  return (
+    <section className="jira-issue scroll trackers" aria-label="Trackers" onKeyDown={(e) => { if (e.key === "Escape" && !(e.target as Element).closest("form")) leave?.(); }}>
+      {leave && <header><Button className="back" onClick={leave}><Icon name="chevron" />Back</Button></header>}
+      <h2 className="title">{leave ? "Trackers" : "Connect a tracker"}</h2>
+      <p className="dim">See the work you have in Jira and on GitHub in one place, and start sessions from it.</p>
+      <TrackerAccounts deck={deck} reach={reach} look={look} changed={changed} />
+    </section>
+  );
+}
+
+/** Who is signed in where, and the ways to change that. */
+export function TrackerAccounts({ deck, reach, look, changed }: { deck: Deck; reach: Reach | null; look: () => Promise<unknown>; changed: () => void }) {
   const jira = useJira(deck, true, "", USE, changed);
   const [sure, ask] = useState<string | null>(null);
   const [busy, wait] = useState(false);
@@ -42,10 +54,7 @@ export function Trackers({ deck, reach, look, changed, leave }: {
     </li>
   );
   return (
-    <section className="jira-issue scroll trackers" aria-label="Trackers" onKeyDown={(e) => { if (e.key === "Escape" && !jira.connecting) leave?.(); }}>
-      {leave && <header><Button className="back" onClick={leave}><Icon name="chevron" />Back</Button></header>}
-      <h2 className="title">{leave ? "Trackers" : "Connect a tracker"}</h2>
-      <p className="dim">See the work you have in Jira and on GitHub in one place, and start sessions from it.</p>
+    <>
       <section aria-label="GitHub">
         <h3>GitHub</h3>
         {!reach ? <p className="dim" role="status">Asking gh who is signed in.</p>
@@ -62,6 +71,6 @@ export function Trackers({ deck, reach, look, changed, leave }: {
           : jira.problem ? null : <p className="dim" role="status">Reading the accounts.</p>}
         {jira.problem && !jira.connecting && <p className="bad" role="alert">{jira.problem}</p>}
       </section>
-    </section>
+    </>
   );
 }

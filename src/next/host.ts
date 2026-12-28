@@ -47,6 +47,8 @@ export interface Host {
   call<T>(method: string, params?: Record<string, unknown>): Promise<T>;
   /** Show a page in the person's browser. Only for `http` and `https`. */
   open(url: string): void;
+  /** Draw everything in the window `by` times as large. */
+  zoom(by: number): void;
   /** Tell the person outside the window, and whether they clicked on it. Resolves when
    *  the notification is gone, which may be hours later. */
   notify(title: string, body: string): Promise<boolean>;

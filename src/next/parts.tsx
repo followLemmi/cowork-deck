@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { STATUS_WORD, type Status } from "./model";
 
 const ICONS = {
-  look: <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor" stroke="none" /></>,
+  settings: <><path d="M2.500 5h6.200M11.800 5h1.700M2.500 11h1.700M7.300 11h6.200" /><circle cx="10.200" cy="5" r="1.600" /><circle cx="5.700" cy="11" r="1.600" /></>,
   overview: <><path d="M2.5 4h11M2.5 8h11M2.5 12h6.5" /></>,
   plus: <path d="M8 3.500v9M3.500 8h9" />,
   send: <path d="M8 13V3.500M4 7.500l4-4 4 4" />,
