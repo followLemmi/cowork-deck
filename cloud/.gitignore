@@ -1,0 +1,5 @@
+node_modules/
+.wrangler/
+.token
+.dev.vars
+.url
