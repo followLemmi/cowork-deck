@@ -48,6 +48,7 @@ mod runs;
 mod process;
 pub mod queue;
 mod stages;
+pub mod talks;
 pub mod runtime;
 mod spawn;
 mod task;
@@ -145,6 +146,8 @@ struct Shared {
     profiles: crate::work::profiles::Profiles,
     /// Of the projects, for the agents that may use them.
     browsers: Arc<crate::browser::Browsers>,
+    /// Conversations of the person's other machines.
+    copies: talks::Copies,
     /// Told when one was started or removed.
     listed: Box<dyn Fn() + Send + Sync>,
     /// No new work is taken. Set and read under the lock on `Conversations::all`
@@ -181,6 +184,8 @@ struct Beginning {
     review: bool,
     /// The automation it is a run of. See [`runs`].
     automation: Option<String>,
+    /// What was said on another machine, which it goes on from. See [`talks`].
+    after: Option<(Vec<Item>, talks::From)>,
 }
 
 pub struct Conversation {
@@ -312,6 +317,7 @@ impl Conversations {
             reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
             profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
             browsers,
+            copies: talks::Copies::default(),
             listed: Box::new(listed),
             closed: AtomicBool::new(false),
             #[cfg(test)]
@@ -447,7 +453,12 @@ impl Conversations {
     }
 
     pub fn list(&self) -> Vec<Listed> {
-        let mut list: Vec<Listed> = self.each().iter().map(|c| lock(&c.state).listed()).collect();
+        let gone_on = self.gone_on();
+        let mut list: Vec<Listed> = self.each().iter().map(|c| {
+            let st = lock(&c.state);
+            let on = gone_on.get(&st.meta.session).filter(|g| g.last_ms >= st.meta.last_ms.max(st.meta.started_ms));
+            Listed { gone_on: on.cloned(), ..st.listed() }
+        }).collect();
         list.sort_by(|a, b| (a.started_ms, &a.session).cmp(&(b.started_ms, &b.session)));
         list
     }
@@ -474,7 +485,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None })
+        self.begin(Beginning { title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None, after: None })
     }
 
     /// Where a workspace is on this machine.
@@ -488,12 +499,14 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation } = new;
+        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation, after } = new;
         let (runtime, profile) = match runs {
             Some(runs) => runs,
             None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
         };
-        let (origin, from) = origin.unzip();
+        let (origin, sender) = origin.unzip();
+        let (before, from) = after.unzip();
+        let before = before.unwrap_or_default();
         let session = session.unwrap_or_else(|| ulid::Ulid::generate().to_string());
         self.shared.open_for_work()?;
         let files = self.shared.disk.1.keep(&session, &words.files).map_err(failed)?;
@@ -517,18 +530,25 @@ impl Conversations {
             model: None,
             review,
             automation,
-            noted: 0,
+            noted: before.len() as u64,
+            last_ms: 0,
+            from,
         };
         let c = Conversation::new(&self.shared, meta, runtime);
         {
             let mut all = lock(&self.all);
             self.shared.open_for_work()?;
             c.with(|st| {
+                let log = c.log(st);
+                for item in before {
+                    log.push(item.parent, item.body);
+                }
+                log.cut_off(false);
                 if let Some(text) = note {
                     c.log(st).push(None, Body::Note { text });
                 }
                 let whole = files::told(&words.text, &files);
-                c.begin(st, whole, Body::Person { text: words.text, files, from });
+                c.begin(st, whole, Body::Person { text: words.text, files, from: sender });
             });
             all.insert(c.session(), c.clone());
         }
@@ -823,6 +843,7 @@ impl State {
             review: self.meta.review,
             automation: self.meta.automation.clone(),
             unread: self.meta.queue.iter().filter(|q| q.from.is_some()).map(|q| q.id.clone()).collect(),
+            gone_on: None,
         }
     }
 
@@ -1007,16 +1028,17 @@ impl Conversation {
         }
 
         if save {
+            let items = st.log.as_mut().map(Log::take_unsaved).unwrap_or_default();
+            if items.iter().any(|i| !matches!(i.body, Body::Note { .. } | Body::Other { .. })) {
+                st.meta.last_ms = chrono::Utc::now().timestamp_millis();
+            }
+            if !items.is_empty() {
+                warn(self.shared.disk.add(&st.meta.session, &items));
+            }
             let meta = Meta { state, ..st.meta.clone() };
             if st.saved.as_ref() != Some(&meta) {
                 warn(self.shared.disk.save(&meta));
                 st.saved = Some(meta);
-            }
-            if let Some(log) = &mut st.log {
-                let items = log.take_unsaved();
-                if !items.is_empty() {
-                    warn(self.shared.disk.add(&st.meta.session, &items));
-                }
             }
         }
         if let Some(log) = &st.log {

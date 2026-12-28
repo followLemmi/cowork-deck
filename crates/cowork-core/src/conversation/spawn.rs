@@ -881,6 +881,7 @@ impl Conversations {
         };
         let task = work.as_ref().map(|t| t.id.clone());
         let begun = self.begin(Beginning {
+            after: None,
             note: None,
             told: told(&sender, wanted.kind),
             title,

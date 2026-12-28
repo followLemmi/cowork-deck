@@ -62,13 +62,16 @@ pub struct Ear {
     due: Mutex<mpsc::Sender<FirePayload>>,
     /// For [`Daemon::tell_when_alone`], once it is asked for.
     alone: OnceLock<mpsc::Sender<(Instant, StatePayload)>>,
+    /// For [`Daemon::keep_in_step`]: a round is wanted now, and whether it is to be told
+    /// of in any case.
+    step: OnceLock<mpsc::Sender<bool>>,
 }
 
 impl Ear {
     /// And the runs that come due, in order, for [`Daemon::launch_due`].
     pub fn new() -> (Arc<Ear>, mpsc::Receiver<FirePayload>) {
         let (due, to_launch) = mpsc::channel();
-        (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due), alone: OnceLock::new() }), to_launch)
+        (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due), alone: OnceLock::new(), step: OnceLock::new() }), to_launch)
     }
 }
 
@@ -80,6 +83,12 @@ impl EventSink for Ear {
         // Only passed on here: the conversation that says so is held meanwhile.
         if let Some(alone) = self.alone.get() {
             let _ = alone.send((Instant::now(), e.clone()));
+        }
+        // What was said is on the person's other machines by the time they get there.
+        if !matches!(e.state, crate::model::SessionState::Working) {
+            if let Some(step) = self.step.get() {
+                let _ = step.send(false);
+            }
         }
         self.hub.session_state(e);
     }
@@ -118,8 +127,6 @@ pub struct Daemon {
     leaving: tokio::sync::Notify,
     /// The other machines that may connect, once it is open to them.
     peers: OnceLock<Arc<Peers>>,
-    /// For [`Daemon::keep_in_step`]: a round is wanted now.
-    step: OnceLock<mpsc::Sender<()>>,
 }
 
 /// What the id of a shell beside a session begins with. The session's own follows.
@@ -162,7 +169,7 @@ impl Daemon {
                     daemon.close_left_shells();
                 }
             });
-            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(), step: OnceLock::new() }
+            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new() }
         })
     }
 

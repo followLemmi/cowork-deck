@@ -297,6 +297,7 @@ impl Conversations {
         };
         let note = match by { Some(by) => format!("{by} {note}"), None => note };
         let begun = self.begin(Beginning {
+            after: None,
             note: Some(note),
             told: told.join("\n\n"),
             title: task.title.clone(),

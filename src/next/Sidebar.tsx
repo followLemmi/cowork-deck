@@ -11,6 +11,8 @@ import { Button, Icon, Mark } from "./parts";
 interface Props {
   workspaces: Workspace[];
   sessions: Session[];
+  /** Those held on the person's other computers. */
+  talks?: Session[];
   /** Those on other machines that sessions here started. */
   far?: Session[];
   /** What several of them add up to, wherever each is. */
@@ -44,7 +46,7 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, synced, listed, hosted, place, go, find, machine }: Props) {
+export function Sidebar({ workspaces, sessions: all, talks = [], far = [], goals = [], openGoal, canChat, canTask, synced, listed, hosted, place, go, find, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
@@ -66,6 +68,8 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
     const goal = goalOf(s);
     if (goal) of.set(goal, [...(of.get(goal) ?? []), s]); else free.push(s);
   }
+  // One held on another computer is where its project is, after those of this one.
+  free.push(...newestRuns(talks).filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id)));
   const elsewhere = free.filter((s) => !s.workspace);
   // Another agent on a task is shown under the task's first.
   const helpers = (s: Session) => (s.task && !s.agent ? sessions.filter((h) => h.agent && h.task?.id === s.task!.id) : []);
@@ -74,7 +78,8 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
         <span className="cut" title={s.title}>{s.title}</span>
-        {s.automation ? <span className="kind" title="A run of an automation"><Icon name="clock" /></span>
+        {s.held ? <span className="kind dim" title={`On ${s.held.machine}`}><Icon name="machine" /></span>
+          : s.automation ? <span className="kind" title="A run of an automation"><Icon name="clock" /></span>
           : s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
         {s.parent && depth === 0 && <span className="kind dim" title={`Started by ${all.find((p) => p.id === s.parent)?.title ?? "a session that is gone"}`}><Icon name="tree" /></span>}
         {s.agent && <span className="kind dim" title={`Agent ${s.agent}`}>{s.agent}</span>}

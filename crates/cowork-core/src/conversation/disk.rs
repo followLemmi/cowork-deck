@@ -61,6 +61,12 @@ pub struct Meta {
     /// The first item no note in the project's memory has told of. See [`super::notes`].
     #[serde(default)]
     pub noted: u64,
+    /// When something was last said in it, by anybody. 0 for one from before this was kept.
+    #[serde(default)]
+    pub last_ms: i64,
+    /// The conversation of another machine it went on from. See [`super::talks`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<super::talks::From>,
 }
 
 fn before_there_were_two() -> String {
@@ -106,6 +112,19 @@ impl Disk {
             // Left where it is: it may be of a later release.
             read.inspect_err(|e| eprintln!("warning: could not read {} ({e})", p.display())).ok()
                 .filter(|m| p.file_stem().is_some_and(|s| s == m.session.as_str()))
+        }).collect()
+    }
+
+    pub fn meta(&self, session: &str) -> Option<Meta> {
+        serde_json::from_slice(&std::fs::read(self.path(session, "json")).ok()?).ok()
+    }
+
+    /// Every one, and what is another each time something of it is written.
+    pub fn stamps(&self) -> Vec<(Meta, String)> {
+        self.all().into_iter().map(|meta| {
+            let of = |kind| std::fs::metadata(self.path(&meta.session, kind)).map(|m| (m.len(), m.modified().ok()));
+            let stamp = format!("{:?} {:?}", of("json").ok(), of("jsonl").ok());
+            (meta, stamp)
         }).collect()
     }
 
