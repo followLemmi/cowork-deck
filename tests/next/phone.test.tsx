@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root as ReactRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fakeHost } from "../../src/next/fake-host";
+import type { Host, PhoneSide } from "../../src/next/host";
 import { forget } from "../../src/next/Phone";
 import { Root } from "../../src/next/Root";
 
@@ -154,4 +155,54 @@ it("shows one of those at work over the tree once it is chosen", async () => {
   expect(page.querySelector(".agents-page aside h3")).not.toBeNull();
   await click(among(".agents-page aside button", "Done"));
   expect(page.querySelector(".agents-page aside")).toBeNull();
+});
+
+it("is a client of its own: machines by their names, no browser, and one that is on to begin with", async () => {
+  const [HOME, WORK] = ["5e7a0c".padEnd(64, "0"), "b".repeat(64)];
+  const machines = [{ id: WORK, name: "work", pairedMs: 1 }, { id: HOME, name: "home", pairedMs: 2 }];
+  let told: "on" | "off" = "off";
+  let go: ((machine: string, session: string) => void) | undefined;
+  const phone: PhoneSide = {
+    machines: () => machines, watch: () => () => {}, pair: async () => machines[0], forget: async () => {},
+    told: async () => told, tell: async (on) => { told = on ? "on" : "off"; }, wanted: (to) => { go = to; return () => {}; },
+  };
+  const hosts = new Map<string | null, Host>();
+  const hostFor = (machine: string | null): Host => {
+    if (!hosts.has(machine)) {
+      const inner = fakeHost(new URLSearchParams(), machine);
+      hosts.set(machine, {
+        ...inner, phone,
+        attach: machine === null ? () => Promise.reject({ kind: "unreachable", message: "No answer." }) : inner.attach,
+        call: <T,>(method: string, params?: Record<string, unknown>) =>
+          method === "this_device" ? Promise.resolve({ id: WORK, name: "work" } as T) : method === "list_hosts" ? Promise.resolve([machines[1]] as T)
+          : method === "list_devices" ? Promise.resolve([] as T) : inner.call<T>(method, params),
+      });
+    }
+    return hosts.get(machine)!;
+  };
+  act(() => root.render(<Root hostFor={hostFor} />));
+  await wait();
+  await wait();
+  // `work` is off, so `home` is what is shown.
+  expect(page.querySelector(".phone")).not.toBeNull();
+  expect(page.textContent).not.toContain("This machine");
+  const press = async (name: string) => {
+    const b = [...page.querySelectorAll("button")].find((b) => b.textContent === name || b.ariaLabel === name);
+    if (!b) throw new Error(`no ${name}`);
+    act(() => b.click());
+    await wait();
+  };
+  await press("More");
+  await press("Machines");
+  expect([...page.querySelectorAll(".machines .list .name")].map((n) => n.textContent)).toEqual(["work", "home"]);
+  await press("Back");
+  await press("Settings");
+  expect(page.querySelector(".settings")!.textContent).toContain("So that you hear of a question while Cowork is closed");
+  await press("Turn on");
+  expect(page.querySelector(".settings")!.textContent).toContain("Also while Cowork is closed");
+  act(() => go!(WORK, "s1"));
+  await wait();
+  expect(page.querySelector("main h1")!.textContent).toBe("work cannot be reached");
+  await press("Show home");
+  expect(page.querySelector(".phone")).not.toBeNull();
 });

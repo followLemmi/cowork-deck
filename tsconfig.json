@@ -8,5 +8,6 @@
     "skipLibCheck": true,
     "types": ["vitest/globals", "vite/client"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "phone"],
+  "exclude": ["phone/vite.config.ts", "phone/pkg", "phone/dist"]
 }

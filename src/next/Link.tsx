@@ -1,4 +1,5 @@
 /** What is said while there is no connection, and when one could not be made. */
+import type { ReactNode } from "react";
 import type { NotAttached } from "./host";
 import { Button, Mark } from "./parts";
 
@@ -31,18 +32,22 @@ const ADVICE: Record<NotAttached["kind"], { title: string; what: string }> = {
   },
 };
 
-/** `back` goes to this machine, while another is what is connected to. */
-export function Connecting({ back }: { back?: () => void }) {
+/** Another machine to look at meanwhile. */
+export interface To { name: string; go: () => void }
+const Ways = ({ to }: { to: To[] }) => <>{to.map(({ name, go }) => <Button key={name} look="edged" onClick={go}>{name}</Button>)}</>;
+
+export function Connecting({ to }: { to: To[] }) {
   return (
     <main className="blank" aria-busy="true">
       <p className="word is-working" role="status"><Mark status="working" label={false} />Connecting</p>
-      {back && <Button look="edged" onClick={back}>Back to this machine</Button>}
+      <Ways to={to} />
     </main>
   );
 }
 
-/** `machine` is another one's name, when that is what could not be connected to. */
-export function Failed({ why, retry, back, machine }: { why: NotAttached; retry: () => void; back?: () => void; machine?: string | null }) {
+/** `machine` is another one's name, when that is what could not be connected to. `children`
+ *  is what else can be done about it. */
+export function Failed({ why, retry, to, machine, children }: { why: NotAttached; retry: () => void; to: To[]; machine?: string | null; children?: ReactNode }) {
   const { title, what } = ADVICE[why.kind];
   // Which of them to go to, where it is not the one in front of the person.
   const named = machine ? title.replace(/^The (machine|background service)/, (_, it) => (it === "machine" ? machine : `The background service on ${machine}`)) : title;
@@ -53,8 +58,9 @@ export function Failed({ why, retry, back, machine }: { why: NotAttached; retry:
       {why.kind !== "inUse" && <p className="mono said">{why.message}</p>}
       <div className="row-of">
         <Button look="filled" onClick={retry}>Try again</Button>
-        {back && <Button look="edged" onClick={back}>Back to this machine</Button>}
+        <Ways to={to} />
       </div>
+      {children}
     </main>
   );
 }
