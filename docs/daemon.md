@@ -211,9 +211,12 @@ stays. Where [sync](#sync) is on, the other machines keep theirs.
 
 ## Sync
 
-The projects, the conversations, the memory, the plans and the automations of one person can be the same on all their machines
-([ADR-0032](adr/0032-each-person-has-a-vault-on-cloudflare.md)). It is off until it is turned on, under
-Settings. The daemon then asks the server once a minute what is new, and at once when something is changed
+To work on a machine that is on, [pair it](#other-machines); that needs no sync. The sync keeps copies of
+chosen projects on the other machines, with their conversations and memory, so that they are there while a
+machine is off ([ADR-0032](adr/0032-each-person-has-a-vault-on-cloudflare.md),
+[ADR-0034](adr/0034-work-stays-on-its-machine.md)). It is off until it is turned on, under
+Settings, and shares nothing until a project is chosen. What is of no project, which is the plans, and the
+automations and chats about none, goes only between machines that share all they have. The daemon then asks the server once a minute what is new, and at once when something is changed
 there. A machine without a window takes part too.
 
 - **The server** is the one the build was given (`COWORK_SYNC_URL`, `COWORK_SYNC_TOKEN`), or the one that

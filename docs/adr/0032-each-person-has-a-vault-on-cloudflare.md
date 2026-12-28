@@ -76,7 +76,10 @@ removed machine. What was written before is not encrypted again: the removed mac
 - scenarios, with their schedules off on a machine where nobody switched them on;
 - plans and Favourites.
 
-**A project travels only if the person said so**, for each or for all of them when they turned the sync on,
+What is of no project goes only between machines that share all they have
+([ADR-0034](0034-work-stays-on-its-machine.md)).
+
+**A project travels only if the person said so**, for each or for all of them,
 and its lessons stay with it. Rules, recipes, agent
 profiles and limits never travel: they decide what may be done on *that* machine, and a machine must not
 become less strict because another one is. The journal of runs stays too. Conversations
