@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, byStatus, exitWords, sessionsOf, statusOf, titleOf, waitingFor, type Exit, type Info } from "../../src/next/model";
+import { ago, byStatus, exitWords, sessionsOf, statusOf, titleOf, wanting, type Exit, type Info } from "../../src/next/model";
 
 const info = (over: Partial<Info> = {}): Info => ({
   session: "s1", kind: "agent", cwd: "/home/dev/work/relay", workspaceId: "w1",
@@ -54,7 +54,7 @@ it("groups by need, with what waits for a person first", () => {
     info({ session: "c", state: "error" }),
   ]));
   expect(byStatus(list).map((g) => g.status)).toEqual(["needsYou", "failed", "working"]);
-  expect(waitingFor(list)).toBe(2);
+  expect(wanting(list)).toHaveLength(2);
 });
 
 it("says how long ago", () => {

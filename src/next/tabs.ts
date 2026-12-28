@@ -85,7 +85,7 @@ export function turned(was: TabsState, id: number): TabsState {
 }
 
 /** What a press on which goes somewhere, and changes nothing. */
-const LEADS = ".sidebar .row, .group .line, .goal-name, .outline .what, .jira-card, .jira-row, .lane-name";
+const LEADS = ".sidebar .row, .finder .row, .group .line, .goal-name, .outline .what, .jira-card, .jira-row, .lane-name";
 
 export function useTabs(key: string, wanted: Place | null) {
   const [state, set] = useState(() => (wanted ? into(read(key, START), wanted) : read(key, START)));
