@@ -7,6 +7,7 @@ import { Shells } from "./shell";
 import { BrowsersOf } from "./browser";
 import { Automations } from "./automations";
 import { Notes } from "./notes";
+import { Memory, type Fetching } from "./memory";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
 import type { Declared, Listing, Names, Opened, Spots, Whose } from "./code";
@@ -62,12 +63,14 @@ export class Deck {
   readonly browsers: BrowsersOf;
   readonly automations: Automations;
   readonly notes: Notes;
+  readonly memory: Memory;
 
   constructor(readonly host: Host) {
     this.shells = new Shells(host);
     this.browsers = new BrowsersOf(host);
     this.automations = new Automations(host);
     this.notes = new Notes(host);
+    this.memory = new Memory(host);
   }
 
   readonly read = (): DeckState => this.state;
@@ -349,6 +352,7 @@ export class Deck {
       this.set({ link: { at: "open", core } });
       for (const chat of this.chats.values()) chat.restart();
       this.automations.changed();
+      this.memory.changed();
       this.shells.restart();
       await this.refresh();
     } catch (why) {
@@ -394,6 +398,10 @@ export class Deck {
         break;
       case "memory://changed":
         this.notes.changed();
+        this.memory.changed();
+        break;
+      case "memory://model":
+        this.memory.fetched(heard.data as Fetching);
         break;
       case "sessions://changed":
       case "workspaces://changed":

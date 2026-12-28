@@ -114,6 +114,12 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
           </button>
         )}
         {canChat && (
+          <button type="button" className="row" aria-current={place.at === "memory" || undefined} onClick={() => go({ at: "memory" })}>
+            <Icon name="memory" />
+            <span className="cut">Memory</span>
+          </button>
+        )}
+        {canChat && (
           <button type="button" className="row" aria-current={place.at === "new" || undefined} onClick={() => go({ at: "new", workspace: null })}>
             <Icon name="plus" />
             <span className="cut">New</span>
