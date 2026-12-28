@@ -8,6 +8,7 @@ import { BrowsersOf } from "./browser";
 import { Automations } from "./automations";
 import { Notes } from "./notes";
 import { Memory, type Fetching } from "./memory";
+import { Pulls } from "./pulls";
 import type { Agent, Working } from "./agents";
 import type { Changes, Patch, Written } from "./changes";
 import type { Declared, Listing, Names, Opened, Spots, Whose } from "./code";
@@ -64,6 +65,7 @@ export class Deck {
   readonly automations: Automations;
   readonly notes: Notes;
   readonly memory: Memory;
+  readonly pulls: Pulls;
 
   constructor(readonly host: Host) {
     this.shells = new Shells(host);
@@ -71,6 +73,7 @@ export class Deck {
     this.automations = new Automations(host);
     this.notes = new Notes(host);
     this.memory = new Memory(host);
+    this.pulls = new Pulls(host);
   }
 
   readonly read = (): DeckState => this.state;

@@ -150,6 +150,28 @@ fn workspace_token(state: &Core, cfg: &WorkspaceGithub) -> Option<String> {
     Some(t)
 }
 
+/// Who a repository of `host` is reached as: the account the workspace is bound to if
+/// `gh` still has it, else the one that is in use there, else any.
+fn account_on<'a>(accounts: &'a [gh::GhAccount], host: &str, bound: Option<&str>) -> Option<&'a gh::GhAccount> {
+    let on = || accounts.iter().filter(|a| a.host == host && a.state == "success");
+    on().find(|a| Some(a.login.as_str()) == bound).or_else(|| on().find(|a| a.active)).or_else(|| on().next())
+}
+
+/// Who a workspace that is bound to nobody is reached as, which is all of those that
+/// were added since projects are. Asked of `gh` once, because that takes a moment and
+/// the pull requests of tasks are looked at every minute.
+fn own_account(state: &Core, ws: &crate::model::Workspace) -> Option<WorkspaceGithub> {
+    if let Some(known) = state.gh_accounts().get(&ws.id) {
+        return Some(known.clone());
+    }
+    let (host, _) = hub::repo_of_remote(&crate::sync::git::remote_url(std::path::Path::new(&ws.path))?)?;
+    let accounts = gh::status().accounts;
+    let by = account_on(&accounts, &host, None)?;
+    let own = WorkspaceGithub { host, login: by.login.clone(), git_name: None, git_email: None, ssh_key: None };
+    state.gh_accounts().insert(ws.id.clone(), own.clone());
+    Some(own)
+}
+
 /// Everything a `gh` call in a workspace needs before it can be spawned.
 ///
 /// A struct rather than the three-element tuple this started as: the tuple's
@@ -179,7 +201,10 @@ fn gh_invocation(
         store.workspaces().into_iter().find(|w| w.id == workspace_id)
     }
     .ok_or_else(|| "no such workspace".to_string())?;
-    let cfg = ws.github.clone().ok_or_else(|| "no-account".to_string())?;
+    let cfg = match &ws.github {
+        Some(bound) => bound.clone(),
+        None => own_account(state, &ws).ok_or_else(|| "no-account".to_string())?,
+    };
     let resolved = gh::which_gh().ok_or_else(|| "gh-not-found".to_string())?;
     let token = workspace_token(state, &cfg);
 
@@ -367,10 +392,7 @@ impl Core {
         let all = self.store().workspaces();
         let code = all.into_iter().filter_map(|w| {
             let (host, project) = hub::repo_of_remote(&crate::sync::git::remote_url(std::path::Path::new(&w.path))?)?;
-            // The one the workspace is bound to, and else the one that is in use.
-            let bound = w.github.as_ref().map(|g| g.login.as_str());
-            let on = here.iter().filter(|a| a.host == host);
-            let by = on.clone().find(|a| Some(a.login.as_str()) == bound).or_else(|| on.clone().find(|a| a.active)).or_else(|| on.clone().next())?;
+            let by = account_on(&here, &host, w.github.as_ref().map(|g| g.login.as_str()))?;
             Some(hub::Code { account: hub::account_id(&by.host, &by.login), project, workspace: w.id })
         }).collect();
         let accounts = here.iter().map(|a| hub::Account { id: hub::account_id(&a.host, &a.login), site: a.host.clone(), email: a.login.clone(), name: a.login.clone() }).collect();
@@ -702,12 +724,12 @@ impl Core {
         if merge_strategy_flag(&strategy).is_none() {
             return Err(format!("unknown merge strategy: {strategy}"));
         }
-        run_gh_for_workspace(
-            self,
-            &workspace_id,
-            &pr_merge_argv(number, &strategy, &head_oid, delete_branch),
-        )
-        .map(|_| ())
+        let mut argv = pr_merge_argv(number, &strategy, &head_oid, delete_branch);
+        // Told which repository, gh leaves the one in the folder alone. It would
+        // otherwise delete the branch there too, and fail where a task's copy is on
+        // it, after the merge itself went through.
+        argv.extend(["-R".into(), repo_facts_for(self, &workspace_id)?.repo]);
+        run_gh_for_workspace(self, &workspace_id, &argv).map(|_| ())
     }
 
     pub fn pr_close(&self, workspace_id: String, number: u64) -> Result<(), String> {
@@ -724,6 +746,18 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_is_reached_as_whoever_is_in_use_unless_it_is_bound() {
+        let one = |host: &str, login: &str, active, state: &str| gh::GhAccount { host: host.into(), login: login.into(), active, scopes: vec![], state: state.into() };
+        let all = [one("github.com", "a", false, "success"), one("github.com", "b", true, "success"), one("git.work", "c", false, "success"), one("gone.host", "d", true, "error")];
+        let who = |host, bound| account_on(&all, host, bound).map(|a| a.login.as_str());
+        assert_eq!(who("github.com", None), Some("b"));
+        assert_eq!(who("github.com", Some("a")), Some("a"));
+        assert_eq!(who("github.com", Some("signed-out")), Some("b"));
+        assert_eq!(who("git.work", None), Some("c"));
+        assert_eq!(who("gone.host", None), None);
+    }
 
     /// A failed `gh` always says something.
     ///

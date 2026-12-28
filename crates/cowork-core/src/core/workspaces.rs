@@ -34,6 +34,7 @@ impl Core {
         // a different count. Both caches are keyed by workspace, so both would
         // otherwise keep answering for the workspace this one used to be.
         self.gh_repos().clear();
+        self.gh_accounts().clear();
         self.issue_open_counts().clear();
         let store = self.store();
         // Seeded the same way the tracker reads them, so a version 1 config's

@@ -11,9 +11,10 @@ import type { Program, WebTab } from "./browser";
 import type { Heard, Host, NotAttached } from "./host";
 import { fakeAutomations } from "./fake-automations";
 import { fakeMemory } from "./fake-memory";
+import { fakePulls } from "./fake-pulls";
 import { fakeGithub, HUB } from "./fake-github";
 import { fakeJira } from "./fake-jira";
-import type { Info, JiraAccount, JiraProject, Listed, Placed, Reported, Tracker, Workspace } from "./model";
+import type { Info, JiraAccount, JiraProject, Listed, Placed, Reported, Tracker, Task, Workspace } from "./model";
 import type { Machine } from "./Machines";
 
 const MIN = 60_000;
@@ -125,6 +126,8 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   let goal = ask.has("goal");
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;
+  const theirs = (chats.list_tasks({}) as Task[]).find((t) => t.pull?.state === "OPEN" && t.workspaceId === "relay")?.pull;
+  Object.assign(machines, fakePulls(theirs ?? null));
   const memory = fakeMemory(ask.has("empty"), ask.get("memory"), (event, data) => tell({ kind: "event", event, data }));
   // The note of a task that is done here is told by the chats.
   const told = chats.memory_read_note;
