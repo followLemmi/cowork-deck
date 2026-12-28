@@ -1,0 +1,17 @@
+{
+  // Deployed by hand: see README.md. The address it gets and its token are not
+  // written here; the app is given them when it is built.
+  "name": "cowork-deck-cloud",
+  "main": "src/cloud.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [
+      { "name": "VAULTS", "class_name": "Vault" },
+      { "name": "DOORS", "class_name": "Door" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Vault", "Door"] }]
+}

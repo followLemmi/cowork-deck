@@ -1,5 +1,5 @@
 ---
-status: Proposed
+status: Accepted
 date: 2026-12-19
 deciders:
   - evgenykharetski
@@ -15,6 +15,9 @@ Other people should be able to use sync without any of that, which needs a hoste
 service. Notes quote code and internal details, and we do not want to hold them.
 
 ## Decision
+
+> **Amended by [ADR-0032](0032-each-person-has-a-vault-on-cloudflare.md)**: the server is a Cloudflare
+> Durable Object for each vault, in this repository. ADR-0032 is also where the encryption is written down.
 
 **Sync moves to a hosted service that stores only ciphertext.** Contents, names
 and paths are encrypted on the device. The operator cannot read them, and cannot
