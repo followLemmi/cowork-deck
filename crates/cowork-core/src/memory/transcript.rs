@@ -61,7 +61,7 @@ pub struct Turn {
 }
 
 /// A session's log reduced to the conversation inside it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Digest {
     /// The conversation, rendered for a prompt.
     pub text: String,
@@ -202,6 +202,25 @@ pub fn assemble(turns: &[Turn], budget: usize) -> Digest {
         turns.iter().map(|t| format!("{}\n{}", t.role.label(), t.text)).collect();
     let (text, truncated) = fit(&rendered, budget);
     Digest { text, person_turns, assistant_turns, truncated }
+}
+
+/// Something said in a conversation the deck kept itself, whichever runtime was in it.
+pub struct Told {
+    /// Whoever said it, as the model is to read it: `person`, `agent`, `agent 2`.
+    pub who: String,
+    pub role: Role,
+    pub text: String,
+}
+
+/// [`assemble`] for what was not read out of a CLI's log. `about` is what it was all
+/// for, which is said first.
+pub fn assemble_told(about: &str, told: &[Told], budget: usize) -> Digest {
+    let person_turns = told.iter().filter(|t| t.role == Role::Person).count();
+    let rendered: Vec<String> = std::iter::once(format!("[about]\n{about}"))
+        .chain(told.iter().map(|t| format!("[{}]\n{}", t.who, t.text)))
+        .collect();
+    let (text, truncated) = fit(&rendered, budget);
+    Digest { text, person_turns, assistant_turns: told.len() - person_turns, truncated }
 }
 
 /// Join whole turns into `budget` characters, dropping from the middle.

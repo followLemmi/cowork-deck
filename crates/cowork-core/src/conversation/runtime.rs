@@ -39,14 +39,13 @@ pub struct Capabilities {
 
 /// How a process is to be started: what the deck tells the agent, and what it goes on
 /// from.
+#[derive(Default)]
 pub struct Start<'a> {
-    pub core: &'a crate::core::Core,
-    pub workspace: Option<&'a str>,
+    /// The program that carries what a hook or a tool is asked to the deck, and the answer back.
+    pub reporter: &'a str,
     pub cwd: &'a str,
     /// It works on a task, in the task's own copy. Otherwise it only reads.
     pub task: bool,
-    /// The conversation's name in the deck.
-    pub session: &'a str,
     /// The runtime's own name for the conversation, to go on with it.
     pub resume: Option<&'a str>,
     /// Everything the agent is to keep in mind, from [`super::instructions`].
@@ -54,6 +53,12 @@ pub struct Start<'a> {
     /// The program and arguments of the server of the deck's own tools, if this agent
     /// gets them. It is called [`super::spawn::SERVER`].
     pub tools: Option<(String, Vec<String>)>,
+    /// The memory's server, if this agent is to reach it. It is called
+    /// [`crate::memory::SERVER`].
+    pub memory: Option<crate::memory::Server>,
+    /// The command that is given each message before the agent, as a `UserPromptSubmit`
+    /// hook, and answers with what memory has on it.
+    pub recall: Option<String>,
     /// The workspace's agent profile, if it has one for this runtime: its model and how freely it edits.
     pub profile: Option<&'a crate::work::profiles::Profile>,
 }
@@ -211,7 +216,7 @@ mod tests {
     fn nothing_but_its_adapter_knows_how_a_runtime_is_started_or_spoken_to() {
         let words = [
             "claude::", "which_claude", "--resume", "--append-system-prompt", "--settings", "stream-json", "control_request",
-            "control_response", "hookSpecificOutput", "permissionDecision", "session_args", "CLAUDECODE",
+            "control_response", "hookSpecificOutput", "permissionDecision", "memory::SERVER", "CLAUDECODE",
             "Claude Code", "codex::", "Codex", "which_codex", "app-server", "requestApproval", "turn/", "thread/",
         ];
         for (file, text) in ENGINE {

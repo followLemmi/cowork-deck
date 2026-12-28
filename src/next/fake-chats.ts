@@ -5,10 +5,23 @@ import type { Agent, Letter, Working } from "./agents";
 import { subject } from "./blocks";
 import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
+import type { NoteOf } from "./notes";
 import type { Changed } from "./changes";
 import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Planned, Profile, Pull, Queue, Recipe, Review, Rules, Standing, Task } from "./model";
 
 const MIN = 60_000;
+
+const NOTE = `---
+type: session
+---
+# Settling a refund once
+
+## TL;DR
+The retry looked at a status read before the first request, so a refund that had just settled was sent again. It is read anew before each attempt now.
+
+## Decisions
+- No lock: the bank refuses a second refund anyway, and the check makes that rare.
+`;
 
 /** An item before it has a place. */
 type New = Item extends infer I ? (I extends Item ? Omit<I, "id"> : never) : never;
@@ -542,6 +555,19 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   };
   const attached = new Map<string, { file: Attached; data: string }>();
   const named = (ids: unknown) => ((ids ?? []) as string[]).map((id) => attached.get(id)!.file);
+  let always: boolean | null = null;
+  const notes: { of: string; job: string; state: NonNullable<NoteOf["last"]>["state"]; upto: number }[] = [];
+  /** A note is of the task, whichever of its agents it is asked for beside. */
+  const noteSubject = (session: string) => get(session).head.task ?? session;
+  const noteOf = (session: string): NoteOf => {
+    const { head, items } = get(session);
+    const last = notes.filter((n) => n.of === noteSubject(session)).pop();
+    return {
+      not: head.workspaceId ? null : "There is no project whose memory it would go to.", always,
+      fresh: items.slice(last?.upto ?? 0).some((i) => i.kind === "text"),
+      last: last ? { job: last.job, state: last.state, path: last.state === "done" ? "/notes/a.md" : null, error: null } : null,
+    };
+  };
   const methods: Record<string, (p: Record<string, unknown>) => unknown> = {
     list_conversations: () => [...all.values()].map(({ head }): Listed => head),
     read_agents: (): Working => ({
@@ -686,10 +712,25 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       FILES[String(path)] = String(text) + (/agent/.test(String(text)) ? "// The agent was here.\n" : "");
       return { saved: true, merged: false, text };
     },
+    note_of: ({ session }) => noteOf(String(session)),
+    leave_note({ session }) {
+      const of = noteOf(String(session));
+      if (!of.fresh) return of;
+      const id = noteSubject(String(session));
+      const note = { of: id, job: `j${notes.length}`, state: "running" as NonNullable<NoteOf["last"]>["state"], upto: get(String(session)).items.length };
+      notes.push(note);
+      setTimeout(() => { note.state = "done"; tell("memory://changed", null); }, 2500);
+      return noteOf(String(session));
+    },
+    save_ui_state({ ui }) { always = (ui as { captureOnClose: boolean }).captureOnClose; return null; },
+    memory_read_note: ({ file }) => ({ path: file, markdown: NOTE }),
     look_at_task: ({ task }) => tasks.get(String(task))!.standing,
     finish_task({ task }) {
       const t = tasks.get(String(task))!;
       t.doneMs = Date.now();
+      t.waiting = null;
+      const main = [...all.values()].find((f) => f.head.task === t.id && !f.head.agent);
+      if (always && main) setTimeout(() => { methods.leave_note({ session: main.head.session }); tell("memory://changed", null); }, 0);
       t.standing.here = t.standing.uncommitted > 0;
       tell("sessions://changed", null);
       return t.standing;

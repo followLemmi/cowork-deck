@@ -58,6 +58,9 @@ pub struct Meta {
     /// The automation it is a run of, by its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation: Option<String>,
+    /// The first item no note in the project's memory has told of. See [`super::notes`].
+    #[serde(default)]
+    pub noted: u64,
 }
 
 fn before_there_were_two() -> String {
@@ -154,7 +157,6 @@ impl Disk {
         dir
     }
 
-    #[cfg(test)]
     pub fn dir(&self) -> &std::path::Path {
         &self.0
     }

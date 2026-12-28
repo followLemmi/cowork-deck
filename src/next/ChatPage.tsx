@@ -13,6 +13,7 @@ import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
 import { Link } from "./Markdown";
 import { messageOf } from "./host";
+import { COST, NoteLine, useNote } from "./Note";
 import { going, type Checked, type Issue, type Pull, type Session, type Standing, type Task } from "./model";
 import { issueName } from "./New";
 import { below, STATUS_WORD } from "./model";
@@ -52,8 +53,17 @@ function Waiting({ chat, head, edit }: { chat: Chat; head: Head; edit: (text: st
 
 const files = (n: number) => (n === 1 ? "a file that is" : `${n} files that are`);
 
+/** Removes it and leaves a note of it, if there is something to say in one. */
+function NoteFirst({ deck, session, remove, fail }: { deck: Deck; session: string; remove: () => Promise<unknown>; fail: (why: unknown) => void }) {
+  const [note] = useNote(deck, session, null);
+  if (!note || note.not || !note.fresh) return null;
+  return <Button look="edged" title={`A note of it stays in the project's memory. ${COST}`} onClick={() => void deck.notes.leave(session).then(remove, fail)}>Leave a note and delete</Button>;
+}
+
 /** Removing is for good, so it takes a second press. */
-function Remove({ what, standing, remove }: {
+function Remove({ deck, session, what, standing, remove }: {
+  deck: Deck;
+  session: string;
   what: "chat" | "task";
   standing: Standing | null;
   remove: (meant: boolean) => Promise<unknown>;
@@ -63,11 +73,14 @@ function Remove({ what, standing, remove }: {
   const name = `Delete this ${what}`;
   if (!sure) return <Button className="square" aria-label={name} title={name} onClick={() => setSure(true)}><Icon name="bin" /></Button>;
   const loses = standing?.uncommitted ?? 0;
+  const fail = (why: unknown) => setProblem(messageOf(why));
+  const away = () => remove(loses > 0).catch(fail);
   return (
     <span className="sure">
       <span role="alert">{problem ?? (loses > 0 ? `${name} and ${files(loses)} not committed?` : `${name} for good?`)}</span>
       <Button look="edged" autoFocus onClick={() => { setSure(false); setProblem(null); }}>Keep</Button>
-      <Button className="bad" onClick={() => void remove(loses > 0).catch((why) => setProblem(messageOf(why)))}>Delete</Button>
+      <NoteFirst deck={deck} session={session} remove={away} fail={fail} />
+      <Button className="bad" onClick={() => void away()}>Delete</Button>
     </span>
   );
 }
@@ -254,7 +267,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         {root && !s.agent && canTask && <Button className="square" aria-label="Code" title={inCopy ? "Files of its copy" : `Files of ${s.workspace!.name}`} onClick={() => openCode()}><Icon name="file" /></Button>}
         {inShell && <ShellToggle deck={deck} beside={inShell} />}
         {!task && !s.review && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
-        {!s.agent && <Remove what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
+        {!s.agent && <Remove deck={deck} session={s.id} what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
       </header>
       {changes && task ? (
         <ChangesPage deck={deck} task={task.id} passes={task.round?.passes ?? []} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} edit={(path) => openCode(path)} send={(text) => send(text).then(() => seeChanges(false))} />
@@ -273,6 +286,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           )}
           {head?.asks.map((ask) => <AskCard key={ask.id} ask={ask} cwd={s.cwd} answer={(reply) => chat.answer(ask.id, reply)} />)}
           {said && <p className="aside" role="status"><span>{said}</span></p>}
+          {task?.doneMs && !s.agent && !working && <NoteLine deck={deck} session={s.id} now={task.doneMs} />}
           {problem && <p className="failure" role="alert"><Mark status="failed" label={false} />{problem}</p>}
         </div>
         <div className="dock">

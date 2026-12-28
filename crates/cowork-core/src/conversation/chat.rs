@@ -41,7 +41,7 @@ pub fn may(tool: &str, input: &Value) -> Verdict {
         },
         // Each of its own calls comes here too. A working copy made for it is a change.
         "Agent" | "Task" if input["isolation"].is_null() => Verdict::Fine,
-        // Our own, in `memory::session_args`.
+        // Our own, from `memory::server`.
         "mcp__cowork-memory__search_memory" | "mcp__cowork-memory__read_note" => Verdict::Yes,
         // Those of [`super::spawn`]. What they start is asked about there, as one plan.
         super::spawn::START => Verdict::Ask(super::spawn::PLAN),

@@ -119,6 +119,24 @@ pub fn build_claude_args(
     args
 }
 
+/// How Claude Code is told of the memory's server and when to use it, for
+/// [`build_claude_args`]. Nothing where there is none, so that needs no branch there.
+///
+/// Additive, and deliberately **not** with `--strict-mcp-config`, which would switch off
+/// every MCP server the person configured for themselves.
+fn memory_flags(server: Option<crate::memory::Server>) -> Vec<String> {
+    let Some(server) = server else { return Vec::new() };
+    let config = serde_json::json!({
+        "mcpServers": { crate::memory::SERVER: { "command": server.program, "args": server.args } }
+    });
+    vec![
+        "--mcp-config".to_string(),
+        config.to_string(),
+        "--append-system-prompt".to_string(),
+        crate::memory::MEMORY_INSTRUCTION.to_string(),
+    ]
+}
+
 /// Which conversation a restart or a restore should resume, for a tile the deck
 /// knows as `session`.
 ///
@@ -395,10 +413,10 @@ impl Core {
             &self.task_bin_path,
             workspace_id.as_deref(),
         );
-        // Off the store lock and off any network: `session_args` stats one file and
-        // formats a JSON string. #35's rule that memory stays off the session launch
+        // Off the store lock and off any network: this stats one file and formats a
+        // JSON string. #35's rule that memory stays off the session launch
         // path is about the *index* and the model, neither of which is touched here.
-        let memory = crate::memory::session_args(workspace_id.as_deref());
+        let memory = memory_flags(crate::memory::server(workspace_id.as_deref()));
         // The conversation, not merely the fact that there is one to resume: after a
         // `/clear` the launch id names the conversation the person left, and
         // resuming it succeeds — see `resume_target` (#199).
