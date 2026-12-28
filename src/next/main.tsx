@@ -4,6 +4,7 @@ import type { Host } from "./host";
 import { Root } from "./Root";
 import "./tokens.css";
 import "./next.css";
+import "./phone.css";
 
 /** In a browser there is no app to connect through. `npm run dev` then shows the
  *  interface over an invented daemon, and a release has none of that in it. */

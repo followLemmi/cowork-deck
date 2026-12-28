@@ -11,10 +11,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const css = readFileSync(fileURLToPath(new URL("../src/next/tokens.css", import.meta.url)), "utf8");
+const phone = readFileSync(fileURLToPath(new URL("../src/next/phone.css", import.meta.url)), "utf8");
 
-function tokens(theme) {
-  const at = css.indexOf(`[data-theme="${theme}"] {`);
-  if (at < 0) throw new Error(`no ${theme} theme in tokens.css`);
+/** What a rule says of its variables. */
+function tokens(css, rule) {
+  const at = css.indexOf(`\n${rule} {`);
+  if (at < 0) throw new Error(`no ${rule} in the styles`);
   const block = css.slice(at, css.indexOf("}", at));
   return Object.fromEntries([...block.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
 }
@@ -43,7 +45,7 @@ const STATES = ["work", "wait", "err", "done", "idle"];
 
 let failed = 0;
 for (const theme of ["dark", "light"]) {
-  const t = tokens(theme);
+  const t = tokens(css, `[data-theme="${theme}"]`);
   const c = (name) => color(t[name]);
   const on = (name, under) => under.map((g) => over(c(name), g));
 
@@ -54,6 +56,13 @@ for (const theme of ["dark", "light"]) {
   // until it is at most a fifth of what is there.
   const page = [...stage, ...sheet].flatMap((g) => [g, over([...c("fg").slice(0, 3), 0.2], g)]);
   const sides = { "the sidebar": on("tint", window), "the solid sidebar": [c("solid")] };
+
+  // A phone has a stronger ground, and clearer glass over it (#721).
+  const p = tokens(phone, theme === "dark" ? ".phone" : '[data-theme="light"] .phone');
+  const ground = [c("bg"), ...["glow-a", "glow-b", "glow-c"].map((g) => over(color(p[g]), c("bg")))];
+  const list = ground.map((g) => over(color(p.surface), g));
+  const passing = [...ground, ...list, ...sheet].flatMap((g) => [g, over([...c("fg").slice(0, 3), 0.2], g)]);
+  const clear = passing.map((g) => over(color(p.clear), g));
 
   // Where, over what, what is written there, and what is only drawn there.
   const cases = [
@@ -70,6 +79,10 @@ for (const theme of ["dark", "light"]) {
     ["a sheet, hovered", on("hover", sheet), ["fg", "mid", "dim"], STATES],
     ["a bar over a page", on("tint", page), ["fg", "mid", ...STATES], ["accent"]],
     ["what waits in a bar", on("hover", on("tint", page)), ["fg", "mid"], []],
+    ["the ground of a phone", ground, ["fg", "mid", "accent", "done", "err", "wait"], ["work", "idle"]],
+    ["a list on a phone", list, ["fg", "mid", "dim", ...STATES], []],
+    ["glass on a phone", clear, ["fg", "mid"], ["accent", ...STATES]],
+    ["what is chosen on the glass of a phone", on("on", clear), ["fg", "accent"], []],
     ["a filled button", [c("accent-fill")], ["on-accent"], []],
     ...Object.entries(sides).flatMap(([where, under]) => [
       [where, under, ["fg", "mid", "dim", "wait"], [...STATES, "accent"]],
@@ -77,7 +90,8 @@ for (const theme of ["dark", "light"]) {
       [`${where}, selected`, on("on", under), ["fg", "wait"], STATES],
     ]),
   ].flatMap(([where, under, written, drawn]) => {
-    const worst = (name) => Math.min(...under.map((g) => ratio(c(name), g)));
+    const said = (name) => (where.includes("phone") && p[name] ? color(p[name]) : c(name));
+    const worst = (name) => Math.min(...under.map((g) => ratio(said(name), g)));
     return [...written.map((n) => [n, where, worst(n), 4.5]), ...drawn.map((n) => [n, where, worst(n), 3])];
   });
 

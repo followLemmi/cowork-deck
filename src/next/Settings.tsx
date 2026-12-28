@@ -10,6 +10,7 @@ import { messageOf, type Host } from "./host";
 import type { Workspace } from "./model";
 import { NoticesIn } from "./notices";
 import { Button, Choice, Icon } from "./parts";
+import { OnPhone } from "./Phone";
 import { wants } from "./sync";
 import { TrackerAccounts } from "./Trackers";
 
@@ -95,6 +96,7 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
 
 function Looks() {
   const now = useSyncExternalStore(watchAppearance, appearance);
+  const phone = useContext(OnPhone);
   const id = useId();
   return (
     <section className="group" aria-labelledby={id}>
@@ -106,7 +108,7 @@ function Looks() {
         <Row name="Surfaces">
           <Choice label="Surfaces" hidden value={resolved(now).glass ? "glass" : "solid"} onChange={(to) => look({ glass: to === "glass" })} options={[["glass", "Glass"], ["solid", "Solid"]]} />
         </Row>
-        <Row name="Size" about={`Also with ${MAC ? "⌘" : "Ctrl"} and plus, minus or 0`}>
+        <Row name="Size" about={phone ? undefined : `Also with ${MAC ? "⌘" : "Ctrl"} and plus, minus or 0`}>
           <Choice label="Size" hidden value={String(now.size)} onChange={(to) => look({ size: Number(to) })} options={SIZES.map((s) => [String(s), `${Math.round(s * 100)}%`] as const)} />
         </Row>
       </div>
