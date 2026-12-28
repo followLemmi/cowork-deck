@@ -9,7 +9,8 @@ The app is a client of it: the window starts a daemon when none is running, and 
 nothing. The window before this one, `cowork-deck --old`, carries a core of its own. It and the daemon
 take turns on one config directory, and whichever starts second is refused, so with the daemon running
 it exits at once and says so only on the terminal. The daemon listens on this machine only (a socket in
-the config directory). It does not run the git sync cycle: that runs while the old window is open.
+the config directory). It does not run the sync through a git
+repository, which goes on only while the old window is open; its own is under [Sync](#sync).
 
 ## Install
 
@@ -206,7 +207,39 @@ asked for a password, so a repository git has no access to is refused with what 
 sync brought from another machine has no folder until it is given one.
 
 Removing a project takes it off the list and touches nothing on disk. One with tasks that are not done
-stays. Where sync is on, the project leaves the lists of the other machines too.
+stays. Where [sync](#sync) is on, the other machines keep theirs.
+
+## Sync
+
+The projects, the memory, the plans and the automations of one person can be the same on all their machines
+([ADR-0032](adr/0032-each-person-has-a-vault-on-cloudflare.md)). It is off until it is turned on, under
+Settings. The daemon then asks the server once a minute what is new, and at once when something is changed
+there. A machine without a window takes part too.
+
+- **The server** is the one the build was given (`COWORK_SYNC_URL`, `COWORK_SYNC_TOKEN`), or the one that
+  `sync-server.json` in the config directory names, as `{"url", "token"}`. [`cloud/`](../cloud/README.md) is
+  its source. Without one, nothing about sync is shown.
+- **A machine joins** with a code from one that is in, good once and for ten minutes, or with the recovery
+  key, which is shown once when the sync is turned on. One this machine already [reaches](#other-machines) is
+  added with a press, and the code goes over that connection.
+- **A project that comes** has no folder until it is given one, and its automations do not run by themselves
+  until they are switched on there.
+- **A project that is on both machines already**, of the same repository, is asked about. As one project it
+  keeps its folder, its name and its sessions on each, and the memory is put together. Until it is answered,
+  the one here is not shared.
+- **Removing a project** from one machine leaves it on the others. Not sharing it any more leaves it on all of
+  them and deletes it from the server.
+- **What goes wrong** is said on the page about it and in the sidebar. A round that failed is tried again
+  with the next.
+
+`read_vault` says all of it, and `vault://changed` that it is to be read again. `make_vault{every}` answers
+with the recovery key, `join_vault{code, every}`, `sync_vault`, `leave_vault`, `erase_vault`,
+`invite_to_vault`, `add_to_vault{machine}`, `renew_vault_key`, `remove_from_vault{machine}`,
+`share_project{workspaceId, travels}` (no id means all of them), `bring_project{workspaceId}` and
+`answer_alike{came, mine, same}` are the rest. What lets a machine in, puts one out or ends the sync for all
+is done at the machine itself and not from a paired one.
+
+What the daemon knows of the vault, its keys among it, is in `.sync/`, readable by its owner only.
 
 ## Conversations
 

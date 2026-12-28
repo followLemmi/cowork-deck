@@ -1,8 +1,8 @@
 //! Issues a person gathered by hand: the plans they made, and Favourites (ADR-0031).
 //!
 //! A list says which issues and nothing of what they are like, which is always read
-//! from the tracker. It is theirs alone: nothing of it is told to the tracker, and it
-//! stays on this machine.
+//! from the tracker. It is theirs alone: nothing of it is told to the tracker. Where the
+//! sync is on (ADR-0032), it is on their other machines too.
 
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};

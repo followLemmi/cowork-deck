@@ -35,6 +35,8 @@ pub mod names {
     pub const SESSIONS_CHANGED: &str = "sessions://changed";
     /// The tabs of a project, or getting a browser at all. The daemon's alone too.
     pub const BROWSER_CHANGED: &str = "browser://changed";
+    /// What is shared with the person's other machines, or how that goes. The daemon's too.
+    pub const VAULT_CHANGED: &str = "vault://changed";
     pub const USAGE_CHANGED: &str = "usage://changed";
     pub const TASKS_CHANGED: &str = "tasks://changed";
     pub const RUNS_CHANGED: &str = "runs://changed";

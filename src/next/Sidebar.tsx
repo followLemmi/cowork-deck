@@ -23,6 +23,8 @@ interface Props {
   listed?: boolean;
   /** Some project here is from GitHub. */
   hosted?: boolean;
+  /** What the sync wants of a person, in words. */
+  synced?: string | null;
   place: Place;
   go: (to: Place) => void;
   /** Open the way to anything by its name. */
@@ -42,7 +44,7 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, listed, hosted, place, go, find, machine }: Props) {
+export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, synced, listed, hosted, place, go, find, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
@@ -134,6 +136,11 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
           <button type="button" className="row" aria-current={place.at === "new" || undefined} onClick={() => go({ at: "new", workspace: null })}>
             <Icon name="plus" />
             <span className="cut">New</span>
+          </button>
+        )}
+        {synced && (
+          <button type="button" className="row" aria-current={place.at === "sync" || undefined} onClick={() => go({ at: "sync" })}>
+            <Mark status="needsYou" label={false} /><span className="cut">{synced}</span>
           </button>
         )}
         {listed && lists && (

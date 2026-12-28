@@ -1426,6 +1426,29 @@ div.goes-to .ends .grow { flex: 1; }
 .settings-to { margin-left: auto; color: var(--dim); }
 .settings .trackers > section + section { margin-top: 26px; }
 
+/* The sync. */
+.sync .lead { margin-top: 6px; color: var(--mid); text-wrap: pretty; }
+.sync > .bad { margin-top: 16px; overflow-wrap: anywhere; }
+.sync-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 14px; }
+.sync-ways > section, .sync-key { display: grid; gap: 6px; align-content: start; justify-items: start; padding: 16px; }
+.sync .sync-ways > section > *, .sync .sync-key > * { border: 0; }
+.sync-ways h3, .sync-key h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.sync-ways .dim, .sync-key .dim { font-size: 13px; text-wrap: pretty; }
+.sync-ways .button, .sync-ways form, .sync-key > div { margin-top: 8px; }
+.sync-ways form { display: flex; gap: 8px; width: 100%; }
+.sync-ways form .button { margin: 0; }
+.sync-ways .field { flex: 1; min-width: 0; font-size: 12.5px; }
+.sync-key { margin-top: 20px; }
+.sync-key > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sync-key code { padding: 7px 11px; border-radius: 8px; background: var(--hover); user-select: all; -webkit-user-select: all; }
+.sync .settings-what .sync-code { font-size: 14px; user-select: all; -webkit-user-select: all; }
+.sync-do { display: flex; gap: 8px; }
+.sync-add { display: flex; align-items: center; gap: 9px; flex: 1; min-height: 30px; color: var(--mid); text-align: left; }
+.sync-add:hover { color: var(--fg); }
+.sync-add .icon { width: 13px; }
+.sync-project { gap: 12px; min-height: 42px; }
+.sync-project input { accent-color: var(--accent-fill); margin: 0; flex: none; }
+
 /* Pull requests. */
 .pulls-why { margin-top: 12px; overflow-wrap: anywhere; }
 .pulls .group > .pulls-why { margin: 0 2px 10px; }
