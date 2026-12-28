@@ -68,7 +68,7 @@ pub const OWN: &[&str] = &[
     "read_jira_code", "read_jira_states", "save_jira_states", "reach_github", "read_jira_issues", "read_jira_news",
     "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
     "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
-    "read_notices", "save_notices",
+    "read_notices", "save_notices", "i_am_here", "save_push", "forget_push",
     "read_vault", "make_vault", "join_vault", "leave_vault", "erase_vault", "sync_vault", "invite_to_vault", "add_to_vault", "renew_vault_key", "remove_from_vault", "share_project", "bring_project", "answer_alike",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
@@ -270,7 +270,7 @@ pub const HERE: &[&str] = &[
     "read_jira_code", "read_jira_states", "save_jira_states", "reach_github", "read_jira_issues", "read_jira_news",
     "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
     "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
-    "read_notices", "save_notices",
+    "read_notices", "save_notices", "i_am_here", "save_push", "forget_push",
     "read_vault", "make_vault", "join_vault", "leave_vault", "erase_vault", "sync_vault", "invite_to_vault", "add_to_vault", "renew_vault_key", "remove_from_vault", "share_project", "bring_project", "answer_alike",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
@@ -341,6 +341,10 @@ impl Service for Attached {
 }
 
 impl Attached {
+    fn a_device(&self) -> Result<&str, WireError> {
+        self.device.as_deref().ok_or_else(|| WireError::new(Code::Failed, "this is for a paired device to ask"))
+    }
+
     fn at_the_machine(&self) -> Result<(), WireError> {
         match self.device {
             None => Ok(()),
@@ -768,6 +772,23 @@ impl Attached {
                 let super::notices::Notices { level } = read(params)?;
                 now(super::notices::save(&core.store().dir, level))
             }
+            // Whether a person is at this client. One that never says so has nobody.
+            "i_am_here" => {
+                #[derive(Deserialize)]
+                struct P { here: bool }
+                let mut present = daemon.present();
+                if read::<P>(params)?.here { present.insert(self.name.clone()) } else { present.remove(&self.name) };
+                now(ok(()))
+            }
+            // Where this device is told of what wants a person while it sleeps.
+            "save_push" => {
+                let phone = read(params)?;
+                now(daemon.phones.save(self.a_device()?, phone))
+            }
+            "forget_push" => {
+                read::<Nothing>(params)?;
+                now(daemon.phones.remove(self.a_device()?))
+            }
             "look_in_folder" => {
                 #[derive(Deserialize)]
                 struct P { #[serde(default)] path: String }
@@ -912,6 +933,7 @@ impl Attached {
                 #[derive(Deserialize)]
                 struct P { id: String }
                 let p: P = read(params)?;
+                daemon.phones.remove(&p.id)?;
                 now(daemon.peers()?.revoke(&p.id).map_err(|e| format!("could not change the paired devices ({e})")))
             }
             // The machines this one may reach. Kept here, as the daemon holds the

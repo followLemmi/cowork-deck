@@ -1,8 +1,9 @@
-# The app, and the root of a workspace of two: it and the core it is a window over.
+# The app, and the root of a workspace of three: it, the core it is a window over, and
+# a phone's side of a connection to that core.
 # `crates/cowork-memory` stays out, with its own lock and target directory
 # (ADR-0003).
 [workspace]
-members = ["../crates/cowork-core"]
+members = ["../crates/cowork-core", "../crates/cowork-phone"]
 
 [package]
 name = "cowork-deck"
@@ -56,3 +57,12 @@ tempfile = "3"
 # runner's disk (#637).
 [profile.dev.package."*"]
 debug = false
+
+# What a phone downloads.
+[profile.phone]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
