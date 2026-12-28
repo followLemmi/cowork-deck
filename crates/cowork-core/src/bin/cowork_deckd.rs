@@ -191,6 +191,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         let launching = daemon.clone();
         std::thread::spawn(move || launching.launch_due(due));
         daemon.tell_when_alone(daemon::notices::show);
+        daemon.tell_phones();
         daemon.remind(daemon::notices::show);
         daemon.keep_in_step();
         tokio::spawn(daemon.clone().serve(listener));

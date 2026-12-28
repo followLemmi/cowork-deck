@@ -61,6 +61,9 @@ crypto_box = { version = "0.9", features = ["seal"] }
 data-encoding = "2"
 flate2 = "1"
 
+# What a phone is told is sealed and signed with (#722). `iroh` and TLS use it already.
+ring = "0.17"
+
 # Signals and process-session lookup for `pty.rs`. Killing what a session
 # started means naming a process group and enumerating a session's members,
 # and neither has a std equivalent — `Child::kill` reaches one pid.

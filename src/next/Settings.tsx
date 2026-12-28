@@ -1,12 +1,13 @@
 /** What holds for the window and the whole machine. What holds for one project is in
  *  that project's own settings, which are reached from here as well. */
-import { useContext, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Place } from "./App";
 import { appearance, apply, look, onSystemChange, resolved, sizeBy, SIZES, watchAppearance } from "./appearance";
+import { FilesOf } from "./attach";
 import type { Deck } from "./deck";
 import { useMachine } from "./elsewhere";
 import type { Reach } from "./github";
-import { messageOf, type Host } from "./host";
+import { messageOf, type Host, type PhoneSide } from "./host";
 import type { Workspace } from "./model";
 import { NoticesIn } from "./notices";
 import { Button, Choice, Icon } from "./parts";
@@ -118,16 +119,46 @@ function Looks() {
 
 function Told() {
   const notices = useContext(NoticesIn);
-  if (!notices) return null;
+  const phone = useContext(FilesOf)?.phone;
+  if (!notices && !phone) return null;
   return (
     <section className="group" aria-label="Notifications">
       <h3>Notifications</h3>
       <div className="sheet">
-        <Row name="Tell me" about="While you look elsewhere">
-          <Choice label="Notifications" hidden value={notices.level} onChange={notices.choose} options={[["all", "Everything"], ["needed", "When I am needed"], ["none", "Nothing"]]} />
-        </Row>
+        {phone && <OnThisPhone phone={phone} />}
+        {notices && (
+          <Row name="Tell me" about={phone ? "While you are at none of your computers" : "While you look elsewhere"}>
+            <Choice label="Notifications" hidden value={notices.level} onChange={notices.choose} options={[["all", "Everything"], ["needed", "When I am needed"], ["none", "Nothing"]]} />
+          </Row>
+        )}
       </div>
     </section>
+  );
+}
+
+const TOLD = {
+  on: "Also while Cowork is closed",
+  off: "So that you hear of a question while Cowork is closed",
+  unable: "This browser cannot. On an iPhone it works from the home screen: press Share, then “Add to Home Screen”.",
+  refused: "They were refused for Cowork. Allow them in the phone's settings.",
+};
+
+function OnThisPhone({ phone }: { phone: PhoneSide }) {
+  const [is, set] = useState<keyof typeof TOLD | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, say] = useState<string | null>(null);
+  const ask = useCallback(() => phone.told().then(set, () => set("unable")), [phone]);
+  useEffect(() => { void ask(); }, [ask]);
+  if (!is) return null;
+  const turn = () => {
+    setBusy(true);
+    say(null);
+    void phone.tell(is !== "on").catch((why) => say(messageOf(why))).then(ask).then(() => setBusy(false));
+  };
+  return (
+    <Row name="On this phone" about={problem ? <span className="bad" role="alert">{problem}</span> : TOLD[is]}>
+      {(is === "on" || is === "off") && <Button look={is === "on" ? "edged" : "filled"} disabled={busy} onClick={turn}>{is === "on" ? "Turn off" : "Turn on"}</Button>}
+    </Row>
   );
 }
 

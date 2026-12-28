@@ -6,6 +6,8 @@
  *  implementation is `tauri-host.ts`, the only module here that may import Tauri
  *  (ADR-0021); `tests/next/host.test.ts` holds the rest to that. */
 
+import type { Machine } from "./Machines";
+
 /** What the daemon said about itself when it was greeted. */
 export interface Core {
   version: string;
@@ -38,6 +40,23 @@ export interface CallFailed {
   message: string;
 }
 
+/** What a phone has of its own, having no daemon. */
+export interface PhoneSide {
+  /** What it is paired with, the first of them in the place of "this machine". The same
+   *  array until it changes. */
+  machines(): Machine[];
+  watch(tell: () => void): () => void;
+  /** Pair with the machine that showed `ticket`. Rejects with a message. */
+  pair(ticket: string): Promise<Machine>;
+  forget(id: string): Promise<void>;
+  /** Whether it is told while the page is closed. `unable` is a browser that cannot, and
+   *  `refused` one where the person said no. */
+  told(): Promise<"on" | "off" | "unable" | "refused">;
+  tell(on: boolean): Promise<void>;
+  /** Hear which session a notification was pressed for. */
+  wanted(go: (machine: string, session: string) => void): () => void;
+}
+
 export interface Editor { id: string; name: string }
 
 export interface Host {
@@ -63,6 +82,10 @@ export interface Host {
   editors(): Promise<Editor[]>;
   /** Open a file of this machine in one of them, with `folder` around it. */
   edit(editor: string, folder: string, path: string, line: number): Promise<void>;
+  /** How long to wait before connecting anew, where it is not as long as usual. */
+  pause?: number;
+  /** Set where this is a phone. */
+  phone?: PhoneSide;
 }
 
 /** The text of whatever was thrown: one of the two above, or a defect. */

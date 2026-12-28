@@ -3,6 +3,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from "react";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
+import { FilesOf } from "./attach";
 import { shortOf, View, type Browser, type BrowserState, type Dialog, type Download, type List } from "./browser";
 import { useMachine } from "./elsewhere";
 import { OpenLink } from "./Markdown";
@@ -15,7 +16,8 @@ import { TabStrip } from "./TabStrip";
 
 /** To the browser of a session's project. */
 export const ToBrowser = ({ of, from, go }: { of: Workspace; from?: string; go: (to: Place) => void }) =>
-  <Button className="square" aria-label="Browser" title={`Browser of ${of.name}`} onClick={() => go({ at: "browser", workspace: of.id, from })}><Icon name="globe" /></Button>;
+  // Its picture comes through a port, and a phone cannot reach one.
+  useContext(FilesOf)?.phone ? null : <Button className="square" aria-label="Browser" title={`Browser of ${of.name}`} onClick={() => go({ at: "browser", workspace: of.id, from })}><Icon name="globe" /></Button>;
 
 const MB = 1024 * 1024;
 const sized = (bytes: number) => (bytes < MB / 10 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`);

@@ -6,6 +6,7 @@ import { everywhere } from "./everywhere";
 import type { Host } from "./host";
 import { Machines, wayTo } from "./Machines";
 import { sessionsOf, wanting } from "./model";
+import { attend } from "./presence";
 import { NoticesIn, tellOf, type Level } from "./notices";
 
 /** How often one that was not reached is tried again. */
@@ -23,14 +24,29 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
   const [level, setLevel] = useState<Level | null>(null);
   const link = useSyncExternalStore(local.watch, local.read).link.at;
 
-  useEffect(() => { void local.connect(); }, [local]);
-  useEffect(() => {
-    if (link !== "open") return;
-    void machines.load();
-    here.call<{ level: Level }>("read_notices").then((n) => setLevel(n.level), () => setLevel(null));
-  }, [link, machines, here]);
+  const { phone } = here;
+  /** Whose notifications are chosen here: a phone has none of its own, and its first machine
+   *  may be off. */
+  const teller = phone ? decks.get(current)! : local;
+  const tells = useSyncExternalStore(teller.watch, teller.read).link.at === "open";
 
+  useEffect(() => { void local.connect(); }, [local]);
+  // What a phone is paired with it knows itself.
+  useEffect(() => {
+    if (!phone) return;
+    void machines.load();
+    return phone.watch(() => void machines.load());
+  }, [phone, machines]);
+  useEffect(() => {
+    if (link === "open" && !phone) void machines.load();
+  }, [link, machines, phone]);
+  useEffect(() => {
+    if (tells) teller.host.call<{ level: Level }>("read_notices").then((n) => setLevel(n.level), () => setLevel(null));
+  }, [tells, teller]);
+
+  const chosen = useRef(false);
   const choose = useCallback((machine: string | null) => {
+    chosen.current = true;
     setDecks((decks) => (machine && !decks.has(machine) ? new Map(decks).set(machine, new Deck(hostFor(machine))) : decks));
     want(null);
     setCurrent(machine);
@@ -65,6 +81,33 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     }, AGAIN);
     return () => clearInterval(timer);
   }, [decks]);
+
+  useEffect(() => attend(decks.values()), [decks]);
+  // A phone goes to sleep, and is in another network when it wakes.
+  useEffect(() => {
+    if (!phone) return;
+    const again = () => {
+      if (document.visibilityState === "visible") for (const deck of decks.values()) if (deck.read().link.at === "failed") void deck.connect();
+    };
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("online", again);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("online", again);
+    };
+  }, [phone, decks]);
+  useEffect(() => phone?.wanted((machine, session) => visit(machine === phone.machines()[0]?.id ? null : machine, { at: "session", id: session })), [phone, visit]);
+  // It begins with one that is on, when the first is not.
+  useEffect(() => {
+    if (!phone) return;
+    const instead = () => {
+      const other = [...decks].find(([, d]) => d.read().known);
+      if (!chosen.current && !local.read().known && other) choose(other[0]);
+    };
+    const timer = setTimeout(instead, 2500);
+    const stops = [...decks.values()].map((d) => d.watch(() => { if (local.read().link.at === "failed") instead(); }));
+    return () => { clearTimeout(timer); for (const stop of stops) stop(); };
+  }, [phone, decks, local, choose]);
 
   // What the timers below read when they run out.
   const now = useRef<{ level: Level; current: string | null; session: string | null }>({ level: "all", current: null, session: null });
@@ -109,9 +152,11 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     level,
     choose: (to: Level) => {
       setLevel(to);
-      here.call<{ level: Level }>("save_notices", { level: to }).catch(() => setLevel(level));
+      teller.host.call<{ level: Level }>("save_notices", { level: to }).catch(() => setLevel(level));
+      // It is each machine that tells a phone.
+      if (phone) for (const deck of decks.values()) if (deck !== teller) deck.host.call("save_notices", { level: to }).catch(() => {});
     },
-  }, [level, here]);
+  }, [level, phone, decks, teller]);
   return (
     <NoticesIn.Provider value={notices}>
       <App key={current ?? ""} deck={decks.get(current)!} looking={{ machines, current, choose, visit, all }} wanted={wanted?.machine === current ? wanted : null} seen={seen} />

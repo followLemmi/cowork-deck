@@ -1,12 +1,15 @@
 /** The other machines: which this window is looking at, and which are paired with
  *  this one either way (ADR-0023). What is paired is always this machine's to say,
  *  so all of it is asked of this machine's daemon, whichever one is looked at. */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import type { Place } from "./App";
+import { FilesOf } from "./attach";
 import type { Everywhere } from "./everywhere";
 import type { Host, Way } from "./host";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
+import { PhoneMachines } from "./PhoneMachines";
+import { qr } from "./qr";
 
 /** A machine as the daemon lists it, either way round. */
 export interface Machine {
@@ -160,12 +163,55 @@ const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "n
 
 /** The machines paired with this one, either way, and pairing another. */
 export function MachinesPage({ looking }: { looking: Looking }) {
+  const phone = useContext(FilesOf)?.phone;
+  if (!phone) return <Pairing looking={looking} />;
+  return (
+    <div className="page scroll">
+      <h2 className="title">Machines</h2>
+      <PhoneMachines phone={phone} choose={(id) => looking.visit(wayTo(looking.machines.read(), id) ?? null, { at: "overview" })} />
+    </div>
+  );
+}
+
+/** Where a phone finds the page. Its key and what it is paired with belong to this
+ *  address, so it must not change. */
+export const PHONE = "https://app.coworkdeck.dev/";
+
+const seen = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
+
+/** The ticket as a picture for a phone's camera. What follows `#` is not sent to
+ *  whoever serves the page. */
+function ForPhone({ invitation, copy, copied }: { invitation: Invitation; copy: (text: string) => void; copied: boolean }) {
+  // `<id>:<code>:<token>@<relay>`, and only the first two where there is no relay.
+  if (!invitation.ticket.includes("@")) return <p className="invitation" role="status">A phone reaches this machine only through a relay, and there is none set here.</p>;
+  const link = `${PHONE}#${invitation.ticket}`;
+  const rows = qr(link);
+  return (
+    <div className="invitation" role="status" ref={seen}>
+      <div className="picture">
+        <svg viewBox={`-4 -4 ${rows.length + 8} ${rows.length + 8}`} role="img" aria-label="Code for a phone's camera" shapeRendering="crispEdges">
+          <rect x="-4" y="-4" width="100%" height="100%" fill="#fff" />
+          <path fill="#000" d={rows.flatMap((r, y) => r.flatMap((dark, x) => (dark ? [`M${x} ${y}h1v1h-1z`] : []))).join("")} />
+        </svg>
+        <div>
+          <p>Point the phone's camera at it, open the page, and follow what it says.</p>
+          <p>A phone that has Cowork already takes it as text, on its own Machines page.</p>
+          <Button look="edged" onClick={() => copy(link)}>{copied ? "Copied" : "Copy"}</Button>
+          <p>It is good once, for {Math.round(invitation.expiresInS / 60)} minutes.</p>
+        </div>
+      </div>
+      <p className="warn">Whoever holds the phone can do here all that you can: run commands, and read and change files.</p>
+    </div>
+  );
+}
+
+function Pairing({ looking }: { looking: Looking }) {
   const { machines } = looking;
   const { me, hosts, devices, unable } = useSyncExternalStore(machines.watch, machines.read);
   const [ticket, setTicket] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [invitation, setInvitation] = useState<Invitation & { phone: boolean } | null>(null);
   const [sure, setSure] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -182,6 +228,15 @@ export function MachinesPage({ looking }: { looking: Looking }) {
       setBusy(false);
     }
   };
+  const invite = (phone: boolean) => void act(async () => { setCopied(false); setInvitation({ ...(await machines.invite()), phone }); });
+  // Who came in by it is on the list, and it is used up.
+  useEffect(() => {
+    if (!invitation) return;
+    const timer = setInterval(() => void machines.load(), 3000);
+    return () => clearInterval(timer);
+  }, [invitation, machines]);
+  const many = devices.length;
+  useEffect(() => setInvitation(null), [many]);
   if (unable) {
     return (
       <div className="blank machines">
@@ -265,7 +320,7 @@ export function MachinesPage({ looking }: { looking: Looking }) {
             </li>
           ))}
         </ul>
-        {invitation ? (
+        {invitation?.phone ? <ForPhone invitation={invitation} copy={copy} copied={copied} /> : invitation ? (
           <div className="invitation" role="status">
             <p>On the other machine, paste this on its Machines page, or run <span className="mono">cowork-deckd pair</span> with it:</p>
             <div className="row-of">
@@ -276,9 +331,10 @@ export function MachinesPage({ looking }: { looking: Looking }) {
             <p className="warn">A machine paired with it can do here all that you can: run commands, and read and change files. If one of them is your employer's, make sure they allow it.</p>
           </div>
         ) : (
-          <Button look="edged" disabled={busy} onClick={() => void act(async () => { setCopied(false); setInvitation(await machines.invite()); })}>
-            Let a machine in
-          </Button>
+          <div className="row-of">
+            <Button look="edged" disabled={busy} onClick={() => invite(false)}>Let a machine in</Button>
+            <Button look="edged" disabled={busy} onClick={() => invite(true)}>Pair a phone</Button>
+          </div>
         )}
       </section>
     </div>

@@ -1,0 +1,11 @@
+{
+  // Static files only: no code of ours runs there, and nothing in them is secret.
+  // Deployed by hand (phone/README.md). The address must not change: a phone's key
+  // belongs to it, and another one means pairing every phone again (ADR-0034).
+  "name": "cowork-deck-phone",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "app.coworkdeck.dev", "custom_domain": true }],
+  "preview_urls": false,
+  "assets": { "directory": "./dist" }
+}
