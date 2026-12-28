@@ -269,6 +269,7 @@ impl Conversations {
         let done = self.shared.tasks.finish(id, || self.put_away(id, false)).map_err(failed);
         (self.shared.listed)();
         if done.is_ok() {
+            self.note_when_done(id);
             self.advance_goals();
         }
         done

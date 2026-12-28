@@ -57,7 +57,7 @@ pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
-    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "remove_task", "check_task", "add_agent",
+    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
@@ -258,7 +258,7 @@ pub const HERE: &[&str] = &[
     "session_activity", "session_snapshots",
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
-    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "remove_task", "check_task", "add_agent",
+    "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
     "read_machine", "save_limits", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
@@ -620,6 +620,14 @@ impl Attached {
             "finish_task" => {
                 let OneTask { task } = read(params)?;
                 work(move || daemon.conversations.finish_task(&task))
+            }
+            "note_of" => {
+                let One { session } = read(params)?;
+                work(move || daemon.conversations.note_of(&session))
+            }
+            "leave_note" => {
+                let One { session } = read(params)?;
+                work(move || daemon.conversations.leave_note(&session))
             }
             "remove_task" => {
                 #[derive(Deserialize)]

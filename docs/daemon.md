@@ -794,7 +794,31 @@ profile names Codex and its rules let Codex work on it. The deck speaks to `code
 - **A chat** also runs in Codex's read-only sandbox, with the network open.
 - **What is typed into a command that already runs** does not come to the hook. A shell opened only to be
   typed into is refused for that reason.
-- **Not there yet:** its subagents, which are turned off, and the project's memory.
+- **Memory.** Its tools come as the server `cowork_memory`. What memory has on a message is added to it by a
+  second hook, `UserPromptSubmit`; a Codex that does not list that one goes on without it, and can still search.
+- **Not there yet:** its subagents, which are turned off.
+
+## Memory
+
+Every agent has the project's memory, whichever runtime it is in: the tools `search_memory` and `read_note`,
+a word in its instructions on when to use them, and what memory has on a message, added to the message. It
+takes `cowork_memory` beside the daemon; without it the agents do without.
+
+A task leaves one note when it is done, and a chat can leave one before it is deleted. The note is written by
+`claude -p --model haiku`, on the person's account, from what was said and not from what was run, at most 24,000
+characters of it. It is read from the deck's own log of the conversations, so a task on which Claude Code and
+Codex both worked has one note of both. Reviews are left out. A task taken up again gets a note of what was
+said since the last.
+
+- `note_of{session}` says how it stands: `{not, always, fresh, last}`. `not` is why there can be no note, as
+  for a project whose rules do not let Claude Code work on it, since what was said would go to the same
+  service. `fresh` means there is something no note has told. `last` is the last job, with its state and file.
+- `leave_note{session}` has one written, of the whole task for any of its sessions.
+- `save_ui_state{ui: {captureOnClose}}` is the person's answer for every task that is done from then on, by
+  hand or by its merged pull request. Without an answer nothing is written unasked.
+
+What was said waits in `told/` for its turn, readable only by this user, and is deleted once the note is
+written. It is on no other machine: neither it nor the queue is synced.
 
 ## Automations
 

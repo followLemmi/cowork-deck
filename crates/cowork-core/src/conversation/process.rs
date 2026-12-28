@@ -121,15 +121,19 @@ impl Conversation {
         let told = self.told_of_tools().filter(|_| Path::new(reporter).is_file());
         let tools = told.is_some().then(|| Door::open().map(Arc::new)).transpose().map_err(|e| format!("Its tools could not be made ready: {e}."))?;
         let resume = launch.resume.as_deref().filter(|_| runtime.capabilities().resume);
+        let memory = runtime.capabilities().memory.then(|| crate::memory::server(ws)).flatten();
+        // What memory has on a message goes with it, where the runtime asks a command first.
+        let recall = memory.as_ref().filter(|_| core.listener_port != 0)
+            .map(|_| crate::hooks::memory_command(reporter, core.listener_port, &session, ws));
         let start = Start {
-            core,
-            workspace: ws,
+            reporter,
             cwd: &launch.cwd,
             task: launch.task.is_some(),
-            session: &session,
             resume,
-            instructions: instructions::instructions(task, told.as_deref().unwrap_or_default()),
+            instructions: instructions::instructions(task, told.as_deref().unwrap_or_default(), memory.is_some()),
             tools: tools.as_ref().map(|t| t.tools(reporter)),
+            memory,
+            recall,
             profile: profile.as_ref(),
         };
         let Opened { args, mut link, door } = runtime.open(&start)?;

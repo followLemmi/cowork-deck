@@ -64,14 +64,17 @@ const HELPER: &str = "You are agent {n} on a task that other agents work on too.
 
 /// Everything an agent keeps in mind: what one at work on a task is told, from
 /// [`task_prompt`], or [`CHAT`] for a chat, and [`FILE_TASK`] for either, and last
-/// what it is to know of the tools it has from the deck.
-pub fn instructions(task: Option<String>, tools: &str) -> String {
+/// what it is to know of the tools it has from the deck, and of the memory's if it
+/// reaches it.
+pub fn instructions(task: Option<String>, tools: &str, memory: bool) -> String {
     let mut told = task.unwrap_or_else(|| CHAT.to_string());
     told.push_str("\n\n");
     told.push_str(FILE_TASK);
-    if !tools.is_empty() {
-        told.push_str("\n\n");
-        told.push_str(tools);
+    for more in [tools, if memory { crate::memory::MEMORY_INSTRUCTION } else { "" }] {
+        if !more.is_empty() {
+            told.push_str("\n\n");
+            told.push_str(more);
+        }
     }
     told
 }

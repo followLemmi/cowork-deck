@@ -43,8 +43,10 @@ unless the project says otherwise.
 - The sidebar lists tasks, not sessions.
 - Finishing a task removes its working copies, except one holding changes that are
   not committed.
-- Memory writes one note per task instead of one per closed session, which replaces
-  the consent and queue of ADR-0014 when memory moves over.
+- Memory writes one note per task instead of one per closed session, read from the
+  deck's own log, so that it is the same for every runtime. The consent and the
+  queue of ADR-0014 stay: the person is asked when a task is done, for it alone or
+  for every one after it.
 - A chat's read-only rule is enforced by the runtime's permissions, not requested in
   its prompt.
 - After a pull request opens, the core watches it without a model and returns the
