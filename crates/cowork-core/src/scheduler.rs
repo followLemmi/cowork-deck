@@ -445,6 +445,15 @@ mod tests {
         d
     }
 
+    /// A scenario whose last occurrence was half an hour ago, whatever the time is: one of a
+    /// fixed hour is too late to be made up for during half of the day.
+    fn due_lately() -> Skill {
+        let mut sk = skill("s", Some("a"), true);
+        let minute = (chrono::Timelike::minute(&chrono::Local::now()) + 30) % 60;
+        sk.schedule.as_mut().unwrap().preset = SchedulePreset::Hourly { minute };
+        sk
+    }
+
     /// The readiness handshake, driven with no window in sight. A scenario is
     /// owed a run from before launch; until somebody says they are listening
     /// nothing may be said, and after that the owed run must still be there. It
@@ -455,7 +464,7 @@ mod tests {
         let dir = tmp();
         let store = Store::new(dir.clone());
         store.save_workspaces(&[ws("a")]).unwrap();
-        let sk = skill("s", Some("a"), true);
+        let sk = due_lately();
         let preset = sk.schedule.as_ref().unwrap().preset.clone();
         let owed = prev_occurrence(&preset, chrono::Local::now().naive_local());
         store.save_skills(&[sk]).unwrap();
@@ -502,7 +511,7 @@ mod tests {
         let dir = tmp();
         let store = Store::new(dir.clone());
         store.save_workspaces(&[ws("a")]).unwrap();
-        let sk = skill("s", Some("a"), true);
+        let sk = due_lately();
         let rule = fingerprint(&sk.schedule.as_ref().unwrap().preset);
         store.save_skills(&[sk]).unwrap();
         store.save_schedule_state(&std::collections::HashMap::from([("s".to_string(), ScheduleRun {

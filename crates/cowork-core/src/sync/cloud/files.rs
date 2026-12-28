@@ -17,6 +17,21 @@ pub enum Kind {
     Json,
     /// Prose, of which both versions are kept.
     Note,
+    /// A piece of a conversation, which one machine alone writes.
+    Talk,
+}
+
+/// Where the conversations of other machines are kept, in their project's folder or, for
+/// those about none, at the top.
+pub const FOLDER: &str = "Talks";
+
+/// The session a path is a piece of the conversation of.
+pub fn talk(path: &str) -> Option<&str> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let ([FOLDER, session, name] | [_, FOLDER, session, name]) = parts[..] else { return None };
+    let good = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric());
+    let piece = name == "talk.json" || name.strip_suffix(".jsonl").is_some_and(good);
+    (piece && good(session)).then_some(session)
 }
 
 /// What a path under the config directory is, if it may travel.
@@ -26,13 +41,16 @@ pub fn kind(path: &str) -> Option<Kind> {
     if parts.iter().any(|p| p.is_empty() || p.starts_with('.') || p.contains(['\\', '\0'])) {
         return None;
     }
+    if talk(path).is_some() {
+        return Some(Kind::Talk);
+    }
     let md = |p: &str| p.ends_with(".md");
     match parts[..] {
         ["plans.json"] => Some(Kind::Json),
         ["scenarios", s] => s.ends_with(".json").then_some(Kind::Json),
         ["Diaries", _, "room.json"] => Some(Kind::Json),
         ["Diaries", _, d] => md(d).then_some(Kind::Lines),
-        ["Diaries" | "scenarios" | "runs" | "conversations" | "browser" | "bin" | "run", ..] => None,
+        ["Diaries" | "scenarios" | FOLDER | "runs" | "conversations" | "browser" | "bin" | "run", ..] => None,
         [_, "workspace.json"] => Some(Kind::Json),
         [_, "Facts.md"] => Some(Kind::Lines),
         [_, "Sessions", .., n] => md(n).then_some(Kind::Note),
@@ -43,7 +61,7 @@ pub fn kind(path: &str) -> Option<Kind> {
 /// The project a file belongs to by where it is.
 pub fn project(path: &str) -> Option<&str> {
     match path.split_once('/') {
-        Some((first, _)) if !matches!(first, "Diaries" | "scenarios") => Some(first),
+        Some((first, _)) if !matches!(first, "Diaries" | "scenarios" | FOLDER) => Some(first),
         _ => None,
     }
 }
@@ -118,7 +136,8 @@ fn walk(dir: &Path, at: &str, deep: usize, found: &mut Found) -> io::Result<()> 
         let kind_of = entry.file_type()?;
         // Not through a link, which may lead out of here.
         if kind_of.is_dir() {
-            let skip = name.starts_with('.') || deep == 0 && matches!(name.as_str(), "bin" | "browser" | "conversations" | "run" | "runs");
+            // Those that came are read by whoever shows them, and are not written here.
+            let skip = name.starts_with('.') || deep <= 1 && name == FOLDER || deep == 0 && matches!(name.as_str(), "bin" | "browser" | "conversations" | "run" | "runs");
             if !skip {
                 walk(&entry.path(), &path, deep + 1, found)?;
             }
@@ -147,6 +166,7 @@ mod tests {
             ("plans.json", Kind::Json), ("scenarios/a.json", Kind::Json),
             ("ws/workspace.json", Kind::Json), ("ws/Facts.md", Kind::Lines), ("ws/Sessions/2026-12/28 note.md", Kind::Note),
             ("Diaries/reviewer/2026-12.md", Kind::Lines), ("Diaries/reviewer/room.json", Kind::Json),
+            ("ws/Talks/01ABC/talk.json", Kind::Talk), ("ws/Talks/01ABC/0000.jsonl", Kind::Talk), ("Talks/01ABC/talk.json", Kind::Talk),
         ] {
             assert_eq!(kind(path), Some(is), "{path}");
         }
@@ -154,6 +174,7 @@ mod tests {
             "workspaces.json", "identity.json", "device.key", "jira-accounts.json", "relay.json", "hosts.json", ".sync/state.json", "runs.jsonl",
             "runs/m/runs.jsonl", "conversations/a/Facts.md", "browser/ws/workspace.json", "ws/Sessions/a.txt", "ws/other.md",
             "../x/Facts.md", "ws/Sessions/../../../.bashrc.md", "/etc/Facts.md", "ws//Sessions/a.md", "ws/Sessions/.hidden.md", "ws\\x/Facts.md", "",
+            "ws/Talks/a.json", "ws/Talks/../talk.json", "ws/Talks/01ABC/other.json", "ws/a/Talks/01ABC/talk.json", "Talks/Facts.md",
         ] {
             assert_eq!(kind(path), None, "{path}");
         }

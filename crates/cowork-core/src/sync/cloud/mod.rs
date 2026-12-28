@@ -13,6 +13,7 @@ pub mod files;
 pub mod http;
 pub mod keys;
 pub mod merge;
+pub mod talks;
 pub mod wire;
 
 #[cfg(test)]
@@ -94,6 +95,9 @@ struct State {
     kept: BTreeSet<String>,
     /// Pairs, as they are called here, that a person said are not one project.
     apart: BTreeSet<(String, String)>,
+    /// The conversations of this machine as they were sent last, by session.
+    #[serde(default)]
+    sent: BTreeMap<String, talks::Sent>,
 }
 
 /// What is left of a project's own record, for a machine that does without it.
@@ -127,6 +131,7 @@ pub struct Moved {
 pub struct Member {
     root: PathBuf,
     state: State,
+    talks: Box<dyn talks::Talks>,
 }
 
 fn hash(text: &str) -> String {
@@ -160,7 +165,7 @@ impl Member {
     pub fn load(root: &Path) -> Result<Option<Member>, String> {
         match std::fs::read(root.join(DIR).join("state.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(|state| Some(Member { root: root.into(), state }))
+                .map(|state| Some(Member { root: root.into(), state, talks: Box::new(talks::Nothing) }))
                 .map_err(|e| format!("What this machine knows of the sync cannot be read: {e}.")),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(format!("What this machine knows of the sync cannot be read: {e}.")),
@@ -175,20 +180,14 @@ impl Member {
             state: State {
                 vault, token: Key::fresh(), box_key, machines: [(me.clone(), machine)].into(), me, recovery: None,
                 cursor: 0, known: BTreeMap::new(), on: BTreeSet::new(), leaving: BTreeSet::new(), pending: false,
-                names: BTreeMap::new(), away: BTreeMap::new(), every: false, kept: BTreeSet::new(), apart: BTreeSet::new(),
+                names: BTreeMap::new(), away: BTreeMap::new(), every: false, kept: BTreeSet::new(), apart: BTreeSet::new(), sent: BTreeMap::new(),
             },
+            talks: Box::new(talks::Nothing),
         }
     }
 
     fn save(&self) -> Result<(), Refusal> {
-        use std::os::unix::fs::DirBuilderExt;
-        let dir = self.root.join(DIR);
-        let put = || -> io::Result<()> {
-            // The keys are in here.
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("base"))?;
-            Store::write_atomic(&dir.join("state.json"), &serde_json::to_string(&self.state)?)
-        };
-        put().map_err(disk("What this machine knows of the sync could not be saved"))
+        save(&self.root, &self.state)
     }
 
     fn token(&self) -> String {
@@ -363,6 +362,7 @@ impl Member {
         let name = read_file(&self.base_at(&format!("{project}/workspace.json")))?.as_deref().and_then(title);
         let there = self.shared(project);
         self.drop_known(project)?;
+        self.drop_talks(project);
         self.state.names.remove(&there);
         self.state.on.remove(project);
         self.state.on.insert(there.clone());
@@ -407,13 +407,7 @@ impl Member {
                 self.exchange(server, off)?;
             }
             // It comes again under the other name, so a copy of it is not needed.
-            let mut copies = Vec::new();
-            for (path, k) in self.state.known.iter().filter(|(p, _)| files::project(p) == Some(came)) {
-                let at = self.root.join(path);
-                if read_file(&at)?.is_some_and(|text| k.said == Some(hash(&text))) {
-                    copies.push(at);
-                }
-            }
+            let copies = self.copies(came)?;
             self.drop_known(came)?;
             self.drop_known(mine)?;
             self.state.names.retain(|_, here| here != mine);
@@ -448,6 +442,9 @@ impl Member {
         }
         for path in out {
             let _ = std::fs::remove_file(self.base_at(&path));
+            if let Some(session) = files::talk(&path) {
+                self.state.sent.remove(session);
+            }
             self.state.known.remove(&path);
         }
         Ok(())
@@ -628,7 +625,7 @@ impl Member {
         if self.state.pending { return Ok(()); }
         let mut state = self.state.clone();
         state.pending = true;
-        Member { root: self.root.clone(), state }.save()
+        save(&self.root, &state)
     }
 
     /// Take one record in.
@@ -665,6 +662,9 @@ impl Member {
                 }
                 Said::Deleted => {}
             }
+        }
+        if kind == Kind::Talk {
+            return self.take_talk(path, version, &said, moved);
         }
         let at = self.root.join(path);
         let base = read_file(&self.base_at(path))?;
@@ -705,7 +705,7 @@ impl Member {
                     Kind::Lines => merge::lines(base.as_deref().unwrap_or(""), mine, &theirs, |l| choice.hides(path, l)),
                     _ if unchanged || sent.as_deref().is_some_and(|s| same(s, &theirs)) => theirs.clone(),
                     Kind::Json => merge::json(base.as_deref().unwrap_or("null"), mine, &theirs).unwrap_or_else(|| theirs.clone()),
-                    Kind::Note => {
+                    Kind::Note | Kind::Talk => {
                         let copy = self.beside(path);
                         self.put(&copy, mine, moved)?;
                         theirs.clone()
@@ -765,19 +765,31 @@ impl Member {
         }
 
         let there = |path: &str| found.texts.contains_key(path) || found.odd.contains(path) || own.contains_key(path);
-        let of_files: Vec<_> = self.state.known.iter().filter(|(p, k)| k.said.is_some() && !p.starts_with(DIR)).map(|(p, _)| p).collect();
+        let of_files: Vec<_> = self.state.known.iter().filter(|(p, k)| k.said.is_some() && !p.starts_with(DIR) && files::talk(p).is_none()).map(|(p, _)| p).collect();
         if of_files.len() > 1 && !of_files.iter().any(|p| there(p)) {
             return Err(Refusal::Said("Every synced file is gone from this machine, so nothing was deleted elsewhere. Put them back, or turn the sync off here and on again to get them.".into()));
         }
         for (path, k) in &self.state.known {
-            if k.said.is_some() && !there(path) {
+            if k.said.is_some() && files::talk(path).is_none() && !there(path) {
                 let left = files::project(path).is_some_and(|p| !path.starts_with(DIR) && !choice.on.contains(p));
                 out.push((path.clone(), if left { Said::Withdrawn } else { Said::Deleted }));
             }
         }
 
+        let mut all = self.write(server, &out, moved)?;
+        // After the rest, which is less and which more depends on.
+        all &= self.push_talks(server, choice, moved)?;
+        if all && !self.state.leaving.is_empty() {
+            self.state.leaving.clear();
+            self.save()?;
+        }
+        Ok(all)
+    }
+
+    /// Write these records. False when another machine had written one in the meantime.
+    fn write(&mut self, server: &dyn Server, out: &[(String, Said)], moved: &mut Moved) -> Result<bool, Refusal> {
         let mut all = true;
-        let mut rest = out.as_slice();
+        let mut rest = out;
         while !rest.is_empty() {
             let mut load = 0;
             let mut writes = Vec::new();
@@ -804,7 +816,7 @@ impl Member {
                     continue;
                 }
                 let said = match said { Said::File(text) => Some(text.as_str()), _ => None };
-                if path.starts_with(DIR) {
+                if path.starts_with(DIR) || files::talk(path).is_some() {
                     self.state.known.insert(path.clone(), Known { version: write.expected + 1, said: said.map(hash) });
                 } else {
                     self.agree(path, write.expected + 1, said)?;
@@ -814,12 +826,19 @@ impl Member {
             self.save()?;
             rest = later;
         }
-        if all && !self.state.leaving.is_empty() {
-            self.state.leaving.clear();
-            self.save()?;
-        }
         Ok(all)
     }
+}
+
+fn save(root: &Path, state: &State) -> Result<(), Refusal> {
+    use std::os::unix::fs::DirBuilderExt;
+    let dir = root.join(DIR);
+    let put = || -> io::Result<()> {
+        // The keys are in here.
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("base"))?;
+        Store::write_atomic(&dir.join("state.json"), &serde_json::to_string(state)?)
+    };
+    put().map_err(disk("What this machine knows of the sync could not be saved"))
 }
 
 fn pair(a: &str, b: &str) -> (String, String) {

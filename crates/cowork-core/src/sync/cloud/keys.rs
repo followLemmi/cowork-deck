@@ -8,6 +8,7 @@ use crypto_box::aead::OsRng;
 use crypto_box::{PublicKey, SecretKey};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
+use std::io::{Read, Write};
 
 /// Records are padded to a multiple of this, so a size says little.
 const PAD: usize = 512;
@@ -71,6 +72,22 @@ pub enum Said {
     Withdrawn,
 }
 
+/// A text longer than this is made smaller first.
+const WORTH_PACKING: usize = 1024;
+/// As much as a packed text may come to. More than any file that travels.
+const UNPACKED: u64 = 8_000_000;
+
+fn pack(text: &str) -> Vec<u8> {
+    let mut out = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    out.write_all(text.as_bytes()).and_then(|()| out.finish()).expect("memory takes it")
+}
+
+fn unpack(bytes: &[u8]) -> Option<String> {
+    let mut text = String::new();
+    let read = flate2::read::DeflateDecoder::new(bytes).take(UNPACKED + 1).read_to_string(&mut text).ok()?;
+    (read as u64 <= UNPACKED).then_some(text)
+}
+
 impl Vault {
     pub fn fresh() -> Vault {
         Vault { id: hex(&random::<16>()), names: Key::fresh(), epochs: vec![Key::fresh()] }
@@ -103,15 +120,20 @@ impl Vault {
 
     /// Seal what `path` says as `version` of its record, under the newest key.
     pub fn seal(&self, path: &str, said: &Said, version: u64) -> String {
-        let (tag, text) = match said {
-            Said::File(text) => (0, text.as_str()),
-            Said::Deleted => (1, ""),
-            Said::Withdrawn => (2, ""),
+        let small = match said {
+            Said::File(text) if text.len() > WORTH_PACKING => Some(pack(text)),
+            _ => None,
+        };
+        let (tag, text) = match (said, &small) {
+            (Said::File(_), Some(small)) => (3, small.as_slice()),
+            (Said::File(text), None) => (0, text.as_bytes()),
+            (Said::Deleted, _) => (1, &[][..]),
+            (Said::Withdrawn, _) => (2, &[][..]),
         };
         let mut plain = vec![tag];
         plain.extend((path.len() as u16).to_be_bytes());
         plain.extend(path.as_bytes());
-        plain.extend(text.as_bytes());
+        plain.extend(text);
         plain.push(0x80);
         plain.resize(plain.len().next_multiple_of(PAD), 0);
 
@@ -145,6 +167,7 @@ impl Vault {
             0 => Said::File(String::from_utf8(text.to_vec()).ok()?),
             1 => Said::Deleted,
             2 => Said::Withdrawn,
+            3 => Said::File(unpack(text)?),
             _ => return None,
         };
         Some((path, said))
@@ -243,12 +266,13 @@ mod tests {
     fn what_is_sealed_opens_and_says_nothing_of_itself() {
         let vault = Vault::fresh();
         let path = "ws/Sessions/2026-12/имя.md";
-        for said in [file("a note\0\n\u{80}"), file(""), Said::Deleted, Said::Withdrawn] {
+        for said in [file("a note\0\n\u{80}"), file(""), file(&"слово\n".repeat(5000)), Said::Deleted, Said::Withdrawn] {
             let sealed = vault.seal(path, &said, 3);
             assert_eq!(vault.open(&vault.record(path), 3, 1, &sealed), Some((path.into(), said)));
         }
         let (a, b) = (vault.seal(path, &file("short"), 1), vault.seal(path, &file(&"long ".repeat(60)), 1));
         assert_eq!(a.len(), b.len(), "a size says little");
+        assert!(vault.seal(path, &file(&"word ".repeat(100_000)), 1).len() < 10_000, "a long text is packed");
         assert_ne!(a, vault.seal(path, &file("short"), 1), "nor does the same text twice");
         let shown = format!("{vault:?}");
         assert!(!shown.contains(&BASE64_STANDARD.encode(vault.names.0)), "{shown}");

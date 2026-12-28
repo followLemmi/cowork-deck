@@ -95,6 +95,8 @@ impl Conversations {
             review: false,
             automation: None,
             noted: 0,
+            last_ms: 0,
+            from: None,
         }, runtime);
         c.with(|st| {
             let log = c.log(st);

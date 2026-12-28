@@ -211,7 +211,7 @@ stays. Where [sync](#sync) is on, the other machines keep theirs.
 
 ## Sync
 
-The projects, the memory, the plans and the automations of one person can be the same on all their machines
+The projects, the conversations, the memory, the plans and the automations of one person can be the same on all their machines
 ([ADR-0032](adr/0032-each-person-has-a-vault-on-cloudflare.md)). It is off until it is turned on, under
 Settings. The daemon then asks the server once a minute what is new, and at once when something is changed
 there. A machine without a window takes part too.
@@ -229,6 +229,12 @@ there. A machine without a window takes part too.
   the one here is not shared.
 - **Removing a project** from one machine leaves it on the others. Not sharing it any more leaves it on all of
   them and deletes it from the server.
+- **A conversation** ([ADR-0033](adr/0033-conversations-are-on-every-machine.md)) of a project that is shared
+  can be read on every machine, also while the one it is held on is off. It is sent within seconds of the end
+  of a turn, and once a minute while the agent works. Whoever writes in it on another machine goes on with it
+  there, as a chat that begins with all that was said and with the runtime that machine uses. The first one is
+  not touched, and is listed again only when somebody writes in it. A chat about no project is shared where all
+  projects are. Files that were attached stay where they were sent from.
 - **What goes wrong** is said on the page about it and in the sidebar. A round that failed is tried again
   with the next.
 
@@ -236,7 +242,8 @@ there. A machine without a window takes part too.
 with the recovery key, `join_vault{code, every}`, `sync_vault`, `leave_vault`, `erase_vault`,
 `invite_to_vault`, `add_to_vault{machine}`, `renew_vault_key`, `remove_from_vault{machine}`,
 `share_project{workspaceId, travels}` (no id means all of them), `bring_project{workspaceId}` and
-`answer_alike{came, mine, same}` are the rest. What lets a machine in, puts one out or ends the sync for all
+`answer_alike{came, mine, same}` are the rest. `list_talks` has the conversations of the other machines,
+`read_conversation` reads them as it does one's own, and `go_on{session, text, files}` goes on with one. What lets a machine in, puts one out or ends the sync for all
 is done at the machine itself and not from a paired one.
 
 What the daemon knows of the vault, its keys among it, is in `.sync/`, readable by its owner only.

@@ -106,6 +106,20 @@ export interface Listed {
   review?: boolean;
   /** The automation it is a run of, by its id. */
   automation?: string | null;
+  /** It went on in another conversation, and nothing was said in it since. */
+  goneOn?: { session: string; machine: string | null };
+}
+
+/** One held on another of the person's computers, as `list_talks` has it: the sync brings
+ *  a copy of it. */
+export interface TalkOne extends Listed {
+  machine: string;
+  /** When something was last said in it. */
+  lastMs: number;
+  /** It works on a task there. */
+  onTask: boolean;
+  /** And that is done. */
+  taskDone?: boolean;
 }
 
 /** One that a session here started on another machine, as `list_far` has it. */
@@ -336,8 +350,9 @@ export const STATUS_WORD: Record<Status, string> = {
 export interface Session {
   id: string;
   /** A chat is drawn here. A terminal runs in the old window. A planned task has
-   *  no conversation yet, and its id is the task's. */
-  kind: "chat" | "terminal" | "planned";
+   *  no conversation yet, and its id is the task's. One held on another computer is
+   *  read here and goes on as a chat of this one. */
+  kind: "chat" | "terminal" | "planned" | "elsewhere";
   title: string;
   status: Status;
   /** The workspace it is in, when that still exists. */
@@ -356,6 +371,8 @@ export interface Session {
   parentOn?: { id: string; name: string } | null;
   /** The machine it is on itself, if that is another: see {@link farOf}. */
   on?: { id: string; name: string };
+  /** Where one of kind `elsewhere` is held, and when something was last said in it. */
+  held?: { machine: string; lastMs: number; onTask: boolean };
   /** That machine cannot be reached now. */
   away?: boolean;
   /** How many of it and those it started there are at work. */
@@ -405,6 +422,8 @@ export interface Known {
   chats: Listed[] | null;
   /** What was started from here on other machines. An older daemon starts none. */
   far?: Far | null;
+  /** Those held on the person's other computers. An older daemon has none. */
+  talks?: TalkOne[] | null;
   /** `null` likewise. */
   tasks: Task[] | null;
   /** `null` likewise. */
@@ -571,7 +590,9 @@ export function sessionsOf(known: Known): Session[] {
       spent: 0,
     }));
   const tasks = new Map(known.tasks?.map((t) => [t.id, t]));
-  const chats = (known.chats ?? []).map((c): Session => {
+  // One that went on somewhere is there, with all that was said in it. A task stays: its
+  // changes are here.
+  const chats = (known.chats ?? []).filter((c) => !c.goneOn || c.task || c.state === "working" || c.state === "waitingInput").map((c): Session => {
     const task = tasks.get(c.task ?? "") ?? null;
     const agent = c.agent ?? null;
     // What its pull request waits for is the first agent's to see to.
@@ -613,6 +634,35 @@ export function sessionsOf(known: Known): Session[] {
     spent: 0,
   }));
   return [...terminals, ...chats, ...planned].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
+}
+
+/** Those held on the person's other computers, but for the helpers of a task. */
+export const talksOf = (known: Known): Session[] => (known.talks ?? []).filter((t) => !t.agent && !t.review).map((t): Session => ({
+  id: t.session,
+  kind: "elsewhere",
+  title: t.title,
+  status: t.taskDone ? "done" : statusOf({ state: t.state, exit: null }),
+  workspace: known.workspaces.find((w) => w.id === t.workspaceId) ?? null,
+  cwd: "",
+  startedMs: t.startedMs,
+  scheduled: false,
+  exit: null,
+  task: null,
+  agent: null,
+  parent: t.parent ?? null,
+  held: { machine: t.machine, lastMs: t.lastMs, onTask: t.onTask },
+  spent: t.spent ?? 0,
+  automation: t.automation,
+}));
+
+/** The conversation to show for `id`: what it went on in, if it did. */
+export function wentOn(known: Known, id: string): string {
+  for (let n = 0; n < 50; n++) {
+    const next = known.chats?.find((c) => c.session === id && !c.task)?.goneOn?.session;
+    if (!next) break;
+    id = next;
+  }
+  return id;
 }
 
 /** Its pull request is being prepared. */

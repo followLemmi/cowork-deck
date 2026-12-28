@@ -9,12 +9,14 @@ use std::time::Duration;
 
 /// How often a machine asks what is new, which is one request.
 const EVERY: Duration = Duration::from_secs(60);
+/// How long the reasons for a round are gathered.
+const GATHER: Duration = Duration::from_millis(500);
 
 impl Daemon {
     /// Sync now and then, for as long as the daemon runs, and at once when it is asked.
     pub fn keep_in_step(self: &Arc<Self>) {
         let (tx, wanted) = mpsc::channel();
-        if self.step.set(tx).is_err() {
+        if self.ear.step.set(tx).is_err() {
             return;
         }
         let daemon = self.clone();
@@ -22,8 +24,15 @@ impl Daemon {
             let mut asked = false;
             loop {
                 daemon.step(asked);
-                asked = wanted.recv_timeout(EVERY).is_ok();
-                while wanted.try_recv().is_ok() {}
+                let first = wanted.recv_timeout(EVERY);
+                if first.is_ok() {
+                    // More may follow at once, and what caused it is about to be written.
+                    std::thread::sleep(GATHER);
+                }
+                asked = first.unwrap_or(false);
+                while let Ok(also) = wanted.try_recv() {
+                    asked |= also;
+                }
             }
         });
     }
@@ -33,6 +42,9 @@ impl Daemon {
         let came = self.core.sync_vault();
         if came.projects {
             self.ear.workspaces_changed();
+        }
+        if came.talks {
+            self.conversations.talks_came();
         }
         if came.memory {
             self.ear.memory_changed();
@@ -45,8 +57,8 @@ impl Daemon {
     /// Have a round soon, and the clients read again.
     pub(super) fn step_soon(&self) {
         self.ear.hub.vault_changed();
-        if let Some(step) = self.step.get() {
-            let _ = step.send(());
+        if let Some(step) = self.ear.step.get() {
+            let _ = step.send(true);
         }
     }
 

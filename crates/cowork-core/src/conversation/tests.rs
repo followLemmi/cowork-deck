@@ -49,7 +49,7 @@ while read -r line; do
         *subheavy*) out '{"type":"control_request","request_id":"g6","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t6","agent_id":"a1","tool_input":{"command":"npm test"}}}}' ;;
         *container*) out '{"type":"control_request","request_id":"g7","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t7","tool_input":{"command":"docker run --rm alpine true"}}}}' ;;
         *heavy*) out '{"type":"control_request","request_id":"g5","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_use_id":"t5","tool_input":{"command":"npm test"}}}}' ;;
-        *'<chat>'*|*'<issue '*) say hello; over ;;
+        *'<chat>'*|*'<issue '*|*'<conversation>'*) say hello; over ;;
         *conflict*)
           b=$(printf '%s' "$line" | sed -n 's/.*Merge `\([^`]*\)`.*/\1/p')
           g() { git -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
@@ -196,6 +196,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
         profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
         browsers: crate::browser::Browsers::open(dir.join("browser"), |_| {}),
+        copies: super::talks::Copies::default(),
         listed: Box::new(|| {}),
         closed: AtomicBool::new(false),
         program: Some(dir.join("agent").to_string_lossy().into_owned()),
