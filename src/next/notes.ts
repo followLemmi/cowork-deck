@@ -32,6 +32,11 @@ export class Notes {
     await this.host.call("save_ui_state", { ui: { captureOnClose: always } });
     this.changed();
   };
+  /** Ask after each task again. */
+  readonly forget = async (): Promise<void> => {
+    await this.host.call("memory_forget_capture_answer");
+    this.changed();
+  };
   readonly again = (job: string) => this.host.call<boolean>("memory_retry_job", { jobId: job });
   /** The note without its front matter, and as a person has it by now. */
   readonly read = async (path: string): Promise<string> => {

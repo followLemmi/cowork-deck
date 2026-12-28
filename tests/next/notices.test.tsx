@@ -28,6 +28,7 @@ function daemon(chat: string, machine: string | null, told: [string, string][], 
       if (!answers[method]) throw { code: "unknown-method", message: method };
       return answers[method]();
     },
+    zoom: () => {},
     notify: async (title: string, body: string) => { told.push([title, body]); return click.does; },
     open() {}, forward: async (p: number) => p, unforward: async () => {},
   } as unknown as Host;
@@ -109,10 +110,10 @@ it("tells of another machine too, and a click goes there", async () => {
   expect(on()).toContain("Chat b");
 });
 
-it("keeps to what was chosen in the menu", async () => {
+it("keeps to what was chosen in the settings", async () => {
   const press = (text: string) => act(() => [...page.querySelectorAll("button")].find((b) => b.textContent === text || b.ariaLabel === text)!.click());
-  press("Appearance");
-  press("Off");
+  press("Settings");
+  press("Nothing");
   await wait(10);
   expect(here.it.level).toBe("none");
   act(() => here.now("waitingInput"));

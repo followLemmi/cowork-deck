@@ -26,6 +26,9 @@ export function tauriHost(machine: string | null): Host {
     edit(editor, folder, path, line) {
       return invoke<void>("deck_edit", { editor, folder, path, line });
     },
+    zoom(by) {
+      invoke("deck_zoom", { by }).catch((why) => console.warn("could not zoom", why));
+    },
     notify(title, body) {
       return invoke<boolean>("deck_notify", { title, body }).catch(() => false);
     },

@@ -88,14 +88,11 @@ it("keeps everything in sight while a lost connection is made again", async () =
 
 it("has the window look as chosen, and remembers it", async () => {
   await open();
-  click("Appearance");
+  click("Settings");
   click("Light");
   click("Solid");
   expect(document.documentElement.dataset).toMatchObject({ theme: "light", glass: "off" });
-  expect(JSON.parse(localStorage.getItem("cowork.appearance")!)).toEqual({ theme: "light", glass: false });
-  act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
-  expect(page.querySelector(".menu")).toBeNull();
-  expect(document.activeElement).toBe(button("Appearance"));
+  expect(JSON.parse(localStorage.getItem("cowork.appearance")!)).toEqual({ theme: "light", glass: false, size: 1 });
 });
 
 it("leaves out the blur where the engine smears what stands on the glass", () => {
