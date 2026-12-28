@@ -555,6 +555,27 @@ impl Conversations {
         Ok(format!("data:{kind};base64,{}", BASE64.encode(data)))
     }
 
+    /// Call a session something else. A task is called what its first agent is, and one
+    /// that is only planned goes by its own id.
+    pub fn rename(&self, session: &str, title: &str) -> Result<(), WireError> {
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TITLE).collect();
+        if title.is_empty() {
+            return Err(failed("a session needs a name"));
+        }
+        let task = match self.get(session) {
+            Ok(c) => c.with(|st| {
+                st.meta.title = title.clone();
+                st.meta.work.as_ref().filter(|w| w.agent.is_none() && !st.meta.review).map(|w| w.task.clone())
+            }),
+            Err(why) => Some(self.shared.tasks.get(session).map_err(|_| why)?.id),
+        };
+        if let Some(task) = task {
+            self.shared.tasks.rename(&task, &title).map_err(failed)?;
+        }
+        (self.shared.listed)();
+        Ok(())
+    }
+
     /// End a chat and forget it, on disk as well.
     pub fn remove(&self, session: &str) -> Result<(), WireError> {
         if lock(&self.get(session)?.state).meta.work.is_some() {

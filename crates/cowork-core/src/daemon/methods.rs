@@ -56,7 +56,7 @@ pub const NOT_SERVED: &[&str] = &[
 pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
-    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
+    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
@@ -67,7 +67,7 @@ pub const OWN: &[&str] = &[
     "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
     "read_jira_code", "read_jira_states", "save_jira_states", "reach_github", "read_jira_issues", "read_jira_news",
     "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
-    "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
+    "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
@@ -257,7 +257,7 @@ pub const HERE: &[&str] = &[
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
     "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
-    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "remove_conversation",
+    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
@@ -268,7 +268,7 @@ pub const HERE: &[&str] = &[
     "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
     "read_jira_code", "read_jira_states", "save_jira_states", "reach_github", "read_jira_issues", "read_jira_news",
     "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
-    "look_in_folder", "make_folder", "add_project", "clone_project", "remove_project",
+    "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
     "read_notices", "save_notices",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
@@ -540,6 +540,12 @@ impl Attached {
                 let p: P = read(params)?;
                 now(self.daemon.conversations.get(&p.session)?.answer(&p.ask, p.reply))
             }
+            "rename_conversation" => {
+                #[derive(Deserialize)]
+                struct P { session: String, title: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.rename(&p.session, &p.title))
+            }
             "remove_conversation" => {
                 let One { session } = read(params)?;
                 work(move || daemon.conversations.remove(&session))
@@ -767,6 +773,13 @@ impl Attached {
                 struct P { url: String, within: String, #[serde(default)] workspace_id: Option<String> }
                 let p: P = read(params)?;
                 work(move || daemon.core.clone_project(&p.url, &p.within, p.workspace_id.as_deref()).inspect(|_| daemon.ear.workspaces_changed()))
+            }
+            "describe_project" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, name: String, color: String, github: Option<crate::core::projects::Account> }
+                let p: P = read(params)?;
+                work(move || daemon.core.describe_project(&p.workspace_id, &p.name, &p.color, p.github).inspect(|_| daemon.ear.workspaces_changed()))
             }
             "remove_project" => {
                 #[derive(Deserialize)]
