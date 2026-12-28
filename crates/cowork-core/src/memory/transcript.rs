@@ -135,6 +135,11 @@ pub fn read(
     hint: Option<&str>,
     budget: usize,
 ) -> Result<Digest, String> {
+    Ok(assemble(&turns(cli, session, hint)?, budget))
+}
+
+/// The same conversation whole, turn by turn.
+pub fn turns(cli: CliKind, session: &str, hint: Option<&str>) -> Result<Vec<Turn>, String> {
     let Some(digester) = digester_for(cli) else {
         return Err(format!(
             "this build cannot read a {} session's log yet, so it was not summarised",
@@ -190,7 +195,7 @@ pub fn read(
         // is distinct from `Unavailable::NoLog`.
         return Err("this session's log could not be opened".to_string());
     }
-    Ok(assemble(&turns, budget))
+    Ok(turns)
 }
 
 /// Render turns into a budget. Split out so the budget's rules are testable

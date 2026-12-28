@@ -384,6 +384,49 @@ async fn an_unused_process_goes_and_the_next_message_resumes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_session_of_the_terminal_window_goes_on_as_a_chat() {
+    let (deck, _dir, shop) = Deck::with_project();
+    let store = |f: &dyn Fn(&crate::store::Store)| f(&deck.all.shared.core.store());
+    let entry = |id: &str, more: serde_json::Value| {
+        let mut e = serde_json::json!({ "sessionId": id, "cwd": shop, "name": "session · Shop", "nameKind": "placeholder", "workspaceId": "w" });
+        e.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::from_value::<crate::model::SessionEntry>(e).unwrap()
+    };
+    let none = serde_json::json!({});
+    store(&|s| {
+        s.save_layout("main", &[
+            entry("one", serde_json::json!({ "resumeId": "sid0" })), entry("gone", none.clone()),
+            entry("other", serde_json::json!({ "cliKind": "codex" })), entry("moved", serde_json::json!({ "cwd": "/no/such", "userName": "Mine" })),
+        ]).unwrap();
+        s.save_layout("second", &[entry("elsewhere", none.clone())]).unwrap();
+        let said = |role: &str, text: &str| serde_json::json!({ "type": role, "message": { "role": role, "content": text } }).to_string();
+        let log = [said("user", "This session is being continued from a previous conversation that ran out of context."), said("user", "Почему **так**?"), said("assistant", "Because."), r#"{"type":"ai-title","aiTitle":"Why it is so"}"#.into()].join("\n");
+        for id in ["sid0", "other", "moved", "elsewhere"] {
+            std::fs::write(s.dir.join(format!("{id}.jsonl")), &log).unwrap();
+        }
+    });
+    let left = || deck.all.older().into_iter().map(|o| (o.session, o.title)).collect::<Vec<_>>();
+    let named = |id: &str, title: &str| (id.to_string(), title.to_string());
+    let mut all = left();
+    all.sort();
+    assert_eq!(all, [named("elsewhere", "Why it is so"), named("moved", "Mine"), named("one", "Why it is so")]);
+
+    let listed = deck.all.take_older("one").unwrap();
+    let c = deck.all.get(&listed.session).unwrap();
+    assert_eq!(listed.workspace_id.as_deref(), Some("w"));
+    assert!(deck.starts().is_empty(), "nothing runs until something is said");
+    c.send("two".into(), false).unwrap();
+    let said = rest(&c).await;
+    assert_eq!((said[0].as_str(), said[1].as_str(), said[3].as_str()), ("> Почему **так**?", "Because.", "> two"));
+    assert!(deck.starts()[0].contains("--resume sid0"));
+
+    assert!(deck.all.take_older("one").is_err(), "it is not in the terminal window as well");
+    assert!(deck.all.take_older("moved").unwrap_err().message.contains("/no/such"));
+    deck.all.leave_older("elsewhere").unwrap();
+    assert_eq!(left(), [named("moved", "Mine")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_conversation_outlives_the_daemon() {
     let deck = deck();
     let (done, cut) = (deck.start("one"), deck.start("hang"));

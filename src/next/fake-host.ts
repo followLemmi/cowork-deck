@@ -118,7 +118,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     session_snapshots: {},
   };
   let tell = (_: Heard) => {};
-  const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"));
+  const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"), ask.has("older"));
   Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira(ask.has("lists")));
   Object.assign(machines, fakeAutomations(ask.has("empty"), (a, workspaceId, text) => {
     const head = chats[a.works ? "start_task" : "start_conversation"]({ workspaceId, text }) as Listed;

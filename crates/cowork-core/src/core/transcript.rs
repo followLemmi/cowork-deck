@@ -273,7 +273,7 @@ pub fn last_title_lines(content: &str) -> TranscriptTitle {
 /// is load-bearing: a transcript moves. Entering a git worktree changes the
 /// session's cwd, and Claude Code relocates the whole file to the project dir of
 /// the new path.
-fn find_transcript(session_id: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn find_transcript(session_id: &str) -> Option<std::path::PathBuf> {
     let home = std::env::var_os("HOME")?;
     let base = std::path::PathBuf::from(home).join(".claude/projects");
     let target = format!("{session_id}.jsonl");
