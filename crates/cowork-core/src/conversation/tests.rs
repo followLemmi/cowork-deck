@@ -1633,3 +1633,20 @@ async fn a_chat_can_leave_a_note_and_go() {
     rest(&nowhere).await;
     assert!(deck.all.note_of(&nowhere.session()).unwrap().not.unwrap().contains("no project"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_is_called_what_a_person_says() {
+    let (deck, _dir, _shop) = Deck::with_project();
+    let c = deck.chat("one");
+    rest(&c).await;
+    deck.all.rename(&c.session(), "  The first\n one ").unwrap();
+    assert_eq!(deck.all.list().iter().find(|l| l.session == c.session()).unwrap().title, "The first one");
+    assert_eq!(deck.all.shared.disk.all().iter().find(|m| m.session == c.session()).unwrap().title, "The first one");
+    assert!(deck.all.rename(&c.session(), " ").is_err());
+    assert!(deck.all.rename("nobody", "x").is_err());
+
+    let (c, task) = deck.task(None, "one");
+    rest(&c).await;
+    deck.all.rename(&c.session(), "Refunds").unwrap();
+    assert_eq!(deck.all.tasks().iter().find(|t| t.id == task.id).unwrap().title, "Refunds");
+}

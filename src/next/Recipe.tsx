@@ -1,4 +1,4 @@
-/** A project's page. Its recipe: what a task's copy needs that git does not carry, and
+/** A project's page. What it is called and whom it goes out as. Its recipe: what a task's copy needs that git does not carry, and
  *  the commands that say whether the work is right; nothing in it runs until it is
  *  saved. And its rules: what a task's agents do without asking, and which runtimes
  *  may see the code (ADR-0027). And its reviews, its tracker, and the agent profile its agents start with. */
@@ -8,6 +8,7 @@ import { messageOf } from "./host";
 import type { ReadRules, Recipe, Rules, Workspace } from "./model";
 import { Button, Choice } from "./parts";
 import { AgentPart } from "./Profiles";
+import { ProjectPart } from "./ProjectPart";
 import { ReviewsPart } from "./Reviews";
 import { TrackerPart } from "./Tracker";
 
@@ -55,6 +56,7 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
   return (
     <div className="page scroll recipe">
       <h2 className="title">{workspace.name}</h2>
+      <ProjectPart deck={deck} workspace={workspace} />
       <h3 className="part-of">Recipe</h3>
       <p className="lead">
         {read && !read.saved

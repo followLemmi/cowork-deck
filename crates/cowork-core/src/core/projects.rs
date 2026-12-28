@@ -5,7 +5,7 @@
 //! its home is not this one's.
 
 use super::Core;
-use crate::model::Workspace;
+use crate::model::{Workspace, WorkspaceGithub};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -15,6 +15,18 @@ use std::time::Duration;
 const LISTED: usize = 2000;
 /// A large repository over a slow line. Whoever asked may leave meanwhile.
 const CLONING: Duration = Duration::from_secs(3600);
+
+/// Whom a project goes to GitHub as, as a person chooses it.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub host: String,
+    pub login: String,
+    #[serde(default)]
+    pub git_name: Option<String>,
+    #[serde(default)]
+    pub git_email: Option<String>,
+}
 
 /// Told apart at the size of a dot, in either theme.
 const COLORS: [&str; 10] = [
@@ -142,6 +154,33 @@ impl Core {
         text(&at)
     }
 
+    /// What a project is called, its colour, and the account it goes to GitHub as:
+    /// without one, whoever `gh` is signed in as.
+    pub fn describe_project(&self, id: &str, name: &str, color: &str, github: Option<Account>) -> Result<Workspace, String> {
+        let _one = super::taken(&ADDING);
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("A project needs a name.".into());
+        }
+        if !(color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err(format!("{color} is not a colour."));
+        }
+        let was = self.workspaces()?.into_iter().find(|w| w.id == id).ok_or("There is no such project.")?;
+        let said = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let github = match github.map(|g| (said(g.git_name), said(g.git_email), g.host, g.login)) {
+            Some((name, email, ..)) if name.is_some() != email.is_some() => return Err("Commits need a name and an email address together.".into()),
+            Some((git_name, git_email, host, login)) => {
+                // The key is not asked for here, and one that was set stays with its account.
+                let ssh_key = was.github.as_ref().filter(|g| g.host == host && g.login == login).and_then(|g| g.ssh_key.clone());
+                Some(WorkspaceGithub { host, login, git_name, git_email, ssh_key })
+            }
+            None => None,
+        };
+        let ws = Workspace { name: name.to_string(), color: color.to_lowercase(), github, ..was };
+        self.save_workspace(ws.clone())?;
+        Ok(ws)
+    }
+
     /// Make a project of a folder. With `known`, one that came from another machine
     /// without a folder is given this one.
     pub fn add_project(&self, said: &str, known: Option<&str>) -> Result<Workspace, String> {
@@ -252,6 +291,26 @@ mod tests {
         assert_eq!(core.workspaces().unwrap().len(), 2);
         assert!(core.add_project("/", None).is_err());
         assert!(core.add_project("~", None).is_err());
+    }
+
+    #[test]
+    fn a_project_is_called_and_goes_out_as_one_says() {
+        let (_dir, core, code) = core();
+        let made = core.add_project(code.join("api").to_str().unwrap(), None).unwrap();
+        let bound = WorkspaceGithub { host: "github.com".into(), login: "me".into(), git_name: None, git_email: None, ssh_key: Some("/k".into()) };
+        core.save_workspace(Workspace { github: Some(bound), ..made.clone() }).unwrap();
+        let me = |login: &str, name: &str, email: &str| Some(Account { host: "github.com".into(), login: login.into(), git_name: Some(name.into()), git_email: Some(email.into()) });
+        let now = core.describe_project(&made.id, " Касса ", "#F0B04A", me("me", "Me", "me@x.test")).unwrap();
+        assert_eq!((now.name.as_str(), now.color.as_str(), now.path), ("Касса", "#f0b04a", made.path.clone()));
+        let github = now.github.unwrap();
+        assert_eq!((github.git_name.as_deref(), github.ssh_key.as_deref()), (Some("Me"), Some("/k")));
+        // Another account has another key.
+        assert_eq!(core.describe_project(&made.id, "a", "#f0b04a", me("you", " ", "")).unwrap().github.unwrap().ssh_key, None);
+        assert_eq!(core.describe_project(&made.id, "a", "#f0b04a", None).unwrap().github, None);
+        for (id, name, color, by) in [("none", "a", "#f0b04a", None), (&made.id, " ", "#f0b04a", None), (&made.id, "a", "red", None), (&made.id, "a", "#f0b04a", me("me", "Me", ""))] {
+            assert!(core.describe_project(id, name, color, by).is_err(), "{id} {name} {color}");
+        }
+        assert_eq!(core.workspaces().unwrap()[0].name, "a");
     }
 
     #[test]

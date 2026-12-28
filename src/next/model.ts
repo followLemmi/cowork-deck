@@ -6,9 +6,14 @@ export interface Workspace {
   name: string;
   path: string;
   color: string;
+  /** The account it goes to GitHub as: without one, whichever `gh` uses. */
+  github?: Github | null;
   /** Its tracker as it is kept: a list, for older versions' sake. See {@link trackersOf}. */
   tracker?: { providers: Tracker[] } | null;
 }
+
+/** `WorkspaceGithub` in the core. */
+export interface Github { host: string; login: string; gitName?: string | null; gitEmail?: string | null }
 
 /** `TrackerProvider` in the core. One this version does not know is kept as it is. */
 export interface Tracker {
