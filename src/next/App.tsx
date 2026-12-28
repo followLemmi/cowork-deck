@@ -14,7 +14,7 @@ import { Connecting, Failed } from "./Link";
 import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
-import { farOf, nextWanting, sessionsOf, wanting, STATUS_WORD, type Goal, type JiraAccount, type Session } from "./model";
+import { farOf, nextWanting, sessionsOf, talksOf, wentOn, wanting, STATUS_WORD, type Goal, type JiraAccount, type Session } from "./model";
 import { New } from "./New";
 import { StartSeveral, type Picked, type Several } from "./StartSeveral";
 import { Overview } from "./Overview";
@@ -22,6 +22,7 @@ import { RecipePage } from "./Recipe";
 import { SettingsPage, useAppearance } from "./Settings";
 import { wants } from "./sync";
 import { SyncPage } from "./SyncPage";
+import { TalkPage } from "./TalkPage";
 import { Finder, useFinderKeys, type Found } from "./Finder";
 import { Button, Icon, Mark } from "./parts";
 import { PasteIssue } from "./PasteIssue";
@@ -125,6 +126,9 @@ export function App({ deck, looking, wanted, seen }: {
   useAppearance(deck.host);
   const { link, known } = state;
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);
+  const talks = useMemo(() => (known ? talksOf(known) : []), [known]);
+  /** The session of a place, wherever it is held. */
+  const at = (id: string) => sessions.find((s) => s.id === id) ?? talks.find((s) => s.id === id) ?? (known && [...sessions, ...talks].find((s) => s.id === wentOn(known, id)));
   // Another machine that cannot be had leaves the way back to this one open.
   const back = looking?.current ? () => looking.choose(null) : undefined;
   const elsewhere = looking?.current ? looking.machines.read().hosts.find((h) => h.id === looking.current)?.name ?? "the other machine" : null;
@@ -200,7 +204,7 @@ export function App({ deck, looking, wanted, seen }: {
       : <Connecting back={back} />;
   }
   // A session that was closed elsewhere leaves nothing to be on.
-  const current = place.at === "session" ? sessions.find((s) => s.id === place.id) : undefined;
+  const current = place.at === "session" ? at(place.id) ?? undefined : undefined;
   const projectOf = place.at === "recipe" || place.at === "browser" || place.at === "code" ? known.workspaces.find((w) => w.id === place.workspace) : undefined;
   const here = (place.at === "session" && !current) || ((place.at === "recipe" || place.at === "browser" || place.at === "code") && !projectOf)
     || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
@@ -248,7 +252,7 @@ export function App({ deck, looking, wanted, seen }: {
     const project = (id?: string | null) => known.workspaces.find((w) => w.id === id)?.name;
     switch (p.at) {
       case "session": {
-        const s = sessions.find((s) => s.id === p.id);
+        const s = at(p.id);
         return s ? { name: s.title, sign: <Mark status={s.status} /> } : { name: "Overview", sign: <Icon name="overview" /> };
       }
       case "work": return { name: now?.name ?? p.source?.name ?? "Work", sign: <Icon name={now?.issue ? "issue" : "board"} /> };
@@ -281,6 +285,9 @@ export function App({ deck, looking, wanted, seen }: {
         id: `s ${s.id}`, name: s.title, about: [needed.has(s.id) || s.status === "done" ? STATUS_WORD[s.status] : null, s.workspace?.name].filter(Boolean).join(" · "),
         words: `${STATUS_WORD[s.status]} ${s.task?.issue?.id ?? ""} ${s.task?.copy.branch ?? ""}`, sign: <Mark status={s.status} />, first: needed.has(s.id) || (n < 8 && s.status !== "done"), go: () => show(s.id),
       })),
+      ...[...talks].sort((a, b) => b.held!.lastMs - a.held!.lastMs).map((s): Found => ({
+        id: `s ${s.id}`, name: s.title, about: [`On ${s.held!.machine}`, s.workspace?.name].filter(Boolean).join(" · "), words: STATUS_WORD[s.status], sign: <Mark status={s.status} />, go: () => show(s.id),
+      })),
       ...others.far.flatMap((s): Found[] => { const to = others.open(s.id, s.on); return to ? [{ id: `f ${s.on?.id} ${s.id}`, name: s.title, about: s.on?.name, sign: <Mark status={s.status} />, go: to }] : []; }),
       page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat session"), page({ at: "agents" })] : []), page({ at: "work" }, "board issues jira github"),
       ...(canChat ? [page({ at: "automations" }, "scenarios schedule"), page({ at: "memory" }, "notes facts lessons")] : []),
@@ -305,7 +312,7 @@ export function App({ deck, looking, wanted, seen }: {
     <Others value={others}>
     <div className="shell">
       {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={here} go={go} find={() => find(true)}
+      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} talks={talks} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={current && here.at === "session" ? { at: "session", id: current.id } : here} go={go} find={() => find(true)}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}
@@ -367,6 +374,7 @@ export function App({ deck, looking, wanted, seen }: {
               <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
             </PlanIn.Provider>
           )
+          : current?.kind === "elsewhere" ? <TalkPage key={current.id} deck={deck} session={current} now={now} go={go} />
           : current?.kind === "planned" ? (
             <PlannedPage key={current.id} deck={deck} session={current} sessions={sessions}
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} queue={known.queues?.find((q) => q.tasks.includes(current.task!.id)) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />

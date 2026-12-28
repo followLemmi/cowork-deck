@@ -203,6 +203,7 @@ impl Conversations {
         self.shared.let_in(Some(&task.workspace_id), &*runtime, runs.as_ref().and_then(|(_, p)| p.as_deref()))?;
         let about = task.issue.as_ref().map(|i| format!(", the work of the issue “{}”", i.title)).unwrap_or_default();
         let listed = self.begin(Beginning {
+            after: None,
             title: format!("Review: {}", review.name),
             workspace_id: Some(task.workspace_id.clone()),
             cwd: task.copy.folder(),

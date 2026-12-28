@@ -17,7 +17,7 @@ import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraR
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
 import type { Reach } from "./github";
-import type { Exit, Far, Folder, Github, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Queue, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, Task, Tracker, Usage, Workspace } from "./model";
+import type { Exit, Far, Folder, Github, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Queue, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, TalkOne, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -106,6 +106,10 @@ export class Deck {
     if (chat.task) await this.refresh();
     return this.begun(chat);
   };
+
+  /** Go on here with a conversation held on another computer, and say which one that is. */
+  readonly goOn = async (session: string, text: string, files: string[] = []): Promise<string> =>
+    this.begun(await this.host.call<Listed>("go_on", { session, text, files }));
 
   /** Now rather than with the next reading, because it is about to be shown. */
   private begun(chat: Listed): string {
@@ -463,11 +467,12 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, far, tasks, goals, queues, heavy, machine] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, talks, far, tasks, goals, queues, heavy, machine] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
         unlessOld<Listed[]>("list_conversations"),
+        unlessOld<TalkOne[]>("list_talks"),
         unlessOld<Far>("list_far"),
         unlessOld<Task[]>("list_tasks"),
         unlessOld<Goal[]>("list_goals"),
@@ -476,7 +481,7 @@ export class Deck {
         unlessOld<MachineState>("read_machine"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, far, tasks, goals, queues, heavy, machine }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, talks, far, tasks, goals, queues, heavy, machine }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);

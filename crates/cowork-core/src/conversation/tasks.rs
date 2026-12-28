@@ -93,6 +93,7 @@ impl Conversations {
         };
         let code = workspace_id.clone();
         let begun = self.begin(Beginning {
+            after: None,
             note,
             told: told.join("\n\n"),
             title,
@@ -153,6 +154,7 @@ impl Conversations {
         let helper = self.shared.tasks.add_helper(id).map_err(failed)?;
         let n = helper.agent;
         self.begin(Beginning {
+            after: None,
             note: Some(format!("Agent {n} on “{}”, in a copy of its own.", task.title)),
             told: String::new(),
             title: self.shared.title_of(&words),

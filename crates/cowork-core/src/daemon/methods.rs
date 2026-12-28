@@ -55,7 +55,7 @@ pub const NOT_SERVED: &[&str] = &[
 #[cfg(test)]
 pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
-    "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
@@ -257,7 +257,7 @@ pub const HERE: &[&str] = &[
     "start_session", "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
-    "list_conversations", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
     "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
     "list_tasks", "start_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
@@ -459,6 +459,14 @@ impl Attached {
 
             // See `conversation` for how a client follows one.
             "list_conversations" => now(ok(self.daemon.conversations.list())),
+            // Those of the person's other machines, as the sync brings them.
+            "list_talks" => work(move || ok(daemon.conversations.talks())),
+            "go_on" => {
+                #[derive(Deserialize)]
+                struct P { session: String, #[serde(flatten)] words: Words }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.go_on(&p.session, p.words))
+            }
             // Those that sessions here started on other machines.
             "list_far" => now(ok(self.daemon.conversations.list_far())),
             // Everyone at work and everyone of a tree. See `conversation::agents`.
@@ -489,8 +497,10 @@ impl Attached {
                 #[derive(Deserialize)]
                 struct P { session: String, #[serde(default)] since: u64 }
                 let p: P = read(params)?;
-                let conversation = self.daemon.conversations.get(&p.session)?;
-                Box::pin(async move { answer(conversation.read(p.since).await) })
+                match self.daemon.conversations.get(&p.session) {
+                    Ok(conversation) => Box::pin(async move { answer(conversation.read(p.since).await) }),
+                    Err(_) => Box::pin(async move { answer(daemon.conversations.read_talk(&p.session, p.since).await) }),
+                }
             }
             "start_conversation" => {
                 #[derive(Deserialize)]
