@@ -18,6 +18,7 @@ import { going, type Checked, type Issue, type Pull, type Session, type Standing
 import { issueName } from "./New";
 import { below, STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { Acts, OnPhone } from "./Phone";
 import { SessionName } from "./SessionName";
 import { RoundCard } from "./Round";
 import { atWorkBelow, Others, StopWhich } from "./Started";
@@ -177,6 +178,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   go: (to: Place) => void;
 }) {
   const chat = deck.chat(s.id);
+  const phone = useContext(OnPhone);
   const { task } = s;
   const standing = useStanding(deck, task, s.status);
   const [said, say] = useState<string | null>(null);
@@ -249,6 +251,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           {task?.pull && <PullChip pull={task.pull} />}
         </>}
         <span className={`word is-${s.status}`} title={STATUS_WORD[s.status]}><Mark status={s.status} label={false} /><span className="in-words">{STATUS_WORD[s.status]}</span></span>
+        <Acts rename={!s.on} stays={!s.agent && <Remove deck={deck} session={s.id} what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}>
         {task && !s.agent && <>
           {(standing || changes) && (
             <Button look="edged" onClick={() => seeChanges(!changes)}>{changes ? "Conversation" : "Changes"}</Button>
@@ -268,7 +271,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         {root && !s.agent && canTask && <Button className="square" aria-label="Code" title={inCopy ? "Files of its copy" : `Files of ${s.workspace!.name}`} onClick={() => openCode()}><Icon name="file" /></Button>}
         {inShell && <ShellToggle deck={deck} beside={inShell} />}
         {!task && !s.review && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
-        {!s.agent && <Remove deck={deck} session={s.id} what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}
+        </Acts>
       </header>
       {changes && task ? (
         <ChangesPage deck={deck} task={task.id} passes={task.round?.passes ?? []} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} edit={(path) => openCode(path)} send={(text) => send(text).then(() => seeChanges(false))} />
@@ -293,7 +296,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         <div className="dock">
           {behind && <Button look="edged" className="latest" onClick={toEnd}>To the latest</Button>}
           <Composer key={draft} id={chat.session} send={send} stop={(working && !head.stopping) || others.length > 0 ? stop : undefined}
-            placeholder={head?.busy ? "Write the next message. It waits for the agent" : "Reply"}>
+            placeholder={!head?.busy ? "Reply" : phone ? "Next message" : "Write the next message. It waits for the agent"}>
             {stopping && others.length > 0 && <StopWhich others={others} stop={chat.stop} close={() => askStop(false)} />}
             {head && <Waiting chat={chat} head={head} edit={(text, files) => { addToDraft(chat.session, text, false, files); setDraft((n) => n + 1); }} />}
           </Composer>

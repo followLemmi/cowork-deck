@@ -23,6 +23,7 @@ const ICONS = {
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.200l2 1.3" /></>,
   machine: <><rect x="2.500" y="3" width="11" height="7.500" rx="1.200" /><path d="M6 13h4M8 10.500V13" /></>,
   out: <path d="M6.500 4h5.500v5.500M12 4l-7.500 7.500" />,
+  more: <path d="M3.500 8v.01M8 8v.01M12.500 8v.01" strokeWidth="2.400" />,
   close: <path d="m5 5 6 6M11 5l-6 6" />,
   left: <path d="m10 4-4 4 4 4" />,
   again: <path d="M12.700 6.500A5 5 0 1 0 13 8.700M12.900 3.300v3.300H9.600" />,

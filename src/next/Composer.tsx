@@ -8,6 +8,10 @@ import { Elsewhere, outOfReach, pathsIn } from "./elsewhere";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
 
+/** Where a finger writes, the keyboard comes when it is asked for, and its return key
+ *  begins a line. */
+const touch = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
+
 function Chip({ file, out }: { file: DraftFile; out: () => void }) {
   const coming = file.part < 1 && !file.problem;
   return (
@@ -82,7 +86,7 @@ export function Composer({ id, placeholder, send, stop, children }: {
   };
   const key = (e: KeyboardEvent) => {
     // Enter also ends a word in input methods that compose one.
-    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+    if (e.key !== "Enter" || touch() || e.shiftKey || e.nativeEvent.isComposing) return;
     e.preventDefault();
     void submit();
   };
@@ -104,7 +108,7 @@ export function Composer({ id, placeholder, send, stop, children }: {
           }} />
           <Button className="square" aria-label="Attach files" title="Attach files. They can be dropped or pasted too" onClick={() => chooser.current!.click()}><Icon name="plus" /></Button>
         </>}
-        <textarea ref={area} rows={1} autoFocus aria-label="Message" placeholder={placeholder} value={text}
+        <textarea ref={area} rows={1} autoFocus={!touch()} aria-label="Message" placeholder={placeholder} value={text}
           onChange={(e) => write(id, e.target.value)} onKeyDown={key} onPaste={paste} />
         {stop && <Button look="edged" className="square" aria-label="Stop" title="Stop" onClick={() => stop().catch((why) => setProblem(messageOf(why)))}><Icon name="stop" /></Button>}
         <Button look="filled" className="square" aria-label="Send" title="Send" disabled={sending || nothing} onClick={() => void submit()}><Icon name="send" /></Button>

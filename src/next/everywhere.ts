@@ -14,6 +14,7 @@ export interface OnMachine {
   /** Those of machines that are not here themselves. */
   talks: Session[];
   goals: Goal[];
+  deck: Deck;
 }
 
 export interface Everywhere {
@@ -48,7 +49,7 @@ export function everywhere(decks: ReadonlyMap<string | null, Deck>, machines: Ma
       const now = [me, hosts, ...rows.map((m) => decks.get(m.id)!.read())];
       if (now.length === from.length && now.every((x, i) => x === from[i])) return all;
       from = now;
-      const each = rows.map(({ id, name }) => { const state = decks.get(id)!.read(); return { machine: id, name, state, ...partsOf(state) }; });
+      const each = rows.map(({ id, name }) => { const deck = decks.get(id)!; const state = deck.read(); return { machine: id, name, state, deck, ...partsOf(state) }; });
       // The copy of a conversation is for when the machine it is held on is off.
       const held = new Set(each.flatMap((m) => m.sessions.map((s) => s.id)));
       return (all = each.map((m) => ({ ...m, talks: m.talks.filter((t) => !held.has(t.id)) })));
