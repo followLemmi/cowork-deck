@@ -70,6 +70,7 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
       <Looks />
       <Told />
       <Remembers deck={deck} />
+      <Journal deck={deck} />
       <section className="group trackers"><TrackerAccounts deck={deck} reach={reach} look={lookAgain} changed={changed} /></section>
       {workspaces.length > 0 && (
         <section className="group" aria-label="Projects">
@@ -151,6 +152,34 @@ function Remembers({ deck }: { deck: Deck }) {
       <div className="sheet">
         <Row name="A note after every task" about={`Claude Code writes it on ${machine} with its cheap model, which counts towards your limits`}>
           <Choice label="A note after every task" hidden value={always} onChange={choose} options={[["ask", "Ask me"], ["yes", "Always"], ["no", "Never"]]} />
+        </Row>
+      </div>
+      {problem && <p className="bad settings-lead" role="alert">{problem}</p>}
+    </section>
+  );
+}
+
+/** Whether what automations did is written down. */
+function Journal({ deck }: { deck: Deck }) {
+  const [on, set] = useState<boolean | null>(null);
+  const [problem, say] = useState<string | null>(null);
+  useEffect(() => {
+    let left = false;
+    deck.host.call<{ recordScenarioRuns?: boolean }>("load_ui_state").then((s) => { if (!left) set(s.recordScenarioRuns ?? true); }, () => {});
+    return () => { left = true; };
+  }, [deck]);
+  if (on === null) return null;
+  const choose = (to: boolean) => {
+    set(to);
+    say(null);
+    deck.host.call("save_ui_state", { ui: { recordScenarioRuns: to } }).catch((why) => { set(on); say(messageOf(why)); });
+  };
+  return (
+    <section className="group" aria-label="Automations">
+      <h3>Automations</h3>
+      <div className="sheet">
+        <Row name="Keep a list of runs" about="When each ran and how it ended. Their sessions are kept either way">
+          <Choice label="Keep a list of runs" hidden value={on ? "yes" : "no"} onChange={(to) => choose(to === "yes")} options={[["yes", "Keep"], ["no", "Do not"]]} />
         </Row>
       </div>
       {problem && <p className="bad settings-lead" role="alert">{problem}</p>}

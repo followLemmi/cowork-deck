@@ -3,8 +3,9 @@
  *  place whatever happens to the session; what needs a person is `Overview`'s. */
 import type { KeyboardEvent, ReactNode } from "react";
 import type { Place } from "./App";
-import { newestRuns, waitingFor, type Goal, type Session, type Workspace } from "./model";
+import { newestRuns, wanting, type Goal, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
+import { FindButton } from "./Finder";
 import { Button, Icon, Mark } from "./parts";
 
 interface Props {
@@ -24,6 +25,8 @@ interface Props {
   hosted?: boolean;
   place: Place;
   go: (to: Place) => void;
+  /** Open the way to anything by its name. */
+  find?: () => void;
   /** Which machine this is, under the header. */
   machine?: ReactNode;
 }
@@ -39,14 +42,14 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
-export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, listed, hosted, place, go, machine }: Props) {
+export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openGoal, canChat, canTask, listed, hosted, place, go, find, machine }: Props) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
   const lists = useLists();
   const newest = newestRuns(all);
   const sessions = all.filter((s) => (!over(s) && newest.includes(s)) || (place.at === "session" && place.id === s.id));
-  const waiting = waitingFor(sessions);
+  const waiting = wanting(all).length;
   // One on another machine counts with those it started there.
   const working = sessions.filter((s) => s.kind === "chat" && !s.review && s.status === "working").length
     + far.reduce((n, s) => n + (s.away ? 0 : s.atWork ?? Number(s.status === "working")), 0);
@@ -88,6 +91,7 @@ export function Sidebar({ workspaces, sessions: all, far = [], goals = [], openG
     <aside className="sidebar glass">
       <header>
         <h1>Cowork</h1>
+        {find && <FindButton open={find} />}
         <Button className="square" aria-label="Settings" title="Settings" aria-pressed={place.at === "settings"} onClick={() => go({ at: "settings" })}><Icon name="settings" /></Button>
       </header>
       {machine}

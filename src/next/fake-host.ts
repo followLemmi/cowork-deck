@@ -195,6 +195,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     zoom(by) {
       document.documentElement.style.zoom = String(by);
     },
+    badge() {},
     async notify(title, body) {
       console.info(`notification: ${title}. ${body}`);
       return false;
@@ -366,6 +367,7 @@ function otherMachine(lets: boolean, bySsh: boolean): Host {
     zoom(by) {
       document.documentElement.style.zoom = String(by);
     },
+    badge() {},
     async notify(title, body) {
       console.info(`notification: ${title}. ${body}`);
       return false;

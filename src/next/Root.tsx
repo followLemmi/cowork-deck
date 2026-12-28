@@ -4,6 +4,7 @@ import { App } from "./App";
 import { Deck } from "./deck";
 import type { Host } from "./host";
 import { Machines, wayTo } from "./Machines";
+import { sessionsOf, wanting } from "./model";
 import { NoticesIn, tellOf, type Level } from "./notices";
 
 /** Each machine's deck keeps
@@ -71,6 +72,18 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     }));
     return () => { for (const stop of stops) stop(); };
   }, [decks, here, machines, visit]);
+
+  // How many need the person, on whichever machines are connected.
+  useEffect(() => {
+    let last = -1;
+    const count = () => {
+      const now = [...decks.values()].reduce((n, d) => { const { known } = d.read(); return n + (known ? wanting(sessionsOf(known)).length : 0); }, 0);
+      if (now !== last) here.badge((last = now));
+    };
+    count();
+    const stops = [...decks.values()].map((d) => d.watch(count));
+    return () => { for (const stop of stops) stop(); };
+  }, [decks, here]);
 
   const notices = useMemo(() => level && {
     level,

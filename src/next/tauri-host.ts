@@ -29,6 +29,10 @@ export function tauriHost(machine: string | null): Host {
     zoom(by) {
       invoke("deck_zoom", { by }).catch((why) => console.warn("could not zoom", why));
     },
+    badge(count) {
+      // Some desktops have no place for a number, and that is no reason to say so each time.
+      invoke("deck_badge", { count }).catch(() => {});
+    },
     notify(title, body) {
       return invoke<boolean>("deck_notify", { title, body }).catch(() => false);
     },
