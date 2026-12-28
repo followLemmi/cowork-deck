@@ -24,7 +24,7 @@ pub enum Level {
 }
 
 impl Level {
-    fn tells(self, state: SessionState) -> Option<&'static str> {
+    pub(super) fn tells(self, state: SessionState) -> Option<&'static str> {
         match (self, state) {
             (Level::All | Level::Needed, SessionState::WaitingInput) => Some("Needs your answer"),
             (Level::All | Level::Needed, SessionState::Error) => Some("Stopped with an error"),
