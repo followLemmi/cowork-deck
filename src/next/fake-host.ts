@@ -10,6 +10,7 @@ import { fakeShells } from "./fake-shell";
 import type { Program, WebTab } from "./browser";
 import type { Heard, Host, NotAttached } from "./host";
 import { fakeAutomations } from "./fake-automations";
+import { fakeMemory } from "./fake-memory";
 import { fakeGithub, HUB } from "./fake-github";
 import { fakeJira } from "./fake-jira";
 import type { Info, JiraAccount, JiraProject, Listed, Placed, Reported, Tracker, Workspace } from "./model";
@@ -124,6 +125,11 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   let goal = ask.has("goal");
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;
+  const memory = fakeMemory(ask.has("empty"), ask.get("memory"), (event, data) => tell({ kind: "event", event, data }));
+  // The note of a task that is done here is told by the chats.
+  const told = chats.memory_read_note;
+  delete chats.memory_read_note;
+  Object.assign(machines, memory, { memory_read_note: (p: Record<string, unknown>) => (p.file === "/notes/a.md" ? told(p) : memory.memory_read_note(p)) });
   Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
   Object.assign(machines, fakeBrowser(ask.get("browser"), (event, data) => tell({ kind: "event", event, data })));
   let losing = ask.has("lose");
@@ -167,7 +173,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       if (params.account === HUB && method === "read_jira_code") return "relay" as T;
       if (params.account === HUB && method.includes("_jira_")) return structuredClone(hub.asked[method](params)) as T;
       if (method in chats) return structuredClone(await chats[method](params)) as T;
-      if (method in machines) return structuredClone(machines[method](params)) as T;
+      if (method in machines) return structuredClone(await machines[method](params)) as T;
       if (!(method in answers)) throw { code: "unknown-method", message: `there is no method \`${method}\`` };
       return structuredClone(answers[method]) as T;
     },

@@ -27,6 +27,8 @@ import { FAVOURITES, idOf, Lists, ListsIn } from "./lists";
 import { FinishedPlans, ListPage } from "./ListPage";
 import { PlanIn, type Planning } from "./Plan";
 import { PlannedPage } from "./PlannedPage";
+import { MemoryPage } from "./MemoryPage";
+import { titleOf } from "./memory";
 import { SessionPage } from "./SessionPage";
 import { Sidebar } from "./Sidebar";
 import { TabStrip } from "./TabStrip";
@@ -64,6 +66,8 @@ export type Place =
   | { at: "agents" }
   /** `id`: one of them, or `new`. `run`: it is about to be run. */
   | { at: "automations"; id?: string; run?: boolean }
+  /** `file`: one of them, `new` or `rooms`. */
+  | { at: "memory"; file?: string }
   /** `from`: the list it was opened from. `source`: where to look, if not where one was last. */
   | { at: "work"; issue?: string; site?: string; from?: string; source?: { account: string; project: string; name: string } }
   | { at: "list"; id: string; fresh?: boolean }
@@ -217,6 +221,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "list": return { name: gathered.lists?.find((l) => l.id === p.id)?.name ?? "Overview", sign: <Icon name={p.id === FAVOURITES ? "star" : "checks"} /> };
       case "agents": return { name: "Agents", sign: <Icon name="tree" /> };
       case "automations": return { name: "Automations", sign: <Icon name="clock" /> };
+      case "memory": return { name: p.file === "new" ? "Write it down" : p.file === "rooms" ? "Rooms for lessons" : (p.file && titleOf(p.file)) || "Memory", sign: <Icon name="memory" /> };
       case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
       case "new": return { name: p.several ? "Start several" : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
@@ -285,6 +290,7 @@ export function App({ deck, looking, wanted, seen }: {
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "automations" ? <AutomationsPage deck={deck} id={here.id} run={here.run} workspaces={known.workspaces} sessions={sessions} now={now} go={go} />
+          : here.at === "memory" ? <MemoryPage key={`${tabOn} ${here.file ?? ""}`} deck={deck} file={here.file} workspaces={known.workspaces} now={now} go={go} />
           : here.at === "work" ? null
           : here.at === "list" ? <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={sessions} now={now} go={go} work={work} several={several} />
           : here.at === "finished" ? <FinishedPlans go={go} />

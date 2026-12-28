@@ -1330,3 +1330,37 @@ div.goes-to .ends .grow { flex: 1; }
 @media (max-width: 760px) {
   .automations-next, .automations-of { display: none; }
 }
+
+/* The memory. */
+.memory > .bad { margin-top: 14px; }
+.memory-seek { display: flex; gap: 8px; margin-top: 20px; }
+.memory-seek .field { flex: 1; min-width: 0; }
+.memory-lack { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; font-size: 13.5px; }
+.memory-lack > span:not(.mark) { flex: 0 1 auto; max-width: 620px; text-wrap: pretty; }
+.memory-lack progress { width: 160px; height: 6px; accent-color: var(--accent-fill); }
+.memory-none { margin-top: 18px; color: var(--mid); }
+.memory-none, .memory-about { text-wrap: pretty; }
+.memory .line > .icon { color: var(--dim); }
+.memory-passage { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; color: var(--mid); overflow-wrap: anywhere; }
+.memory-of { flex: none; max-width: 160px; }
+.memory-owed, .memory-fact { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 8px 10px 8px 14px; }
+.memory-owed .name { font-weight: 500; }
+.memory-why { font-size: 13px; overflow-wrap: anywhere; text-wrap: pretty; }
+.memory-took { margin-top: 26px; font-size: 13px; }
+.memory-about { margin-top: 4px; padding-left: 40px; }
+.memory-text { margin-top: 22px; line-height: 1.6; }
+.memory .memory-edit { margin: 0; font-size: 13px; }
+.memory-facts { margin-top: 22px; }
+.memory-fact > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.memory-fact > .dim:not(:first-child) { flex: none; font-variant-numeric: tabular-nums; }
+.memory-fact .field { flex: 1; min-width: 0; }
+.recipe.memory .memory-facts form { margin: 0; }
+.recipe.memory form.memory-fact { display: flex; gap: 8px; }
+.memory-lesson { display: grid; gap: 4px; padding: 12px 14px; overflow-wrap: anywhere; }
+.memory-avoid { color: var(--mid); }
+.memory-lesson .dim { font-size: 13px; }
+.recipe.memory form.memory-room { display: grid; gap: 8px; padding: 12px 14px 14px; }
+.recipe.memory .memory-room textarea { margin: 0; background: var(--hover); }
+.memory-room .field { max-width: 280px; }
+.memory-lack > span:has(+ .button) { flex: 1 1 300px; max-width: none; }
+.memory-fact .name { font-weight: 500; }
