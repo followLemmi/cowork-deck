@@ -4,3 +4,4 @@ dist/
 log.jsonl
 .vapid.json
 .wrangler/
+.url

@@ -2,7 +2,8 @@
   // PROTOTYPE (#717). Static files only, no code and nothing secret; by hand.
   "name": "cowork-deck-phone",
   "compatibility_date": "2026-12-01",
-  "workers_dev": true,
+  "workers_dev": false,
+  "routes": [{ "pattern": "app.coworkdeck.dev", "custom_domain": true }],
   "preview_urls": false,
   "assets": { "directory": "./dist" }
 }

@@ -22,3 +22,7 @@ The log goes to the machine as an attached file, and so does the address to push
   with a new endpoint. With the old one it once took 3.9 s, as iroh waited before
   trying the relay again.
 - An answer cut in the middle was whole after connecting again.
+
+## Three layouts (#721)
+
+`design.html?v=a|b|c`, over invented machines: tabs, pages as in Safari, and one hand.
