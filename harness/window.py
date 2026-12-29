@@ -2,10 +2,10 @@
 
     npm run dev
     GDK_BACKEND=x11 GDK_SCALE=2 xvfb-run -a -s "-screen 0 2400x1600x24" \\
-      python3 harness/window.py "http://localhost:1420/next.html?jira" out overview= work="press('Work')"
+      python3 harness/window.py "http://localhost:1420/?jira" out overview= work="press('Work')"
 
 Each `name=js;;js` runs its steps a moment apart and then writes `out-<name>.png`.
-`press` presses the button with that text or label. What follows `next.html` is in
+`press` presses the button with that text or label. What follows the `/` is in
 `src/next/fake-host.ts`. Needs PyGObject with WebKitGTK 4.1, Pillow and Xvfb.
 """
 import sys, gi, os

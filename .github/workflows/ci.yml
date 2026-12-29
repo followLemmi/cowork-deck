@@ -82,7 +82,7 @@ jobs:
       # `scripts/contrast.mjs` exits non-zero when a pair the design system
       # claims does not actually reach its WCAG ratio. It has been in the repo,
       # exiting correctly, and called by nobody — so three green ticks could sit
-      # over a contrast regression (#455). It reads styles.css and needs no
+      # over a contrast regression (#455). It reads the styles and needs no
       # browser, which is why it costs a second and runs here rather than in a
       # job of its own.
       - name: Contrast
@@ -141,7 +141,7 @@ jobs:
       - name: Install Linux dependencies
         run: |
           packages="build-essential curl pkg-config libssl-dev libwebkit2gtk-4.1-dev
-            libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev"
+            libgtk-3-dev librsvg2-dev"
           if ! dpkg -s $packages >/dev/null 2>&1; then
             sudo apt-get -o DPkg::Lock::Timeout=300 update
             sudo apt-get -o DPkg::Lock::Timeout=300 install -y $packages

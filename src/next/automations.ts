@@ -1,6 +1,6 @@
 /** Automations: a saved prompt, what starts it, and its runs. Nothing here knows of a
  *  screen. */
-import { parsePlaceholders } from "../placeholders";
+import { parsePlaceholders } from "./placeholders";
 import type { Host } from "./host";
 import { messageOf } from "./host";
 import type { Status } from "./model";

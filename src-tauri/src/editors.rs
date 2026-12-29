@@ -1,5 +1,5 @@
 //! The code editors on this machine, and opening a file of this machine in one. For the
-//! new window, whose own editing is for small changes only.
+//! page, whose own editing is for small changes only.
 //!
 //! The system is not asked to open the file: it would open a page in the browser, and
 //! some would run a script. What it is asked is which editor it has for plain text.
