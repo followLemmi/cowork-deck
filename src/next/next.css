@@ -447,7 +447,9 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 /* --- adding a project --- */
 
 .add-project .lead { margin-top: 6px; color: var(--mid); }
-.add-project > .row-of { margin-top: 22px; }
+.add-project > .choice { justify-items: start; margin-top: 18px; }
+.add-project > .row-of { margin-top: 14px; }
+.add-project h3 { margin-top: 14px; }
 .add-project > .bad { margin-top: 10px; }
 .add-project .folders { margin-top: 10px; max-height: min(46vh, 480px); overflow-y: auto; }
 .add-project .folders .line { min-height: 36px; padding-block: 6px; }

@@ -329,7 +329,7 @@ export function App({ deck, looking, wanted, seen }: {
       page({ at: "add" }, "folder clone repository", false), ...(looking ? [page({ at: "machines" }, "remote pair", false)] : []), ...(synced?.on || synced?.server ? [page({ at: "sync" }, "computers cloud vault encrypted recovery", false)] : []), page({ at: "settings" }, "theme size notifications"),
     ];
   };
-  const many = machines.length > 1 ? { here: machines.find((m) => m.machine === looking!.current)?.name ?? "This machine", others: apart.filter((m) => m.state.known?.chats).map((m) => ({ name: m.name, workspaces: m.workspaces, go: (workspace: string) => looking!.visit(m.machine, { at: "new", workspace }) })) } : undefined;
+  const many = machines.length > 1 ? { here: machines.find((m) => m.machine === looking!.current)?.name ?? "This machine", others: apart.filter((m) => m.state.known?.chats).map((m) => ({ name: m.name, workspaces: m.workspaces, go: (workspace: string) => looking!.visit(m.machine, { at: "new", workspace }), add: () => looking!.visit(m.machine, { at: "add" }) })) } : undefined;
   const placed: Placed[] = (machines.length ? machines : [{ machine: null, name: "", deck, sessions }]).flatMap((m) => m.sessions.map((session) => ({
     session, deck: m.deck, on: machines.length > 1 ? m.name : null,
     go: () => { const to: Place = { at: "session", id: session.id }; if (!machines.length || m.machine === looking?.current) go(to); else looking!.visit(m.machine, to); },
@@ -352,7 +352,7 @@ export function App({ deck, looking, wanted, seen }: {
             started={(task) => { const s = sessionsOf(deck.read().known!).find((s) => s.task?.id === task && !s.agent); go(s ? { at: "session", id: s.id } : OVERVIEW); }}
             talk={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
         ) : here.at === "new" && known.pools && !here.ask && !here.joining && !here.chat && !here.jira ? (
-          <NewSession key={here.workspace} deck={deck} workspaces={known.workspaces} workspace={here.workspace} started={(id) => go({ at: "session", id })} machines={many} />
+          <NewSession key={here.workspace} deck={deck} workspaces={known.workspaces} workspace={here.workspace} started={(id) => go({ at: "session", id })} machines={many} add={() => go({ at: "add" })} />
         ) : here.at === "new" ? (
           <New ask={here.ask} key={here.ask?.id ?? here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} deck={deck} canTask={canTask}
@@ -374,8 +374,8 @@ export function App({ deck, looking, wanted, seen }: {
           })()
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
-              machine={elsewhere ?? undefined}
-              added={(w) => go(canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
+              machine={elsewhere ?? undefined} machines={here.workspace ? undefined : many} accounts={reach?.accounts ?? []} near={known.workspaces}
+              added={(w) => go(known.pools ? { at: "new", workspace: w.id } : canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "automations" ? <AutomationsPage deck={deck} id={here.id} run={here.run} workspaces={known.workspaces} sessions={sessions} now={now} go={go} />
