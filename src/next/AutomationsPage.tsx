@@ -207,7 +207,7 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
   return (
     <div className="page scroll recipe automations">
       <header className="automations-head">
-        <Button className="square" aria-label="All automations" title="All automations" onClick={() => go({ at: "automations" })}><Icon name="left" /></Button>
+        <Button className="square to-all" aria-label="All automations" title="All automations" onClick={() => go({ at: "automations" })}><Icon name="left" /></Button>
         <h2 className="title cut">{saved?.name ?? "New automation"}</h2>
         {saved?.schedule && <Button look="edged" disabled={changed} onClick={() => void save({ ...saved, schedule: { ...saved.schedule!, enabled: !on } }, on ? "Paused. It runs only by hand until you resume it." : "It runs on its schedule again.")}>{on ? "Pause" : "Resume"}</Button>}
         {saved && <Button look="filled" disabled={changed} title={changed ? "Save it first" : undefined} onClick={() => start(!starting)} aria-expanded={starting}>Run</Button>}

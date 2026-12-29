@@ -117,7 +117,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 /* --- the bar --- */
 .p-bar { position: absolute; isolation: isolate; left: 16px; right: 16px; bottom: calc(var(--safe-end) + 2px); display: flex; align-items: center; justify-content: space-between; transition: transform 420ms var(--spring); transform-origin: 50% 100%; }
 .p-bar[data-small] { transform: translateY(8px) scale(.88); }
-.phone .dock::before { content: ""; position: absolute; z-index: -1; left: -10px; right: -10px; bottom: -24px; height: calc(100% + 64px); pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 97%, transparent) 60%); }
+.phone .dock::before { content: ""; position: absolute; z-index: -1; left: -10px; right: -10px; bottom: 0; height: calc(100% + 40px); pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 97%, transparent) 60%); }
 .p-tabs { display: grid; grid-template-columns: repeat(3, 1fr); width: 262px; height: 60px; padding: 4px; border-radius: 30px; }
 .p-tabs > i { position: absolute; z-index: -1; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: 26px; background: var(--on); transition: transform 460ms var(--spring); }
 .p-tabs button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; font-size: 12px; font-weight: 550; color: var(--mid); }
@@ -176,6 +176,9 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .acts-of .sure > span { padding: 0 10px 6px; }
 
 .phone .chat .page { padding: calc(var(--safe-top) + var(--head) + 60px) 16px 0; }
+.phone .changes .all { padding-top: 6px; }
+.phone .file .head > .line { flex: 1; min-width: 0; }
+.phone .file .head > .line > .name { flex: 1; min-width: 0; }
 .phone .feed { padding: 0 0 22px; gap: 18px; font-size: 16.5px; line-height: 1.5; }
 .phone .md table { font-size: 14.5px; }
 .phone .md .table { border-radius: 16px; scrollbar-width: none; }
@@ -267,7 +270,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 
 .phone .jira-issue { padding: calc(var(--safe-top) + var(--head)) 16px calc(var(--safe-end) + 24px); }
 .phone .jira-issue header { min-height: 46px; justify-content: flex-end; }
-.phone .back { display: none; }
+.phone :is(.back, .to-all) { display: none; }
 .phone .jira-issue .title { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
 .phone .jira-state { flex-wrap: wrap; }
 .phone .jira-state > .grow { flex: 1 0 100%; height: 0; margin-top: -10px; }
@@ -390,3 +393,25 @@ main.blank .machines { text-align: left; }
 .phone .automations .part { min-width: 0; }
 .phone .automations .part .segments { flex-wrap: wrap; }
 .phone .automations .part .segments button { flex: 0 1 auto; }
+
+/* Lines with two things in them have them one under the other. */
+.phone .started button, .phone .subagent > summary { display: grid; grid-template-columns: 17px minmax(0, 1fr) 14px; gap: 1px 11px; padding-block: 10px; font-size: 15px; }
+.phone .started button > :is(.mark, .icon), .phone .subagent > summary > :is(.mark, .icon) { grid-row: 1 / 3; align-self: center; }
+.phone .started .name, .phone .subagent > summary > .name { grid-area: 1 / 2; }
+.phone .started .state, .phone .subagent > summary > .about { grid-area: 2 / 2; text-align: left; font-size: 13px; }
+.phone .automations-run { display: grid; grid-template-columns: 17px auto auto minmax(0, 1fr); gap: 1px 10px; padding-block: 10px; }
+.phone .automations-run > .mark { grid-row: 1 / span 3; align-self: center; }
+.phone .automations-run > :is(.grow, .automations-of) { grid-column: 2 / -1; width: auto; }
+.phone .automations-run > :not(.mark, .grow, .automations-of) { order: 1; justify-self: start; font-size: 13.5px; }
+.phone .automations-run > .automations-when { width: auto; }
+.phone .memory-seek { flex-wrap: wrap; }
+.phone .memory-seek .field { flex: 1 0 100%; }
+.phone .gauges > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.phone .session .acts-of .button.button { margin: 0; }
+.phone .memory-about { padding-left: 0; }
+@media (max-width: 760px) and (pointer: coarse) {
+  .finder .row { flex-wrap: wrap; gap: 0 11px; padding-block: 8px; font-size: 15.5px; }
+  .finder .row > .cut:not(.about-it) { flex: 1 0 calc(100% - 40px); }
+  .finder .row .about-it { max-width: none; margin-left: 27px; font-size: 13px; }
+  .finder > .finder-keys { display: none; }
+}
