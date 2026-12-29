@@ -1,0 +1,84 @@
+/** Where a session begins (ADR-0035): a project, and what is wanted. What is a task and who
+ *  does it is the session's to say. */
+import { useEffect, useState } from "react";
+import { Composer } from "./Composer";
+import type { Deck } from "./deck";
+import type { ReadRules, Workspace } from "./model";
+import type { Machines } from "./New";
+import { Choice, Icon } from "./parts";
+
+const LAST = "cowork.workspace";
+const TRUSTS = [["ask", "Ask me"], ["own", "On their own"]] as const;
+
+/** Whether the project's agents are trusted, asked before the first of them begins. */
+function useTrust(deck: Deck, workspace: string) {
+  const [read, set] = useState<{ of: string; rules: ReadRules } | null>(null);
+  const [own, choose] = useState(false);
+  useEffect(() => {
+    choose(false);
+    if (!workspace) return;
+    let left = false;
+    deck.readRules(workspace).then((rules) => { if (!left) set({ of: workspace, rules }); }, () => {});
+    return () => { left = true; };
+  }, [deck, workspace]);
+  const rules = read?.of === workspace ? read.rules : null;
+  const asked = !!rules && !rules.saved && rules.rules.trusted !== undefined;
+  return { asked, own, choose, keep: async () => { if (asked) await deck.saveRules(workspace, { ...rules.rules, trusted: own }); } };
+}
+
+export function NewSession({ deck, workspaces, workspace, started, machines }: {
+  deck: Deck;
+  workspaces: Workspace[];
+  /** The one it was asked for in, if any. */
+  workspace: string | null;
+  started: (session: string) => void;
+  machines?: Machines;
+}) {
+  // One that came from another machine has no folder here until it is given one.
+  const here = workspaces.filter((w) => w.path);
+  const [chosen, choose] = useState(() => workspace ?? localStorage.getItem(LAST) ?? here[0]?.id ?? "");
+  const id = here.some((w) => w.id === chosen) ? chosen : "";
+  const at = here.find((w) => w.id === id);
+  const trust = useTrust(deck, id);
+  return (
+    <div className="blank new">
+      <h2>What do you want done?</h2>
+      <p>One thing or several, related or not. You can add more at any time. It splits the work, gives it to agents of its own, and keeps what it has to ask in one list.</p>
+      <Composer id="new" placeholder="Write it as it comes to mind" send={async (text, files) => { await trust.keep(); started(await deck.beginSession(id || null, text, files)); }}>
+        <div className="about">
+          <label>
+            in
+            <span className="pick">
+              <select value={id} aria-label="Project" onChange={(e) => {
+                // It begins where the project is. What was written goes along.
+                const [, there, of] = /^(\d+) (.+)$/.exec(e.target.value) ?? [];
+                if (there) return machines!.others[Number(there)].go(of);
+                choose(e.target.value);
+                localStorage.setItem(LAST, e.target.value);
+              }}>
+                {machines ? <optgroup label={machines.here}>{here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</optgroup>
+                  : here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                <option value="">no project</option>
+                {machines?.others.map((m, n) => (
+                  <optgroup key={n} label={m.name}>{m.workspaces.filter((w) => w.path).map((w) => <option key={w.id} value={`${n} ${w.id}`}>{w.name}</option>)}</optgroup>
+                ))}
+              </select>
+              <Icon name="chevron" />
+            </span>
+          </label>
+        </div>
+      </Composer>
+      {trust.asked && (
+        <section className="trust sheet" aria-label={`How agents work in ${at!.name}`}>
+          <div>
+            <b>How should agents work in {at!.name}?</b>
+            <p className="dim">{trust.own
+              ? "They push, open and merge pull requests by themselves. You are still asked before money is spent, data is deleted for good, anything is released, or somebody is written to."
+              : "You are asked before anything leaves the project's folder. This is asked once, and can be changed in the project's settings."}</p>
+          </div>
+          <Choice label={`How agents work in ${at!.name}`} hidden value={trust.own ? "own" : "ask"} options={TRUSTS} onChange={(to) => trust.choose(to === "own")} />
+        </section>
+      )}
+    </div>
+  );
+}

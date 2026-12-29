@@ -7,6 +7,7 @@ import { subject } from "./blocks";
 import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { NoteOf } from "./notes";
+import type { Pool, PoolTask } from "./pool";
 import type { Changed } from "./changes";
 import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Planned, Profile, Pull, Queue, Recipe, Review, Rules, Standing, TalkOne, Task } from "./model";
 
@@ -274,6 +275,50 @@ const distantly = (d: FarOne): Agent => ({
   model: "claude-sonnet-5-6", step: d.state === "working" ? { activity: null, tool: "Grep", about: "customer_" } : null, workedMs: 11 * MIN, spent: d.spent, subagents: [],
 });
 
+/** With `?pool`: a session that has given out five things. */
+const POOL = "pool";
+const poolOf = (): Pool => {
+  const pull = (number: number, more: Partial<Pull> = {}): Pull =>
+    ({ number, url: `https://github.com/acme/harbor/pull/${number}`, state: "OPEN", checks: { kind: "running", done: 1, total: 3 }, failed: [], conflicts: false, ...more });
+  const one = (n: number, title: string, more: Partial<PoolTask>): PoolTask => ({ n, title, brief: `${title}. Done when a test shows it.`, stage: "started", ...more });
+  return {
+    session: POOL,
+    tasks: [
+      one(1, "Say what is wrong with an empty invoice", { stage: "done", session: "p1", pull: pull(311, { state: "MERGED" }), branch: "empty-invoice",
+        report: { changed: "An invoice without lines now says that it is empty, instead of a blank page.", checked: "A new test draws one, and all 214 tests pass. It was looked at in the browser in both themes." } }),
+      one(2, "Remember the address between orders", { session: "p2", branch: "remember-address", copy: "/home/dev/work/harbor-tasks/remember-address" }),
+      one(3, "Send the receipt again on request", { session: "p3", branch: "send-again", copy: "/home/dev/work/harbor-tasks/send-again" }),
+      one(4, "Prices with a comma where that is usual", { session: "p4", branch: "comma-prices", copy: "/home/dev/work/harbor-tasks/comma-prices", pull: pull(312) }),
+      one(5, "Take the old checkout out", { stage: "ready", after: [2, 4] }),
+      one(6, "Say how many are left in stock", { stage: "done", accepted: true, pull: pull(309, { state: "MERGED" }), report: { changed: "A product page says how many are left when it is fewer than ten.", checked: "Tests, and the page in the browser." } }),
+    ],
+    questions: [
+      { n: 1, task: 3, from: "p3", text: "May a receipt go to another address than the one of the order?", options: ["Only to the same one", "To any, once confirmed"], dear: true, askedMs: Date.now() - 9 * MIN,
+        chose: "Only to the same one", why: "It gives nobody a way to have somebody else's receipt." },
+      { n: 2, task: 2, from: "p2", text: "How long is an address remembered?", options: ["30 days", "For ever"], chose: "30 days", why: "The privacy page says so of everything else.", askedMs: Date.now() - 21 * MIN },
+      { n: 3, task: 1, from: "p1", text: "Is an invoice without lines ever sent to a customer?", askedMs: Date.now() - 70 * MIN, closed: { person: false, how: "Never: `send.ts` refuses it.", atMs: Date.now() - 64 * MIN } },
+    ],
+  };
+};
+function poolRun(pool: Pool, add: (title: string, workspace: string, minutes: number, items: New[], more: Partial<Head>) => unknown, task: (title: string, branch: string) => string): void {
+  add("Everything for the shop this week", "harbor", 74, [
+    { kind: "person", text: "An empty invoice shows a blank page. The address should be remembered. People ask for the receipt again. Prices in Germany want a comma. And the old checkout can go once that is done." },
+    { kind: "text", text: "Five tasks. The old checkout goes last, because two of the others still change it. The rest does not touch the same places and has begun.\n\nOne thing is unclear, and is in the list: where a receipt may be sent." },
+    { kind: "person", text: "Also say how many are left in stock." },
+    { kind: "text", text: "Added as the sixth. It starts at once." },
+  ], { session: POOL, mode: "edits", spent: 96_000 });
+  const at = (tool: string, input: Record<string, unknown>): New => ({ kind: "tool", tool, input, progress: "running", output: null });
+  const busy = { state: "working", busy: true, activity: "thinking" } as const;
+  const child = (n: number, items: New[], more: Partial<Head>) => {
+    const t = pool.tasks[n - 1];
+    add(t.title, "harbor", 60 - n * 9, [{ kind: "person", text: t.brief, from: { session: POOL, title: "Everything for the shop this week" } }, ...items], { session: t.session!, parent: POOL, task: task(t.title, t.branch!), spent: 40_000 + n * 23_000, ...more });
+  };
+  child(1, [], { state: "done" });
+  child(2, [{ kind: "subagent", title: "Find where the address is read", agentType: "Explore", progress: "running", now: "Reading src/checkout/Address.tsx", tokens: 12_000 }, at("Edit", { file_path: "src/checkout/address.ts" })], busy);
+  child(3, [at("Bash", { command: "npx vitest run tests/receipt" })], busy);
+  child(4, [], { state: "done" });
+}
+
 /** With `?busy`: a run of twenty agents on two machines. */
 const BUSY = "busy";
 function busyRun(add: (title: string, workspace: string, minutes: number, items: New[], more: Partial<Head>) => unknown): void {
@@ -317,7 +362,7 @@ const said = (): Letter[] => ([
   ["t1", "Take euros on the build server", BUSY, "Take payments in euros everywhere", "The endpoint is up. The load test starts once the certificate is renewed, which needs a person."],
 ] as const).map(([from, fromTitle, to, toTitle, text], i) => ({ id: `s${i}`, root: BUSY, from, fromTitle, to, toTitle, text, atMs: Date.now() - (20 - i * 7) * MIN }));
 
-export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false, elsewhere = false) {
+export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false, elsewhere = false, pooled = false) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
@@ -390,6 +435,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     return fake;
   };
   const distant: FarOne[] = [];
+  const pools = new Map<string, Pool>();
   if (server) {
     const words = "List every script and variable named after a customer. Answer with the list and what each would break.";
     add(FAR.title, "deploy", 14, [
@@ -491,6 +537,11 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       input: { to: importer.head.session, text: "Then write UTC with a Z, and keep reading the old form. Does the export need a change for that?" },
     }] };
     if (busy) busyRun(add);
+    if (pooled) {
+      const pool = poolOf();
+      pools.set(POOL, pool);
+      poolRun(pool, add, (title, branch) => addTask(title, "harbor", 50, branch, 2, 0));
+    }
     add("What broke last night?", null, 300, [
       { kind: "person", text: "What broke last night?" }, { kind: "failure", text: "You've hit your session limit. It resets at 3 am." },
     ], { state: "error", held: true, queue: [{ id: "w1", text: "And who was told?" }] });
@@ -584,12 +635,41 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       last: last ? { job: last.job, state: last.state, path: last.state === "done" ? "/notes/a.md" : null, error: null } : null,
     };
   };
+  const talked: Letter[] = [];
+  const letter = (from: string, to: string, text: string) => {
+    const name = (id: string) => all.get(id)!.head.title;
+    talked.push({ id: `l${talked.length}`, root: POOL, from, fromTitle: name(from), to, toTitle: name(to), text, atMs: Date.now() });
+  };
+  if (pooled) letter("p2", POOL, "The address is read in two places. I make it one.");
+  const poolAs = (pool: Pool): Pool => ({ ...pool, tasks: pool.tasks.map((t) => (t.session ? { ...t, state: all.get(t.session)?.head.state } : t)) });
+  const poolMethods: typeof methods = !pooled ? {} : {
+    list_pools: () => [...pools.values()].map(poolAs),
+    begin_session({ workspaceId, text, files }) {
+      const f = add(String(text).split("\n")[0], (workspaceId as string) || null, 0, [], { mode: "edits" });
+      pools.set(f.head.session, { session: f.head.session, tasks: [], questions: [] });
+      begin(f, String(text), "thinking", named(files));
+      tell("sessions://changed", null);
+      return f.head;
+    },
+    answer_question({ session, n, answer }) {
+      const pool = pools.get(String(session))!;
+      const q = pool.questions.find((q) => q.n === n)!;
+      pools.set(pool.session, { ...pool, questions: pool.questions.map((o) => (o === q ? { ...q, closed: { person: true, how: String(answer ?? q.chose), atMs: Date.now() } } : o)) });
+      if (answer && all.has(q.from)) letter(POOL, q.from, `The answer is: ${String(answer)}`);
+      tell("sessions://changed", null);
+    },
+    accept_task({ session, n }) {
+      const pool = pools.get(String(session))!;
+      pools.set(pool.session, { ...pool, tasks: pool.tasks.map((t) => (t.n === n ? { ...t, accepted: true } : t)) });
+      tell("sessions://changed", null);
+    },
+  };
   const methods: Record<string, (p: Record<string, unknown>) => unknown> = {
     list_conversations: () => [...all.values()].map(({ head }): Listed => head),
     read_agents: (): Working => ({
       agents: [...all.values()].map(({ head, items }) => shownAs(head, items)).concat(busy ? there() : [], distant.map(distantly))
         .filter((a, _, every) => a.state === "working" || a.state === "waitingInput" || a.parent || every.some((b) => b.parent === a.session)),
-      messages: busy ? said() : empty ? [] : [
+      messages: busy ? said() : pooled ? talked : empty ? [] : [
         { id: "m1", root: LEAD.session, from: LEAD.session, fromTitle: LEAD.title, to: [...all.values()].find((f) => f.head.title === "Find “customer” in billing")!.head.session, toTitle: "Find “customer” in billing", text: "Leave the archived invoices out: nothing reads them any more.", atMs: Date.now() - 6 * MIN },
         { id: "m2", root: LEAD.session, from: LEAD.session, fromTitle: LEAD.title, to: FAR.id, toTitle: FAR.title, text: "Leave the old scripts out too.", atMs: Date.now() - 5 * MIN },
       ],
@@ -988,5 +1068,5 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       tell("sessions://changed", null);
     },
   };
-  return methods;
+  return Object.assign(methods, poolMethods);
 }

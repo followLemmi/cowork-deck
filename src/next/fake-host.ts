@@ -119,7 +119,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     session_snapshots: {},
   };
   let tell = (_: Heard) => {};
-  const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"), ask.has("older"), ask.has("sync"));
+  const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"), ask.has("older"), ask.has("sync"), ask.has("pool"));
   Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira(ask.has("lists")));
   Object.assign(machines, fakeAutomations(ask.has("empty"), (a, workspaceId, text) => {
     const head = chats[a.works ? "start_task" : "start_conversation"]({ workspaceId, text }) as Listed;
@@ -350,6 +350,7 @@ function otherMachine(lets: boolean, bySsh: boolean): Host {
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
       if (method in chats) return structuredClone(await chats[method](params)) as T;
+      if (method === "list_pools") throw { code: "unknown-method", message: "there is no method `list_pools`" };
       if (!(method in answers)) throw { code: "failed", message: "devices are paired and unpaired at the machine itself" };
       return structuredClone(answers[method]) as T;
     },

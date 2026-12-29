@@ -11,6 +11,7 @@ import { Sync } from "./sync";
 import { Memory, type Fetching } from "./memory";
 import { Pulls } from "./pulls";
 import type { Agent, Working } from "./agents";
+import type { Pool } from "./pool";
 import type { Changes, Patch, Written } from "./changes";
 import type { Declared, Listing, Names, Opened, Spots, Whose } from "./code";
 import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraRelation, JiraSpent, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
@@ -110,6 +111,17 @@ export class Deck {
   /** Go on here with a conversation held on another computer, and say which one that is. */
   readonly goOn = async (session: string, text: string, files: string[] = []): Promise<string> =>
     this.begun(await this.host.call<Listed>("go_on", { session, text, files }));
+
+  /** Begin a session, which hands out what it is given to agents of its own. */
+  readonly beginSession = async (workspaceId: string | null, text: string, files: string[] = []): Promise<string> => {
+    const chat = await this.host.call<Listed>("begin_session", { workspaceId, text, files });
+    await this.refresh();
+    return this.begun(chat);
+  };
+
+  /** Without an answer the person agrees with what was chosen. */
+  readonly answerQuestion = (session: string, n: number, answer?: string) => this.after("answer_question", { session, n, answer });
+  readonly acceptTask = (session: string, n: number) => this.after("accept_task", { session, n });
 
   /** Now rather than with the next reading, because it is about to be shown. */
   private begun(chat: Listed): string {
@@ -467,7 +479,7 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, talks, far, tasks, goals, queues, heavy, machine] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, talks, far, tasks, goals, queues, heavy, machine, pools] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
@@ -479,9 +491,10 @@ export class Deck {
         unlessOld<Queue[]>("list_queues"),
         unlessOld<Heavy[]>("list_heavy"),
         unlessOld<MachineState>("read_machine"),
+        unlessOld<Pool[]>("list_pools"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, talks, far, tasks, goals, queues, heavy, machine }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, talks, far, tasks, goals, queues, heavy, machine, pools }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);
