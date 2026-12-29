@@ -1,6 +1,8 @@
 /** What a session has given out and what it wants to know (ADR-0035): beside its
  *  conversation, in place of it where there is no room, and in parts on the first page. */
-import { useContext, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { AskCard } from "./AskCard";
+import { FilesOf } from "./attach";
 import { flat, treesOf } from "./agents";
 import { Letters, useWorking } from "./Agents";
 import type { Deck } from "./deck";
@@ -140,6 +142,43 @@ export function PoolWork({ deck, session: s, pool, enlarge }: { deck: Deck; sess
     </div>
   );
 }
+
+/** What one asks, to be answered where it is seen. */
+export function Asks({ deck, session: s }: { deck: Deck; session: Session }) {
+  const chat = deck.chat(s.id);
+  const { head, problem } = useSyncExternalStore(chat.watch, chat.read);
+  const ask = head?.asks[0];
+  if (problem) return <p className="bad" role="alert">{problem}</p>;
+  if (!ask) return null;
+  return <FilesOf value={deck.host}><AskCard key={ask.id} ask={ask} cwd={s.cwd} answer={(reply) => chat.answer(ask.id, reply)} /></FilesOf>;
+}
+
+/** Where a card comes from, on a page with those of several sessions: the way there. */
+export function From({ session: s, on, go }: { session: Session; on?: string | null; go: () => void }) {
+  return (
+    <button type="button" className="card-from" onClick={go}>
+      {s.workspace && <i style={{ background: s.workspace.color }} />}
+      <span className="cut">{[s.title, s.workspace?.name, on].filter(Boolean).join(" · ")}</span><Icon name="chevron" />
+    </button>
+  );
+}
+
+/** A session with where it is, for what is shown of several of them together. */
+export interface Placed { session: Session; deck: Deck; on: string | null; go: () => void }
+
+/** Every question of every session, what holds something first and then the oldest. */
+export const askedOf = (all: Placed[]) => all.flatMap((p) => (p.session.pool ? openOf(p.session.pool).map((q) => ({ p, q })) : []))
+  .sort((a, b) => Number(holds(b.q)) - Number(holds(a.q)) || a.q.askedMs - b.q.askedMs);
+
+export const endedOf = (all: Placed[]) => all.flatMap((p) => (p.session.pool ? finishedOf(p.session.pool).map((t) => ({ p, t })) : []));
+
+export const QuestionsOf = ({ all }: { all: Placed[] }) => askedOf(all).map(({ p, q }) => (
+  <QuestionCard key={`${p.on} ${p.session.id} ${q.n}`} deck={p.deck} pool={p.session.pool!} q={q} of={<From session={p.session} on={p.on} go={p.go} />} />
+));
+
+export const ReportsOf = ({ all }: { all: Placed[] }) => endedOf(all).map(({ p, t }) => (
+  <ReportCard key={`${p.on} ${p.session.id} ${t.n}`} deck={p.deck} pool={p.session.pool!} t={t} of={<From session={p.session} on={p.on} go={p.go} />} />
+));
 
 /** How it stands, where the rest is not in sight, and the way to it. */
 export function PoolLine({ pool, open }: { pool: Pool; open: () => void }) {

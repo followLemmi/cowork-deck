@@ -377,3 +377,6 @@ main.blank .machines { text-align: left; }
 .phone .pool-line { gap: 12px; min-height: 44px; padding: 8px 12px 8px 16px; border-radius: 22px; font-size: 14px; }
 .phone .pool-line > .dim { display: none; }
 .phone .trust { border-radius: 22px; }
+.phone .card-from { min-height: 28px; font-size: 13.5px; }
+.phone .wants .p-question { padding: 0 2px; outline: none; background: none; }
+.phone .cards { gap: 12px; }

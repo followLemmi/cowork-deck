@@ -63,6 +63,8 @@ pub type Events = Arc<dyn EventSink>;
 pub trait EventSink: Send + Sync + 'static {
     /// A session's two-word summary changed.
     fn session_state(&self, e: StatePayload);
+    /// A session has put a question to the person that its work waits for.
+    fn person_asked(&self, _session: &str) {}
     /// A session's process is gone, and how it went.
     fn session_exit(&self, e: ExitPayload);
     /// A session is now held by another window.

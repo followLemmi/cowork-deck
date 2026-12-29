@@ -129,6 +129,21 @@ it("accepts what is finished, or sends it back with what is wrong", async () => 
   expect(page.querySelector(".feed")!.textContent).toContain("Task 1, “Say what is wrong with an empty invoice”, is not right yet: It is not translated.");
 });
 
+it("has what every session asks and has finished on the first page, before what is at work", async () => {
+  const groups = () => [...page.querySelectorAll(".group > h3")].map((h) => h.textContent);
+  expect(groups().slice(0, 4)).toEqual(["Questions2", "Waits for you3", "To look at1", "Needs you2"]);
+  const group = (name: string) => page.querySelector<HTMLElement>(`.group[aria-label="${name}"]`)!;
+  expect(group("Working").textContent).toContain("Everything for the shop this week");
+  await click("Allow once", group("Needs you now"));
+  expect(groups()[1]).toBe("Waits for you2");
+  await click("That is right", group("Questions"));
+  await click("Accept", group("To look at"));
+  expect(groups().slice(0, 2)).toEqual(["Questions1", "Waits for you2"]);
+  expect(group("To look at")).toBeNull();
+  await click("Everything for the shop this week · harbor", group("Questions"));
+  expect(page.querySelector(".pool-work")).not.toBeNull();
+});
+
 it("begins a session, and asks once how far a project's agents are trusted", async () => {
   await click("New in relay");
   expect(page.querySelector(".new h2")!.textContent).toBe("What do you want done?");

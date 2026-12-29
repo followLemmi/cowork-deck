@@ -199,6 +199,9 @@ impl Conversation {
                     }
                     p.ask(&session, asked)
                 })?;
+                if pools.get(root).is_some_and(|p| p.questions.iter().any(|q| q.n == n && q.bars_merging())) {
+                    self.shared.core.events.person_asked(root);
+                }
                 Ok(json!({ "question": n, "note": "The answer comes as a message." }))
             }
             "merging_releases" => {
@@ -308,6 +311,32 @@ impl Conversations {
             }
         }).collect();
         PoolView { session: session.into(), tasks, questions: pool.questions }
+    }
+
+    /// What a person is to be told of a session that has come to `state`, if it has a pool or
+    /// works for one that has. `Some(None)` is nothing. A task's own agent is the session's to
+    /// hear of, and the session's turns are many: what counts is a question that something
+    /// waits for, and all of it being done.
+    pub fn news_of_pool(&self, session: &str, state: SessionState) -> Option<Option<String>> {
+        let Some(pool) = self.shared.pools.get(session) else {
+            let child = self.get(session).ok()?.pool_above().is_some();
+            // What it may not do without being allowed is put to the person as in any other.
+            return (child && state != SessionState::WaitingInput).then_some(None);
+        };
+        // A question of its own runtime, or a command to be allowed.
+        if self.get(session).is_ok_and(|c| lock(&c.state).shown() == SessionState::WaitingInput) || state == SessionState::Error {
+            return None;
+        }
+        if let Some(q) = pool.questions.iter().rev().find(|q| q.bars_merging()) {
+            return Some(Some(q.text.trim().chars().take(200).collect()));
+        }
+        let left = pool.tasks.iter().any(|t| matches!(t.stage, Stage::Ready | Stage::Started));
+        if left || state != SessionState::Done {
+            return Some(None);
+        }
+        let seen = pool.tasks.iter().filter(|t| t.stage == Stage::Done && !t.accepted).count();
+        // One that did it all itself is told of like any conversation.
+        (seen > 0).then(|| Some(format!("Finished, {seen} to look at")))
     }
 
     /// The person answers a question. Without an answer they agree with what was chosen.

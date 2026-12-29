@@ -16,6 +16,7 @@ import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
 import { farOf, nextWanting, sessionsOf, talksOf, wentOn, wanting, STATUS_WORD, type Goal, type JiraAccount, type Session } from "./model";
+import type { Placed } from "./Pool";
 import { NewSession } from "./NewSession";
 import { New } from "./New";
 import { StartSeveral, type Picked, type Several } from "./StartSeveral";
@@ -329,6 +330,10 @@ export function App({ deck, looking, wanted, seen }: {
     ];
   };
   const many = machines.length > 1 ? { here: machines.find((m) => m.machine === looking!.current)?.name ?? "This machine", others: apart.filter((m) => m.state.known?.chats).map((m) => ({ name: m.name, workspaces: m.workspaces, go: (workspace: string) => looking!.visit(m.machine, { at: "new", workspace }) })) } : undefined;
+  const placed: Placed[] = (machines.length ? machines : [{ machine: null, name: "", deck, sessions }]).flatMap((m) => m.sessions.map((session) => ({
+    session, deck: m.deck, on: machines.length > 1 ? m.name : null,
+    go: () => { const to: Place = { at: "session", id: session.id }; if (!machines.length || m.machine === looking?.current) go(to); else looking!.visit(m.machine, to); },
+  })));
   const stage = <>
         {/* Work is kept as it was left, to come back to the same place. */}
         {tabs.filter((t) => t.work).map((t) => {
@@ -393,7 +398,7 @@ export function App({ deck, looking, wanted, seen }: {
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} queue={known.queues?.find((q) => q.tasks.includes(current.task!.id)) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
           : current ? <SessionPage key={current.id} deck={deck} session={current} go={go} />
-          : narrow ? null : <Overview projects={known.workspaces} sessions={sessions} abroad={abroad} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
+          : narrow ? null : <Overview placed={placed} projects={known.workspaces} sessions={sessions} abroad={abroad} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
   </>;
   const notice = nobody ? (
           <p className="notice glass" role="status">Nobody needs you now.</p>
