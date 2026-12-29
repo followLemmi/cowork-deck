@@ -1072,6 +1072,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       attached.set(it.file.id, it);
       return it.file;
     },
+    list_commands: () => [
+      { name: "compact", about: "Free up context by summarizing the conversation so far", takes: "<optional custom summarization instructions>" },
+      { name: "context", about: "Show what fills the context now" },
+      { name: "code-review", about: "Review the current diff for correctness bugs", takes: "[low|medium|high]" },
+      { name: "release", about: "Cut a release of the shop: version, notes and tag", takes: "<version>" },
+      { name: "design-kit:mockup", about: "Draw several ways a screen could look" },
+    ],
     read_shown({ path }) {
       const [kind, body] = SHOWN[String(path)] ?? [];
       if (!kind) throw { code: "failed", message: "It is not there any more." };
