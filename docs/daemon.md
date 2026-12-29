@@ -286,7 +286,8 @@ A session is led by the model that Settings has for leading, or its project's pr
 for it: with `model` when it begins, or with `choose_model{session, model}` at any time. The agent's process stays
 and goes on with the new one from its next step; an empty name is what Claude Code is set to. `read_leader{workspaceId}`
 says what one begun there would be led by, and `null` where there is no choosing: with Codex, and with a profile that
-sends elsewhere than Anthropic. The tasks keep the models that Settings has for them.
+sends elsewhere than Anthropic. The tasks keep the models that Settings has for them. `list_models` gives what there is to choose from, as
+Claude Code says it: a name that stays, such as `opus`, and the version that stands for now.
 
 ## A shell beside a session
 

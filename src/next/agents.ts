@@ -120,8 +120,11 @@ export function stepOf({ status, agent: { step, away, machine }, sub }: Node): s
   return what || DOING[step.activity ?? "thinking"] || "Writing";
 }
 
-/** `claude-sonnet-5-6-20260901` as `sonnet-5-6`. */
-export const modelName = (model: string) => model.replace(/^claude-/, "").replace(/-\d{8}$/, "");
+/** `claude-sonnet-5-6-20260901` as `Sonnet 5.6`, and one of another maker as it is. */
+export function modelName(model: string): string {
+  const [, kind, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[.*\])?$/.exec(model) ?? [];
+  return kind ? `${kind[0].toUpperCase()}${kind.slice(1)} ${major}${minor ? `.${minor}` : ""}` : model;
+}
 
 /** 45 s, 12 min, 1 h 5 min. */
 export function span(ms: number): string {

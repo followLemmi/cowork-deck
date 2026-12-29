@@ -29,6 +29,7 @@ pub mod agents;
 mod browse;
 mod budget;
 mod commands;
+mod models;
 mod chat;
 mod claude;
 mod codex;
@@ -136,6 +137,7 @@ struct Shared {
     budget: budget::Budget,
     /// What can be written after a slash.
     commands: commands::Commands,
+    models: Arc<models::Models>,
     /// How large the working copies are, as last measured.
     sizes: running::Sizes,
     /// Which model does what in a session with a pool.
@@ -351,6 +353,7 @@ impl Conversations {
             roles: crate::work::roles::Roles::open(dir.join("roles.json")),
             budget: budget::Budget::open(dir.join("budget.json")),
             commands: commands::Commands::open(dir.join("commands.json")),
+            models: Arc::new(models::Models::open(dir.join("models.json"))),
             sizes: running::Sizes::default(),
             places: machine::Places::default(),
             trees: tree::Trees::open(dir.join("trees.json")),
@@ -624,6 +627,13 @@ impl Conversations {
         let session = session.map(|s| self.get(s)).transpose()?.map(|c| c.session());
         let (kind, data) = self.shared.disk.1.picture(id, session.as_deref()).map_err(failed)?;
         Ok(format!("data:{kind};base64,{}", BASE64.encode(data)))
+    }
+
+    /// The models a person may give a session or a role, where they may at all. May wait
+    /// for the runtime.
+    pub fn models(&self) -> Vec<models::Model> {
+        let runtime = self.shared.runtimes.iter().find(|r| crate::work::roles::choosable(r.id(), None));
+        runtime.map(|r| self.shared.models.get(r.clone())).unwrap_or_default()
     }
 
     /// What can be written after a slash in a session, or in one that is to begin in a
@@ -1585,6 +1595,7 @@ impl Conversation {
         if let Some(found) = link.commands(m) {
             self.shared.commands.note(self.runtime.id(), st.meta.workspace_id.as_deref(), found);
         }
+        let models = link.models(m);
         if let Some(said) = link.limits(m) {
             if self.shared.budget.note(&said, chrono::Utc::now().timestamp_millis()) {
                 (self.shared.listed)();
@@ -1603,6 +1614,10 @@ impl Conversation {
         }
         if before && !log.subagent_running() && !st.turn {
             st.going_on = Some(Instant::now());
+        }
+        // With a server of its own a profile has other ones.
+        if let Some(found) = models.filter(|_| self.head(st).led_by.is_some()) {
+            self.shared.models.note(found);
         }
         self.heed(st, heard);
         // Its text while it is written is not worth a write for every word.
