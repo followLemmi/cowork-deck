@@ -15,6 +15,7 @@ use super::{failed, lock, Beginning, Conversation, Conversations, Listed, Shared
 use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::pool::{Asked, DELETE_COPY, Entry, New, Pool, Question, Report, Stage};
+use crate::work::roles::{self, Role};
 use crate::work::{copy, watch};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -25,7 +26,7 @@ use std::sync::Arc;
 pub const TOOLS: &[&str] = &[
     "mcp__cowork__read_pool", "mcp__cowork__add_tasks", "mcp__cowork__change_task", "mcp__cowork__report_task",
     "mcp__cowork__ask_person", "mcp__cowork__close_question", "mcp__cowork__merging_releases",
-    "mcp__cowork__name_session",
+    "mcp__cowork__name_session", "mcp__cowork__task_failed",
 ];
 
 /// What the agent of a session is told in place of what a chat or a task is.
@@ -44,8 +45,11 @@ pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck.
     - You are told when a task's agent stops. Look at what it did, have it put right with `send_message` what is not right, and see \
     its pull request through its checks and merge, one at a time. Then call `report_task`. The deck \
     deletes the task's working copy and branch once everything in them is merged.\n\
-    - Never make a check pass by weakening or skipping it. After two failed attempts at a task, set it aside with `change_task` \
-    and ask a question that says what was tried. The rest goes on.\n\n\
+    - Never make a check pass by weakening or skipping it. When what a task's agent did is not \
+    right and its own next try would be a second one, say so with `task_failed`: it counts, gives the task to a stronger model, and in the end sets it aside.\n\
+    - `role` says who a task is for: `code` for most, `hard` for what needs a strong model from the start, `gather` for running tests, \
+    measuring and looking things up, which changes nothing that stays. A `review` reads what the task `of` changed. Have what touches money, \
+    stored data or sign-in reviewed, and what is large; the deck lets none of that be merged without it. For the rest say in the report why nobody reviewed it.\n\n\
     Questions go through `ask_person`, never only in your text, since the person reads them in one list. Where a choice is cheap \
     to undo, choose, say what you chose, and go on. Mark as `dear` what is hard to change later. Leave `chose` out only when \
     nothing can be done without the answer. When you find the answer yourself, close the question and say where you found it.\n\n\
@@ -100,11 +104,17 @@ impl Shared {
     pub(super) fn bars_merging(&self, st: &State, line: &str) -> Option<String> {
         let pool = self.pools.get(st.root())?;
         let named = |t: &Entry| {
-            let pull = t.task.as_ref().and_then(|id| self.tasks.get(id).ok()).and_then(|t| t.pull);
-            pull.is_some_and(|p| line.split(|c: char| !c.is_ascii_digit()).any(|w| w == p.number.to_string()))
+            let Some(task) = t.task.as_ref().and_then(|id| self.tasks.get(id).ok()) else { return false };
+            let branch = copy::branch_now(&task.copy).unwrap_or(task.copy.branch);
+            task.pull.is_some_and(|p| line.split(|c: char| !c.is_ascii_digit()).any(|w| w == p.number.to_string()))
+                || line.split(|c: char| c.is_whitespace() || "'\"".contains(c)).any(|w| w == branch)
         };
         let own = |t: &&Entry| t.session.as_ref() == Some(&st.meta.session);
         let task = pool.tasks.iter().find(own).or_else(|| pool.tasks.iter().find(|t| named(t)))?;
+        if let Some(why) = task.risk.as_ref().filter(|_| !pool.reviewed(task.n)) {
+            return Some(format!("Task {} is to be reviewed before it is merged, since {why}. Add a task with the role `review` and `of` {}, \
+                and have put right what it finds.", task.n, task.n));
+        }
         pool.bar(task.n).map(|q| format!("Question {} about this task is not answered, and is dear to change later: “{}” Do not merge \
             before the person has answered. Go on with something else.", q.n, q.text))
     }
@@ -229,6 +239,32 @@ impl Conversation {
                 let q = pools.change(root, |p| p.close(n()?, false, input["how"].as_str()))?;
                 Ok(json!({ "closed": q.n }))
             }
+            "task_failed" => {
+                let tried = text("tried").unwrap_or_default();
+                let (n, times, child) = pools.change(root, |p| {
+                    let n = n()?;
+                    Ok((n, p.failed(n, &tried)?, p.task(n)?.session.clone()))
+                })?;
+                let child = child.and_then(|s| all.get(&s).ok());
+                let next = match times {
+                    1 => "Write to its agent with `send_message` what to do differently.",
+                    2 => {
+                        if let Some(c) = &child {
+                            c.with(|st| {
+                                st.meta.role = Some(Role::Hard);
+                                // The model is said when a process starts, and the next one goes on from here.
+                                if !st.turn { c.end_child(st) }
+                            });
+                        }
+                        "A stronger model takes it from here, with all that was said so far. Write to its agent with `send_message` what to do differently."
+                    }
+                    _ => {
+                        if let Some(c) = &child { c.stop() }
+                        "It is set aside. Ask the person with `ask_person` how to go on, and say what was tried."
+                    }
+                };
+                Ok(json!({ "task": n, "times": times, "next": next }))
+            }
             "report_task" => {
                 let (Some(changed), Some(checked)) = (text("changed"), text("checked")) else {
                     return Err("The person needs to know what changed and how it was checked.".into());
@@ -294,7 +330,7 @@ impl Conversations {
         self.shared.pools.begin(&session).map_err(failed)?;
         let begun = self.begin(Beginning {
             pool: true, title, workspace_id, cwd, work: None, note: None, review: false, words, told: String::new(), origin: None,
-            session: Some(session.clone()), runs: None, automation: None, after: None,
+            session: Some(session.clone()), runs: None, automation: None, role: None, after: None,
         });
         if begun.is_err() {
             self.shared.pools.forget(&session);
@@ -411,9 +447,14 @@ impl Conversations {
         let at_work = |t: &&Entry| t.session.as_ref().and_then(|s| self.get(s).ok()).is_some_and(|c| c.at_work());
         let busy = pool.tasks.iter().filter(at_work).count();
         let free = (limits.changing as usize).saturating_sub(busy);
-        for n in pool.ready().into_iter().take(free) {
+        // A review reads what stands still.
+        let still = |n: &u32| {
+            let of = pool.task(*n).ok().and_then(|t| t.of).and_then(|n| pool.task(n).ok());
+            of.is_none_or(|of| of.session.is_some() && !at_work(&of))
+        };
+        for n in pool.ready().into_iter().filter(still).take(free) {
             let Ok(entry) = pool.task(n) else { continue };
-            let did = self.start_entry(&session, entry);
+            let did = self.start_entry(&session, &pool, entry);
             let _ = self.shared.pools.change(root, |p| {
                 let task = p.task_mut(n)?;
                 match did {
@@ -425,15 +466,23 @@ impl Conversations {
         }
     }
 
-    fn start_entry(&self, session: &Arc<Conversation>, entry: &Entry) -> Result<(String, Option<String>), WireError> {
+    fn start_entry(&self, session: &Arc<Conversation>, pool: &Pool, entry: &Entry) -> Result<(String, Option<String>), WireError> {
         let (sender, origin, workspace) = {
             let st = lock(&session.state);
             let id = st.meta.session.clone();
             (st.sender(), Origin { parent: id.clone(), root: id, depth: 1, above: st.above(), machine: None }, st.meta.workspace_id.clone())
         };
+        if let Some(of) = entry.of {
+            let task = pool.task(of).ok().and_then(|t| t.task.clone()).ok_or_else(|| failed("It has no changes to review."))?;
+            let task = self.shared.tasks.get(&task).map_err(failed)?;
+            let how = format!("{}\n\nEnd with what you found, the serious first: where it is, what is wrong, when it shows, and what to do instead. \
+                If there is nothing, say so.", super::reviews::READS);
+            let reader = self.read_by_another(&task, entry.title.clone(), &how, &entry.brief, (origin, sender), None, Some(Role::Review))?;
+            return Ok((reader.session(), None));
+        }
         let wanted = Wanted::task(&entry.title, format!("{}\n\n{CHILD}", entry.brief));
         let draft = self.shared.drafted_here(workspace.as_deref(), wanted).map_err(failed)?;
-        let child = self.start_for(None, draft, origin, sender)?;
+        let child = self.start_as(None, draft, origin, sender, Some(entry.role))?;
         let work = self.get(&child).ok().and_then(|c| lock(&c.state).meta.work.as_ref().map(|w| w.task.clone()));
         Ok((child, work))
     }
@@ -447,11 +496,30 @@ impl Conversations {
             return;
         }
         let (id, title) = { let st = lock(&child.state); (st.meta.session.clone(), st.meta.title.clone()) };
-        let entry = self.shared.pools.get(&root).and_then(|p| p.of(&id).cloned()).filter(|t| t.stage == Stage::Started);
+        let mut entry = self.shared.pools.get(&root).and_then(|p| p.of(&id).cloned()).filter(|t| t.stage == Stage::Started);
+        if let Some(entry) = &mut entry {
+            let well = lock(&child.state).shown() == SessionState::Done;
+            entry.risk = entry.task.as_ref().and_then(|t| self.shared.tasks.changes(t).ok()).and_then(|c| roles::risk(&c));
+            let _ = self.shared.pools.change(&root, |p| p.task_mut(entry.n).map(|t| {
+                t.risk = entry.risk.clone().or(t.risk.take());
+                // What only looked is over with what it says, and is nothing to look at.
+                if well && matches!(t.role, Role::Review | Role::Gather) {
+                    (t.stage, t.accepted) = (Stage::Done, true);
+                }
+            }));
+        }
         if let (Some(entry), Ok(session)) = (entry, self.get(&root)) {
             let how = child.outcome();
             let said = |k: &str| how[k].as_str().unwrap_or_default().to_string();
-            let text = format!("Task {} has stopped ({}), on the branch {}. Its last message:\n\n{}", entry.n, said("state"), said("branch"), said("last_message"));
+            let last = said("last_message");
+            let text = match entry.of {
+                Some(of) => format!("The review {} of task {of} is over ({}). It says:\n\n{last}", entry.n, said("state")),
+                None => format!("Task {} has stopped ({}), on the branch {}. Its last message:\n\n{last}", entry.n, said("state"), said("branch")),
+            };
+            let text = match &entry.risk {
+                Some(why) if !self.shared.pools.get(&root).is_some_and(|p| p.reviewed(entry.n)) => format!("{text}\n\n(From cowork-deck: have it reviewed before it is merged, since {why}.)"),
+                _ => text,
+            };
             let from = Sender { session: id, title, machine: None };
             let _ = session.receive(Queued { id: ulid::Ulid::generate().to_string(), text, files: Vec::new(), from: Some(from) });
         }
@@ -550,6 +618,8 @@ fn tools() -> Vec<Value> {
                 "title": text("A few words, for the person."),
                 "brief": text("Everything its agent needs to know: it sees nothing of this conversation. What to build, where, and how to tell it is done."),
                 "after": { "type": "array", "items": { "type": "integer" }, "description": "The numbers of the tasks that are to be done first. Those of one call are numbered on from the last in the pool." },
+                "role": { "type": "string", "enum": ["code", "hard", "review", "gather"], "description": "Who it is for. `code` if left out." },
+                "of": { "type": "integer", "description": "For a review: the number of the task whose changes it reads." },
                 "own": { "type": "boolean", "description": "You do it yourself, in this folder. For what is worth a report but not an agent." },
             } },
         } })),
@@ -572,6 +642,9 @@ fn tools() -> Vec<Value> {
         })),
         tool("merging_releases", "Say that what is merged in this project goes to real users by itself. Merging is then put to the person each time.", &["how"], json!({
             "how": text("How you know."),
+        })),
+        tool("task_failed", "Say that what a task's agent did is not right and it has to try again. The first time it goes on, the second time a stronger model takes it, and the third time it is set aside.", &["n", "tried"], json!({
+            "n": number("Its number."), "tried": text("What was tried, and what came of it."),
         })),
         tool("name_session", "Give this session a short name, unless the person has given it one.", &["title"], json!({
             "title": text("Two to five words, in the person's language."),

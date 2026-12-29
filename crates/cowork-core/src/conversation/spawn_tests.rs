@@ -35,6 +35,7 @@ while read -r line; do
       out '{"type":"system","subtype":"init","session_id":"sid"}'
       line=${line##*Its request:}; line=${line##*The message:}
       case "$line" in
+        *"You review the changes"*) say "nothing is wrong"; over ;;
         *"touch the board"*) tool=$(cat "$dir/tool"); input=$(cat "$dir/input"); gate t "$tool" "$input" ;;
         *plan*) [[ "$line" == *wait* ]] && wait=1 || wait=; input=$(cat "$dir/plan"); tool=mcp__cowork__start_sessions; gate p "$tool" "$input" ;;
         *hang*) ;;

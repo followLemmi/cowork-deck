@@ -259,3 +259,58 @@ async fn a_session_names_itself_until_the_person_does() {
     assert!(call(&c, "name_session", json!({ "title": "Prices" })).unwrap_err().contains("Shop"));
     assert_eq!(title(), "Shop");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_risky_change_is_not_merged_before_another_agent_has_read_it() {
+    use crate::work::roles::Role;
+    let (deck, _kept) = two();
+    deck.all.save_rules("a", Rules { merge: Say::Allow, ..Rules::default() }).unwrap();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    assert!(read(&deck, "agent.args").contains("opus"));
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "One", "brief": "b" }] })).unwrap();
+    let one = child(&deck, &c, 1);
+    rest(&one).await;
+    told(&c, "Task 1 has stopped").await;
+    assert_eq!(lock(&one.state).meta.role, Some(Role::Code));
+    let (_, path) = copy_of(&deck, &one);
+    std::fs::create_dir_all(path.join("auth")).unwrap();
+    std::fs::write(path.join("auth/login.js"), "x").unwrap();
+    one.send("go on".into(), false).unwrap();
+    rest(&one).await;
+    told(&c, "have it reviewed before it is merged, since it touches sign-in").await;
+    let branch = crate::work::copy::branch_now(&copy_of(&deck, &one).0).unwrap();
+    let barred = |line: String| { let st = lock(&c.state); c.barred(&st, "Bash", &json!({ "command": line })) };
+    assert!(barred(format!("gh pr merge {branch}")).unwrap().contains("`review`"));
+
+    let add = |task: Value| call(&c, "add_tasks", json!({ "tasks": [task] }));
+    assert!(add(json!({ "title": "R", "brief": "b", "role": "review" })).is_err(), "of what?");
+    add(json!({ "title": "Read it", "brief": "Is it safe?", "role": "review", "of": 1 })).unwrap();
+    let reader = child(&deck, &c, 2);
+    rest(&reader).await;
+    { let st = lock(&reader.state); assert!(st.meta.work.is_none() && st.meta.cwd.starts_with(path.to_str().unwrap())); }
+    told(&c, "The review 2 of task 1 is over (finished)").await;
+    assert_eq!(stage(&deck, &c, 2), Stage::Done);
+    assert_eq!(barred(format!("gh pr merge {branch}")), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_does_not_work_out_goes_to_a_stronger_model_and_then_aside() {
+    use crate::work::roles::Role;
+    let (deck, _kept) = two();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "One", "brief": "b" }] })).unwrap();
+    let one = child(&deck, &c, 1);
+    rest(&one).await;
+    let failed = || call(&c, "task_failed", json!({ "n": 1, "tried": "this" })).unwrap()["next"].as_str().unwrap().to_string();
+    assert!(call(&c, "task_failed", json!({ "n": 1 })).is_err());
+    assert!(failed().contains("differently"));
+    assert!(failed().contains("stronger"));
+    { let st = lock(&one.state); assert!(st.child.is_none() && st.meta.role == Some(Role::Hard)); }
+    one.send("again".into(), false).unwrap();
+    rest(&one).await;
+    assert!(failed().contains("ask_person"));
+    assert_eq!(stage(&deck, &c, 1), Stage::Aside);
+    assert!(call(&c, "task_failed", json!({ "n": 1, "tried": "x" })).is_err());
+}

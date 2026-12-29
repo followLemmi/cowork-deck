@@ -64,6 +64,7 @@ pub struct Launch {
     pub profile: Option<String>,
     /// It is a session with a pool.
     pub pool: bool,
+    pub role: Option<crate::work::roles::Role>,
 }
 
 impl Conversation {
@@ -130,6 +131,10 @@ impl Conversation {
         // What memory has on a message goes with it, where the runtime asks a command first.
         let recall = memory.as_ref().filter(|_| core.listener_port != 0)
             .map(|_| crate::hooks::memory_command(reporter, core.listener_port, &session, ws));
+        let profile = match launch.role {
+            Some(role) => self.shared.roles.get().apply(role, runtime.id(), profile),
+            None => profile,
+        };
         let start = Start {
             reporter,
             cwd: &launch.cwd,

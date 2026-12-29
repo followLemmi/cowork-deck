@@ -401,9 +401,9 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .about, .about label { display: flex; align-items: center; gap: 8px; }
 .about { padding: 2px 8px 6px; color: var(--mid); font-size: 13px; }
 .subagent .about { display: block; padding: 0; font-size: inherit; }
-.about .pick { position: relative; display: flex; align-items: center; }
-.about .pick .icon { position: absolute; right: 7px; width: 12px; transform: rotate(90deg); pointer-events: none; }
-.about select { appearance: none; -webkit-appearance: none; height: 26px; max-width: 320px; padding: 0 25px 0 9px; border-radius: 7px; color: var(--fg); background: var(--hover); font-weight: 500; }
+.about .pick, .settings-row .pick { position: relative; display: flex; align-items: center; }
+.about .pick .icon, .settings-row .pick .icon { position: absolute; right: 7px; width: 12px; transform: rotate(90deg); pointer-events: none; }
+.about select, .settings-row select { appearance: none; -webkit-appearance: none; height: 26px; max-width: 320px; padding: 0 25px 0 9px; border-radius: 7px; color: var(--fg); background: var(--hover); font-weight: 500; }
 .about option { background: var(--raised); }
 
 .row .kind .icon { width: 13px; color: var(--dim); }
