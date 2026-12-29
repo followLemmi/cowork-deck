@@ -174,8 +174,15 @@ since the plan a chat makes of its steps (ADR-0029) has the word already.
 **Favourites** — the list that is always there and is filled by a star: what a person means to
 get to and does not want to forget. An issue in it can have a note and a day to be reminded.
 
-**Session** — in the rebuild, one agent's conversation, in a chat or a task. It is drawn by
-the deck and is not a terminal.
+**Session** — in the rebuild, a conversation in a project with an agent that orchestrates
+(ADR-0035). It is drawn by the deck and is not a terminal. It takes the place of chat and
+task as things a person starts; both words stay until the code of them is gone.
+
+**Pool** — the tasks of one session, added at any time and related or not. The core keeps it,
+and the agent changes it through tools.
+
+**Question** — what an agent wants of the person, kept as a record: *waiting*, *decided* by the
+agent for now, or *closed*. It is not an **approval**, which lets one command go ahead.
 
 **Runtime** — the program an agent runs in, such as Claude Code or Codex. It brings its own
 tools and login; the deck drives it and judges what it does. A project says which may see its
