@@ -41,6 +41,27 @@ pub fn goes_ahead(rules: &Rules, tool: &str, input: &Value, copy: &Path, why: &s
     }
 }
 
+/// Whether it reads this without asking, where the runtime would ask about it.
+pub fn reads(rules: &Rules, tool: &str, input: &Value) -> bool {
+    reads_in(rules, tool, input, std::env::var_os("HOME").as_deref().map(Path::new))
+}
+
+fn reads_in(rules: &Rules, tool: &str, input: &Value, home: Option<&Path>) -> bool {
+    // Under the hidden folders of a home are keys and logins, and in these are none.
+    const PLAIN: &[&str] = &[".claude/skills", ".claude/plugins", ".cargo/registry", ".cargo/git", ".rustup", ".npm", ".nvm", ".cache"];
+    match tool {
+        _ if !rules.trusted => false,
+        "WebFetch" | "WebSearch" => true,
+        _ => read_path(tool, input).map(Path::new).filter(|p| p.is_absolute()).is_some_and(|path| {
+            let (path, Some(home)) = (real(path), home.map(real)) else { return false };
+            // One that has the home in it is all of the home.
+            !home.starts_with(&path) && path.strip_prefix(&home).map_or(true, |inside| {
+                !inside.to_string_lossy().starts_with('.') || PLAIN.iter().any(|p| inside.starts_with(p))
+            })
+        }),
+    }
+}
+
 /// `mcp__telegram__send_message` and `sendMessage` both have `send` in them.
 fn grave(tool: &str) -> bool {
     let name = tool.rsplit("__").next().unwrap_or(tool);
@@ -179,5 +200,22 @@ mod tests {
         for line in ["git reset HEAD a", "git checkout main", "git checkout -b x", "git restore --staged .", "git clean -n", "git stash"] {
             assert!(!throws_away(line), "{line}");
         }
+    }
+
+    #[test]
+    fn a_trusted_project_reads_what_is_no_secret() {
+        let home = Path::new("/home/ann");
+        let reads = |rules: &Rules, tool: &str, input: Value| reads_in(rules, tool, &input, Some(home));
+        for path in ["/w/other/a.rs", "/etc/hosts", "/home/ann/Pictures/a.png", "/home/ann/.claude/skills/a/SKILL.md", "/home/ann/.cargo/registry/src/a.rs"] {
+            assert!(reads(&trusting(), "Read", json!({ "file_path": path })), "{path}");
+            assert!(!reads(&Rules::default(), "Read", json!({ "file_path": path })), "{path}");
+        }
+        for path in ["/home/ann/.ssh/id", "/home/ann/x/../.aws/credentials", "/home/ann/.claude/.credentials.json", "/home/ann/.cargo/credentials.toml", "/home/ann", "/", "a/b"] {
+            assert!(!reads(&trusting(), "Read", json!({ "file_path": path })), "{path}");
+        }
+        assert!(!reads(&trusting(), "Grep", json!({ "pattern": "key", "path": "/home" })));
+        assert!(reads(&trusting(), "WebFetch", json!({ "url": "https://example.com" })));
+        // This is the question itself, and is the person's to answer.
+        assert!(!reads(&trusting(), "AskUserQuestion", json!({})));
     }
 }

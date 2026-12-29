@@ -303,7 +303,8 @@ fn nothing_readable_leaves_the_machine() {
     a.put("shop/Sessions/2026-12/Renaming invoices.md", "The customer is Umbrella\n").put("device.key", "PRIVATE").put("workspaces.json", "{\"path\":\"/home/me\"}");
     a.sync(&server);
     let heard = server.heard.lock().unwrap().clone();
-    for word in ["shop", "Shop", "Facts", "one", "invoices", "Umbrella", "PRIVATE", "/home/me", "desktop", "laptop"] {
+    // Three letters alone turn up in what is encrypted, now and then.
+    for word in ["shop", "Shop", "Facts", "- one", "invoices", "Umbrella", "PRIVATE", "/home/me", "desktop", "laptop"] {
         assert!(!heard.contains(word), "{word} was sent");
     }
     let state = &a.member.state;

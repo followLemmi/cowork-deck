@@ -126,10 +126,22 @@ impl Conversations {
         Ok(self.shared.rules.read(workspace_id, &self.shared.profiles.book().profiles))
     }
 
-    /// Save a workspace's rules. They hold from the next thing an agent does.
+    /// Save a workspace's rules. They hold from the next thing an agent does, and what
+    /// was asked about under the old ones and is not under these goes ahead.
     pub fn save_rules(&self, workspace_id: &str, rules: crate::work::rules::Rules) -> Result<crate::work::rules::Read, WireError> {
         self.folder(workspace_id)?;
+        // Not those the runtime asks though we do not: the rules are not what those are about.
+        let asked: Vec<_> = self.each().into_iter().flat_map(|c| {
+            let ids = c.asked(false);
+            ids.into_iter().map(move |id| (c.clone(), id))
+        }).collect();
         self.shared.rules.save(workspace_id, rules).map_err(failed)?;
+        for (c, id) in asked {
+            if c.asked(true).contains(&id) {
+                // It may have been answered meanwhile, which is as good.
+                let _ = c.answer(&id, super::Reply { allow: true, ..Default::default() });
+            }
+        }
         Ok(self.shared.rules.read(workspace_id, &self.shared.profiles.book().profiles))
     }
 
