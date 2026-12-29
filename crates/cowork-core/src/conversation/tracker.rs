@@ -282,7 +282,11 @@ impl Conversation {
         self.agreed(&wanted)?;
         let Change::Create(new) = wanted else { return Err("This is not an issue.".into()) };
         let card = self.shared.core.tasks_file(&self.tracked()?, new.title.trim(), &new.body, &self.session())?;
-        // Some trackers do not say what they called it.
+        // GitHub does not say what it called it: the newest of that title is the one.
+        let card = if card.id.is_empty() {
+            let listed = self.shared.core.tasks_list(self.tracked()?, Some(PAGE)).unwrap_or_default();
+            listed.into_iter().filter(|l| l.title == card.title).max_by_key(|l| l.id.parse::<u64>().unwrap_or(0)).unwrap_or(card)
+        } else { card };
         if card.id.is_empty() {
             return Ok(json!({ "created": { "title": card.title }, "note": "Its id is in list_issues." }));
         }

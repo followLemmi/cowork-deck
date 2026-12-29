@@ -397,3 +397,24 @@ async fn a_picture_is_seen_where_it_is_shown_after_its_file_is_gone() {
     assert_eq!(picture.about, "After");
     assert_eq!(deck.all.picture(&picture.file.id, Some(&c.session())).unwrap(), "data:image/gif;base64,R0lG");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_that_has_an_issue_names_it_in_its_pull_request() {
+    let (deck, _kept) = two();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    let one = |issue: &str| json!({ "tasks": [{ "title": "One", "brief": "do one", "issue": issue }] });
+    for bad in ["#12", "https://github.com/o/r/pull/12", "https://github.com/o/r/milestone/2"] {
+        assert!(call(&c, "add_tasks", one(bad)).unwrap_err().contains("whole address"), "{bad}");
+    }
+    call(&c, "add_tasks", one("https://github.com/o/r/issues/12")).unwrap();
+    let agent = child(&deck, &c, 1);
+    assert!(rest(&agent).await[0].contains("Write `Closes o/r#12`"));
+    let task = lock(&agent.state).meta.work.as_ref().unwrap().task.clone();
+    let issue = deck.all.shared.tasks.get(&task).unwrap().issue.unwrap();
+    assert_eq!((issue.id.as_str(), issue.url.as_deref()), ("12", Some("https://github.com/o/r/issues/12")));
+    // In Jira it is the branch that names it.
+    call(&c, "add_tasks", one("https://acme.atlassian.net/browse/SHOP-7")).unwrap();
+    let said = rest(&child(&deck, &c, 2)).await[0].clone();
+    assert!(said.contains("Keep SHOP-7 in the branch's name") && !said.contains("Closes"), "{said}");
+}

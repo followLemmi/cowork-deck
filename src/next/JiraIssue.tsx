@@ -35,7 +35,7 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
   /** Begin the work of it, or go to what was begun. */
   work?: (card: JiraCard) => { word: string; go: () => void };
   /** Choose some of these to start together, if there are any to start. */
-  several?: (cards: JiraCard[], of: string) => (() => void) | null;
+  several?: (cards: JiraCard[], of: string) => { word: string; go: () => void } | null;
   /** Make a part of it. */
   add: (card: JiraCard) => void;
 }) {
@@ -199,7 +199,7 @@ export function JiraIssue({ called, deck, account, id, now, show, back, turn, ch
             : issue.body ? <Described text={issue.body} html={tracker === "GitHub"} /> : <p className="dim">It has no description.</p>}
           {parts.length > 0 && (
             <section>
-              <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span>{begins && <Button className="h3-act" onClick={begins}>Start several</Button>}</h3>
+              <h3>Parts <span className="dim">{parts.filter((p) => p.state.done).length} of {parts.length} done</span>{begins && <Button className="h3-act" onClick={begins.go}>{begins.word}</Button>}</h3>
               <Outline deck={deck} account={at} site={account.site} of={id} cards={parts} project={card.project} turn={turn} show={show} work={work} label={`Parts of ${id}`} />
             </section>
           )}
