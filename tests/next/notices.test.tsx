@@ -123,13 +123,12 @@ it("keeps to what was chosen in the settings", async () => {
 });
 
 it("knows what is news", () => {
-  const s = (status: Session["status"], agent: number | null = null) => ({ status, agent }) as Session;
+  const s = (status: Session["status"]) => ({ status }) as Session;
   expect(news("working", s("finished"), "all")).toBe("Finished");
   expect(news("working", s("inReview"), "all")).toBe("Finished");
   expect(news("needsYou", s("finished"), "all")).toBeNull();
-  expect(news("working", s("finished", 2), "all")).toBeNull();
   expect(news("working", { ...s("failed"), review: true }, "all")).toBeNull();
-  expect(news("working", s("needsYou", 2), "needed")).toBe("Needs your answer");
+  expect(news("working", s("needsYou"), "needed")).toBe("Needs your answer");
   expect(news("working", s("finished"), "needed")).toBeNull();
   expect(news("failed", s("failed"), "all")).toBeNull();
   expect(news(undefined, s("failed"), "all")).toBe("Stopped with an error");

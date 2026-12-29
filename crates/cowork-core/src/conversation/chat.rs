@@ -21,10 +21,9 @@ pub enum Verdict {
     No(&'static str),
 }
 
-const NO_COMMAND: &str = "This is a chat: it reads and changes nothing. Use plain commands that only read, \
-    without command substitution, redirection or scripts, or tell the person that this needs a task.";
-const NO_TOOL: &str = "This is a chat: it changes nothing. Describe the change instead, or tell the person \
-    that this needs a task.";
+const NO_COMMAND: &str = "This session only reads and changes nothing. Use plain commands that only read, \
+    without command substitution, redirection or scripts, or say what is to be changed.";
+const NO_TOOL: &str = "This session only reads and changes nothing. Describe the change instead.";
 
 /// Tools that read, or keep notes for the agent alone.
 const READING: &[&str] = &[

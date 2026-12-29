@@ -58,9 +58,6 @@ pub struct Launch {
     pub cwd: String,
     pub resume: Option<String>,
     pub task: Option<String>,
-    /// The copy of the task it works in, and which of its agents it is.
-    pub copy: String,
-    pub agent: Option<u32>,
     pub profile: Option<String>,
     /// It is a session with a pool.
     pub pool: bool,
@@ -101,15 +98,14 @@ impl Conversation {
         if let Some(id) = &launch.task {
             self.copying(&launch, true);
             let recipe = ws.and_then(|ws| self.shared.recipes.get(ws));
-            let taken = self.shared.tasks.take_up(id, &env, recipe.as_ref(), &launch.copy)?;
+            let taken = self.shared.tasks.take_up(id, &env, recipe.as_ref())?;
             if let Some(text) = taken.note {
                 self.with(|st| self.log(st).push(None, Body::Note { text }));
                 (self.shared.listed)();
             }
             self.copying(&launch, false);
             env = crate::work::with_port(&env, taken.port);
-            let reviewed = ws.is_some_and(|ws| !self.shared.reviews.get(ws).is_empty());
-            task = Some(instructions::task_prompt(recipe.as_ref(), taken.port, taken.agent, launch.agent, reviewed));
+            task = Some(instructions::task_prompt(recipe.as_ref(), taken.port, taken.agent));
         }
         if launch.pool {
             task = Some(super::pool::SESSION.to_string());

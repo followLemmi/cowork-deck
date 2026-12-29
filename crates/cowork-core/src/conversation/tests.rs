@@ -181,10 +181,8 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         runtimes: super::runtime::all(),
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
-        goals: crate::work::goals::Goals::open(dir.join("goals")),
         pools: crate::work::pool::Pools::open(dir.join("pools")),
         folders: Mutex::default(),
-        queues: crate::work::queues::Queues::open(dir.join("queues.json")),
         advancing: Mutex::new(()),
         tidying: Mutex::new(()),
         moving: Mutex::new(()),
@@ -200,7 +198,6 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         all: OnceLock::new(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         rules: crate::work::rules::AllRules::open(dir.join("rules")),
-        reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
         profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
         browsers: crate::browser::Browsers::open(dir.join("browser"), |_| {}),
         copies: super::talks::Copies::default(),
@@ -218,6 +215,32 @@ pub(super) fn deck() -> Deck {
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
     let (all, heard) = open(dir.path());
     Deck { all, heard, dir }
+}
+
+/// The way an automation begins them, without one.
+impl Conversations {
+    pub(crate) fn start(&self, workspace_id: Option<String>, words: Words) -> Result<Listed, WireError> {
+        let words = self.shared.something(words, None)?;
+        let cwd = match &workspace_id {
+            None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
+            Some(id) => self.folder(id)?,
+        };
+        self.shared.may_run(workspace_id.as_deref())?;
+        self.begin(Beginning { title: self.shared.title_of(&words), workspace_id, cwd, words, ..Beginning::default() })
+    }
+
+    /// `issue` is what it is called and its address, if it has one on the web.
+    pub(crate) fn start_task(&self, workspace_id: &str, issue: Option<(&str, &str)>, words: Words) -> Result<Listed, WireError> {
+        self.shared.may_run(Some(workspace_id))?;
+        let title = self.shared.title_of(&words);
+        let task = self.shared.tasks.add(title.clone(), workspace_id.into(), Path::new(&self.folder(workspace_id)?)).map_err(failed)?;
+        if let Some((id, url)) = issue {
+            let url = url.starts_with("https://").then(|| url.to_string());
+            self.shared.tasks.link_issue(&task.id, crate::work::Issue { id: id.into(), title: "The pill blinks".into(), url }).map_err(failed)?;
+        }
+        let work = Some(Work { task: task.id, copy: task.copy.path.clone() });
+        self.begin(Beginning { title, workspace_id: Some(workspace_id.into()), cwd: task.copy.folder(), work, words, ..Beginning::default() })
+    }
 }
 
 impl Deck {
@@ -392,7 +415,7 @@ async fn an_unused_process_goes_and_the_next_message_resumes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_session_of_the_terminal_window_goes_on_as_a_chat() {
+async fn a_session_of_the_terminal_window_goes_on_here() {
     let (deck, _dir, shop) = Deck::with_project();
     let store = |f: &dyn Fn(&crate::store::Store)| f(&deck.all.shared.core.store());
     let entry = |id: &str, more: serde_json::Value| {
@@ -522,9 +545,8 @@ impl Deck {
         (deck, dir, shop)
     }
 
-    fn task(&self, chat: Option<&str>, text: &str) -> (Arc<Conversation>, crate::work::Task) {
-        let workspace = chat.is_none().then(|| "w".to_string());
-        let listed = self.all.start_task(workspace, chat.map(String::from), None, text.into()).unwrap();
+    fn task(&self, text: &str) -> (Arc<Conversation>, crate::work::Task) {
+        let listed = self.all.start_task("w", None, text.into()).unwrap();
         let task = self.all.tasks().into_iter().find(|t| Some(&t.id) == listed.task.as_ref()).unwrap();
         (self.all.get(&listed.session).unwrap(), task)
     }
@@ -537,7 +559,7 @@ impl Deck {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_works_in_its_own_copy_and_asks_before_it_leaves_it() {
     let (deck, _dir, shop) = Deck::with_project();
-    let (c, task) = deck.task(None, "where am I");
+    let (c, task) = deck.task("where am I");
     let all = rest(&c).await;
     assert!(all[1].contains("its own copy") || all[0].contains("its own copy"), "{all:?}");
     assert_eq!(all.last().unwrap(), "where-am-i");
@@ -563,37 +585,34 @@ async fn a_task_works_in_its_own_copy_and_asks_before_it_leaves_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_saved_recipe_makes_a_copy_ready_and_checks_it() {
+async fn a_saved_recipe_makes_a_copy_ready() {
     let (deck, _dir, shop) = Deck::with_project();
     std::fs::write(shop.join("Makefile"), "test:\n\ttrue\n").unwrap();
     let draft = deck.all.recipe("w").unwrap();
     assert!(!draft.saved && draft.recipe.checks == ["make test"], "{draft:?}");
 
     // A draft is not run.
-    let (c, task) = deck.task(None, "unready");
+    let (c, task) = deck.task("unready");
     rest(&c).await;
     assert!(!Path::new(&task.copy.folder()).join("ready").exists());
 
     let recipe = Recipe { setup: vec!["touch ready; exit 4".into()], checks: vec!["test -f ready".into()], ..draft.recipe };
     deck.all.save_recipe("w", Some(recipe.clone())).unwrap();
     assert!(deck.all.recipe("w").unwrap().saved);
-    let (c, task) = deck.task(None, "ready");
+    let (c, task) = deck.task("ready");
     let said = rest(&c).await;
     assert!(Path::new(&task.copy.folder()).join("ready").exists());
     assert!(said.iter().any(|s| s.contains("Setup stopped at `touch ready; exit 4`")), "{said:?}");
     assert!(deck.starts().last().unwrap().contains("ended with 4"), "the agent is told");
     assert!(deck.starts().last().unwrap().contains("`test -f ready`"));
 
-    let all = deck.all.clone();
-    let checked = tokio::task::spawn_blocking(move || all.check_task(&task.id)).await.unwrap().unwrap();
-    assert!(checked.ran[0].ok);
     assert!(deck.all.save_recipe("nowhere", Some(recipe)).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_is_followed_without_a_model_and_merged_is_done() {
     let (deck, _dir, shop) = Deck::with_project();
-    let (c, task) = deck.task(None, "where am I");
+    let (c, task) = deck.task("where am I");
     rest(&c).await;
     let pr = |state: &str, conclusion: &str, comments: usize| {
         let comments: Vec<_> = (0..comments).map(|_| serde_json::json!({ "author": { "login": "ann" } })).collect();
@@ -643,49 +662,9 @@ async fn a_pull_request_is_followed_without_a_model_and_merged_is_done() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_agents_end_in_one_branch_and_a_conflict_is_settled_by_the_one_whose_work_it_is() {
-    let (deck, _dir, shop) = Deck::with_project();
-    std::fs::write(shop.join("shared.txt"), "first\n").unwrap();
-    crate::work::copy::tests::commit(&shop, "shared");
-    let (main, task) = deck.task(None, "plain");
-    rest(&main).await;
-    let listed = deck.all.add_agent(&task.id, "write-beta".into()).unwrap();
-    assert_eq!(listed.agent, Some(2));
-    let second = deck.all.get(&listed.session).unwrap();
-    rest(&second).await;
-    assert!(deck.starts().last().unwrap().contains("You are agent 2"));
-    let helper = deck.all.tasks()[0].helpers[0].clone();
-    assert!(helper.copy.path.ends_with("shop-tasks/plain-agent-2"), "{helper:?}");
-
-    // Brought in when an agent stops, by git.
-    let merged = until(&main, "agent 2's work", |_, all| all.iter().any(|s| s.contains("Merge"))).await;
-    assert!(merged.iter().any(|s| s.contains("agent: 2") && s.contains("beta.txt") && s.contains("commit: Some")), "{merged:?}");
-    let copy = std::path::PathBuf::from(&task.copy.path);
-    assert_eq!(std::fs::read_to_string(copy.join("beta.txt")).unwrap(), "beta\n");
-    let told = deck.told().lines().count();
-
-    // Both change the same file: agent 2 is told, and settles it.
-    main.send("write-alpha".into(), false).unwrap();
-    rest(&main).await;
-    second.send("write-gamma".into(), false).unwrap();
-    let settled = until(&main, "the conflict to be settled", |_, all| all.iter().any(|s| s.contains("settled: Some"))).await;
-    assert!(settled.iter().any(|s| s.contains("conflict: Some") && s.contains("shared.txt") && s.contains("<<<<<<<")), "{settled:?}");
-    assert!(settled.iter().any(|s| s.contains("+both")), "{settled:?}");
-    assert_eq!(std::fs::read_to_string(copy.join("shared.txt")).unwrap(), "both\n");
-    // Agent 2 heard of it once, the first agent not at all.
-    assert_eq!(deck.told().lines().skip(told).filter(|l| l.contains("conflict")).count(), 1);
-
-    let all = deck.all.clone();
-    tokio::task::spawn_blocking(move || all.finish_task(&task.id)).await.unwrap().unwrap();
-    assert!(!std::path::Path::new(&helper.copy.path).exists());
-    let branches = crate::work::copy::tests::run(&shop, &["branch", "--format=%(refname:short)"]);
-    assert!(!branches.contains("plain-agent-2"), "all of it is in the task's branch: {branches}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_task_at_work_is_not_finished_but_can_be_removed() {
     let (deck, _dir, shop) = Deck::with_project();
-    let (c, task) = deck.task(None, "hang");
+    let (c, task) = deck.task("hang");
     until(&c, "the turn", |h, _| h.activity == Some(Activity::Thinking)).await;
     let all = deck.all.clone();
     tokio::task::spawn_blocking(move || {
@@ -696,185 +675,6 @@ async fn a_task_at_work_is_not_finished_but_can_be_removed() {
         all.remove_task(&task.id, true).unwrap();
         assert!(all.list().is_empty() && all.tasks().is_empty() && !shop.with_file_name("shop-tasks").exists());
     }).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_task_out_of_a_chat_is_told_what_was_said() {
-    let (deck, _dir, _shop) = Deck::with_project();
-    let listed = deck.all.start(Some("w".into()), "Paint it green".into()).unwrap();
-    let chat = deck.all.get(&listed.session).unwrap();
-    rest(&chat).await;
-    let (c, task) = deck.task(Some(&listed.session), "Go ahead");
-    let all = rest(&c).await;
-    assert_eq!(all[..2], ["(Goes on from the chat “Paint it green”.)", "> Go ahead"]);
-    assert_eq!((task.title.as_str(), task.chat.as_deref()), ("Paint it green", Some(listed.session.as_str())));
-    let told = deck.told();
-    let last = told.lines().last().unwrap();
-    assert!(last.contains("The person: Paint it green") && last.contains("The agent: hello") && last.contains("Go ahead"), "{last}");
-    c.send("more".into(), false).unwrap();
-    rest(&c).await;
-    assert!(!deck.told().lines().last().unwrap().contains("green"), "once is enough");
-    assert!(deck.all.start_task(None, Some(c.session()), None, "x".into()).is_err(), "it is one already");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_task_from_an_issue_is_named_after_it_and_told_what_it_says() {
-    let (deck, dir, shop) = Deck::with_project();
-    let cards = dir.path().join("cards");
-    std::fs::create_dir(&cards).unwrap();
-    let ws = serde_json::from_value(serde_json::json!({
-        "id": "w", "name": "Shop", "path": shop, "color": "#fff",
-        "tracker": { "providers": [{ "type": "fs", "root": { "kind": "path", "path": cards } }], "version": 3 },
-    })).unwrap();
-    deck.all.shared.core.save_workspace(ws).unwrap();
-    let draft = crate::core::tracker::TaskDraftInput {
-        title: "Checkout drops the coupon".into(),
-        kind: crate::tasks::board::KindId("task".into()),
-        body: "Steps: add a coupon, then pay.".into(),
-    };
-    let card = deck.all.shared.core.tasks_create("w".into(), draft).unwrap();
-    let issues = deck.all.issues("w").unwrap();
-    assert_eq!(issues.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Checkout drops the coupon"]);
-
-    let all = deck.all.clone();
-    let none = tokio::task::spawn_blocking(move || all.start_task(Some("w".into()), None, Some("no-such-card".into()), "x".into())).await.unwrap();
-    assert!(none.is_err() && deck.all.tasks().is_empty(), "a card that cannot be read leaves nothing behind");
-
-    let all = deck.all.clone();
-    let id = card.id.clone();
-    let listed = tokio::task::spawn_blocking(move || all.start_task(Some("w".into()), None, Some(id), "Fix it".into())).await.unwrap().unwrap();
-    let c = deck.all.get(&listed.session).unwrap();
-    let said = rest(&c).await;
-    assert_eq!(said[0], format!("(The work of issue {}.)", card.id));
-    let task = deck.all.tasks().into_iter().next().unwrap();
-    assert_eq!(task.title, "Checkout drops the coupon");
-    let issue = task.issue.unwrap();
-    assert_eq!((issue.id, issue.title.as_str(), issue.url), (card.id.clone(), "Checkout drops the coupon", None));
-    let told = deck.told();
-    assert!(told.contains("Steps: add a coupon, then pay.") && told.contains("Fix it"), "{told}");
-    assert!(!told.contains("Closes #"), "only an issue on GitHub is closed by a pull request: {told}");
-}
-
-/// The person picked it on the Jira page, so it need not be of the workspace's tracker.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_task_begins_from_a_jira_issue_of_a_project_no_workspace_is_bound_to() {
-    let (deck, _dir, shop) = Deck::with_project();
-    let ws = serde_json::from_value(serde_json::json!({ "id": "w", "name": "Shop", "path": shop, "color": "#fff" })).unwrap();
-    deck.all.shared.core.save_workspace(ws).unwrap();
-    let site = crate::jira::tests::FakeJira::start();
-    let all = deck.all.clone();
-    let (none, listed, code) = tokio::task::spawn_blocking(move || {
-        let jira = &all.shared.core.jira;
-        let account = jira.connect(&site.site, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
-        let start = |key: &str| all.start_task_from(Some("w".into()), None, Some(key.into()), Some(account.clone()), "Close it".into());
-        let none = start("BANK-7").is_err() && jira.code_of(&account, "BANK").unwrap().is_none();
-        (none, start("BANK-1").unwrap(), jira.code_of(&account, "BANK").unwrap())
-    }).await.unwrap();
-    assert!(none, "one that cannot be read begins nothing and is not remembered");
-    assert_eq!(code.as_deref(), Some("w"));
-    rest(&deck.all.get(&listed.session).unwrap()).await;
-    let issue = deck.all.tasks().remove(0).issue.unwrap();
-    assert_eq!((issue.id.as_str(), issue.title.as_str()), ("BANK-1", "The vault is open"));
-    assert!(issue.url.unwrap().ends_with("/browse/BANK-1"));
-    assert!(deck.told().contains("It says **why**."));
-}
-
-/// ADR-0030: what the parts are part of is a goal, whatever projects they are in.
-#[tokio::test(flavor = "multi_thread")]
-async fn parts_of_one_item_are_gathered_under_it_once_they_are_begun() {
-    let (deck, _dir, shop) = Deck::with_project();
-    let ws = serde_json::from_value(serde_json::json!({ "id": "w", "name": "Shop", "path": shop, "color": "#fff" })).unwrap();
-    deck.all.shared.core.save_workspace(ws).unwrap();
-    let site = crate::jira::tests::FakeJira::start();
-    site.part_of("BANK-1", "SHOP-1", "The pill blinks");
-    let all = deck.all.clone();
-    let begun = tokio::task::spawn_blocking(move || {
-        let account = all.shared.core.jira.connect(&site.site, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
-        let start = |key: &str| all.start_task_from(Some("w".into()), None, Some(key.into()), Some(account.clone()), "Do it".into()).unwrap();
-        // The whole of it, which is no goal by itself, and then a part.
-        let whole = start("SHOP-1");
-        assert!(all.goals().is_empty());
-        let part = start("BANK-1");
-        let goal = all.goals().remove(0);
-        assert_eq!((all.goals().len(), goal.title.as_str(), goal.tasks.len()), (1, "The pill blinks", 2));
-        let item = goal.item.unwrap();
-        assert_eq!((item.key.as_str(), item.url.ends_with("/browse/SHOP-1")), ("SHOP-1", true));
-        assert!(all.tasks().iter().all(|t| t.goal.as_deref() == Some(goal.id.as_str())));
-        let other = start("SHOP-2");
-        assert_eq!(all.tasks().iter().filter(|t| t.goal.is_none()).count(), 1, "one that is part of nothing is on its own");
-        [whole, part, other]
-    }).await.unwrap();
-    for one in begun {
-        rest(&deck.all.get(&one.session).unwrap()).await;
-    }
-}
-
-/// ADR-0030: several parts with one action, no more at once than was asked for, and
-/// none before what blocks it is merged.
-#[tokio::test(flavor = "multi_thread")]
-async fn parts_started_together_begin_one_after_another() {
-    let (deck, _dir, shop) = Deck::with_project();
-    let ws = serde_json::from_value(serde_json::json!({ "id": "w", "name": "Shop", "path": shop, "color": "#fff" })).unwrap();
-    deck.all.shared.core.save_workspace(ws).unwrap();
-    let site = crate::jira::tests::FakeJira::start();
-    let keys = ["SHOP-11", "SHOP-12", "SHOP-13", "SHOP-14", "SHOP-15"];
-    for key in keys {
-        site.has(key, &format!("Part {key}"));
-        site.part_of(key, "SHOP-1", "The pill blinks");
-    }
-    site.blocked("SHOP-12", &["SHOP-11"]);
-    let connect = { let (all, at) = (deck.all.clone(), site.site.clone()); move || all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id };
-    let account = tokio::task::spawn_blocking(connect).await.unwrap();
-    let start = |keys: &[&str], at_once: usize| {
-        let (all, account) = (deck.all.clone(), account.clone());
-        let parts = keys.iter().map(|k| super::queue::Part { account: account.clone(), issue: k.to_string(), workspace_id: "w".into() }).collect();
-        tokio::task::spawn_blocking(move || all.start_parts(parts, at_once, None))
-    };
-    let advance = || { let all = deck.all.clone(); tokio::task::spawn_blocking(move || all.advance_goals()) };
-    let waiting = || deck.all.tasks().iter().filter(|t| t.planned.is_some()).map(|t| t.issue.as_ref().unwrap().id.clone()).collect::<Vec<_>>();
-    let pull = |state: &str| serde_json::from_value::<crate::work::watch::Pull>(serde_json::json!({
-        "number": 1, "url": "u", "state": state, "checks": { "kind": "passed", "total": 1 }, "head": "h", "conflicts": false, "heard": 0,
-    })).unwrap();
-
-    assert!(start(&["SHOP-11", "SHOP-404"], 1).await.unwrap().is_err());
-    assert!(start(&["SHOP-11"], 4).await.unwrap().is_err());
-    assert!(deck.all.tasks().is_empty() && deck.all.queues().is_empty(), "all of them or none");
-
-    let made = start(&keys, 2).await.unwrap().unwrap();
-    let ids: Vec<String> = made.tasks.iter().map(|t| t.id.clone()).collect();
-    assert_eq!(waiting(), ["SHOP-12", "SHOP-14", "SHOP-15"], "two at once, and the blocked one is passed over");
-    assert_eq!(deck.all.goals()[0].tasks.len(), 5);
-    assert!(start(&["SHOP-14"], 1).await.unwrap().is_err(), "it is planned already");
-    advance().await.unwrap();
-    assert_eq!(waiting().len(), 3, "nor does its goal start more");
-
-    let begun = deck.all.list().into_iter().find(|l| l.task.as_ref() == Some(&ids[0])).unwrap();
-    rest(&deck.all.get(&begun.session).unwrap()).await;
-    let told = deck.told();
-    assert!(told.contains("<goal>") && told.contains("It says **why**.") && told.contains("- [To Do] SHOP-14 Part SHOP-14"), "{told}");
-
-    deck.all.shared.tasks.seen(&ids[0], pull("OPEN"), None).unwrap();
-    advance().await.unwrap();
-    assert_eq!(waiting(), ["SHOP-12", "SHOP-15"], "what blocks it is only in review");
-    // Written down, so that the next daemon goes on with it.
-    let again = crate::work::queues::Queues::open(deck.dir.path().join("queues.json")).list();
-    assert_eq!((again.len(), again[0].at_once, again[0].tasks.len()), (1, 2, 5));
-
-    let all = deck.all.clone();
-    let out = ids[4].clone();
-    tokio::task::spawn_blocking(move || all.remove_task(&out, false)).await.unwrap().unwrap();
-    assert_eq!(deck.all.queues()[0].tasks.len(), 4, "one can be taken out");
-
-    let change = |held: Option<bool>| { let (all, id) = (deck.all.clone(), made.queue.clone()); tokio::task::spawn_blocking(move || all.change_queue(&id, held, None)) };
-    change(Some(true)).await.unwrap().unwrap();
-    deck.all.shared.tasks.seen(&ids[0], pull("MERGED"), None).unwrap();
-    deck.all.shared.tasks.seen(&ids[2], pull("OPEN"), None).unwrap();
-    advance().await.unwrap();
-    assert_eq!(waiting(), ["SHOP-12"], "a paused queue waits for the person");
-    change(Some(false)).await.unwrap().unwrap();
-    assert!(waiting().is_empty());
-    advance().await.unwrap();
-    assert!(deck.all.queues().is_empty(), "nothing is left to begin");
 }
 
 /// #586: its state is right at every point, nothing moves before a person said how, and
@@ -888,16 +688,14 @@ async fn an_issue_follows_the_work_on_it_where_its_project_says_how() {
     let at = site.site.clone();
     let (account, begun) = tokio::task::spawn_blocking(move || {
         let account = all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
-        let begun = all.start_task_from(Some("w".into()), None, Some("SHOP-1".into()), Some(account.clone()), "Do it".into()).unwrap();
+        let begun = all.start_task("w", Some(("SHOP-1", &format!("https://{at}/browse/SHOP-1"))), "Do it".into()).unwrap();
         all.move_issues();
         (account, begun)
     }).await.unwrap();
     assert_eq!(site.state_of("SHOP-1"), "To Do", "nobody said it may move");
     let task = deck.all.tasks().remove(0);
-    assert_eq!(task.copy.branch, "SHOP-1-the-pill-blinks");
     let c = deck.all.get(&begun.session).unwrap();
     rest(&c).await;
-    assert!(deck.told().contains("Keep SHOP-1 in the branch's name") && !deck.told().contains("do not move it yourself"));
 
     let look = |state: Option<&str>| {
         if let Some(state) = state {
@@ -930,27 +728,11 @@ async fn an_issue_follows_the_work_on_it_where_its_project_says_how() {
     assert!(said.iter().any(|s| s.contains("SHOP-1 is now In Review in Jira.")));
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn issues_can_be_talked_about_before_any_work() {
-    let (deck, _dir, _shop) = Deck::with_project();
-    let site = crate::jira::tests::FakeJira::start();
-    let all = deck.all.clone();
-    let listed = tokio::task::spawn_blocking(move || {
-        let account = all.shared.core.jira.connect(&site.site, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
-        let about = ["SHOP-1", "BANK-1"].map(|issue| super::queue::About { account: account.clone(), issue: issue.into() });
-        all.start_about(Some("w".into()), about.into(), "Which first?".into()).unwrap()
-    }).await.unwrap();
-    assert_eq!((listed.title.as_str(), listed.task.is_none(), deck.all.tasks().len()), ("The pill blinks and 1 more", true, 0));
-    rest(&deck.all.get(&listed.session).unwrap()).await;
-    let told = deck.told();
-    assert!(told.contains("wants to talk about an issue") && told.contains("The vault is open") && told.contains("Which first?"), "{told}");
-}
-
 /// What was said to an agent that did not start is not lost on the next one.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_was_not_heard_is_told_again() {
     let (deck, _dir, shop) = Deck::with_project();
-    let (c, task) = deck.task(None, "one");
+    let (c, task) = deck.task("one");
     rest(&c).await;
     let all = deck.all.clone();
     tokio::task::spawn_blocking(move || all.finish_task(&task.id)).await.unwrap().unwrap();
@@ -966,158 +748,14 @@ async fn what_was_not_heard_is_told_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_plan_makes_a_goal_of_planned_tasks_and_each_begins_from_its_issue() {
-    let (deck, dir, shop) = Deck::with_project();
-    let cards = dir.path().join("cards");
-    std::fs::create_dir(&cards).unwrap();
-    let ws = serde_json::from_value(serde_json::json!({
-        "id": "w", "name": "Shop", "path": shop, "color": "#fff",
-        "tracker": { "providers": [{ "type": "fs", "root": { "kind": "path", "path": cards } }], "version": 3 },
-    })).unwrap();
-    deck.all.shared.core.save_workspace(ws).unwrap();
-    let listed = deck.all.start(Some("w".into()), "Refunds".into()).unwrap();
-    let chat = deck.all.get(&listed.session).unwrap();
-    rest(&chat).await;
-    let plan = |after: Vec<usize>| serde_json::from_value::<super::plan::Plan>(serde_json::json!({
-        "title": " Refunds ",
-        "tasks": [
-            { "title": "Store refunds", "brief": "A table for them. Done when a migration adds it." },
-            { "title": "Refund button", "brief": "In the order page.", "after": after },
-        ],
-    })).unwrap();
-    assert!(deck.all.create_plan(&listed.session, plan(vec![1])).is_err(), "a task waits only for one before it");
-    assert!(deck.all.tasks().is_empty());
-
-    let all = deck.all.clone();
-    let session = listed.session.clone();
-    let made = tokio::task::spawn_blocking(move || all.create_plan(&session, plan(vec![0]))).await.unwrap().unwrap();
-    assert_eq!((made.goal.title.as_str(), made.note.as_deref()), ("Refunds", None));
-    let (one, two) = (&made.tasks[0], &made.tasks[1]);
-    assert_eq!(made.goal.tasks, [one.id.clone(), two.id.clone()]);
-    assert_eq!(two.planned.as_ref().unwrap().after, std::slice::from_ref(&one.id));
-    assert_eq!((one.goal.as_deref(), one.chat.as_deref()), (Some(made.goal.id.as_str()), Some(listed.session.as_str())));
-    assert_eq!(one.issue.as_ref().unwrap().title, "Store refunds");
-    assert!(deck.all.issues("w").unwrap().iter().any(|i| i.title == "Refund button"), "each has its issue");
-    assert!(deck.all.list().iter().all(|l| l.task.is_none()), "nothing began");
-    assert_eq!(deck.all.goals().len(), 1);
-
-    let all = deck.all.clone();
-    let id = two.id.clone();
-    let begun = tokio::task::spawn_blocking(move || all.start_planned(&id, None)).await.unwrap().unwrap();
-    let c = deck.all.get(&begun.session).unwrap();
-    let said = rest(&c).await;
-    assert!(said[0].contains("planned in the goal “Refunds”"), "{said:?}");
-    let told = deck.told();
-    let last = told.lines().last().unwrap();
-    assert!(last.contains("2. Refund button (this one)") && last.contains("In the order page.") && last.contains("<issue"), "{last}");
-    assert!(!last.contains("The person: Refunds"), "the chat itself is not carried: {last}");
-    let task = deck.all.tasks().into_iter().find(|t| t.id == two.id).unwrap();
-    assert!(task.planned.is_none() && begun.task.as_deref() == Some(two.id.as_str()));
-    assert!(deck.all.start_planned(&two.id, None).is_err(), "once");
-
-    let all = deck.all.clone();
-    let id = one.id.clone();
-    tokio::task::spawn_blocking(move || all.remove_task(&id, false)).await.unwrap().unwrap();
-    assert_eq!(deck.all.goals()[0].tasks, std::slice::from_ref(&two.id));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_task_noticed_along_the_way_is_planned_in_the_goal_of_the_conversation() {
-    let (deck, _dir, _shop) = Deck::with_project();
-    let step = |title: &str| super::plan::Step { title: title.into(), brief: "Why it matters.".into(), after: Vec::new() };
-    let listed = deck.all.start(Some("w".into()), "Refunds".into()).unwrap();
-    let chat = deck.all.get(&listed.session).unwrap();
-    rest(&chat).await;
-
-    let all = deck.all.clone();
-    let session = listed.session.clone();
-    let alone = tokio::task::spawn_blocking(move || all.plan_task(&session, step("Rename the column"))).await.unwrap().unwrap();
-    assert_eq!((alone.task.goal.as_deref(), alone.note.as_deref()), (None, None), "no plan yet, and no tracker");
-    assert_eq!(alone.task.planned.as_ref().unwrap().brief, "Why it matters.");
-    assert!(deck.all.plan_task(&listed.session, step("  ")).is_err(), "a task has a title");
-
-    let plan = serde_json::from_value::<super::plan::Plan>(serde_json::json!({ "title": "Refunds", "tasks": [{ "title": "Store refunds", "brief": "" }] })).unwrap();
-    let all = deck.all.clone();
-    let session = listed.session.clone();
-    let made = tokio::task::spawn_blocking(move || all.create_plan(&session, plan)).await.unwrap().unwrap();
-    let all = deck.all.clone();
-    let session = listed.session.clone();
-    let joined = tokio::task::spawn_blocking(move || all.plan_task(&session, step("Show refunds"))).await.unwrap().unwrap();
-    assert_eq!(joined.task.goal.as_deref(), Some(made.goal.id.as_str()));
-
-    // From the task the goal's first became, while it is at work.
-    let all = deck.all.clone();
-    let first = made.tasks[0].id.clone();
-    let begun = tokio::task::spawn_blocking(move || all.start_planned(&first, None)).await.unwrap().unwrap();
-    let all = deck.all.clone();
-    let noticed = tokio::task::spawn_blocking(move || all.plan_task(&begun.session, step("Log each attempt"))).await.unwrap().unwrap();
-    assert_eq!(noticed.task.goal.as_deref(), Some(made.goal.id.as_str()));
-    assert!(noticed.task.planned.is_some() && deck.all.list().iter().all(|l| l.task.as_deref() != Some(noticed.task.id.as_str())), "nothing starts");
-    let goal = deck.all.goals().into_iter().next().unwrap();
-    assert_eq!(goal.tasks, [made.tasks[0].id.clone(), joined.task.id, noticed.task.id]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_goal_starts_its_next_task_when_the_one_before_is_in_review_or_merged_as_it_says() {
-    let (deck, _dir, _shop) = Deck::with_project();
-    let listed = deck.all.start(Some("w".into()), "Refunds".into()).unwrap();
-    rest(&deck.all.get(&listed.session).unwrap()).await;
-    let plan = serde_json::from_value::<super::plan::Plan>(serde_json::json!({ "title": "Refunds", "tasks": [
-        { "title": "Store refunds", "brief": "one" },
-        { "title": "List refunds", "brief": "two" },
-        { "title": "Show refunds", "brief": "three", "after": [1] },
-    ] })).unwrap();
-    let all = deck.all.clone();
-    let session = listed.session.clone();
-    let made = tokio::task::spawn_blocking(move || all.create_plan(&session, plan)).await.unwrap().unwrap();
-    let ids: Vec<String> = made.tasks.iter().map(|t| t.id.clone()).collect();
-    let planned = || deck.all.tasks().iter().filter(|t| ids.contains(&t.id) && t.planned.is_some()).map(|t| t.title.clone()).collect::<Vec<_>>();
-    let pull = |state: &str| serde_json::from_value::<crate::work::watch::Pull>(serde_json::json!({
-        "number": 1, "url": "u", "state": state, "checks": { "kind": "passed", "total": 1 }, "head": "h", "conflicts": false, "heard": 0,
-    })).unwrap();
-    let advance = || {
-        let all = deck.all.clone();
-        tokio::task::spawn_blocking(move || all.advance_goals())
-    };
-
-    advance().await.unwrap();
-    assert_eq!(planned().len(), 3, "nothing starts by itself until the person begins the goal");
-    let all = deck.all.clone();
-    let first = ids[0].clone();
-    tokio::task::spawn_blocking(move || all.start_planned(&first, None)).await.unwrap().unwrap();
-    advance().await.unwrap();
-    assert_eq!(planned(), ["List refunds", "Show refunds"], "one at a time");
-
-    deck.all.shared.tasks.seen(&ids[0], pull("OPEN"), None).unwrap();
-    advance().await.unwrap();
-    assert_eq!(planned(), ["Show refunds"], "the first is in review");
-    let begun = deck.all.list().into_iter().find(|l| l.task.as_deref() == Some(ids[1].as_str())).unwrap();
-    let said = until(&deck.all.get(&begun.session).unwrap(), "its note", |_, all| !all.is_empty()).await;
-    assert!(said[0].contains("Started by the goal “Refunds”, because “Store refunds” is in review."), "{said:?}");
-
-    deck.all.shared.tasks.seen(&ids[1], pull("OPEN"), None).unwrap();
-    advance().await.unwrap();
-    assert_eq!(planned(), ["Show refunds"], "it waits for the second to be merged");
-
-    deck.all.hold_goal(&made.goal.id, true).unwrap();
-    deck.all.shared.tasks.seen(&ids[1], pull("MERGED"), None).unwrap();
-    advance().await.unwrap();
-    assert_eq!(planned(), ["Show refunds"], "a goal on hold waits for the person");
-    let all = deck.all.clone();
-    let goal = made.goal.id.clone();
-    tokio::task::spawn_blocking(move || all.hold_goal(&goal, false)).await.unwrap().unwrap();
-    assert!(planned().is_empty(), "let go on, it starts the last");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_heavy_command_runs_once_for_the_same_files_and_never_in_a_subagent() {
     let (deck, _dir, _shop) = Deck::with_project();
-    let (a, _) = deck.task(None, "heavy one");
+    let (a, _) = deck.task("heavy one");
     assert_eq!(rest(&a).await.last().unwrap(), "ran");
-    let (b, _) = deck.task(None, "heavy two");
+    let (b, _) = deck.task("heavy two");
     assert_eq!(rest(&b).await.last().unwrap(), "answered", "the same files, so what the first printed is the answer");
     assert!(deck.all.heavy().is_empty(), "nothing runs or waits");
-    let (c, _) = deck.task(None, "subheavy");
+    let (c, _) = deck.task("subheavy");
     assert_eq!(rest(&c).await.last().unwrap(), "gated");
 }
 
@@ -1144,7 +782,7 @@ async fn an_agent_waits_for_a_place_on_the_machine_and_takes_it_when_one_is_free
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_s_container_gets_its_label_and_limits_and_is_asked_about() {
     let (deck, _dir, _shop) = Deck::with_project();
-    let (a, _) = deck.task(None, "container");
+    let (a, _) = deck.task("container");
     assert_eq!(rest(&a).await.last().unwrap(), "limited and asked");
 }
 
@@ -1189,7 +827,7 @@ async fn a_project_s_profile_starts_its_agents_with_its_model_endpoint_and_key()
 async fn a_project_s_rules_let_a_push_go_ahead_and_keep_a_runtime_out_before_it_starts() {
     use crate::work::rules::{Rules, Say};
     let (deck, _dir, _shop) = Deck::with_project();
-    let (c, _) = deck.task(None, "push");
+    let (c, _) = deck.task("push");
     assert_eq!(rest(&c).await.last().unwrap(), "to be asked", "a project with no rules asks");
     deck.all.save_rules("w", Rules { push: Say::Allow, ..Rules::default() }).unwrap();
     c.send("push again".into(), false).unwrap();
@@ -1198,7 +836,7 @@ async fn a_project_s_rules_let_a_push_go_ahead_and_keep_a_runtime_out_before_it_
     deck.all.save_rules("w", Rules { runtimes: vec![], ..Rules::default() }).unwrap();
     let why = deck.all.start(Some("w".into()), "hello".into()).unwrap_err().to_string();
     assert!(why.contains("do not let Claude Code work on it"), "{why}");
-    assert!(deck.all.start_task(Some("w".into()), None, None, "x".into()).is_err());
+    assert!(deck.all.start_task("w", None, "x".into()).is_err());
     assert!(c.send("and again".into(), false).is_err(), "nor goes on");
     assert_eq!(deck.all.tasks().len(), 1, "nothing was made for the refused task");
 
@@ -1289,7 +927,7 @@ async fn codex_is_held_to_the_rules_of_a_chat() {
         assert_eq!(all.last().unwrap(), "refused");
         assert!(all[all.len() - 2].contains("Failed"), "what was refused is seen: {all:?}");
     }
-    assert!(deck.wrote("gate").last().unwrap().contains("This is a chat"));
+    assert!(deck.wrote("gate").last().unwrap().contains("This session only reads"));
     c.send("question".into(), false).unwrap();
     until(&c, "the question", |h, _| h.asks.len() == 1).await;
     c.answer("9", Reply { allow: true, answers: Some(serde_json::json!({ "Which?": "A" })), ..Reply::default() }).unwrap();
@@ -1299,7 +937,7 @@ async fn codex_is_held_to_the_rules_of_a_chat() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_deck_asks_the_person_for_codex_and_it_hears_what_they_said() {
     let (deck, _dir) = codex();
-    let (c, _) = deck.task(None, "push");
+    let (c, _) = deck.task("push");
     let ask = |c: &Conversation| lock(&c.state).asks[0].clone();
     let asked = async |c: &Conversation| { until(c, "the question", |h, _| h.asks.len() == 1).await; ask(c) };
     let first = asked(&c).await;
@@ -1361,7 +999,7 @@ async fn codex_that_does_not_ask_the_deck_does_not_run() {
 async fn a_profile_that_asks_has_every_change_of_a_task_asked_about_from_the_next_step() {
     use crate::work::{profiles::{Permissions, Profile}, recipe::Recipe};
     let (deck, _dir) = codex();
-    let (c, _) = deck.task(None, "remove");
+    let (c, _) = deck.task("remove");
     assert_eq!(rest(&c).await.last().unwrap(), "ran", "a free hand in its own copy");
     assert_eq!(lock(&c.state).said.as_ref().unwrap().mode, Mode::Edits);
 
@@ -1411,7 +1049,6 @@ async fn a_file_goes_with_its_message() {
     let file = deck.all.shared.disk.1.find(&shot, Some(&listed.session)).unwrap();
     assert!(told().contains(&file.path), "{}", told());
     assert_eq!(deck.all.picture(&shot, Some(&listed.session)).unwrap(), "data:image/png;base64,aGk=");
-    assert!(c.told().contains(&file.path), "a task that comes out of the chat knows of it");
     let may = |path: &str| c.may(&lock(&c.state), "Read", &serde_json::json!({ "file_path": path }));
     assert_eq!((may(&file.path), may("/etc/hosts")), (Verdict::Yes, Verdict::Fine), "what it was given is not asked about");
 
@@ -1435,140 +1072,6 @@ async fn a_file_goes_with_its_message() {
 
     deck.all.remove(&listed.session).unwrap();
     assert!(!std::path::Path::new(&file.path).exists());
-}
-
-fn aims(names: &[&str]) -> Vec<crate::work::reviews::Review> {
-    names.iter().map(|n| crate::work::reviews::Review { name: n.to_string(), aim: format!("aim-{n}"), profile: None }).collect()
-}
-
-impl Deck {
-    /// Wait until the round of the only task is as `like` says.
-    async fn round(&self, what: &str, like: impl Fn(&crate::work::reviews::Round) -> bool) -> crate::work::Task {
-        for _ in 0..600 {
-            let task = self.all.tasks().remove(0);
-            if task.round.as_ref().is_some_and(&like) {
-                return task;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        panic!("{what} never came: {:#?}", self.all.tasks()[0].round);
-    }
-
-    async fn prepare(&self, id: &str) -> Result<(), crate::wire::message::WireError> {
-        let (all, id) = (self.all.clone(), id.to_string());
-        tokio::task::spawn_blocking(move || all.prepare_pull(&id)).await.unwrap()
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn reviews_run_in_order_and_what_is_serious_is_fixed_once() {
-    use crate::work::reviews::{Phase, State};
-    let (deck, _dir, _shop) = Deck::with_project();
-    deck.all.save_reviews("w", aims(&["first", "serious", "last"])).unwrap();
-    let (c, task) = deck.task(None, "just say");
-    rest(&c).await;
-    assert!(deck.prepare(&task.id).await.unwrap_err().message.contains("Nothing is changed"));
-    c.send("write-it".into(), false).unwrap();
-    rest(&c).await;
-    deck.prepare(&task.id).await.unwrap();
-    assert!(deck.prepare(&task.id).await.is_err(), "one at a time");
-    let task = deck.round("the offer", |r| r.phase == Phase::Ready).await;
-    let round = task.round.unwrap();
-    assert_eq!(round.passes.iter().map(|p| p.state).collect::<Vec<_>>(), [State::Done; 3]);
-    let found = &round.passes[1].findings;
-    assert_eq!(found.iter().map(|f| (&*f.text, f.line, &*f.code, f.asked)).collect::<Vec<_>>(), [("It is wrong.", Some(1), "it", true), ("It is odd.", Some(1), "it", false)]);
-    let waiting = task.waiting.unwrap();
-    assert_eq!((&*waiting.text, &*waiting.action), ("Ready for a pull request. The reviews left 1 note for you in Changes.", "Open it"));
-
-    let told = deck.told();
-    let at = |s: &str| told.find(s).unwrap_or_else(|| panic!("{s} was never said: {told}"));
-    assert!(at("aim-first") < at("aim-serious") && at("aim-serious") < at("ran the review") && at("ran the review") < at("aim-last"));
-    assert_eq!(told.matches("ran the review").count(), 1);
-    let fix = told.lines().find(|l| l.contains("ran the review")).unwrap();
-    assert!(fix.contains("shared.txt, line 1: It is wrong.") && !fix.contains("It is odd."), "{fix}");
-    assert_eq!(std::fs::read_to_string(Path::new(&task.copy.path).join("shared.txt")).unwrap(), "right\n");
-    let all = rest(&c).await;
-    assert!(all.iter().any(|l| l.contains("found nothing")) && all.last().unwrap().contains("“last” found nothing"), "{all:?}");
-    let listed = deck.all.list();
-    assert_eq!(listed.iter().filter(|l| l.review).count(), 3);
-    assert!(listed.iter().filter(|l| l.review).all(|l| l.task.is_none() && l.state == SessionState::Done));
-
-    let first = deck.all.tasks()[0].round.as_ref().unwrap().passes[1].findings[1].id.clone();
-    deck.all.dismiss_finding(&task.id, &first).unwrap();
-    assert_eq!(deck.all.tasks()[0].round.as_ref().unwrap().passes[1].findings.len(), 1);
-
-    // Another round begins anew, and those who read for the last one go.
-    deck.all.save_reviews("w", aims(&["first"])).unwrap();
-    deck.prepare(&task.id).await.unwrap();
-    deck.round("the second offer", |r| r.phase == Phase::Ready && r.passes.len() == 1).await;
-    assert_eq!(deck.all.list().iter().filter(|l| l.review).count(), 1);
-    let all = deck.all.clone();
-    tokio::task::spawn_blocking(move || all.remove_task(&task.id, true).unwrap()).await.unwrap();
-    assert!(deck.all.list().is_empty(), "and with the task");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_project_without_reviews_goes_straight_to_the_offer_once_its_checks_pass() {
-    use crate::work::reviews::Phase;
-    let (deck, _dir, _shop) = Deck::with_project();
-    deck.all.save_recipe("w", Some(Recipe { checks: vec!["test -e ok.txt".into()], ..Recipe::default() })).unwrap();
-    let (c, task) = deck.task(None, "write-it");
-    rest(&c).await;
-    deck.prepare(&task.id).await.unwrap();
-    let held = deck.round("the hold", |r| r.phase == Phase::Held).await;
-    assert_eq!(held.waiting.unwrap().action, "Fix it");
-    c.send("write-ok".into(), false).unwrap();
-    rest(&c).await;
-    deck.prepare(&task.id).await.unwrap();
-    let ready = deck.round("the offer", |r| r.phase == Phase::Ready).await;
-    assert_eq!(ready.waiting.unwrap().text, "Ready for a pull request.");
-    assert!(!deck.told().contains("You review the changes"));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_review_can_be_skipped_held_and_gone_on_with() {
-    use crate::work::reviews::{Phase, State};
-    let (deck, _dir, _shop) = Deck::with_project();
-    deck.all.save_reviews("w", aims(&["hang", "mute", "last"])).unwrap();
-    let (c, task) = deck.task(None, "write-it");
-    rest(&c).await;
-    deck.prepare(&task.id).await.unwrap();
-    let reading = |r: &crate::work::reviews::Round| r.passes[0].state == State::Reading;
-    let at = deck.round("the first", reading).await;
-    let all = deck.all.clone();
-    let id = task.id.clone();
-    let refused = tokio::task::spawn_blocking(move || all.finish_task(&id)).await.unwrap().unwrap_err();
-    assert!(refused.message.contains("being prepared"));
-
-    deck.all.hold_reviews(&task.id).unwrap();
-    let reader = deck.all.get(at.round.unwrap().passes[0].session.as_ref().unwrap()).unwrap();
-    until(&reader, "the reader's end", |h, _| h.activity.is_none()).await;
-    deck.prepare(&task.id).await.unwrap();
-    deck.round("the first again", reading).await;
-    deck.all.skip_review(&task.id, 0).unwrap();
-    // One that says nothing of use holds it, and is not taken for a clean one.
-    let held = deck.round("the hold", |r| r.phase == Phase::Held).await.round.unwrap();
-    assert_eq!((held.passes[0].state, held.passes[1].state), (State::Skipped, State::Failed));
-    deck.all.skip_review(&task.id, 1).unwrap();
-    deck.prepare(&task.id).await.unwrap();
-    let ready = deck.round("the offer", |r| r.phase == Phase::Ready).await.round.unwrap();
-    assert_eq!(ready.passes.iter().map(|p| p.state).collect::<Vec<_>>(), [State::Skipped, State::Skipped, State::Done]);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_round_cut_off_by_a_restart_waits_for_the_person() {
-    use crate::work::reviews::{Phase, State};
-    let (mut deck, dir, _shop) = Deck::with_project();
-    deck.all.save_reviews("w", aims(&["hang"])).unwrap();
-    let (c, task) = deck.task(None, "write-it");
-    rest(&c).await;
-    deck.prepare(&task.id).await.unwrap();
-    deck.round("the first", |r| r.passes[0].state == State::Reading).await;
-    deck.all.stop();
-    (deck.all, deck.heard) = open(deck.dir.path());
-    let round = deck.all.tasks()[0].round.clone().unwrap();
-    assert!(round.phase == Phase::Held && round.why.unwrap().contains("cut off"));
-    drop(dir);
 }
 
 fn automation(id: &str, works: bool) -> crate::model::Skill {
@@ -1640,7 +1143,7 @@ fn waits_for_a_note(deck: &Deck) -> Vec<(String, String)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_finished_task_leaves_one_note_whatever_runtime_worked_on_it() {
     let (deck, _dir) = codex();
-    let (c, task) = deck.task(None, "make it fast");
+    let (c, task) = deck.task("make it fast");
     rest(&c).await;
     let session = c.session();
     let of = deck.all.note_of(&session).unwrap();
@@ -1696,7 +1199,7 @@ async fn a_session_is_called_what_a_person_says() {
     assert!(deck.all.rename(&c.session(), " ").is_err());
     assert!(deck.all.rename("nobody", "x").is_err());
 
-    let (c, task) = deck.task(None, "one");
+    let (c, task) = deck.task("one");
     rest(&c).await;
     deck.all.rename(&c.session(), "Refunds").unwrap();
     assert_eq!(deck.all.tasks().iter().find(|t| t.id == task.id).unwrap().title, "Refunds");

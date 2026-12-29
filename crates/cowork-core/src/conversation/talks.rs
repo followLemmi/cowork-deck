@@ -57,8 +57,6 @@ pub struct Talk {
     #[serde(default)]
     pub done: bool,
     #[serde(default)]
-    pub agent: Option<u32>,
-    #[serde(default)]
     pub parent: Option<String>,
     #[serde(default)]
     pub review: bool,
@@ -136,7 +134,6 @@ impl Talks for Held {
             runtime: meta.runtime.clone(),
             task: meta.work.is_some(),
             done: self.done(&meta),
-            agent: meta.work.as_ref().and_then(|w| w.agent),
             parent: meta.origin.as_ref().filter(|o| o.machine.is_none()).map(|o| o.parent.clone()),
             review: meta.review,
             automation: meta.automation.clone(),
@@ -233,7 +230,6 @@ impl Copy {
             started_ms: t.started_ms,
             state: self.state(),
             task: None,
-            agent: t.agent,
             parent: t.parent.clone(),
             parent_on: None,
             spent: t.spent,
@@ -388,7 +384,7 @@ impl Conversations {
         Ok(update)
     }
 
-    /// Go on here with a conversation of another machine, as a chat. That one stays as it
+    /// Go on here with a conversation of another machine. That one stays as it
     /// is, and whoever writes there again has two.
     pub fn go_on(&self, session: &str, words: Words) -> Result<Listed, WireError> {
         let copy = self.copy(session)?;
@@ -402,13 +398,13 @@ impl Conversations {
         self.shared.may_run(project.as_deref())?;
         let told = told(&talk, &items);
         let from = From { session: talk.session.clone(), last_ms: talk.last_ms };
-        let started = self.begin(Beginning {
-            pool: false,
-            title: talk.title, workspace_id: project, cwd, work: None, words, told, origin: None, session: None, runs: None, review: false, automation: None, role: None,
+        let started = self.begin_pooled(Beginning {
+            title: talk.title, workspace_id: project, cwd, words, told,
             after: Some((items, from)),
             note: Some(format!("From here on it is on this computer. Before, it was on {}{}", talk.machine, if talk.task {
-                ", and the changes it made are there. It goes on as a chat, which reads and changes nothing: make a task of it for that."
+                ", and the changes it made are there."
             } else { "." })),
+            ..Beginning::default()
         })?;
         Ok(started)
     }
@@ -508,7 +504,7 @@ mod tests {
     fn a_long_one_is_told_by_its_beginning_and_its_end() {
         let talk = Talk {
             session: "S".into(), title: "t".into(), machine: "laptop".into(), started_ms: 0, last_ms: 0, state: SessionState::Done, runtime: "claude".into(),
-            task: false, done: false, agent: None, parent: None, review: false, automation: None, spent: 0, from: None, pieces: 0,
+            task: false, done: false, parent: None, review: false, automation: None, spent: 0, from: None, pieces: 0,
         };
         let items: Vec<Item> = (0..200).map(|id| Item { id, parent: None, body: Body::Text { text: format!("{id}:{}", "я".repeat(2000)) } }).collect();
         let text = told(&talk, &items);
@@ -525,7 +521,7 @@ mod tests {
         let copy = |last_ms| Copy {
             talk: Talk {
                 session: "S".into(), title: "t".into(), machine: "laptop".into(), started_ms: 0, last_ms, state: SessionState::Working, runtime: "claude".into(),
-                task: true, done: false, agent: None, parent: None, review: false, automation: None, spent: 0, from: None, pieces: 0,
+                task: true, done: false, parent: None, review: false, automation: None, spent: 0, from: None, pieces: 0,
             },
             project: None, dir: PathBuf::new(),
         };

@@ -213,7 +213,7 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
         <div className="part">
           <span className="name">What it may do</span>
           <Choice label="What it may do" hidden value={draft.works ? "works" : "reads"} options={[["reads", "Only read"], ["works", "Change code"]]} onChange={(to) => change({ works: to === "works" })} />
-          <span className="dim">{draft.works ? "Each run is a task with a copy of the project of its own. A copy in which nothing changed goes when the next run begins." : "Each run is a chat. The agent reads the code and looks things up, and changes nothing."}</span>
+          <span className="dim">{draft.works ? "Each run has a copy of the project of its own. A copy in which nothing changed goes when the next run begins." : "The agent reads the code and looks things up, and changes nothing."}</span>
         </div>
         <label className="part automations-project">
           <span className="name">Project</span>

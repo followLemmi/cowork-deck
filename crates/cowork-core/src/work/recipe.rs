@@ -136,11 +136,6 @@ pub fn prepare(recipe: &Recipe, project: &Path, copy: &Path, env: &[(String, Str
     Prepared { note: (!said.is_empty()).then(|| said.join(" ")), agent }
 }
 
-/// Run the checks, all of them, whatever one says. Blocks.
-pub fn check(recipe: &Recipe, folder: &Path, env: &[(String, String)]) -> Vec<Ran> {
-    recipe.checks.iter().map(|command| run(command, folder, env)).collect()
-}
-
 /// Copy one file or folder, keeping links as links. Not over one that is there.
 fn bring(project: &Path, copy: &Path, name: &str) -> bool {
     let (from, to) = (project.join(name), copy.join(name));
@@ -365,10 +360,9 @@ mod tests {
     }
 
     #[test]
-    fn checks_all_run_and_say_why() {
+    fn a_command_says_how_it_went() {
         let dir = tempfile::tempdir().unwrap();
-        let recipe = Recipe { checks: vec!["echo fine".into(), "echo broken >&2; exit 3".into(), "echo after".into()], ..Recipe::default() };
-        let ran = check(&recipe, dir.path(), &[]);
+        let ran = ["echo fine", "echo broken >&2; exit 3", "echo after"].iter().map(|c| run(c, dir.path(), &[])).collect::<Vec<_>>();
         assert_eq!(ran.iter().map(|r| r.ok).collect::<Vec<_>>(), [true, false, true]);
         assert_eq!(ran[0].tail, "fine");
         assert_eq!(plain("\x1b[31mNo tests\x1b[39m \x1b[2;1mfound\x1b[0m"), "No tests found");

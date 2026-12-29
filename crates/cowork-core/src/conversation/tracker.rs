@@ -51,20 +51,12 @@ pub struct To {
     state: String,
 }
 
-/// A new issue, under the task's own or beside it under the goal they are in.
+/// A new issue, under the task's own.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Part {
     title: String,
     #[serde(default)]
     body: String,
-    under: Under,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Under {
-    Issue,
-    Goal,
 }
 
 /// The issue a task is the work of, as it is asked for.
@@ -72,8 +64,6 @@ struct Own {
     site: String,
     key: String,
     title: String,
-    /// The key and the name of what it is a part of.
-    goal: Option<(String, String)>,
 }
 
 /// What a call of `tool` is to do, or what is wrong with it.
@@ -123,8 +113,7 @@ impl Conversation {
         let task = self.shared.tasks.get(&work.task).ok()?;
         let issue = task.issue?;
         let (site, key) = crate::core::Core::issue_at(issue.url.as_deref()?)?;
-        let goal = task.goal.and_then(|g| self.shared.goals.get(&g)).and_then(|g| Some((g.item?.key, g.title))).filter(|(up, _)| *up != key);
-        Some(Own { site, key, title: issue.title, goal })
+        Some(Own { site, key, title: issue.title })
     }
 
     pub(super) fn has_own(&self) -> bool {
@@ -152,8 +141,7 @@ impl Conversation {
         self.agreed(&wanted)?;
         let Change::Part(part) = wanted else { return Err("This is not an issue.".into()) };
         let (own, account) = self.own_by()?;
-        let (up, _) = own.under(part.under)?;
-        let made = self.shared.core.add_part(&account, &own.key, &up, part.title.trim(), &part.body)?;
+        let made = self.shared.core.add_part(&account, &own.key, part.title.trim(), &part.body)?;
         let mut said = json!({ "created": { "id": made.key, "title": part.title.trim(), "url": crate::core::Core::page_of(&own.site, &made.key) } });
         if let Some(why) = made.astray {
             said["note"] = json!(why);
@@ -171,11 +159,7 @@ impl Conversation {
         let check = || -> Result<(), String> {
             let wanted = change(tool, input)?;
             if matches!(wanted, Change::Comment(_) | Change::Part(_)) {
-                let own = self.own(st).ok_or("This is not the work of an issue in a tracker.")?;
-                if let Change::Part(part) = wanted {
-                    own.under(part.under)?;
-                }
-                return Ok(());
+                return self.own(st).map(|_| ()).ok_or_else(|| "This is not the work of an issue in a tracker.".into());
             }
             let ws = st.meta.workspace_id.as_deref().ok_or("This chat belongs to no project, so it has no tracker.")?;
             if let Change::Move(m) = wanted {
@@ -208,8 +192,8 @@ impl Conversation {
                 return;
             }
             (Ok(Change::Part(part)), Some(own)) => {
-                let up = own.under(part.under).map(|(key, title)| format!("As a part of {key} “{title}” at {}.", own.site));
-                (ask.reason, ask.input) = (up.ok(), json!({ "title": part.title, "body": cut(&part.body) }));
+                let up = format!("As a part of {} “{}” at {}.", own.key, own.title, own.site);
+                (ask.reason, ask.input) = (Some(up), json!({ "title": part.title, "body": cut(&part.body) }));
                 return;
             }
             _ => {}
@@ -303,18 +287,9 @@ impl Conversation {
     }
 }
 
-impl Own {
-    fn under(&self, which: Under) -> Result<(String, String), String> {
-        match which {
-            Under::Issue => Ok((self.key.clone(), self.title.clone())),
-            Under::Goal => self.goal.clone().ok_or_else(|| "This issue is not a part of a goal. Put it under the issue, or leave it.".into()),
-        }
-    }
-}
-
 /// What an agent is told whose task is the work of an issue.
 pub(super) const TOLD_OWN: &str = "The issue this task is the work of can be commented on with `comment_on_issue` of the `cowork` server, \
-    and `add_part` files what should be done separately as a part of it or of the goal it is in. The person sees each first and may \
+    and `add_part` files what should be done separately as a part of it. The person sees each first and may \
     refuse, so propose one only when it is worth their attention: a decision others need to know of, or work that is out of this task's scope.";
 
 pub(super) fn own_tools() -> Value {
@@ -326,11 +301,10 @@ pub(super) fn own_tools() -> Value {
         },
         {
             "name": "add_part",
-            "description": "File a new issue as a part of the one this task is the work of, or beside it under the same goal. The person sees it first and allows it or not.",
-            "inputSchema": { "type": "object", "required": ["title", "body", "under"], "properties": {
+            "description": "File a new issue as a part of the one this task is the work of. The person sees it first and allows it or not.",
+            "inputSchema": { "type": "object", "required": ["title", "body"], "properties": {
                 "title": { "type": "string" },
                 "body": { "type": "string", "description": "Markdown. What is wrong or wanted, and how to tell it is done." },
-                "under": { "type": "string", "enum": ["issue", "goal"], "description": "`issue` for a piece of this work, `goal` for other work the goal needs." },
             } },
         },
     ])

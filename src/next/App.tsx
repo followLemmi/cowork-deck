@@ -15,12 +15,11 @@ import { Connecting, Failed, type To } from "./Link";
 import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
-import { farOf, nextWanting, sessionsOf, talksOf, wentOn, wanting, STATUS_WORD, type Goal, type JiraAccount, type Session } from "./model";
+import { farOf, nextWanting, sessionsOf, talksOf, wentOn, wanting, STATUS_WORD, type JiraAccount, type Session } from "./model";
 import type { Placed } from "./Pool";
 import { NewSession } from "./NewSession";
-import { New } from "./New";
 import { Give } from "./Give";
-import { StartSeveral, type Picked, type Several } from "./StartSeveral";
+import type { Several } from "./CodePick";
 import { ResourcesPage } from "./Resources";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
@@ -37,8 +36,6 @@ import { issueIn, NO_REACH, type Reach } from "./github";
 import { WorkPage } from "./WorkPage";
 import { FAVOURITES, idOf, Lists, ListsIn } from "./lists";
 import { FinishedPlans, ListPage } from "./ListPage";
-import { PlanIn, type Planning } from "./Plan";
-import { PlannedPage } from "./PlannedPage";
 import { MemoryPage } from "./MemoryPage";
 import { titleOf } from "./memory";
 import { PullsPage } from "./PullsPage";
@@ -89,7 +86,7 @@ export type Place =
   | { at: "list"; id: string; fresh?: boolean }
   | { at: "finished" }
   | { at: "session"; id: string }
-  | { at: "new"; workspace: string | null; chat?: Session; joining?: Session; jira?: Picked; several?: Several; /** What a chat is to begin with, and where that is kept as a draft. */ ask?: { id: string; text: string } }
+  | { at: "new"; workspace: string | null; several?: Several }
   | { at: "recipe"; workspace: string }
   /** `from`: the session it was opened from, which is told what is pointed at. */
   | { at: "browser"; workspace: string; from?: string }
@@ -102,7 +99,7 @@ export type Place =
   /** Of the window and the machine; those of a project are `recipe`. */
   | { at: "settings" };
 
-/** Choose among some issues which to start together. None if there are not two to start. */
+/** Give some issues to a session. None if there is nothing to choose from. */
 export type SeveralOf = (cards: { account: string; card: JiraCard }[], chosen: boolean, of?: string) => { word: string; go: () => void } | null;
 
 /** With the editor in it, which nothing else needs. */
@@ -190,14 +187,6 @@ export function App({ deck, looking, wanted, seen }: {
   useEffect(() => (connected && jira.length ? lists.begin(jira) : undefined), [lists, connected, sites]);
   useEffect(() => { if (connected && jira.length) void lists.begun(sessions); }, [lists, connected, sites, sessions]);
 
-  // How far a goal of a tracker is, is asked until it is done there.
-  const followed = JSON.stringify((known?.goals ?? []).filter((g) => {
-    if (!g.item) return false;
-    const card = gathered.cards[idOf(g.item)];
-    return (card !== null && !card?.state.done) || sessions.some((s) => s.task?.goal === g.id && s.status !== "done");
-  }).map((g) => ({ site: g.item!.site, key: g.item!.key })));
-  useEffect(() => { if (connected && jira.length) lists.follow(JSON.parse(followed) as { site: string; key: string }[]); }, [lists, connected, sites, followed]);
-
   const [finding, find] = useState(false);
   const [nobody, saidNobody] = useState(false);
   useEffect(() => {
@@ -232,47 +221,17 @@ export function App({ deck, looking, wanted, seen }: {
     || (place.at === "list" && (!jira.length || !gathered.lists?.some((l) => l.id === place.id))) || (place.at === "finished" && !gathered.lists) ? OVERVIEW : place;
   const canChat = known.chats !== null;
   const canTask = known.tasks !== null;
-  const goals = (known.goals ?? []).map((g): Goal => {
-    if (!g.item) return g;
-    const [card, far] = [gathered.cards[idOf(g.item)], gathered.parts[idOf(g.item)]];
-    return { ...g, title: card?.title ?? g.title, far, closable: !!card && !card.state.done && !!far?.total && far.done === far.total };
-  });
-  // A task is shown as its first agent's conversation, or as planned.
-  const goTask = (task: string) => {
-    const to = sessions.find((s) => s.task?.id === task && !s.agent);
-    if (to) go({ at: "session", id: to.id });
-  };
-  /** A tracker's is shown there. One of a chat's plan is shown by what is next in it. */
-  const openGoal = (g: Goal) => {
-    if (g.item && jira.some((a) => a.site === g.item!.site)) return go({ at: "work", issue: g.item.key, site: g.item.site });
-    const of = g.tasks.map((t) => sessions.find((s) => s.task?.id === t && !s.agent)).filter((s): s is Session => !!s);
-    const next = of.find((s) => s.status !== "done") ?? of[0];
-    if (next) go({ at: "session", id: next.id });
-  };
-  // Any conversation in a workspace makes tasks; only a chat about nothing yet makes a plan.
-  const planning: Planning | null = current?.kind === "chat" && current.workspace && known.goals !== null ? {
-    session: current.id,
-    goals,
-    tasks: known.tasks ?? [],
-    create: current.task ? undefined : (plan) => deck.createPlan(current.id, plan),
-    file: (title, brief) => deck.planTask(current.id, title, brief),
-    goal: (current.task ? goals.find((g) => g.id === current.task!.goal) : [...goals].reverse().find((g) => g.chat === current.id)) ?? null,
-    openTask: goTask,
-  } : null;
-  // Where there are sessions with a pool, an issue goes to one of them.
-  const given = !!known.pools;
   const work = canTask ? (account: string, card: JiraCard) => {
-    const begun = sessions.find((s) => s.task?.issue?.url === card.url && !s.agent);
+    const begun = sessions.find((s) => s.task?.issue?.url === card.url);
     return begun
       ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
-      : given ? { word: "To a session", go: () => go({ at: "new", workspace: null, several: { picks: [{ account, site: jira.find((a) => a.id === account)!.site, card }], chosen: true } }) }
-      : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
+      : { word: "To a session", go: () => go({ at: "new", workspace: null, several: { picks: [{ account, site: jira.find((a) => a.id === account)!.site, card }], chosen: true } }) };
   } : undefined;
-  const several: SeveralOf | undefined = canTask && known.queues ? (cards, chosen, of) => {
+  const several: SeveralOf | undefined = canTask ? (cards, chosen, of) => {
     const picks = cards.filter(({ card }) => !card.state.done && !sessions.some((s) => s.task?.issue?.url === card.url && s.status !== "done"))
       .map(({ account, card }) => ({ account, card, site: jira.find((a) => a.id === account)!.site }));
-    if (picks.length < (given && chosen ? 1 : 2)) return null;
-    return { word: given ? "To a session" : chosen ? "Start work" : "Start several", go: () => go({ at: "new", workspace: null, several: { picks, chosen, of } }) };
+    if (picks.length < (chosen ? 1 : 2)) return null;
+    return { word: "To a session", go: () => go({ at: "new", workspace: null, several: { picks, chosen, of } }) };
   } : undefined;
   const signOf = ({ place: p, seen: now }: Tab): { name: string; sign: ReactNode } => {
     const project = (id?: string | null) => known.workspaces.find((w) => w.id === id)?.name;
@@ -289,7 +248,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "memory": return { name: p.file === "new" ? "Write it down" : p.file === "rooms" ? "Rooms for lessons" : (p.file && titleOf(p.file)) || "Memory", sign: <Icon name="memory" /> };
       case "pulls": return { name: p.number ? `${project(p.workspace) ?? "Pull request"} #${p.number}` : "Pull requests", sign: <Icon name="pull" /> };
       case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
-      case "new": return { name: p.several ? (given ? "To a session" : "Start several") : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
+      case "new": return { name: p.several ? "To a session" : p.workspace ? `New session in ${project(p.workspace)}` : "New session", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
       case "browser": return { name: `Browser of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="globe" /> };
       case "code": return { name: p.path?.slice(p.path.lastIndexOf("/") + 1) ?? `Code of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="file" /> };
@@ -317,19 +276,18 @@ export function App({ deck, looking, wanted, seen }: {
         sign: <Mark status={s.status} />, first: !!wanting([s]).length, go: open,
       })),
       ...apart.flatMap((m) => m.workspaces.filter((w) => w.path && m.state.known?.chats).map((w): Found => ({
-        id: `w ${m.machine} ${w.id}`, name: `New in ${w.name}`, about: `Project on ${m.name}`, words: "task chat session project", sign: <Icon name="plus" />, go: () => looking!.visit(m.machine, { at: "new", workspace: w.id }),
+        id: `w ${m.machine} ${w.id}`, name: `New session in ${w.name}`, about: `Project on ${m.name}`, words: "task chat project", sign: <Icon name="plus" />, go: () => looking!.visit(m.machine, { at: "new", workspace: w.id }),
       }))),
       ...[...copies].sort((a, b) => b.held!.lastMs - a.held!.lastMs).map((s): Found => ({
         id: `s ${s.id}`, name: s.title, about: [`On ${s.held!.machine}`, s.workspace?.name].filter(Boolean).join(" · "), words: STATUS_WORD[s.status], sign: <Mark status={s.status} />, go: () => show(s.id),
       })),
       ...others.far.filter((s) => !abroad.some((a) => a.s.id === s.id)).flatMap((s): Found[] => { const to = others.open(s.id, s.on); return to ? [{ id: `f ${s.on?.id} ${s.id}`, name: s.title, about: s.on?.name, sign: <Mark status={s.status} />, go: to }] : []; }),
-      page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat session"), page({ at: "agents" }), page({ at: "resources" }, "memory processes containers ports limits stop")] : []), page({ at: "work" }, "board issues jira github"),
+      page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat"), page({ at: "agents" }), page({ at: "resources" }, "memory processes containers ports limits stop")] : []), page({ at: "work" }, "board issues jira github"),
       ...(canChat ? [page({ at: "automations" }, "scenarios schedule"), page({ at: "memory" }, "notes facts lessons")] : []),
       ...(reach?.code.length ? [page({ at: "pulls" }, "github pr")] : []),
       ...(jira.length ? [FAVOURITES, ...(gathered.lists ?? []).map((l) => l.id).filter((id) => id !== FAVOURITES)].filter((id) => gathered.lists?.some((l) => l.id === id)).map((id): Found => ({ ...page({ at: "list", id }, "plan", false), about: "Plan" })) : []),
-      ...goals.map((g): Found => ({ id: `g ${g.id}`, name: g.title, about: "Goal", sign: <Icon name="goal" />, go: () => openGoal(g) })),
       ...known.workspaces.filter((w) => w.path).flatMap((w): Found[] => [
-        ...(canChat ? [{ ...page({ at: "new", workspace: w.id }, "task chat session project", false), about: "Project" }] : []),
+        ...(canChat ? [{ ...page({ at: "new", workspace: w.id }, "task chat project", false), about: "Project" }] : []),
         { ...page({ at: "code", workspace: w.id }, "files project", false), name: `Code of ${w.name}`, about: "Project" },
         ...(canTask ? [{ ...page({ at: "recipe", workspace: w.id }, "recipe rules project", false), about: "Project" }] : []),
         ...(canChat && !phone ? [{ ...page({ at: "browser", workspace: w.id }, "web project", false), about: "Project" }] : []),
@@ -355,26 +313,15 @@ export function App({ deck, looking, wanted, seen }: {
             </div>
           );
         })}
-        {here.at === "new" && here.several && given ? (
+        {here.at === "new" && here.several ? (
           <Give key={here.several.picks.map((p) => p.card.url).join(" ")} several={here.several} workspaces={known.workspaces.filter((w) => w.path)} sessions={sessions} deck={deck}
             fresh={(workspace) => go({ at: "new", workspace })} open={(id) => go({ at: "session", id })} />
-        ) : here.at === "new" && here.several ? (
-          <StartSeveral key={here.several.picks.map((p) => p.card.url).join(" ")} several={here.several} workspaces={known.workspaces.filter((w) => w.path)} deck={deck} codeOf={deck.jiraCode}
-            started={(task) => { const s = sessionsOf(deck.read().known!).find((s) => s.task?.id === task && !s.agent); go(s ? { at: "session", id: s.id } : OVERVIEW); }}
-            talk={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
-        ) : here.at === "new" && known.pools && !here.ask && !here.joining && !here.chat && !here.jira ? (
-          <NewSession key={here.workspace} deck={deck} workspaces={known.workspaces} workspace={here.workspace} started={(id) => go({ at: "session", id })} machines={many} add={() => go({ at: "add" })} />
         ) : here.at === "new" ? (
-          <New ask={here.ask} key={here.ask?.id ?? here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
-            joining={here.joining} deck={deck} canTask={canTask}
-            start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
-            join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue, site) => go({ at: "work", issue, site })}
-            settle={(workspace) => go({ at: "recipe", workspace })}
-            machines={many} />
+          <NewSession key={here.workspace} deck={deck} workspaces={known.workspaces} workspace={here.workspace} started={(id) => go({ at: "session", id })} machines={many} add={() => go({ at: "add" })} />
         ) : here.at === "recipe" && projectOf ? <RecipePage key={projectOf.id} deck={deck} workspace={projectOf} />
           : here.at === "browser" && projectOf ? <BrowserPage key={projectOf.id} deck={deck} workspace={projectOf} from={here.from} go={go} />
           : here.at === "code" && projectOf ? (() => {
-            const task = here.task ? sessions.find((s) => s.task?.id === here.task && !s.agent) : undefined;
+            const task = here.task ? sessions.find((s) => s.task?.id === here.task) : undefined;
             return (
               <Suspense fallback={null}>
                 <CodePage key={`${tabOn} ${here.task ?? projectOf.id}`} deck={deck} of={here.task ? { task: here.task } : { workspaceId: projectOf.id }} place={here} go={go}
@@ -386,7 +333,7 @@ export function App({ deck, looking, wanted, seen }: {
           : here.at === "add" ? (
             <AddProject key={here.workspace} deck={deck} known={known.workspaces.find((w) => w.id === here.workspace)}
               machine={elsewhere ?? undefined} machines={here.workspace ? undefined : many} accounts={reach?.accounts ?? []} near={known.workspaces}
-              added={(w) => go(known.pools ? { at: "new", workspace: w.id } : canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
+              added={(w) => go({ at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
           : here.at === "resources" ? <ResourcesPage deck={deck} sessions={sessions} heavy={known.heavy ?? []} machine={known.machine} now={now} go={go} />
@@ -399,18 +346,10 @@ export function App({ deck, looking, wanted, seen }: {
           : here.at === "settings" ? <SettingsPage deck={deck} reach={reach} lookAgain={lookAtGithub} changed={() => void deck.jiraAccounts().then(setJira, () => {})} workspaces={known.workspaces.filter((w) => w.path)} machines={!!looking} go={go} />
           : here.at === "sync" ? <SyncPage deck={deck} workspaces={known.workspaces} near={looking && !looking.current && !phone ? looking.machines.read().hosts : []} />
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
-          : current?.kind === "chat" ? (
-            <PlanIn.Provider value={planning}>
-              <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
-            </PlanIn.Provider>
-          )
+          : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
           : current?.kind === "elsewhere" ? <TalkPage key={current.id} deck={deck} session={current} now={now} go={go} />
-          : current?.kind === "planned" ? (
-            <PlannedPage key={current.id} deck={deck} session={current} sessions={sessions}
-              goal={goals.find((g) => g.id === current.task?.goal) ?? null} queue={known.queues?.find((q) => q.tasks.includes(current.task!.id)) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
-          )
           : current ? <SessionPage key={current.id} deck={deck} session={current} go={go} />
-          : narrow ? null : <Overview placed={placed} projects={known.workspaces} sessions={sessions} abroad={abroad} goals={goals} machine={known.machine} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
+          : narrow ? null : <Overview placed={placed} projects={known.workspaces} sessions={sessions} abroad={abroad} machine={known.machine} deck={deck} canChat={canChat} now={now} go={go} />}
   </>;
   const notice = nobody ? (
           <p className="notice glass" role="status">Nobody needs you now.</p>
@@ -426,7 +365,6 @@ export function App({ deck, looking, wanted, seen }: {
     return [
       ["", [...(jira.length || canChat ? [way({ at: "work" })] : []), ...(reach?.code.length ? [way({ at: "pulls" })] : []), ...(canChat ? [way({ at: "agents" }), way({ at: "resources" }), way({ at: "automations" }), way({ at: "memory" })] : [])]],
       ["Plans", jira.length ? (gathered.lists ?? []).map((l) => way({ at: "list", id: l.id })) : []],
-      ["Goals", goals.map((g) => ({ name: g.title, sign: <Icon name="goal" />, go: () => openGoal(g) }))],
       ["Projects", [...(canTask ? known.workspaces.filter((w) => w.path).map((w) => ({ ...way({ at: "recipe", workspace: w.id }, w.name), sign: <Icon name="folder" /> })) : []), { ...way({ at: "add" }), sign: <Icon name="plus" /> }]],
       ["Cowork", [...(looking ? [way({ at: "machines" })] : []), ...(synced?.on || synced?.server ? [way({ at: "sync" })] : []), way({ at: "settings" })]],
     ];
@@ -439,14 +377,14 @@ export function App({ deck, looking, wanted, seen }: {
     <FilesOf value={deck.host}>
     <Others value={others}>
     {narrow ? (
-      <Phone machines={machines.length ? machines : [{ machine: null, name: "This machine", state, deck, workspaces: known.workspaces, sessions, talks: copies, goals }]} current={looking?.current ?? null}
+      <Phone machines={machines.length ? machines : [{ machine: null, name: "This machine", state, deck, workspaces: known.workspaces, sessions, talks: copies }]} current={looking?.current ?? null}
         place={here} deck={deck} now={now} ways={ways()} canChat={canChat} go={go} visit={(machine, to) => looking?.visit(machine, to)} find={() => find(true)} notice={notice}>
         {stage}
       </Phone>
     ) : (
     <div className="shell">
       {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar goals={goals} openGoal={openGoal} workspaces={known.workspaces} sessions={sessions} talks={copies} all={machines} current={looking?.current} visit={looking?.visit} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={current && here.at === "session" ? { at: "session", id: current.id } : here} go={go} find={() => find(true)}
+      <Sidebar workspaces={known.workspaces} sessions={sessions} talks={copies} all={machines} current={looking?.current} visit={looking?.visit} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={current && here.at === "session" ? { at: "session", id: current.id } : here} go={go} find={() => find(true)}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}

@@ -6,7 +6,6 @@ import { App } from "../../src/next/App";
 import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
 import { trackersOf } from "../../src/next/model";
-import { New } from "../../src/next/New";
 import { TrackerPart } from "../../src/next/Tracker";
 
 let root: Root;
@@ -153,17 +152,6 @@ it("keeps one it cannot read, until another is chosen", async () => {
   await click("None");
   await save();
   expect(trackersOf(of("infrastructure"))).toEqual([]);
-});
-
-it("sends a new task's project with several trackers to be settled", async () => {
-  await open("harbor");
-  const issues = vi.fn(async () => []);
-  const settle = vi.fn();
-  act(() => root.render(<New workspaces={[of("harbor")]} workspace="harbor" canTask start={async () => {}} issues={issues} settle={settle} />));
-  await wait(50);
-  await click("Choose one");
-  expect(settle).toHaveBeenCalledWith("harbor");
-  expect(issues).not.toHaveBeenCalled();
 });
 
 it("is on the project's page", async () => {

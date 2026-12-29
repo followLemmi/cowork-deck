@@ -112,13 +112,13 @@ it("keeps what it had when GitHub does not answer", async () => {
   expect(main()).toContain("Number the notes of one import");
 });
 
-it("begins a chat about one with the words ready", async () => {
+it("begins a session about one with the words ready", async () => {
   await open();
   await click("Pull requests");
   await click("Number the notes of one import");
   await click("Ask about it");
   expect(page.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.value).toContain("gh pr diff 231");
-  expect(main()).toContain("What do you want to talk about?");
+  expect(main()).toContain("What do you want done?");
 });
 
 it("fetches the lines of a long file when asked", async () => {

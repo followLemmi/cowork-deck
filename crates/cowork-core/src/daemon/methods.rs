@@ -55,12 +55,11 @@ pub const NOT_SERVED: &[&str] = &[
 #[cfg(test)]
 pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
-    "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
     "attach_file", "attach_issues", "read_attachment", "read_shown", "list_commands", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
-    "list_tasks", "start_task", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
-    "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
-    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
-    "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
+    "list_tasks", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
+    "read_recipe", "save_recipe", "list_issues", "list_heavy",
+    "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
@@ -257,12 +256,11 @@ pub const HERE: &[&str] = &[
     "start_session", "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
-    "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
+    "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
     "attach_file", "attach_issues", "read_attachment", "read_shown", "list_commands", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
-    "list_tasks", "start_task", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
-    "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
-    "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
-    "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
+    "list_tasks", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
+    "read_recipe", "save_recipe", "list_issues", "list_heavy",
+    "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
@@ -506,17 +504,6 @@ impl Attached {
                     Err(_) => Box::pin(async move { answer(daemon.conversations.read_talk(&p.session, p.since).await) }),
                 }
             }
-            "start_conversation" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct P { workspace_id: Option<String>, #[serde(default)] issues: Vec<crate::conversation::queue::About>, #[serde(flatten)] words: Words }
-                let p: P = read(params)?;
-                if p.issues.is_empty() {
-                    return Ok(now(self.daemon.conversations.start(p.workspace_id, p.words)));
-                }
-                // The issues it is about are read first.
-                work(move || daemon.conversations.start_about(p.workspace_id, p.issues, p.words))
-            }
             "send_message" => {
                 #[derive(Deserialize)]
                 struct P { session: String, #[serde(flatten)] words: Words, #[serde(default)] now: bool }
@@ -540,7 +527,7 @@ impl Attached {
             "attach_issues" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
-                struct P { issues: Vec<crate::conversation::queue::About>, #[serde(default)] workspace_id: Option<String> }
+                struct P { issues: Vec<crate::conversation::given::About>, #[serde(default)] workspace_id: Option<String> }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.attach_issues(p.issues, p.workspace_id.as_deref()))
             }
@@ -603,19 +590,6 @@ impl Attached {
                 struct P { id: String, #[serde(default)] workspace_id: Option<String>, #[serde(default)] values: std::collections::HashMap<String, String> }
                 let p: P = read(params)?;
                 work(move || daemon.run_automation(&p.id, p.workspace_id, p.values))
-            }
-            "start_task" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct P {
-                    #[serde(default)] workspace_id: Option<String>,
-                    #[serde(default)] chat: Option<String>,
-                    #[serde(default)] issue: Option<String>,
-                    #[serde(default)] jira: Option<String>,
-                    #[serde(flatten)] words: Words,
-                }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.start_task_from(p.workspace_id, p.chat, p.issue, p.jira, p.words))
             }
             "begin_session" => {
                 #[derive(Deserialize)]
@@ -712,54 +686,6 @@ impl Attached {
                 let p: P = read(params)?;
                 work(move || daemon.conversations.remove_task(&p.task, p.meant))
             }
-            "add_agent" => {
-                #[derive(Deserialize)]
-                struct P { task: String, #[serde(flatten)] words: Words }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.add_agent(&p.task, p.words))
-            }
-            "check_task" => {
-                let OneTask { task } = read(params)?;
-                work(move || daemon.conversations.check_task(&task))
-            }
-            "prepare_pull" => {
-                let OneTask { task } = read(params)?;
-                work(move || daemon.conversations.prepare_pull(&task))
-            }
-            "hold_reviews" => {
-                let OneTask { task } = read(params)?;
-                work(move || daemon.conversations.hold_reviews(&task))
-            }
-            "skip_review" => {
-                #[derive(Deserialize)]
-                struct P { task: String, review: usize }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.skip_review(&p.task, p.review))
-            }
-            "dismiss_finding" => {
-                #[derive(Deserialize)]
-                struct P { task: String, finding: String }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.dismiss_finding(&p.task, &p.finding))
-            }
-            "create_plan" => {
-                #[derive(Deserialize)]
-                struct P { chat: String, plan: crate::conversation::plan::Plan }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.create_plan(&p.chat, p.plan))
-            }
-            "plan_task" => {
-                #[derive(Deserialize)]
-                struct P { session: String, title: String, #[serde(default)] brief: String }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.plan_task(&p.session, crate::conversation::plan::Step { title: p.title, brief: p.brief, after: Vec::new() }))
-            }
-            "hold_goal" => {
-                #[derive(Deserialize)]
-                struct P { goal: String, held: bool }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.hold_goal(&p.goal, p.held))
-            }
             "list_heavy" => {
                 read::<Nothing>(params)?;
                 now(ok(self.daemon.conversations.heavy()))
@@ -791,34 +717,6 @@ impl Attached {
                 struct P { limits: crate::conversation::machine::Limits }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.save_limits(p.limits))
-            }
-            "start_parts" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct P { parts: Vec<crate::conversation::queue::Part>, at_once: usize, #[serde(default)] text: Option<String> }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.start_parts(p.parts, p.at_once, p.text))
-            }
-            "change_queue" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct P { queue: String, #[serde(default)] held: Option<bool>, #[serde(default)] at_once: Option<usize> }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.change_queue(&p.queue, p.held, p.at_once))
-            }
-            "list_queues" => {
-                read::<Nothing>(params)?;
-                now(ok(self.daemon.conversations.queues()))
-            }
-            "list_goals" => {
-                read::<Nothing>(params)?;
-                now(ok(self.daemon.conversations.goals()))
-            }
-            "start_planned" => {
-                #[derive(Deserialize)]
-                struct P { task: String, #[serde(default)] text: Option<String> }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.start_planned(&p.task, p.text))
             }
             "list_issues" => {
                 #[derive(Deserialize)]
@@ -1104,20 +1002,6 @@ impl Attached {
                 struct P { workspace_id: String, rules: crate::work::rules::Rules }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.save_rules(&p.workspace_id, p.rules))
-            }
-            "read_reviews" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct P { workspace_id: String }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.reviews(&p.workspace_id))
-            }
-            "save_reviews" => {
-                #[derive(Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct P { workspace_id: String, reviews: Vec<crate::work::reviews::Review> }
-                let p: P = read(params)?;
-                work(move || daemon.conversations.save_reviews(&p.workspace_id, p.reviews))
             }
             "save_tracker" => {
                 #[derive(Deserialize)]

@@ -79,13 +79,11 @@ impl Conversations {
             }
             None => (meta.session, meta.title, meta.workspace_id.ok_or_else(no_project)?, vec![c]),
         };
-        let mut parts: Vec<(Option<u32>, _)> = all.into_iter().filter_map(|c| {
-            let (agent, review) = { let st = lock(&c.state); (st.meta.work.as_ref().and_then(|w| w.agent), st.meta.review) };
-            let (told, upto) = c.untold(agent);
-            (!review).then_some((agent, (c, told, upto)))
+        let parts = all.into_iter().filter(|c| !lock(&c.state).meta.review).map(|c| {
+            let (told, upto) = c.untold();
+            (c, told, upto)
         }).collect();
-        parts.sort_by_key(|(agent, _)| *agent);
-        Ok(Subject { id, title, workspace_id, parts: parts.into_iter().map(|(_, p)| p).collect() })
+        Ok(Subject { id, title, workspace_id, parts })
     }
 
     /// Why no note may be written of what was said in a workspace.
@@ -152,10 +150,9 @@ impl Conversations {
 impl Conversation {
     /// What was said in it that no note has told, and the first item after that. Of a
     /// subagent only what the agent made of it is told.
-    fn untold(&self, agent: Option<u32>) -> (Vec<Told>, u64) {
+    fn untold(&self) -> (Vec<Told>, u64) {
         let mut st = lock(&self.state);
         let from = st.meta.noted;
-        let me = agent.map_or("agent".to_string(), |n| format!("agent {n}"));
         let (mut told, mut upto) = (Vec::new(), from);
         for item in self.log(&mut st).all().filter(|i| i.id >= from) {
             upto = upto.max(item.id + 1);
@@ -167,7 +164,7 @@ impl Conversation {
                     let who = if from.is_some() { "another session" } else { "person" };
                     (who.to_string(), Role::Person, super::files::told(text, files))
                 }
-                Body::Text { text } => (me.clone(), Role::Assistant, text.clone()),
+                Body::Text { text } => ("agent".into(), Role::Assistant, text.clone()),
                 Body::Tool { tool, input, .. } if tool == "AskUserQuestion" && !input["answers"].is_null() => {
                     ("person".into(), Role::Person, format!("Answered: {}", input["answers"]))
                 }

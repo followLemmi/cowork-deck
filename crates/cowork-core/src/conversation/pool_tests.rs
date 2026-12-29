@@ -416,5 +416,5 @@ async fn a_task_that_has_an_issue_names_it_in_its_pull_request() {
     // In Jira it is the branch that names it.
     call(&c, "add_tasks", one("https://acme.atlassian.net/browse/SHOP-7")).unwrap();
     let said = rest(&child(&deck, &c, 2)).await[0].clone();
-    assert!(said.contains("Keep SHOP-7 in the branch's name") && !said.contains("Closes"), "{said}");
+    assert!(said.contains("Put SHOP-7 in the branch's name") && !said.contains("Closes"), "{said}");
 }

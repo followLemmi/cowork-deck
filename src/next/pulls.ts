@@ -139,7 +139,7 @@ const RANK: Partial<Record<Status, number>> = { failed: 0, needsYou: 0, planned:
 export const ordered = (all: OpenPull[]): OpenPull[] =>
   [...all].sort((a, b) => (RANK[statusOf(a)] ?? 1) - (RANK[statusOf(b)] ?? 1) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 
-export const taskOf = (p: OpenPull, sessions: Session[]): Session | undefined => sessions.find((s) => s.task?.pull?.url === p.url && !s.agent && !s.review);
+export const taskOf = (p: OpenPull, sessions: Session[]): Session | undefined => sessions.find((s) => s.task?.pull?.url === p.url && !s.review);
 export const linesOf = (f: PullFile): Lines[] => hunksOf(f.hunks.flatMap((h) => [h.header, ...h.lines]).join("\n"));
 
 /** What an agent is asked first of one. */

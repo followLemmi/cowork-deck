@@ -58,7 +58,7 @@ impl Conversations {
         crate::core::transcript::find_transcript(id)
     }
 
-    /// Make a chat of one. It is off the terminal window's list from then on, so that
+    /// Go on with one here. It is off the terminal window's list from then on, so that
     /// two agents are never in one conversation.
     pub fn take_older(&self, session: &str) -> Result<Listed, WireError> {
         let (e, file) = self.left_behind().into_iter().find(|(e, _)| e.session_id == session)
@@ -74,12 +74,14 @@ impl Conversations {
         let more = turns.len().saturating_sub(SHOWN);
         turns.drain(..more);
         self.shared.core.store().leave_layout(session).map_err(|e| failed(e.to_string()))?;
+        let id = ulid::Ulid::generate().to_string();
+        self.shared.pools.begin(&id).map_err(failed)?;
         let c = Conversation::new(&self.shared, Meta {
-            pool: false,
+            pool: true,
             named: false,
             until: None,
             composed: Vec::new(),
-            session: ulid::Ulid::generate().to_string(),
+            session: id,
             title: title(&e, &file),
             workspace_id: e.workspace_id.clone(),
             cwd: e.cwd.clone(),
@@ -111,7 +113,7 @@ impl Conversations {
                 });
             }
             log.push(None, Body::Note { text: format!(
-                "This was a session in a terminal, and goes on here. {}What its tools did is not shown. As a chat it reads the code and changes nothing: make a task of it for that.",
+                "This was a session in a terminal, and goes on here. {}What its tools did is not shown.",
                 if more > 0 { "Only the last of what was said is shown, and the agent has it all. " } else { "" },
             ) });
         });

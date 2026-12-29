@@ -95,7 +95,7 @@ function Permission({ ask, cwd, answer }: Props) {
       {problem}
       <div className="go">
         <Button look="filled" disabled={sending} onClick={() => reply({ allow: true })}>{browser ? "Let it" : "Allow once"}</Button>
-        {ask.canAlways && <Button look="edged" disabled={sending} onClick={() => reply({ allow: true, always: true })}>Allow in this chat</Button>}
+        {ask.canAlways && <Button look="edged" disabled={sending} onClick={() => reply({ allow: true, always: true })}>Allow in this session</Button>}
         <Button disabled={sending} onClick={() => reply({ allow: false, message: why })}>Don't allow</Button>
       </div>
     </form>

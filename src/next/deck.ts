@@ -19,7 +19,7 @@ import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraR
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
 import type { Reach } from "./github";
-import type { Exit, Far, Folder, Github, Goal, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Plan, Queue, Profile, ReadProfiles, ReadRules, Recipe, Reported, Review, Rules, RuntimeUsage, Standing, TalkOne, Task, Tracker, Usage, Workspace } from "./model";
+import type { Exit, Far, Folder, Github, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, TalkOne, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -43,13 +43,6 @@ export interface DeckState {
  *  a service manager restarts needs this moment: connecting sooner would find
  *  nobody, start one of our own, and leave the restarted one with nowhere to go. */
 export const PAUSE = 2000;
-
-/** What is to begin. A task can come out of a chat, and is then in its workspace. */
-export type Start =
-  | { kind: "chat"; workspaceId: string | null; /** What it is told of before the first word. */ issues?: { account: string; issue: string }[] }
-  /** `jira`: the account the issue is read by, where it is not of the workspace's tracker. */
-  | { kind: "task"; workspaceId: string; issue?: string; jira?: string }
-  | { kind: "task"; chat: string };
 
 /** `ways::Ways` in the core: the state an issue goes to at each stage, `null` to leave it. */
 export interface Ways { started: string | null; review: string | null; done: string | null }
@@ -94,14 +87,6 @@ export class Deck {
     return chat;
   };
 
-  /** Begin a chat or a task, and say which conversation it is. */
-  readonly start = async (what: Start, text: string, files: string[] = []): Promise<string> => {
-    const { kind, ...about } = what;
-    const chat = await this.host.call<Listed>(kind === "task" ? "start_task" : "start_conversation", { ...about, text, files });
-    if (kind === "task") await this.refresh();
-    return this.begun(chat);
-  };
-
   /** Run an automation, and say which conversation it is. `workspaceId` is for one of no project. */
   readonly runAutomation = async (id: string, workspaceId: string | null, values: Record<string, string>): Promise<string> => {
     const chat = await this.host.call<Listed>("run_automation", { id, workspaceId, values });
@@ -133,62 +118,14 @@ export class Deck {
     return chat.session;
   }
 
-  /** Set another agent to work on a task, and say which conversation it is. */
-  readonly addAgent = async (task: string, text: string, files: string[] = []): Promise<string> => {
-    const chat = await this.host.call<Listed>("add_agent", { task, text, files });
-    await this.refresh();
-    return chat.session;
-  };
-
-  /** Make a goal of a chat's plan, with a task for each step and an issue for each
-   *  in the tracker. Nothing starts. Says why some have no issue, if they have not. */
-  readonly createPlan = async (chat: string, plan: Plan): Promise<{ goal: Goal; tasks: Task[]; note: string | null }> => {
-    const made = await this.host.call<{ goal: Goal; tasks: Task[]; note: string | null }>("create_plan", { chat, plan });
-    await this.refresh();
-    return made;
-  };
-
-  /** Make one planned task out of a conversation, in its goal if it has one. Nothing starts. */
-  readonly planTask = async (session: string, title: string, brief: string): Promise<{ task: Task; note: string | null }> => {
-    const made = await this.host.call<{ task: Task; note: string | null }>("plan_task", { session, title, brief });
-    await this.refresh();
-    return made;
-  };
-
   /** Change what the agents may take of the machine. */
   readonly saveLimits = async (limits: Limits): Promise<void> => {
     await this.host.call("save_limits", { limits });
     await this.refresh();
   };
 
-  /** Pause a goal, so that its next task waits for the person, or let it go on. */
-  readonly holdGoal = async (goal: string, held: boolean): Promise<void> => {
-    await this.host.call("hold_goal", { goal, held });
-    await this.refresh();
-  };
-
   /** What issues say, as files for a message. In `workspaceId` is the code of their projects. */
   readonly attachIssues = (issues: { account: string; issue: string }[], workspaceId: string | null) => this.host.call<Attached[]>("attach_issues", { issues, workspaceId });
-
-  /** Start the work of several issues, so many at once. The rest begin one after another. */
-  readonly startParts = async (parts: { account: string; issue: string; workspaceId: string }[], atOnce: number, text?: string): Promise<{ queue: string; tasks: Task[] }> => {
-    const made = await this.host.call<{ queue: string; tasks: Task[] }>("start_parts", { parts, atOnce, text: text || null });
-    await this.refresh();
-    return made;
-  };
-
-  /** Pause what was started together or let it go on, or change how many are at work at once. */
-  readonly changeQueue = async (queue: string, to: { held?: boolean; atOnce?: number }): Promise<void> => {
-    await this.host.call("change_queue", { queue, ...to });
-    await this.refresh();
-  };
-
-  /** Begin a planned task, and say which conversation it is. Without `text` its agent starts from the brief. */
-  readonly startPlanned = async (task: string, text?: string): Promise<string> => {
-    const chat = await this.host.call<Listed>("start_planned", { task, text: text || null });
-    await this.refresh();
-    return chat.session;
-  };
 
   readonly lookAtTask = (task: string) => this.host.call<Standing>("look_at_task", { task });
   readonly readChanges = (task: string) => this.host.call<Changes>("read_changes", { task });
@@ -207,13 +144,6 @@ export class Deck {
   /** With what is not committed only if that is `meant`. */
   readonly removeTask = (task: string, meant: boolean) => this.host.call("remove_task", { task, meant });
 
-  /** Run its project's checks and reviews, and then offer the pull request. Goes on
-   *  where it was held. */
-  readonly preparePull = (task: string) => this.after("prepare_pull", { task });
-  readonly holdReviews = (task: string) => this.after("hold_reviews", { task });
-  /** `review` is its place in the round. */
-  readonly skipReview = (task: string, review: number) => this.after("skip_review", { task, review });
-  readonly dismissFinding = (task: string, finding: string) => this.after("dismiss_finding", { task, finding });
   private readonly after = async (method: string, params: Record<string, unknown>): Promise<void> => {
     await this.host.call(method, params);
     await this.refresh();
@@ -241,7 +171,6 @@ export class Deck {
     await this.refresh();
     return made.session;
   };
-  /** A session, or a planned task by its own id. */
   readonly renameSession = (session: string, title: string) => this.after("rename_conversation", { session, title });
   /** Fetch a repository into a folder of its own in `within`, and make a project of it. */
   readonly cloneProject = async (url: string, within: string, workspaceId?: string, account?: string): Promise<Workspace> => {
@@ -340,8 +269,6 @@ export class Deck {
   readonly saveRoles = (roles: Roles) => this.host.call<Roles>("save_roles", { roles });
   readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
   readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
-  readonly readReviews = (workspaceId: string) => this.host.call<Review[]>("read_reviews", { workspaceId });
-  readonly saveReviews = (workspaceId: string, reviews: Review[]) => this.host.call<Review[]>("save_reviews", { workspaceId, reviews });
   readonly readProfiles = () => this.host.call<ReadProfiles>("read_profiles", {});
   /** The last answer of `readUsage`, to show while the next is on its way. */
   usage: RuntimeUsage[] | null = null;
@@ -486,7 +413,7 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, talks, far, tasks, goals, queues, heavy, machine, pools] = await Promise.all([
+      const [workspaces, { sessions }, placed, chats, talks, far, tasks, heavy, machine, pools] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
         host.call<Placed[]>("load_layout"),
@@ -494,14 +421,12 @@ export class Deck {
         unlessOld<TalkOne[]>("list_talks"),
         unlessOld<Far>("list_far"),
         unlessOld<Task[]>("list_tasks"),
-        unlessOld<Goal[]>("list_goals"),
-        unlessOld<Queue[]>("list_queues"),
         unlessOld<Heavy[]>("list_heavy"),
         unlessOld<MachineState>("read_machine"),
         unlessOld<Pool[]>("list_pools"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, talks, far, tasks, goals, queues, heavy, machine, pools }, problem: null });
+      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, talks, far, tasks, heavy, machine, pools }, problem: null });
 
       // After the rest, because this reads a whole transcript for each.
       const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);

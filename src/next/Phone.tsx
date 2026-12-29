@@ -166,7 +166,7 @@ function Sessions({ rows, machines, now, open, go, begin, find }: HomeProps & { 
             return (
               <section key={id ?? ""} aria-label={name}>
                 <h2><span className="cut">{many ? `${name} · ${on.name}` : name}</span>
-                  {id && on.state.known?.chats && <Button className="square" aria-label={`New in ${name}`} onClick={() => begin(on, id)}><Icon name="plus" /></Button>}
+                  {id && on.state.known?.chats && <Button className="square" aria-label={`New session in ${name}`} onClick={() => begin(on, id)}><Icon name="plus" /></Button>}
                 </h2>
                 {some.length > 0 && <ul className="p-list">{some.map((r) => <Line key={keyOf(r)} one={r} many={false} now={now} bare open={() => open(r)} />)}</ul>}
               </section>
@@ -416,7 +416,7 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
                 </button>
               ))}
             </div>
-            {canChat && <span className="p-round glass"><button type="button" aria-label="New" onClick={() => go({ at: "new", workspace: null })}><Icon name="plus" /></button></span>}
+            {canChat && <span className="p-round glass"><button type="button" aria-label="New session" onClick={() => go({ at: "new", workspace: null })}><Icon name="plus" /></button></span>}
           </nav>
         </div>
         {peek && <p className="p-peek" data-by={peek.by}><Mark status={peek.one.s.status} /><b>{peek.one.s.title}</b></p>}

@@ -221,7 +221,7 @@ impl Conversations {
             let task = m.work.as_ref().map(|w| w.task.clone());
             let copy = task.as_ref().and_then(|t| self.shared.tasks.get(t).ok()).map(|t| t.copy.path);
             Who {
-                session: m.session.clone(), pid: st.child.as_ref().and_then(|c| c.pid).map(|p| p as u32), first: m.work.as_ref().is_some_and(|w| w.agent.is_none()),
+                session: m.session.clone(), pid: st.child.as_ref().and_then(|c| c.pid).map(|p| p as u32), first: m.work.is_some(),
                 task, folder: copy.unwrap_or_else(|| m.cwd.clone()), composed: m.composed.clone(),
             }
         }).collect()
