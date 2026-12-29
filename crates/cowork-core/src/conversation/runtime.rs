@@ -73,6 +73,8 @@ pub enum Said<'a> {
     Message { name: &'a str, text: &'a str },
     /// Stop the turn, as request `id`.
     Interrupt { id: &'a str },
+    /// Go on with another model, as request `id`. An empty one is what it is set to.
+    Model { id: &'a str, model: &'a str },
     /// What a person said to what it asked.
     Reply { ask: &'a Ask, reply: &'a Reply },
     /// Our hook's answer about a tool.

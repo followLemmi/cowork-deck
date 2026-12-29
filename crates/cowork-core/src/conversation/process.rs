@@ -14,6 +14,9 @@ use std::time::Duration;
 /// The request that has to be answered before anything is asked of it.
 pub const FIRST: &str = "first";
 
+/// The one to go on with another model.
+pub const CHOSEN: &str = "model";
+
 /// How much of what it said on stderr is kept, from the end.
 const COMPLAINT: usize = 2000;
 
@@ -62,6 +65,8 @@ pub struct Launch {
     /// It is a session with a pool.
     pub pool: bool,
     pub role: Option<crate::work::roles::Role>,
+    /// The model a person chose for it.
+    pub chosen: Option<String>,
 }
 
 impl Conversation {
@@ -128,10 +133,7 @@ impl Conversation {
         // What memory has on a message goes with it, where the runtime asks a command first.
         let recall = memory.as_ref().filter(|_| core.listener_port != 0)
             .map(|_| crate::hooks::memory_command(reporter, core.listener_port, &session, ws));
-        let profile = match launch.role {
-            Some(role) => self.shared.roles.get().apply(role, runtime.id(), profile),
-            None => profile,
-        };
+        let profile = self.shared.roles.get().apply(launch.role, launch.chosen.as_deref(), runtime.id(), profile);
         let start = Start {
             reporter,
             cwd: &launch.cwd,

@@ -549,6 +549,8 @@ impl Link for Talk {
                 vec![request(&format!("turn {name}"), "turn/start", params)]
             }
             Said::Interrupt { .. } => self.interrupt(),
+            // Not offered: see `roles::choosable`.
+            Said::Model { .. } => Vec::new(),
             Said::Reply { ask, reply } => self.reply(ask, reply),
             Said::Gate { id, verdict } => self.answer(id, match verdict {
                 Verdict::Fine | Verdict::Yes => Answer::Yes(None),

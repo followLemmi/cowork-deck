@@ -281,7 +281,7 @@ function poolRun(pool: Pool, add: (title: string, workspace: string, minutes: nu
     { kind: "text", text: "Five tasks. The old checkout goes last, because two of the others still change it. The rest does not touch the same places and has begun.\n\nOne thing is unclear, and is in the list: where a receipt may be sent." },
     { kind: "person", text: "Also say how many are left in stock." },
     { kind: "text", text: "Added as the sixth. It starts at once." },
-  ], { session: POOL, mode: "edits", spent: 96_000 });
+  ], { session: POOL, mode: "edits", spent: 96_000, ledBy: "opus", model: "claude-opus-5-6" });
   const at = (tool: string, input: Record<string, unknown>): New => ({ kind: "tool", tool, input, progress: "running", output: null });
   const busy = { state: "working", busy: true, activity: "thinking" } as const;
   const child = (n: number, items: New[], more: Partial<Head>) => {
@@ -608,8 +608,10 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   });
   const poolMethods: typeof methods = {
     list_pools: () => [...pools.values()].map(poolAs),
-    begin_session({ workspaceId, text, files }) {
-      const f = add(String(text).split("\n")[0], (workspaceId as string) || null, 0, [], { mode: "edits" });
+    read_leader: () => roles.lead,
+    choose_model({ session, model }) { changed(get(String(session)), { ledBy: String(model), model: null }); },
+    begin_session({ workspaceId, text, files, model }) {
+      const f = add(String(text).split("\n")[0], (workspaceId as string) || null, 0, [], { mode: "edits", ledBy: String(model ?? roles.lead) });
       pools.set(f.head.session, { session: f.head.session, tasks: [], questions: [] });
       begin(f, String(text), "thinking", named(files));
       tell("sessions://changed", null);

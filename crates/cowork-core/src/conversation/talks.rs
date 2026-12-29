@@ -371,7 +371,7 @@ impl Conversations {
             let (items, rev) = log.after(since);
             Update {
                 head: Head {
-                    runtime, busy, listed, activity: None, stopping: false, asks: Vec::new(), queue: Vec::new(), held: false,
+                    runtime, busy, listed, activity: None, stopping: false, asks: Vec::new(), queue: Vec::new(), held: false, led_by: None, model: None,
                     mode: if copy.talk.task { Mode::Edits } else { Mode::Reads },
                 },
                 items: items.into_iter().cloned().collect(),

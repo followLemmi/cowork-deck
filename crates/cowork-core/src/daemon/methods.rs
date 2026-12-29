@@ -146,7 +146,7 @@ pub const HERE: &[&str] = &[
     "write_session", "resize_session", "claim_session", "close_session",
     "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
     "attach_file", "attach_issues", "read_attachment", "read_shown", "list_commands", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
-    "list_tasks", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
+    "list_tasks", "begin_session", "read_leader", "choose_model", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
     "read_recipe", "save_recipe", "list_actions", "list_places", "save_actions", "run_action", "stop_action", "list_secrets", "set_secret", "remove_secret", "list_issues", "list_heavy",
     "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
@@ -466,9 +466,22 @@ impl Attached {
             "begin_session" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
-                struct P { #[serde(default)] workspace_id: Option<String>, #[serde(flatten)] words: Words }
+                struct P { #[serde(default)] workspace_id: Option<String>, #[serde(default)] model: Option<String>, #[serde(flatten)] words: Words }
                 let p: P = read(params)?;
-                work(move || daemon.conversations.start_session(p.workspace_id, p.words))
+                work(move || daemon.conversations.start_session(p.workspace_id, p.words, p.model))
+            }
+            "read_leader" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { #[serde(default)] workspace_id: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.leader(p.workspace_id.as_deref()))
+            }
+            "choose_model" => {
+                #[derive(Deserialize)]
+                struct P { session: String, model: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.get(&p.session)?.choose_model(&p.model))
             }
             "read_pool" => {
                 let One { session } = read(params)?;
