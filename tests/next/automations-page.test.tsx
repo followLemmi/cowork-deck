@@ -123,3 +123,20 @@ it("removes one after asking, and keeps its record", async () => {
   expect(page.querySelectorAll(".automations-list > li")).toHaveLength(3);
   expect([...page.querySelectorAll(".automations-of")].map((e) => e.textContent)).toContain("Release notes");
 });
+
+it("is given to an agent, which is told of it where agents are kept", async () => {
+  await host.call("save_profile", { profile: { id: "", name: "Night shift", runtime: "claude", endpoint: null, model: "haiku", permissions: "edits", env: [], credential: null } });
+  await click("Overview");
+  await click("Automations");
+  await click("Tidy up the dependencies");
+  await wait(200);
+  type("agent", [...page.querySelectorAll<HTMLOptionElement>('[data-field="agent"] option')].find((o) => o.textContent === "Night shift")!.value);
+  await click("Save");
+  await wait(200);
+  await click("All automations");
+  await wait(200);
+  expect(main()).toContain("harbor · Night shift");
+  await click("Settings of harbor");
+  await wait(400);
+  expect(main()).toMatch(/Runs Tidy up the dependencies, next \S+/);
+});

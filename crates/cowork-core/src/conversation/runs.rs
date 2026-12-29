@@ -18,7 +18,16 @@ impl Conversations {
             Some(id) => self.folder(id)?,
             None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
         };
-        self.shared.may_run(workspace_id.as_deref())?;
+        let runs = match &sk.profile {
+            None => { self.shared.may_run(workspace_id.as_deref())?; None }
+            Some(id) => {
+                let profile = self.shared.profiles.book().profiles.into_iter().find(|p| p.id == *id)
+                    .ok_or_else(|| failed("The agent this automation runs with was removed. Choose another on its page."))?;
+                let runtime = self.shared.runtime(&profile.runtime).ok_or_else(|| failed(format!("Nothing here runs {}.", profile.runtime)))?;
+                self.shared.let_in(workspace_id.as_deref(), &*runtime, Some(id))?;
+                Some((runtime, Some(profile.id)))
+            }
+        };
         let task = match (&workspace_id, sk.works) {
             (_, false) => None,
             (None, true) => return Err(failed("a task needs a workspace to change")),
@@ -35,7 +44,7 @@ impl Conversations {
             words,
             origin: None,
             session: Some(session),
-            runs: None,
+            runs,
             review: false,
             automation: Some(sk.id.clone()),
             role: None,
