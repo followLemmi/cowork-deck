@@ -182,3 +182,80 @@ async fn the_person_is_told_of_what_waits_for_them_and_of_the_end_and_not_of_eac
     deck.all.accept_task(&id, 1).unwrap();
     assert_eq!(deck.all.news_of_pool(&id, Done), None);
 }
+
+/// The working copy of a task, and its project.
+fn copy_of(deck: &Deck, c: &Conversation) -> (crate::work::Copy, std::path::PathBuf) {
+    let task = lock(&c.state).meta.work.as_ref().unwrap().task.clone();
+    let copy = deck.all.shared.tasks.get(&task).unwrap().copy;
+    let path = std::path::PathBuf::from(&copy.path);
+    (copy, path)
+}
+
+async fn gone(path: &std::path::Path) {
+    for _ in 0..200 {
+        if !path.exists() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("{} is still there", path.display());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_working_copy_goes_when_its_work_is_merged_and_is_asked_about_when_it_holds_more() {
+    use crate::work::copy::tests::{commit, run};
+    let (deck, _kept) = two();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    let id = c.session();
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "One", "brief": "b" }, { "title": "Two", "brief": "b" }] })).unwrap();
+    let (one, two) = (child(&deck, &c, 1), child(&deck, &c, 2));
+    rest(&one).await;
+    rest(&two).await;
+    let done = |n: u32| call(&c, "report_task", json!({ "n": n, "changed": "x", "checked": "y" })).unwrap();
+    let branches = |copy: &crate::work::Copy| run(std::path::Path::new(&copy.project), &["branch", "--format=%(refname:short)"]);
+
+    // Its agent gave the branch another name, and what is on it is merged nowhere.
+    let (copy, path) = copy_of(&deck, &one);
+    run(&path, &["branch", "-m", "better"]);
+    std::fs::write(path.join("new.txt"), "x").unwrap();
+    commit(&path, "work");
+    assert!(done(1)["note"].as_str().unwrap().contains("better"));
+    let shown = serde_json::to_value(deck.all.pool(&id).unwrap()).unwrap();
+    assert_eq!(shown["tasks"][0]["branch"], "better");
+    deck.all.tidy_pools();
+    assert!(path.exists(), "it may still be put right there");
+    let base = copy.base.clone().unwrap();
+    run(std::path::Path::new(&copy.project), &["update-ref", &base, "better"]);
+    assert_eq!(done(1)["note"], Value::Null);
+    gone(&path).await;
+    deck.all.tidy_pools();
+    assert!(!branches(&copy).contains("better"));
+
+    // What is saved nowhere is not deleted unasked, and asked about once.
+    let (_, path) = copy_of(&deck, &two);
+    std::fs::write(path.join("draft.txt"), "x").unwrap();
+    done(2);
+    deck.all.tidy_pools();
+    deck.all.tidy_pools();
+    let asked = deck.all.shared.pools.get(&id).unwrap().questions;
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].copy && asked[0].text.contains("a change that is") && path.exists());
+    let before = rest(&c).await.len();
+    deck.all.answer_question(&id, 1, Some("Delete it")).unwrap();
+    assert!(!path.exists());
+    assert_eq!(rest(&c).await.len(), before, "that was the deck's own to do");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_names_itself_until_the_person_does() {
+    let (deck, _kept) = two();
+    let c = session(&deck, "Could you please put the prices right everywhere and then some");
+    rest(&c).await;
+    let title = || lock(&c.state).meta.title.clone();
+    call(&c, "name_session", json!({ "title": " Prices\nput right " })).unwrap();
+    assert_eq!(title(), "Prices put right");
+    deck.all.rename(&c.session(), "Shop").unwrap();
+    assert!(call(&c, "name_session", json!({ "title": "Prices" })).unwrap_err().contains("Shop"));
+    assert_eq!(title(), "Shop");
+}

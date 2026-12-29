@@ -14,8 +14,8 @@ use super::tree::Origin;
 use super::{failed, lock, Beginning, Conversation, Conversations, Listed, Shared, State};
 use crate::model::SessionState;
 use crate::wire::message::WireError;
-use crate::work::pool::{Asked, Entry, New, Pool, Question, Report, Stage};
-use crate::work::watch;
+use crate::work::pool::{Asked, DELETE_COPY, Entry, New, Pool, Question, Report, Stage};
+use crate::work::{copy, watch};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -25,6 +25,7 @@ use std::sync::Arc;
 pub const TOOLS: &[&str] = &[
     "mcp__cowork__read_pool", "mcp__cowork__add_tasks", "mcp__cowork__change_task", "mcp__cowork__report_task",
     "mcp__cowork__ask_person", "mcp__cowork__close_question", "mcp__cowork__merging_releases",
+    "mcp__cowork__name_session",
 ];
 
 /// What the agent of a session is told in place of what a chat or a task is.
@@ -32,7 +33,8 @@ pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck.
     time, related or not, and is often away. You work in the project's own folder.\n\n\
     The pool is the deck's record of this session: its tasks and the questions to the person. It outlives your memory, so \
     keep it true with the tools of the `cowork` server, and read it with `read_pool` when you are not sure how things stand.\n\n\
-    - A small change you make yourself, at once, here.\n\
+    - With your first answer, call `name_session`: a few words the person will know this session by.\n\
+    - A small change you make yourself, at once, here. A branch you made for it goes once it is merged.\n\
     - Everything longer, and several things at once, goes into the pool with `add_tasks`. The deck starts every task that \
     is clear by itself, each with an agent, a copy of the project and a branch of its own, and you go on talking to the person. \
     An agent knows only its brief: put in it all it needs, where to look, and how to tell that it is done. Two tasks that \
@@ -40,7 +42,8 @@ pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck.
     - When the person gives you work, look into the code first, then answer once: how you split it, and what is unclear. Do not \
     ask whether you may begin.\n\
     - You are told when a task's agent stops. Look at what it did, have it put right with `send_message` what is not right, and see \
-    its pull request through its checks and merge, one at a time. Then call `report_task`.\n\
+    its pull request through its checks and merge, one at a time. Then call `report_task`. The deck \
+    deletes the task's working copy and branch once everything in them is merged.\n\
     - Never make a check pass by weakening or skipping it. After two failed attempts at a task, set it aside with `change_task` \
     and ask a question that says what was tried. The rest goes on.\n\n\
     Questions go through `ask_person`, never only in your text, since the person reads them in one list. Where a choice is cheap \
@@ -167,6 +170,7 @@ impl Conversation {
         let did = self.shared.all().map_err(|e| e.message).and_then(|all| {
             let did = self.change_pool(&all, &root, tool, input);
             all.advance_pool(&root);
+            all.tidy_soon();
             (self.shared.listed)();
             did
         });
@@ -211,6 +215,16 @@ impl Conversation {
                 self.shared.rules.save(&ws, crate::work::rules::Rules { merging_releases: true, ..rules })?;
                 Ok(json!({ "noted": true, "note": "Merging is put to the person from now on." }))
             }
+            "name_session" => {
+                let name: String = text("title").ok_or("A name has something in it.")?.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+                self.with(|st| {
+                    if st.meta.named {
+                        return Err(format!("The person has named it “{}”, and that stays.", st.meta.title));
+                    }
+                    st.meta.title = name;
+                    Ok(json!({ "named": true }))
+                })
+            }
             "close_question" => {
                 let q = pools.change(root, |p| p.close(n()?, false, input["how"].as_str()))?;
                 Ok(json!({ "closed": q.n }))
@@ -225,7 +239,7 @@ impl Conversation {
                     (task.stage, task.report, task.accepted) = (Stage::Done, Some(report), false);
                     Ok(task.n)
                 })?;
-                Ok(json!({ "done": n }))
+                Ok(json!({ "done": n, "note": pools.get(root).and_then(|p| all.unmerged(p.task(n).ok()?)) }))
             }
             "change_task" => {
                 let to = match input["to"].as_str() {
@@ -304,7 +318,7 @@ impl Conversations {
             let there = task.as_ref().filter(|t| std::path::Path::new(&t.copy.path).is_dir());
             TaskView {
                 state,
-                branch: task.as_ref().map(|t| t.copy.branch.clone()),
+                branch: task.as_ref().map(|t| copy::branch_now(&t.copy).unwrap_or_else(|| t.copy.branch.clone())),
                 copy: there.map(|t| t.copy.path.clone()),
                 pull: task.as_ref().and_then(|t| t.pull.clone()),
                 entry,
@@ -342,6 +356,15 @@ impl Conversations {
     /// The person answers a question. Without an answer they agree with what was chosen.
     /// Whoever asked is told, unless they went on with just that.
     pub fn answer_question(self: &Arc<Self>, session: &str, n: u32, answer: Option<&str>) -> Result<(), WireError> {
+        let of_copy = self.shared.pools.get(session).and_then(|p| {
+            let q = p.questions.iter().find(|q| q.n == n && q.copy && q.closed.is_none())?;
+            p.task(q.task?).ok()?.task.clone()
+        });
+        let delete = of_copy.is_some() && answer.map(str::trim) == Some(DELETE_COPY);
+        if let Some(task) = of_copy.filter(|_| delete) {
+            self.shared.tasks.discard_copy(&task, || self.put_away(&task, false)).map_err(failed)?;
+            let _ = self.shared.tasks.drop_saved_branch(&task);
+        }
         let (was, q, task) = self.shared.pools.change(session, |p| {
             let was = p.questions.iter().find(|q| q.n == n).cloned();
             let q = p.close(n, true, answer)?;
@@ -350,7 +373,7 @@ impl Conversations {
         }).map_err(failed)?;
         let how = q.closed.map(|c| c.how).unwrap_or_default();
         let settled = q.chose.as_deref() == Some(how.as_str());
-        if !settled || was.is_some_and(|q| q.bars_merging()) {
+        if !delete && (!settled || was.is_some_and(|q| q.bars_merging())) {
             let over = task.as_ref().is_some_and(|t| t.stage == Stage::Done);
             let note = if over { "\n\nThis task is done. If the answer changes what was done, add a task that puts it right." } else { "" };
             // Its own agent, while that one is on it, or else the session.
@@ -373,6 +396,7 @@ impl Conversations {
             task.accepted = true;
             Ok(())
         }).map_err(failed)?;
+        self.tidy_soon();
         (self.shared.listed)();
         Ok(())
     }
@@ -432,17 +456,83 @@ impl Conversations {
             let _ = session.receive(Queued { id: ulid::Ulid::generate().to_string(), text, files: Vec::new(), from: Some(from) });
         }
         self.advance_pool(&root);
+        self.tidy_soon();
         (self.shared.listed)();
     }
 
-    /// The pull request of a task was merged, by whomever. It is done, and what waited
-    /// for it may start.
-    pub(super) fn task_merged(&self, task: &str) {
+    /// What is to be known of a task that was called done: work of it that is only in its
+    /// own branch.
+    fn unmerged(&self, entry: &Entry) -> Option<String> {
+        let task = self.shared.tasks.get(entry.task.as_ref()?).ok()?;
+        if task.pull.as_ref().is_some_and(|p| p.state != "CLOSED") {
+            return None;
+        }
+        let standing = copy::look(&task.copy).ok().filter(|s| s.commits > 0)?;
+        Some(format!("Its branch {} has commits that are not in {}. If there is no pull request with them, it is not done yet.",
+            standing.branch, task.copy.base?))
+    }
+
+    /// [`Self::tidy_pools`] without anybody waiting for it: it ends processes and asks git.
+    fn tidy_soon(&self) {
+        if let Ok(all) = self.shared.all() {
+            std::thread::spawn(move || all.tidy_pools());
+        }
+    }
+
+    /// Delete the working copies of tasks that are over, and the branches that are merged.
+    /// One with changes that are saved nowhere stays, and the person is asked about it.
+    pub(super) fn tidy_pools(&self) {
+        let _one = lock(&self.shared.tidying);
         for (root, pool) in self.shared.pools.all() {
-            let Some(n) = pool.tasks.iter().find(|t| t.task.as_deref() == Some(task) && t.stage != Stage::Done).map(|t| t.n) else { continue };
+            let over = pool.tasks.iter().filter(|t| matches!(t.stage, Stage::Done | Stage::Dropped));
+            for (entry, id) in over.filter_map(|t| t.task.clone().map(|id| (t, id))) {
+                match self.tidy_copy(&root, entry, &id) {
+                    Ok(true) => (self.shared.listed)(),
+                    Ok(false) => {}
+                    Err(why) => eprintln!("warning: the working copy of the task {id} stays ({why})"),
+                }
+            }
+        }
+    }
+
+    /// Whether anything changed.
+    fn tidy_copy(&self, root: &str, entry: &Entry, id: &str) -> Result<bool, String> {
+        let task = self.shared.tasks.get(id)?;
+        if !std::path::Path::new(&task.copy.path).is_dir() || self.on_task(id).iter().any(|c| c.at_work()) {
+            return Ok(false);
+        }
+        let standing = copy::look(&task.copy)?;
+        let pull = task.pull.as_ref().map(|p| p.state.as_str());
+        // Its commits are safe in its branch, but while it is under way its agent goes on here.
+        let over = entry.stage == Stage::Dropped || standing.commits == 0 || pull == Some("MERGED") || (entry.accepted && pull != Some("OPEN"));
+        if !over {
+            return Ok(false);
+        }
+        if standing.uncommitted == 0 || task.done_ms.is_none() {
+            let left = self.finish_task(id).map_err(|e| e.message)?;
+            if !left.here {
+                self.shared.tasks.drop_saved_branch(id)?;
+                return Ok(true);
+            }
+        }
+        self.shared.pools.change(root, |p| p.ask_of_copy(entry.n, root, standing.uncommitted))
+    }
+
+    /// The pull request of a task was merged, by whomever. It is done, and what waited
+    /// for it may start. Says whether it is one of a pool.
+    pub(super) fn task_merged(&self, task: &str) -> bool {
+        let mut pooled = false;
+        for (root, pool) in self.shared.pools.all() {
+            let Some(entry) = pool.tasks.iter().find(|t| t.task.as_deref() == Some(task)) else { continue };
+            pooled = true;
+            let n = entry.n;
+            if entry.stage == Stage::Done {
+                continue;
+            }
             let _ = self.shared.pools.change(&root, |p| p.task_mut(n).map(|t| t.stage = Stage::Done));
             self.advance_pool(&root);
         }
+        pooled
     }
 }
 
@@ -482,6 +572,9 @@ fn tools() -> Vec<Value> {
         })),
         tool("merging_releases", "Say that what is merged in this project goes to real users by itself. Merging is then put to the person each time.", &["how"], json!({
             "how": text("How you know."),
+        })),
+        tool("name_session", "Give this session a short name, unless the person has given it one.", &["title"], json!({
+            "title": text("Two to five words, in the person's language."),
         })),
         tool("close_question", "Close a question whose answer you found yourself.", &["n", "how"], json!({
             "n": number("Its number."), "how": text("The answer, and where you found it."),

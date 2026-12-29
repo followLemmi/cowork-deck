@@ -134,6 +134,8 @@ struct Shared {
     queues: crate::work::queues::Queues,
     /// Held while it is decided which of the queues goes on.
     advancing: Mutex<()>,
+    /// The same for deleting the working copies of tasks that are over.
+    tidying: Mutex<()>,
     /// Held while issues are moved for their tasks.
     moving: Mutex<()>,
     /// Tests, builds and containers, one at a time on this machine.
@@ -318,6 +320,7 @@ impl Conversations {
             folders: Mutex::default(),
             queues: crate::work::queues::Queues::open(dir.join("queues.json")),
             advancing: Mutex::new(()),
+            tidying: Mutex::new(()),
             moving: Mutex::new(()),
             heavy: heavy::Queue::default(),
             limits: machine::Settings::open(dir.join("limits.json")),
@@ -526,6 +529,7 @@ impl Conversations {
         let meta = Meta {
             session,
             title,
+            named: false,
             workspace_id,
             cwd,
             started_ms: chrono::Utc::now().timestamp_millis(),
@@ -599,7 +603,7 @@ impl Conversations {
         }
         let task = match self.get(session) {
             Ok(c) => c.with(|st| {
-                st.meta.title = title.clone();
+                (st.meta.title, st.meta.named) = (title.clone(), true);
                 st.meta.work.as_ref().filter(|w| w.agent.is_none() && !st.meta.review).map(|w| w.task.clone())
             }),
             Err(why) => Some(self.shared.tasks.get(session).map_err(|_| why)?.id),

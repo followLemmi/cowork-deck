@@ -531,6 +531,32 @@ impl Tasks {
         Ok(standing)
     }
 
+    /// Delete the copy of a task that is over, with whatever is in it. Its branch stays if
+    /// it has commits that are nowhere else.
+    pub fn discard_copy(&self, id: &str, free: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let entry = self.entry(id)?;
+        let _hands = lock(&entry.hands);
+        free()?;
+        let mut copy = lock(&entry.task).copy.clone();
+        copy.branch = copy::look(&copy)?.branch;
+        copy::remove(&copy)?;
+        self.change(id, |t| t.copy.branch = copy.branch.clone())
+    }
+
+    /// Delete the branch of a task without a copy, if all of it is where it was to go: in
+    /// the branch it started from, or in a pull request that was merged as it is.
+    pub fn drop_saved_branch(&self, id: &str) -> Result<(), String> {
+        let entry = self.entry(id)?;
+        let _hands = lock(&entry.hands);
+        let task = lock(&entry.task).clone();
+        let repo = Path::new(&task.copy.project);
+        let tip = copy::git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{}", task.copy.branch)]).ok();
+        if tip.is_some() && task.pull.as_ref().is_some_and(|p| p.state == "MERGED" && Some(&p.head) == tip.as_ref()) {
+            return copy::drop_branch(&task.copy);
+        }
+        task.copy.base.as_ref().map_or(Ok(()), |base| copy::drop_merged(&task.copy, base))
+    }
+
     /// Forget it and delete its copy. With changes that are not committed only if
     /// they are `meant` to go too. A branch with commits of its own stays. `free` as with
     /// [`Tasks::finish`], and not called when there is something to lose.
