@@ -1134,6 +1134,24 @@ async fn a_run_that_may_change_code_is_a_task_and_leaves_no_empty_copy() {
     assert!(no_project.is_err());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_goes_to_the_agent_the_automation_names_and_to_no_other() {
+    use crate::work::profiles::Profile;
+    let (deck, _dir, _) = Deck::with_project();
+    let named = deck.all.save_profile(Profile { name: "Night".into(), model: Some("m-night".into()), ..Profile::default() }).unwrap();
+    let sk = crate::model::Skill { profile: Some(named.id.clone()), ..automation("k", false) };
+    let run = deck.run(&sk, "hello").await;
+    rest(&run).await;
+    assert!(deck.starts().pop().unwrap().contains("--model m-night"));
+    let on_another = crate::sync::projection::project_skill(&sk);
+    assert!(!serde_json::to_string(&on_another).unwrap().contains(&named.id));
+    assert_eq!(crate::sync::projection::merge_skill(&on_another, Some(&sk)).profile, sk.profile);
+
+    deck.all.remove_profile(&named.id).unwrap();
+    let why = deck.all.begin_run(&sk, Some("w".into()), "hello".into(), String::new(), "s".into()).unwrap_err();
+    assert!(why.message.contains("was removed"), "{}", why.message);
+}
+
 /// What waits for its note, as `[who]` and words.
 fn waits_for_a_note(deck: &Deck) -> Vec<(String, String)> {
     let jobs = crate::memory::queue::Queue::new(deck.dir.path().to_path_buf()).jobs();

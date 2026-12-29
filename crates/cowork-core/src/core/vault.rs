@@ -591,7 +591,7 @@ mod tests {
         let (server, a, b) = (Fake::default(), Desk::new(), Desk::new());
         a.has("p1", "Shop", Some(REPO)).put("p1/Facts.md", "- one\n");
         a.core.save_skill(Skill {
-            id: "s1".into(), name: "Nightly".into(), icon: "moon".into(), prompt: "tidy".into(), workspace_id: Some("p1".into()), works: false, pinned_by_migration: false,
+            id: "s1".into(), name: "Nightly".into(), icon: "moon".into(), prompt: "tidy".into(), workspace_id: Some("p1".into()), works: false, profile: None, pinned_by_migration: false,
             schedule: Some(Schedule { preset: SchedulePreset::Hourly { minute: 5 }, defaults: Default::default(), enabled: true }),
         }).unwrap();
         meet(&server, &a, &b);
@@ -646,7 +646,7 @@ mod tests {
         assert!(!b.dir.path().join("zz").exists());
 
         // And both go on under their own names.
-        b.core.save_skill(Skill { id: "s".into(), name: "N".into(), icon: "i".into(), prompt: "p".into(), workspace_id: Some("aa".into()), works: false, pinned_by_migration: false, schedule: None }).unwrap();
+        b.core.save_skill(Skill { id: "s".into(), name: "N".into(), icon: "i".into(), prompt: "p".into(), workspace_id: Some("aa".into()), works: false, profile: None, pinned_by_migration: false, schedule: None }).unwrap();
         b.put("aa/Sessions/2026-12/02-y.md", "# Y\n");
         b.sync(&server);
         a.sync(&server);
@@ -830,7 +830,7 @@ mod tests {
     fn a_machine_that_shares_only_what_it_chose_keeps_the_rest_apart() {
         let (server, home, work) = (Fake::default(), Desk::new(), Desk::new());
         let scenario = |id: &str, of: Option<&str>| Skill {
-            id: id.into(), name: id.into(), icon: "i".into(), prompt: "p".into(), workspace_id: of.map(Into::into), works: false, pinned_by_migration: false, schedule: None,
+            id: id.into(), name: id.into(), icon: "i".into(), prompt: "p".into(), workspace_id: of.map(Into::into), works: false, profile: None, pinned_by_migration: false, schedule: None,
         };
         home.has("h1", "Garden", None).put("plans.json", "{\"of\":\"home\"}");
         home.core.save_skill(scenario("sh", None)).unwrap();
