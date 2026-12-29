@@ -255,6 +255,24 @@ impl Conversations {
         Some(whole_told(item, &opened, &parts, own))
     }
 
+    /// What issues say, as files for the message they go to a session with. With a
+    /// workspace, that is where their projects have their code.
+    pub fn attach_issues(&self, issues: Vec<About>, workspace_id: Option<&str>) -> Result<Vec<super::model::Attached>, WireError> {
+        if issues.is_empty() || issues.len() > MOST {
+            return Err(failed(format!("from one to {MOST} can be given at once")));
+        }
+        let core = &self.shared.core;
+        let cards = std::thread::scope(|s| {
+            let asked: Vec<_> = issues.iter().map(|i| s.spawn(|| core.work_of(&i.account, &i.issue))).collect();
+            asked.into_iter().map(|a| a.join().unwrap_or_else(|_| Err("it could not be read".into()))).collect::<Result<Vec<_>, String>>()
+        }).map_err(failed)?;
+        for (i, ws) in issues.iter().zip(workspace_id.into_iter().cycle()) {
+            // Only a convenience: without it the person chooses again.
+            let _ = core.remember_code(&i.account, &i.issue, ws);
+        }
+        cards.iter().map(|c| self.shared.disk.1.add(None, &file_of(c), 0, told_in_file(c).as_bytes()).map_err(failed)).collect()
+    }
+
     /// Talk about issues before any work on them: a chat that is told what they say.
     pub fn start_about(&self, workspace_id: Option<String>, issues: Vec<About>, words: Words) -> Result<Listed, WireError> {
         if issues.is_empty() || issues.len() > MOST {
@@ -272,4 +290,14 @@ impl Conversations {
         };
         self.start_told(workspace_id, words, title, cards.iter().map(|c| issue_told(c, false)).collect::<Vec<_>>().join("\n\n"))
     }
+}
+
+/// What the file of an issue is called, which a person sees in the message.
+fn file_of(card: &crate::tasks::model::Task) -> String {
+    format!("{} {}.md", super::tasks::issue_name(&card.id, &card.path), card.title)
+}
+
+fn told_in_file(card: &crate::tasks::model::Task) -> String {
+    let labels = if card.labels.is_empty() { String::new() } else { format!("\nLabels: {}", card.labels.join(", ")) };
+    format!("{}\n\n# {}\n\nState: {}{labels}\n\n{}\n", card.path, card.title, card.status.as_str(), card.body.trim())
 }
