@@ -1,5 +1,6 @@
 /** Dictating a message: the microphone of the machine the person sits at, whichever one is
- *  looked at. The other half is `hearing` in the core (ADR-0037). */
+ *  looked at, or that of the phone they hold. The other half is `hearing` in the core
+ *  (ADR-0037). */
 import { createContext } from "react";
 import { messageOf, type Host } from "./host";
 import type { CommandsOf } from "./Slash";
@@ -28,6 +29,25 @@ export interface Dictating {
 
 const OFF: Dictating = { draft: null, at: "off", hearing: null, problem: null };
 
+/** Where it is recorded and written down. */
+export interface Ear {
+  read(): Promise<Hearing>;
+  fetch(): Promise<void>;
+  start(): Promise<void>;
+  /** `words` are the names that may be in it, as they are written. */
+  end(words: string[]): Promise<string>;
+  drop(): void;
+}
+
+/** The microphone of this machine. `here` is its daemon. */
+export const deskEar = (here: Host): Ear => ({
+  read: () => here.call<Hearing>("read_dictation"),
+  fetch: () => here.call("fetch_dictation"),
+  start: () => here.call("start_dictation"),
+  end: (words) => here.call<string>("end_dictation", { words }),
+  drop: () => { here.call("drop_dictation").catch(() => {}); },
+});
+
 /** One for the window, since there is one microphone. */
 export class Dictation {
   private state = OFF;
@@ -35,8 +55,10 @@ export class Dictation {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private done: (() => void) | null = null;
 
-  /** `here` is the daemon of this machine. */
-  constructor(private readonly here: Host) {}
+  private ear: Ear | null = null;
+
+  /** `ear` is asked for one each time somebody begins, with the machine they look at. */
+  constructor(private readonly earFor: (there: Host | null) => Ear) {}
 
   readonly read = (): Dictating => this.state;
   readonly watch = (tell: () => void): (() => void) => {
@@ -53,18 +75,23 @@ export class Dictation {
     if (this.state.at === "hears" || this.state.at === "writes" || this.state.at === "opening") return;
     this.set({ ...OFF, draft, at: "opening" });
     this.done = () => void this.write(there, of, put);
+    const ear = (this.ear = this.earFor(there));
     try {
-      const hearing = await this.here.call<Hearing>("read_dictation");
+      const hearing = await ear.read();
+      // Never mind, was said meanwhile.
+      if (this.ear !== ear) return;
       if (hearing.unable) return this.fail(hearing.unable);
       if (hearing.model?.state !== "present") {
         this.set({ at: "asks", hearing });
         return this.look();
       }
-      await this.here.call("start_dictation");
+      await ear.start();
+      if (this.ear !== ear) return ear.drop();
       this.set({ at: "hears", hearing });
       this.look();
     } catch (why) {
-      this.fail((why as { code?: string }).code === "unknown-method" ? "The deck on this machine is older than its window. Start it again to dictate." : messageOf(why));
+      if (this.ear !== ear) return;
+      this.fail((why as { code?: string }).code === "unknown-method" ? there?.phone ? "The deck on the computer is older than this page. Bring it up to date to dictate." : "The deck on this machine is older than its window. Start it again to dictate." : messageOf(why));
     }
   };
 
@@ -76,12 +103,13 @@ export class Dictation {
     const { at } = this.state;
     clearTimeout(this.timer);
     this.set(OFF);
-    if (at === "hears") this.here.call("drop_dictation").catch(() => {});
+    if (at === "hears" || at === "opening") this.ear?.drop();
+    this.ear = null;
   };
 
   readonly fetch = async (): Promise<void> => {
     try {
-      await this.here.call("fetch_dictation");
+      await this.ear?.fetch();
       await this.again();
     } catch (why) {
       this.fail(messageOf(why));
@@ -101,7 +129,7 @@ export class Dictation {
   private async again(): Promise<void> {
     const { at } = this.state;
     if (at !== "hears" && at !== "asks") return;
-    const hearing = await this.here.call<Hearing>("read_dictation");
+    const hearing = await this.ear!.read();
     if (this.state.at !== at) return;
     if (at === "hears") {
       if (!hearing.recording) return this.fail("The recording broke off, and nothing of it is left.");
@@ -121,7 +149,7 @@ export class Dictation {
       // What it is called there is worth a moment, and no more than that.
       const names = there && of ? there.call<string[]>("list_words", of).catch(() => []) : Promise.resolve([]);
       const words = await Promise.race([names, new Promise<string[]>((r) => setTimeout(() => r([]), 2000))]);
-      put(await this.here.call<string>("end_dictation", { words }));
+      put(await this.ear!.end(words));
       this.set(OFF);
     } catch (why) {
       this.fail(messageOf(why));
@@ -129,7 +157,7 @@ export class Dictation {
   }
 }
 
-/** `null` where there is no microphone to ask for: a phone has one in its keyboard. */
+/** `null` where there is no microphone to ask for. */
 export const DictationIn = createContext<Dictation | null>(null);
 
 /** `text` with `words` put in between `from` and `to`, and where the caret is then. */

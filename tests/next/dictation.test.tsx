@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FilesOf } from "../../src/next/attach";
 import { Composer } from "../../src/next/Composer";
-import { clock, Dictation, DictationIn, putIn } from "../../src/next/dictation";
+import { clock, deskEar, Dictation, DictationIn, putIn } from "../../src/next/dictation";
 import { draftOf, write } from "../../src/next/drafts";
 import { fakeDictation } from "../../src/next/fake-dictation";
 import type { Host } from "../../src/next/host";
@@ -30,7 +30,7 @@ function machine(is: string | null = null) {
 }
 
 const show = (here: Host | null, there: Host = here!) => act(() => root.render(
-  <DictationIn value={here && new Dictation(here)}>
+  <DictationIn value={here && new Dictation(() => deskEar(here))}>
     <FilesOf value={there}><Composer id={id} placeholder="Say" commands={{ session: "s1" }} send={async (text) => { sent.push(text); }} /></FilesOf>
   </DictationIn>,
 ));

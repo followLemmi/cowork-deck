@@ -2,6 +2,7 @@
  *  place of "this machine", as a phone has no daemon; the rest are the others. */
 import type { Host, PhoneSide } from "../src/next/host";
 import type { Machine as Listed } from "../src/next/Machines";
+import { PhoneEar } from "./ear";
 import * as keep from "./kept";
 import { Net, within, type Link } from "./net";
 import * as told from "./told";
@@ -58,6 +59,8 @@ export class PhoneHosts implements PhoneSide {
     await this.hosts.get(id)?.call("forget_push").catch(() => {});
     await this.keep({ machines: this.kept.machines.filter((m) => m.id !== id) });
   };
+
+  readonly ear = (there: Host) => new PhoneEar(there);
 
   readonly told = () => told.state(this.kept);
   readonly tell = async (on: boolean): Promise<void> => {
