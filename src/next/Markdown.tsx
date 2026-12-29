@@ -10,6 +10,9 @@ import { namesFile, OpenCode } from "./code";
 import { Code, Shown } from "./Shown";
 import { createContext, memo, useContext, type MouseEvent, type ReactNode } from "react";
 
+/** A cell of a table with more than a word or two in it may take several lines. */
+export const long = (text: string) => (text.length > 16 ? "long" : undefined);
+
 /** Opens a page in the person's browser. */
 export const OpenLink = createContext<(url: string) => void>(() => {});
 
@@ -91,12 +94,13 @@ function blocks(tokens: Token[]): ReactNode {
       }
       case "table": {
         const { header, rows } = t as unknown as Tokens.Table;
+        const cell = (c: Tokens.TableCell) => ({ className: long(c.text), style: { textAlign: c.align ?? undefined } });
         return (
           <div key={i} className="table" tabIndex={0}>
             <table>
-              <thead><tr>{header.map((c, n) => <th key={n} style={{ textAlign: c.align ?? undefined }}>{inline(c.tokens, c.text)}</th>)}</tr></thead>
+              <thead><tr>{header.map((c, n) => <th key={n} {...cell(c)}>{inline(c.tokens, c.text)}</th>)}</tr></thead>
               <tbody>{rows.map((r, m) => (
-                <tr key={m}>{r.map((c, n) => <td key={n} style={{ textAlign: c.align ?? undefined }}>{inline(c.tokens, c.text)}</td>)}</tr>
+                <tr key={m}>{r.map((c, n) => <td key={n} {...cell(c)}>{inline(c.tokens, c.text)}</td>)}</tr>
               ))}</tbody>
             </table>
           </div>

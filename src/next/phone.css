@@ -38,6 +38,10 @@
   --err: #8a1610;
   --wait: #653c00;
 }
+/* The system blurs what is under its status bar, and some of what is next to it: on an
+   iPhone the head of a page keeps clear of that. */
+.phone { --head: 6px; }
+@supports (-webkit-touch-callout: none) { @media (display-mode: standalone) { .phone { --head: 18px; } } }
 html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%; overscroll-behavior: none; }
 .phone::before, .p-over::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
@@ -113,7 +117,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 /* --- the bar --- */
 .p-bar { position: absolute; isolation: isolate; left: 16px; right: 16px; bottom: calc(var(--safe-end) + 2px); display: flex; align-items: center; justify-content: space-between; transition: transform 420ms var(--spring); transform-origin: 50% 100%; }
 .p-bar[data-small] { transform: translateY(8px) scale(.88); }
-.phone .dock::before { content: ""; position: absolute; z-index: -1; left: -10px; right: -10px; bottom: 0; height: calc(100% + 40px); pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 88%, transparent) 72%); }
+.phone .dock::before { content: ""; position: absolute; z-index: -1; left: -10px; right: -10px; bottom: -24px; height: calc(100% + 64px); pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 97%, transparent) 60%); }
 .p-tabs { display: grid; grid-template-columns: repeat(3, 1fr); width: 262px; height: 60px; padding: 4px; border-radius: 30px; }
 .p-tabs > i { position: absolute; z-index: -1; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: 26px; background: var(--on); transition: transform 460ms var(--spring); }
 .p-tabs button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; font-size: 12px; font-weight: 550; color: var(--mid); }
@@ -127,14 +131,14 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .p-edge { position: absolute; z-index: 6; left: 0; top: 0; bottom: 0; width: 18px; touch-action: none; }
 .p-over, .p-over .scroll { touch-action: pan-y; }
 .p-over :is(pre, table, .shellbox, .board, .cm-editor, .p-chips, .chips) { touch-action: auto; }
-.p-back { position: absolute; z-index: 5; top: calc(var(--safe-top) + 6px); left: 10px; width: 46px; height: 46px; }
+.p-back { position: absolute; z-index: 5; top: calc(var(--safe-top) + var(--head)); left: 10px; width: 46px; height: 46px; }
 .p-back .icon { width: 20px; height: 20px; }
 .p-peek { position: absolute; top: 42%; right: 22px; display: grid; justify-items: end; gap: 8px; width: 40%; text-align: right; }
 .p-peek[data-by="-1"] { right: auto; left: 22px; justify-items: start; text-align: left; }
 
 /* The pages, which were made for a desk. */
-.phone .page, .phone .blank { padding: calc(var(--safe-top) + 66px) 16px calc(var(--safe-end) + 24px); }
-.phone .page:not(.session *) { -webkit-mask-image: linear-gradient(transparent calc(var(--safe-top) + 24px), #000 calc(var(--safe-top) + 72px)); mask-image: linear-gradient(transparent calc(var(--safe-top) + 24px), #000 calc(var(--safe-top) + 72px)); }
+.phone .page, .phone .blank { padding: calc(var(--safe-top) + var(--head) + 60px) 16px calc(var(--safe-end) + 24px); }
+.phone .page:not(.session *) { -webkit-mask-image: linear-gradient(transparent calc(var(--safe-top) + 24px), #000 calc(var(--safe-top) + var(--head) + 66px)); mask-image: linear-gradient(transparent calc(var(--safe-top) + 24px), #000 calc(var(--safe-top) + var(--head) + 66px)); }
 .phone .page .title { font-size: 28px; font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
 .phone .button:not(.square) { min-height: 38px; padding-inline: 14px; border-radius: 19px; font-size: 15px; }
 .phone .button.square { width: 38px; height: 38px; border-radius: 50%; }
@@ -142,11 +146,11 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .line { min-height: 50px; }
 .phone :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { font-size: 16px; }
 .phone .field { min-height: 44px; border-radius: 13px; }
-.phone .notice { position: absolute; z-index: 30; left: 16px; right: 16px; top: calc(var(--safe-top) + 60px); bottom: auto; width: auto; max-width: none; margin: 0; transform: none; }
+.phone .notice { position: absolute; z-index: 30; left: 16px; right: 16px; top: calc(var(--safe-top) + var(--head) + 54px); bottom: auto; width: auto; max-width: none; margin: 0; transform: none; }
 .phone .kept { inset: 0; }
 
 .phone .session, .phone .session.chat { padding: 0; }
-.phone .session .bar { z-index: 4; inset: calc(var(--safe-top) + 6px) 10px auto 64px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 11px; height: 46px; padding: 0 5px 0 16px; border-radius: 23px; container-type: normal; }
+.phone .session .bar { z-index: 4; inset: calc(var(--safe-top) + var(--head)) 10px auto 64px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 11px; height: 46px; padding: 0 5px 0 16px; border-radius: 23px; container-type: normal; }
 .phone .session .bar > * { display: none; }
 .phone .session .bar > .word { display: flex; grid-area: 1 / 1 / 3 / 2; margin: 0; font-size: 0; }
 .phone .session .bar > .word ~ .word { display: none; }
@@ -171,12 +175,13 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .acts-of .sure { display: grid; margin: 0; padding: 8px 4px 0; white-space: normal; }
 .phone .acts-of .sure > span { padding: 0 10px 6px; }
 
-.phone .chat .page { padding: calc(var(--safe-top) + 66px) 16px 0; }
+.phone .chat .page { padding: calc(var(--safe-top) + var(--head) + 60px) 16px 0; }
 .phone .feed { padding: 0 0 22px; gap: 18px; font-size: 16.5px; line-height: 1.5; }
-.phone .feed table { font-size: 14px; }
+.phone .md table { font-size: 14.5px; }
+.phone .md .table { border-radius: 16px; scrollbar-width: none; }
 .phone .dock { isolation: isolate; margin-inline: -6px; width: calc(100% + 12px) !important; padding-bottom: calc(var(--safe-end) - 6px); }
 .phone .dock .how { padding: 0; }
-.phone .chat > .page { overflow-x: hidden; -webkit-mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + 62px)); mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + 62px)); }
+.phone .chat > .page { overflow-x: hidden; -webkit-mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + var(--head) + 56px)); mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + var(--head) + 56px)); }
 .phone .chat > .page.changes { padding-bottom: calc(var(--safe-end) + 20px); }
 .phone .scroll { scrollbar-width: none; }
 .phone .composer { padding: 6px; border-radius: 27px; }
@@ -228,7 +233,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .source-of .pinned-false { opacity: 1; }
 
 /* The work: its name beside the way back, then what narrows it, in one line. */
-.phone .jira-page > header { gap: 10px 8px; padding: calc(var(--safe-top) + 6px) 16px 10px; }
+.phone .jira-page > header { gap: 10px 8px; padding: calc(var(--safe-top) + var(--head)) 16px 10px; }
 .phone .jira-page > header .title { flex: 1; margin: 0 0 0 52px; line-height: 46px; font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
 .phone .jira-page > header > .jira-query { order: 2; flex: 1 0 100%; width: 100%; margin: 0; border-radius: 22px; padding-inline: 16px; }
 .phone .jira-page > header > :is(.unfolds, .jira-pick, .segments) { order: 3; }
@@ -260,7 +265,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .outline .act { width: auto; margin-left: auto; }
 .phone .outline .act .button { min-height: 34px; height: 34px; }
 
-.phone .jira-issue { padding: calc(var(--safe-top) + 6px) 16px calc(var(--safe-end) + 24px); }
+.phone .jira-issue { padding: calc(var(--safe-top) + var(--head)) 16px calc(var(--safe-end) + 24px); }
 .phone .jira-issue header { min-height: 46px; justify-content: flex-end; }
 .phone .back { display: none; }
 .phone .jira-issue .title { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
@@ -292,7 +297,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .automations-head .title:only-child { flex: 1; }
 
 /* The files, and then the one that is opened. */
-.phone .reader { grid-template-columns: minmax(0, 1fr); padding-top: calc(var(--safe-top) + 6px); }
+.phone .reader { grid-template-columns: minmax(0, 1fr); padding-top: calc(var(--safe-top) + var(--head)); }
 .phone .reader:has(.reader-open) .reader-side, .phone .reader-none { display: none; }
 .phone .reader-side { border: 0; }
 .phone .reader-side > header { min-height: 46px; padding: 2px 16px 0 68px; }
@@ -310,17 +315,17 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .reader-open > footer { padding-bottom: var(--safe-end); }
 
 /* The browser: where one is, and under it what can be done. */
-.phone .web-bar { flex-wrap: wrap; justify-content: space-around; padding: calc(var(--safe-top) + 6px) 12px 6px; }
+.phone .web-bar { flex-wrap: wrap; justify-content: space-around; padding: calc(var(--safe-top) + var(--head)) 12px 6px; }
 .phone .web-address { order: -1; flex: 1 0 calc(100% - 56px); margin-left: 54px; }
 .phone .web-address input { height: 46px; border-radius: 23px; padding: 0 16px; }
 .phone .web-of { display: none; }
-.phone .web > .tab-strip { padding: calc(var(--safe-top) + 6px) 12px 0 64px; min-height: 46px; }
+.phone .web > .tab-strip { padding: calc(var(--safe-top) + var(--head)) 12px 0 64px; min-height: 46px; }
 .phone .web > .tab-strip ~ .web-bar { padding-top: 6px; }
 .phone .web > .tab-strip ~ .web-bar .web-address { margin-left: 0; flex-basis: 100%; }
 
 /* Everyone at work, and one of them over the rest. */
 .phone .agents-page { display: block; height: 100%; }
-.phone .agents-page .whole { height: 100%; padding: calc(var(--safe-top) + 6px) 16px calc(var(--safe-end) + 16px); }
+.phone .agents-page .whole { height: 100%; padding: calc(var(--safe-top) + var(--head)) 16px calc(var(--safe-end) + 16px); }
 .phone .agents-page header { flex-wrap: wrap; gap: 6px 10px; }
 .phone .agents-page .title { flex: 1; margin-left: 52px; line-height: 46px; font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
 .phone .agents-page header p { order: 2; flex: 1 0 100%; padding-left: 4px; font-size: 14px; }
