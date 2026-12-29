@@ -7,6 +7,8 @@ deciders:
 
 # ADR-0026 — Sessions form a tree, and talk to each other through the core
 
+> Superseded in part by ADR-0035: children start without a plan being approved.
+
 ## Context
 
 One piece of work often needs several agents, sometimes in different projects, on
