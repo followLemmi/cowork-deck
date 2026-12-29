@@ -7,12 +7,8 @@ import { useDrop } from "./drop-files";
 import { arrived, attach, draftOf, sent, takeOut, watchDrafts, write, type DraftFile } from "./drafts";
 import { Elsewhere, outOfReach, pathsIn } from "./elsewhere";
 import { messageOf } from "./host";
-import { Button, Icon } from "./parts";
+import { Button, Icon, touch } from "./parts";
 import { useSlash, type CommandsOf } from "./Slash";
-
-/** Where a finger writes, the keyboard comes when it is asked for, and its return key
- *  begins a line. */
-const touch = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
 
 function Chip({ file, out }: { file: DraftFile; out: () => void }) {
   const coming = file.part < 1 && !file.problem;

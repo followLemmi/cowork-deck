@@ -6,6 +6,7 @@
  *  implementation is `tauri-host.ts`, the only module here that may import Tauri
  *  (ADR-0021); `tests/next/host.test.ts` holds the rest to that. */
 
+import type { Ear } from "./dictation";
 import type { Machine } from "./Machines";
 
 /** What the daemon said about itself when it was greeted. */
@@ -55,6 +56,9 @@ export interface PhoneSide {
   tell(on: boolean): Promise<void>;
   /** Which page this is, for telling what is wrong with it. */
   build: string;
+  /** Its microphone, for a machine to write down what it hears. Called while the person's
+   *  finger is on the button. */
+  ear(there: Host): Ear;
   /** Hear which session a notification was pressed for. */
   wanted(go: (machine: string, session: string) => void): () => void;
 }

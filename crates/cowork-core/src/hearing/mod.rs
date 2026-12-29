@@ -4,12 +4,15 @@
 //! hear`, which has the model. Both are there only while somebody speaks. Nothing is written
 //! to a disk and nothing leaves the machine.
 //!
-//! Only the window at the machine may ask for it: a microphone that a paired device could
-//! turn on would be a bug in the other sense of the word.
+//! Only the window at the machine may ask for that: a microphone that a paired device could
+//! turn on would be a bug in the other sense of the word. A phone has a microphone of its
+//! own and sends what it hears: see [`brought`].
 
+pub mod brought;
 pub mod words;
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -88,6 +91,8 @@ struct State {
     recording: Option<Recording>,
     fetching: Option<Fetched>,
     problem: Option<String>,
+    /// By the name each was begun under.
+    brought: HashMap<String, brought::Brought>,
     /// Known once it is whole, since it does not go away by itself.
     whole: Option<Model>,
 }
@@ -143,9 +148,25 @@ impl Hearing {
     }
 
     fn unable(&self) -> Option<String> {
+        self.recorder.as_ref().err().cloned().or_else(|| self.deaf())
+    }
+
+    /// Why nothing can be recognised here, wherever it was recorded.
+    fn deaf(&self) -> Option<String> {
         // One that was not built is an empty file.
         let staged = std::fs::metadata(&self.helper).is_ok_and(|m| m.len() > 0);
-        self.recorder.as_ref().err().cloned().or_else(|| (!staged).then(|| "This build of the deck has no part that hears.".into()))
+        (!staged).then(|| "This build of the deck has no part that hears.".into())
+    }
+
+    fn ready(&self) -> Result<(), String> {
+        match self.model() {
+            Some(m) if m.state == "present" => Ok(()),
+            _ => Err("The speech model is not here yet.".into()),
+        }
+    }
+
+    fn ear(&self) -> Result<Child, String> {
+        self.helper(&[]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("What hears could not be started: {e}"))
     }
 
     fn model(&self) -> Option<Model> {
@@ -163,7 +184,10 @@ impl Hearing {
     /// How things are. Asked for as long as something goes on, and a recording ends when it
     /// is not.
     pub fn look(&self) -> Shown {
-        let unable = self.unable();
+        self.shown(self.unable())
+    }
+
+    fn shown(&self, unable: Option<String>) -> Shown {
         let model = if unable.is_none() { self.model() } else { None };
         // One of an earlier version does not know the question.
         let unable = unable.or_else(|| model.is_none().then(|| "The part of the deck that hears gave no answer. It may be older than the rest.".into()));
@@ -181,7 +205,7 @@ impl Hearing {
 
     /// Download the model, if it is not coming already.
     pub fn fetch(self: &Arc<Self>) -> Result<(), String> {
-        if let Some(why) = self.unable() {
+        if let Some(why) = self.deaf() {
             return Err(why);
         }
         {
@@ -223,15 +247,13 @@ impl Hearing {
         if let Some(why) = self.unable() {
             return Err(why);
         }
-        if self.model().is_none_or(|m| m.state != "present") {
-            return Err("The speech model is not here yet.".into());
-        }
+        self.ready()?;
         let (program, args) = self.recorder.as_ref().map_err(Clone::clone)?;
         let mut st = lock(&self.state);
         if st.recording.is_some() {
             return Err("Something is being dictated already, in another window perhaps.".into());
         }
-        let mut ear = self.helper(&[]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("What hears could not be started: {e}"))?;
+        let mut ear = self.ear()?;
         let recorder = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
         let mut recorder = match recorder {
             Ok(recorder) => recorder,
@@ -283,26 +305,31 @@ impl Hearing {
                 _ => "The microphone gave nothing but silence. Is it switched on, and the right one chosen in the system's settings?".into(),
             });
         }
-        let (tell, told) = mpsc::channel();
-        let (mut out, mut err) = (r.ear.stdout.take().expect("it is piped"), r.ear.stderr.take().expect("it is piped"));
-        std::thread::spawn(move || {
-            let (mut said, mut why) = (String::new(), String::new());
-            let _ = out.read_to_string(&mut said);
-            let _ = err.read_to_string(&mut why);
-            let _ = tell.send((said, why));
-        });
-        let (said, why) = told.recv_timeout(DEADLINE).map_err(|_| "It took too long to write down, and was given up.")?;
-        #[derive(Deserialize)]
-        struct Said {
-            text: String,
-        }
-        let said: Said = serde_json::from_str(said.trim())
-            .map_err(|_| format!("It could not be written down: {}", why.trim().trim_start_matches("Error: ").lines().next().unwrap_or("no reason was given")))?;
-        if said.text.trim().is_empty() {
-            return Err("No words were heard in it.".into());
-        }
-        Ok(words::mend(&said.text, names))
+        heard(&mut r.ear, names)
     }
+}
+
+/// What it makes of all it was given, once there is no more of it.
+fn heard(ear: &mut Child, names: &[String]) -> Result<String, String> {
+    let (tell, told) = mpsc::channel();
+    let (mut out, mut err) = (ear.stdout.take().expect("it is piped"), ear.stderr.take().expect("it is piped"));
+    std::thread::spawn(move || {
+        let (mut said, mut why) = (String::new(), String::new());
+        let _ = out.read_to_string(&mut said);
+        let _ = err.read_to_string(&mut why);
+        let _ = tell.send((said, why));
+    });
+    let (said, why) = told.recv_timeout(DEADLINE).map_err(|_| "It took too long to write down, and was given up.")?;
+    #[derive(Deserialize)]
+    struct Said {
+        text: String,
+    }
+    let said: Said = serde_json::from_str(said.trim())
+        .map_err(|_| format!("It could not be written down: {}", why.trim().trim_start_matches("Error: ").lines().next().unwrap_or("no reason was given")))?;
+    if said.text.trim().is_empty() {
+        return Err("No words were heard in it.".into());
+    }
+    Ok(words::mend(&said.text, names))
 }
 
 /// Carry the recording over, and say how loud it is.
@@ -342,13 +369,13 @@ fn shown(loud: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     /// A helper and a recorder that are scripts. The recorder says `says`, and goes on.
-    fn made(dir: &Path, model: &str, recorder: &str) -> Arc<Hearing> {
+    pub(super) fn made(dir: &Path, model: &str, recorder: &str) -> Arc<Hearing> {
         let script = |name: &str, body: &str| {
             let path = dir.join(name);
             std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -366,9 +393,9 @@ esac"#
     }
 
     /// A tenth of a second of noise, and then nothing more until it is ended.
-    const SPEAKS: &str = "head -c 3200 /dev/urandom; exec sleep 60";
+    pub(super) const SPEAKS: &str = "head -c 3200 /dev/urandom; exec sleep 60";
 
-    fn until(what: impl Fn() -> bool) {
+    pub(super) fn until(what: impl Fn() -> bool) {
         let began = Instant::now();
         while !what() {
             assert!(began.elapsed() < Duration::from_secs(10), "it did not come");

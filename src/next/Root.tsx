@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { App, type Place } from "./App";
 import { Deck } from "./deck";
-import { Dictation, DictationIn } from "./dictation";
+import { deskEar, Dictation, DictationIn } from "./dictation";
 import { everywhere } from "./everywhere";
 import type { Host } from "./host";
 import { Machines, wayTo } from "./Machines";
@@ -18,7 +18,7 @@ const AGAIN = 60_000;
 export function Root({ hostFor }: { hostFor: (machine: string | null) => Host }) {
   const [here] = useState(() => hostFor(null));
   const [local] = useState(() => new Deck(here));
-  const [dictation] = useState(() => (here.phone ? null : new Dictation(here)));
+  const [dictation] = useState(() => new Dictation(here.phone ? (there) => here.phone!.ear(there!) : () => deskEar(here)));
   const [machines] = useState(() => new Machines(here));
   const [decks, setDecks] = useState<ReadonlyMap<string | null, Deck>>(() => new Map([[null, local]]));
   const [current, setCurrent] = useState<string | null>(null);
