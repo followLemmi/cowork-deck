@@ -10,6 +10,7 @@ import type { ReadRules, Recipe, Rules, Workspace } from "./model";
 import { Button, Choice } from "./parts";
 import { AgentPart } from "./Profiles";
 import { ProjectPart } from "./ProjectPart";
+import { SecretsPart } from "./SecretsPart";
 import { TrackerPart } from "./Tracker";
 
 const PARTS: readonly (readonly [keyof Recipe, string, string, string])[] = [
@@ -58,6 +59,7 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
       <h2 className="title">{workspace.name}</h2>
       <ProjectPart deck={deck} workspace={workspace} />
       <ActionsPart deck={deck} workspace={workspace} />
+      <SecretsPart deck={deck} workspace={workspace} />
       <h3 className="part-of">Recipe</h3>
       <p className="lead">
         {read && !read.saved

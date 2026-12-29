@@ -75,7 +75,7 @@ fn initialize(id: &str) -> Value {
         "subtype": "initialize",
         "hooks": {
             "PreToolUse": [{ "matcher": "", "hookCallbackIds": [GATE], "timeout": 600 }],
-            "PostToolUse": [{ "matcher": "Bash", "hookCallbackIds": [RAN] }],
+            "PostToolUse": [{ "matcher": "Bash|mcp__cowork__run_action", "hookCallbackIds": [RAN] }],
         },
     }))
 }

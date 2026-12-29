@@ -81,18 +81,21 @@ pub struct Host {
     pub reporter_path: String,
 }
 
+/// The system's keychain. Not its own in a test, which is to leave nothing behind in it.
+pub fn keychain() -> Box<dyn crate::keep::Keychain> {
+    #[cfg(not(test))]
+    return Box::new(crate::keep::System);
+    #[cfg(test)]
+    return Box::new(crate::jira::tests::Pocket::default());
+}
+
 impl Core {
     /// A core over the config directory `dir`, reporting to `events`.
     ///
     /// Starts nothing: no thread, no process, no listener. Whoever builds it
     /// decides what runs.
     pub fn new(dir: PathBuf, events: Events, host: Host) -> Core {
-        // Not the system's own in a test, which is to leave nothing behind in it.
-        #[cfg(not(test))]
-        let keychain = Box::new(crate::jira::keep::System);
-        #[cfg(test)]
-        let keychain = Box::new(crate::jira::tests::Pocket::default());
-        let jira = crate::jira::Accounts::open(&dir, keychain);
+        let jira = crate::jira::Accounts::open(&dir, keychain());
         let lists = crate::lists::Lists::open(&dir);
         let store = Store::new(dir);
         Core {

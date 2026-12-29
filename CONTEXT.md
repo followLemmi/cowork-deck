@@ -84,6 +84,9 @@ to copy, services it needs, and the commands that decide whether it works.
 and in every working copy of it at once. What a schedule starts is an **automation**, and what
 decides whether a task works is the **recipe**.
 
+**Secret** — a variable for the commands the deck runs itself, which are actions and a copy's setup.
+It is a project's, or one working copy's in its place. An agent is told its name and never its value.
+
 **Review** — a pass over a task's changes by an agent that did not make them, before they are
 merged. The session asks for one where a mistake would cost, and its report says so where there was none.
 

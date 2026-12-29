@@ -164,8 +164,9 @@ impl Conversations {
         if let Some(folders) = folders {
             places.retain(|p| folders.contains(&p.folder));
         }
-        let (core, ws) = (self.shared.core.clone(), workspace_id.to_string());
-        self.shared.actions.start(workspace_id, id, places, chrono::Utc::now().timestamp_millis(), move || core.agent_env(Some(&ws)), tell).map_err(failed)
+        let (core, secrets, ws) = (self.shared.core.clone(), self.shared.secrets.clone(), workspace_id.to_string());
+        let given = move || actions::Given { env: core.agent_env(Some(&ws)), secrets: Box::new(move |folder| secrets.values(&ws, folder)) };
+        self.shared.actions.start(workspace_id, id, places, chrono::Utc::now().timestamp_millis(), given, tell).map_err(failed)
     }
 
     pub fn forget_actions(&self, workspace_id: &str) {
