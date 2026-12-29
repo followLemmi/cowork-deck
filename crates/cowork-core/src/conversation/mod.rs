@@ -51,7 +51,8 @@ mod process;
 pub mod queue;
 mod stages;
 pub mod talks;
-pub mod runtime;
+pub mod running;
+mod runtime;
 mod spawn;
 mod task;
 pub(crate) mod tasks;
@@ -136,6 +137,8 @@ struct Shared {
     /// Held while it is decided which of the queues goes on.
     advancing: Mutex<()>,
     budget: budget::Budget,
+    /// How large the working copies are, as last measured.
+    sizes: running::Sizes,
     /// Which model does what in a session with a pool.
     roles: crate::work::roles::Roles,
     /// The same for deleting the working copies of tasks that are over.
@@ -334,6 +337,7 @@ impl Conversations {
             limits: machine::Settings::open(dir.join("limits.json")),
             roles: crate::work::roles::Roles::open(dir.join("roles.json")),
             budget: budget::Budget::open(dir.join("budget.json")),
+            sizes: running::Sizes::default(),
             places: machine::Places::default(),
             trees: tree::Trees::open(dir.join("trees.json")),
             far: far::Far::open(dir.join("far.json")),
@@ -552,6 +556,7 @@ impl Conversations {
             title,
             named: false,
             until: None,
+            composed: Vec::new(),
             role,
             workspace_id,
             cwd,
@@ -1401,6 +1406,18 @@ impl Conversation {
         (self.shared.listed)();
     }
 
+    /// Stop it, and end its process with it. Blocks until it has stopped.
+    fn put_down(self: &Arc<Self>) {
+        self.stop();
+        for _ in 0..80 {
+            if !lock(&self.state).turn {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.with(|st| self.end_child(st));
+    }
+
     fn end_child(&self, st: &mut State) {
         if let Some(pid) = st.child.take().and_then(|c| c.pid) {
             std::thread::spawn(move || process::end(vec![pid]));
@@ -1575,6 +1592,11 @@ impl Conversation {
                     self.allow_change(st, &tool, &input);
                 }
                 let changed = self.contained(st, &tool, &input, &verdict);
+                if changed.is_some() {
+                    st.meta.composed.push(chrono::Utc::now().timestamp_millis());
+                    let over = st.meta.composed.len().saturating_sub(20);
+                    st.meta.composed.drain(..over);
+                }
                 let why = match (&changed, &verdict) {
                     (Some((allowed, _)), v) => (!allowed).then_some(if *v == Verdict::Ask(spawn::BUDGET) { spawn::BUDGET } else { containers::ASK }),
                     (None, Verdict::Ask(why)) => Some(*why),

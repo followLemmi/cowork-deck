@@ -268,7 +268,13 @@ impl Conversations {
         if self.shared.tasks.get(id).is_ok_and(|t| t.round.is_some_and(|r| r.going())) {
             return Err(failed("Its pull request is being prepared. Stop that first."));
         }
+        let folders = self.shared.tasks.get(id).map(|t| vec![t.copy.path]).unwrap_or_default();
         let done = self.shared.tasks.finish(id, || self.put_away(id, false)).map_err(failed);
+        if done.as_ref().is_ok_and(|left| !left.here) {
+            // They ran on what is gone. Docker's, and nothing waits for it.
+            let task = id.to_string();
+            std::thread::spawn(move || super::containers::remove(&task, &folders));
+        }
         (self.shared.listed)();
         if done.is_ok() {
             self.note_when_done(id);

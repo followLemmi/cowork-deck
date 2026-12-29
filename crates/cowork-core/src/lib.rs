@@ -34,6 +34,7 @@ pub mod ownership;
 #[cfg(unix)]
 pub mod peer;
 pub mod ports;
+pub mod procs;
 pub mod pty;
 pub mod reachable;
 pub mod resume_ids;
