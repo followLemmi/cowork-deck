@@ -35,6 +35,8 @@ const SHORT: u64 = 10;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Limits {
+    /// As many tasks at once as the machine can take, whatever `changing` says.
+    pub by_machine: bool,
     /// Agents at work that change code: those of tasks.
     pub changing: u32,
     /// Agents at work that only read: chats.
@@ -55,7 +57,7 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { changing: 3, reading: 4, memory: 75, container_memory: 4, container_cpus: 2, tree_depth: 2, tree_agents: 4, tree_tokens: 2, tree_messages: 20 }
+        Limits { by_machine: true, changing: 3, reading: 4, memory: 75, container_memory: 4, container_cpus: 2, tree_depth: 2, tree_agents: 4, tree_tokens: 2, tree_messages: 20 }
     }
 }
 
@@ -63,6 +65,7 @@ impl Limits {
     /// The same, each number within what makes sense.
     pub fn sane(self) -> Limits {
         Limits {
+            by_machine: self.by_machine,
             changing: self.changing.clamp(1, 16),
             reading: self.reading.clamp(1, 16),
             memory: self.memory.clamp(25, 95),
@@ -88,8 +91,11 @@ impl Settings {
         Settings { path, limits: Mutex::new(read.unwrap_or_default().sane()) }
     }
 
+    /// With the number the machine can take, where that is left to it.
     pub fn get(&self) -> Limits {
-        lock(&self.limits).clone()
+        let limits = lock(&self.limits).clone();
+        // A test says how many there are to be.
+        if limits.by_machine && !cfg!(test) { Limits { changing: takes(), ..limits } } else { limits }
     }
 
     pub fn save(&self, limits: Limits) -> Result<Limits, String> {
@@ -220,6 +226,10 @@ pub struct Machine {
     pub at_work: Counted,
     /// Agents run in a slice that holds them to their share.
     pub ceiling: bool,
+    /// It has so much to do that nothing new begins.
+    pub strained: bool,
+    /// Little or nothing is left of the model's limits, so nothing new begins.
+    pub hold: Option<super::budget::Hold>,
     pub memory_total: Option<u64>,
     pub memory_left: Option<u64>,
 }
@@ -237,6 +247,37 @@ pub fn memory() -> Option<(u64, u64)> {
 /// Whether so little memory is left that new work should wait.
 pub fn short() -> bool {
     memory().is_some_and(|(total, left)| left * 100 < total * SHORT)
+}
+
+/// How many tasks at once this machine can take: a task builds and tests, which wants two
+/// processors and four gigabytes to itself.
+pub fn takes() -> u32 {
+    static TAKES: OnceLock<u32> = OnceLock::new();
+    *TAKES.get_or_init(|| {
+        let gigabytes = memory().map_or(16, |(total, _)| total >> 30);
+        fits(cores(), gigabytes as usize)
+    })
+}
+
+fn fits(cores: usize, gigabytes: usize) -> u32 {
+    (cores / 2).min(gigabytes / 4).clamp(1, 12) as u32
+}
+
+fn cores() -> usize {
+    std::thread::available_parallelism().map_or(4, usize::from)
+}
+
+/// Whether the machine has so much to do that nothing new should begin: memory is short,
+/// or there is more waiting for the processors than they can take.
+pub fn strained() -> bool {
+    short() || (cfg!(not(test)) && load().is_some_and(|l| l > cores() as f64 * 1.25))
+}
+
+/// How many processes wanted a processor in the last minute.
+fn load() -> Option<f64> {
+    let mut load = [0f64; 1];
+    // SAFETY: it writes as many numbers as it is told there is room for.
+    (unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1).then_some(load[0])
 }
 
 /// Whether agent processes can be started in [`SLICE`]: a user's systemd is there
@@ -302,6 +343,12 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_takes_as_many_tasks_as_its_processors_and_memory_allow() {
+        assert_eq!([fits(8, 32), fits(16, 16), fits(2, 64), fits(1, 2), fits(64, 512)], [4, 4, 1, 1, 12]);
+        assert!(load().is_some_and(|l| l >= 0.0));
+    }
+
+    #[test]
     fn a_place_is_taken_up_to_the_limit_and_the_rest_wait_in_the_order_they_came() {
         let p = Places::default();
         let l = limits();
@@ -356,8 +403,8 @@ mod tests {
         let path = dir.path().join("limits.json");
         let s = Settings::open(path.clone());
         assert_eq!(s.get(), Limits::default());
-        let saved = s.save(Limits { changing: 0, reading: 99, memory: 100, container_memory: 8, container_cpus: 0, tree_depth: 9, tree_agents: 0, tree_tokens: 5, tree_messages: 0 }).unwrap();
-        assert_eq!(saved, Limits { changing: 1, reading: 16, memory: 95, container_memory: 8, container_cpus: 1, tree_depth: 5, tree_agents: 1, tree_tokens: 5, tree_messages: 1 });
+        let saved = s.save(Limits { by_machine: false, changing: 0, reading: 99, memory: 100, container_memory: 8, container_cpus: 0, tree_depth: 9, tree_agents: 0, tree_tokens: 5, tree_messages: 0 }).unwrap();
+        assert_eq!(saved, Limits { by_machine: false, changing: 1, reading: 16, memory: 95, container_memory: 8, container_cpus: 1, tree_depth: 5, tree_agents: 1, tree_tokens: 5, tree_messages: 1 });
         assert_eq!(Settings::open(path).get(), saved);
     }
 

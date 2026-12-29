@@ -6,6 +6,7 @@ import { Elsewhere } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
+import { sayWhen } from "./automations";
 import { Button, Icon, Mark } from "./parts";
 import { FAVOURITES, idOf, isDue, lies, sayDay, useLists, type Item } from "./lists";
 import { OlderPart, useOlder } from "./Older";
@@ -98,7 +99,7 @@ function Machine({ heavy, sessions, now, go }: { heavy: Heavy[]; sessions: Sessi
   );
 }
 
-const LIMITS: { key: keyof Limits; label: string; unit: string; min: number; max: number }[] = [
+const LIMITS: { key: Exclude<keyof Limits, "byMachine">; label: string; unit: string; min: number; max: number }[] = [
   { key: "changing", label: "Tasks at work at once", unit: "", min: 1, max: 16 },
   { key: "reading", label: "Chats at work at once", unit: "", min: 1, max: 16 },
   { key: "memory", label: "Memory for all agents", unit: "%", min: 25, max: 95 },
@@ -145,7 +146,13 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
       </h3>
       {draft ? (
         <form className="limits" onSubmit={(e) => { e.preventDefault(); void submit(draft); }}>
-          {LIMITS.filter(({ key }) => draft[key] !== undefined).map(({ key, label, unit, min, max }) => (
+          {draft.byMachine !== undefined && (
+            <label>
+              <span>As many tasks at once as it can take</span>
+              <input type="checkbox" checked={draft.byMachine} onChange={(e) => setDraft({ ...draft, byMachine: e.target.checked })} />
+            </label>
+          )}
+          {LIMITS.filter(({ key }) => draft[key] !== undefined && !(key === "changing" && draft.byMachine)).map(({ key, label, unit, min, max }) => (
             <label key={key}>
               <span>{label}</span>
               <span className="amount">
@@ -168,6 +175,22 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
         </p>
       )}
     </section>
+  );
+}
+
+/** Why nothing new begins, where that is so. It begins by itself again. */
+function Hold({ machine, now }: { machine?: MachineState | null; now: number }) {
+  const elsewhere = useContext(Elsewhere);
+  const hold = machine?.hold && machine.hold.until > now ? machine.hold : null;
+  if (!hold && !machine?.strained) return null;
+  return (
+    <p className="on-hold" role="status">
+      <Icon name="clock" />
+      <span>
+        {hold ? `${hold.out ? "The model's limits are used up. Everything goes on" : "Little of the model's limits is left. What is at work comes to its end, and new tasks start"} by ${hold.out ? "itself" : "themselves"} ${sayWhen(hold.until, now)}.`
+          : `${elsewhere ?? "This machine"} has its hands full. New tasks start once there is room.`}
+      </span>
+    </p>
   );
 }
 
@@ -247,6 +270,7 @@ export function Overview({ projects, sessions: all, abroad = [], goals, heavy = 
   return (
     <div className="page scroll">
       <h2 className="title">Overview</h2>
+      <Hold machine={machine} now={now} />
       {asked > 0 && <section className="group" aria-label="Questions"><h3><span className="word is-needsYou">Questions</span><span className="dim">{asked}</span></h3><div className="cards"><QuestionsOf all={placed} /></div></section>}
       {asking.length > 0 && (
         <section className="group" aria-label="Needs you now">
