@@ -6,6 +6,10 @@
 //!
 //! A file is in a folder of its own, which its id names, under `unsent` until the
 //! message it belongs to is sent, and then under the conversation, with which it goes.
+//!
+//! What an agent shows in its words, a picture, a video or a page, is kept the same way
+//! under `shown`. It often lies in a working copy that is deleted, or is written over by
+//! the next one of the same name.
 
 use super::model::Attached;
 use std::io::{self, Write};
@@ -16,6 +20,8 @@ use std::time::Duration;
 const LIMIT: u64 = 50 << 20;
 /// The largest picture sent back to be looked at. A frame on the wire holds 8 MB.
 const SHOWN: u64 = 5 << 20;
+/// How much of what is shown goes in one answer. Other calls get through in between.
+const PIECE: u64 = 1 << 20;
 /// How long one is kept that was never sent.
 const UNSENT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// A file's name in bytes, well below what file systems take.
@@ -102,6 +108,38 @@ impl Files {
         std::fs::read(&file.path).map(|data| (kind, data)).map_err(|e| e.to_string())
     }
 
+    /// Keep a copy of a picture an agent made, as one that was sent in `session`.
+    pub fn copy(&self, session: &str, from: &Path) -> Result<Attached, String> {
+        let name = safe(&from.file_name().unwrap_or_default().to_string_lossy());
+        let size = std::fs::metadata(from).map_err(|e| format!("{} could not be opened ({e})", from.display()))?.len();
+        if size > SHOWN || kind(&name).is_none() {
+            return Err(format!("{} is not a picture that can be shown: a PNG, JPEG, GIF or WebP of 5 MB at most.", from.display()));
+        }
+        let id = ulid::Ulid::generate().to_string();
+        let to = self.0.join(session).join(&id).join(name);
+        std::fs::create_dir_all(to.parent().expect("it was just joined")).and_then(|_| std::fs::copy(from, &to))
+            .and_then(|_| attached(id, &to)).map_err(|e| format!("could not keep {} ({e})", from.display()))
+    }
+
+    /// Keep what the words `item` of `session` show, if it is not kept yet, and say where.
+    pub fn show(&self, session: &str, item: u64, path: &str, from: &Path) -> Result<(&'static str, PathBuf), String> {
+        let kind = shown(path).ok_or("this cannot be shown here")?;
+        let ending = Path::new(path).extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        let dir = self.0.join(session).join("shown");
+        let kept = dir.join(format!("{item}-{:016x}.{ending}", super::heavy::fnv(path)));
+        if !kept.exists() {
+            let about = std::fs::metadata(from).map_err(|_| "It is not there any more.")?;
+            if !about.is_file() || about.len() > LIMIT {
+                return Err("It is larger than 50 MB.".into());
+            }
+            // Whole or not at all, for whoever asks at the same time.
+            let half = dir.join(ulid::Ulid::generate().to_string());
+            std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(from, &half)).and_then(|_| std::fs::rename(&half, &kept))
+                .map_err(|e| format!("It could not be kept ({e})."))?;
+        }
+        Ok((kind, kept))
+    }
+
     /// Forget all that were sent in `session`.
     pub fn remove(&self, session: &str) -> io::Result<()> {
         match std::fs::remove_dir_all(self.0.join(session)) {
@@ -137,6 +175,41 @@ fn kind(name: &str) -> Option<&'static str> {
     })
 }
 
+/// The type of what an agent may show in its words, if `path` is of such.
+pub fn shown(path: &str) -> Option<&'static str> {
+    kind(path).or_else(|| Some(match Path::new(path).extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "svg" => "image/svg+xml",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "html" | "htm" => "text/html",
+        _ => return None,
+    }))
+}
+
+/// What a text shows: the paths in its Markdown images that are no web address.
+pub fn shown_in(text: &str) -> Vec<String> {
+    text.match_indices("![").filter_map(|(at, _)| {
+        let (_, rest) = text[at..].split_once("](")?;
+        let path = match rest.strip_prefix('<') {
+            Some(rest) => rest.split_once('>')?.0,
+            None => &rest[..rest.find([')', ' ', '\n'])?],
+        };
+        (!path.contains("://") && shown(path).is_some()).then(|| path.to_string())
+    }).collect()
+}
+
+/// A piece of a file from `at` on, and how long the whole is.
+pub fn piece(path: &Path, at: u64) -> io::Result<(u64, Vec<u8>)> {
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    file.seek(io::SeekFrom::Start(at))?;
+    let mut data = Vec::new();
+    file.take(PIECE).read_to_end(&mut data)?;
+    Ok((size, data))
+}
+
 /// A name as it can stand in one folder and on one line. The ending is kept.
 fn safe(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control() && *c != '/').collect();
@@ -168,6 +241,25 @@ pub fn told(text: &str, files: &[Attached]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_words_show_is_kept_as_it_was_then() {
+        let text = "Look: ![before](/tmp/a.png) ![x](<my page.html>)\n![web](https://x.dev/a.png) ![no](notes.txt) [link](b.png) ![half](/tmp/c";
+        assert_eq!(shown_in(text), ["/tmp/a.png", "my page.html"]);
+        let dir = tempfile::tempdir().unwrap();
+        let (files, from) = (Files::within(dir.path()), dir.path().join("look.png"));
+        std::fs::write(&from, "first").unwrap();
+        let (kind, kept) = files.show("S", 4, "look.png", &from).unwrap();
+        std::fs::write(&from, "second").unwrap();
+        assert_eq!((kind, files.show("S", 4, "look.png", &from).unwrap().1), ("image/png", kept.clone()));
+        assert_eq!(piece(&kept, 0).unwrap(), (5, b"first".to_vec()));
+        assert_eq!(piece(&kept, 3).unwrap(), (5, b"st".to_vec()));
+        std::fs::remove_file(&from).unwrap();
+        assert!(files.show("S", 4, "look.png", &from).is_ok() && files.show("S", 5, "look.png", &from).is_err());
+        assert!(files.show("S", 4, "/etc/passwd", Path::new("/etc/passwd")).is_err());
+        files.remove("S").unwrap();
+        assert!(!kept.exists());
+    }
 
     #[test]
     fn a_file_comes_in_pieces_and_goes_with_its_conversation() {

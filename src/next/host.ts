@@ -86,6 +86,8 @@ export interface Host {
   edit(editor: string, folder: string, path: string, line: number): Promise<void>;
   /** How long to wait before connecting anew, where it is not as long as usual. */
   pause?: number;
+  /** The address of the empty frame a page an agent made is shown in: `phone/public/mockup.html`. */
+  mockup?: string;
   /** Set where this is a phone. */
   phone?: PhoneSide;
 }

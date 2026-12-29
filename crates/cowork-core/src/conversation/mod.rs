@@ -622,6 +622,23 @@ impl Conversations {
         Ok(format!("data:{kind};base64,{}", BASE64.encode(data)))
     }
 
+    /// A piece of what the words `item` of a session show, from `at` on. Only what they
+    /// name is given out.
+    pub fn shown(&self, session: &str, item: u64, path: &str, at: u64) -> Result<Shown, WireError> {
+        let c = self.get(session)?;
+        let from = {
+            let mut st = lock(&c.state);
+            let says = c.log(&mut st).all().find(|i| i.id == item).is_some_and(|i| matches!(&i.body, Body::Text { text } if text.contains(path)));
+            if !says {
+                return Err(failed("nothing here shows that"));
+            }
+            Path::new(&st.meta.cwd).join(path)
+        };
+        let (kind, kept) = self.shared.disk.1.show(session, item, path, &from).map_err(failed)?;
+        let (size, data) = files::piece(&kept, at).map_err(|e| failed(e.to_string()))?;
+        Ok(Shown { kind, size, data: BASE64.encode(data) })
+    }
+
     /// Call a session something else. A task is called what its first agent is, and one
     /// that is only planned goes by its own id.
     pub fn rename(&self, session: &str, title: &str) -> Result<(), WireError> {
@@ -700,6 +717,14 @@ impl Conversations {
         let pids = self.each().iter().filter_map(|c| lock(&c.state).child.take()?.pid).collect();
         process::end(pids);
     }
+}
+
+/// A piece of what an agent shows. See [`files`].
+#[derive(Debug, Serialize)]
+pub struct Shown {
+    kind: &'static str,
+    size: u64,
+    data: String,
 }
 
 /// How long after the limits were to renew what waited for them goes on, in milliseconds.
@@ -1445,6 +1470,7 @@ impl Conversation {
         st.activity = None;
         st.asks.clear();
         st.idle = Instant::now();
+        self.keep_shown(st);
         let limited = st.limited.take().filter(|_| error.is_some() || stopped);
         if let Some(until) = limited {
             self.log(st).cut_off(!stopped);
@@ -1466,6 +1492,22 @@ impl Conversation {
             self.log(st).cut_off(true);
             st.meta.state = SessionState::Done;
         }
+    }
+
+    /// Keep what its words of this turn show, before it is deleted or written over.
+    fn keep_shown(&self, st: &mut State) {
+        let cwd = std::path::PathBuf::from(&st.meta.cwd);
+        let shown: Vec<(u64, String)> = self.log(st).all().rev().take_while(|i| !matches!(i.body, Body::Person { .. }))
+            .filter_map(|i| if let Body::Text { text } = &i.body { Some((i.id, files::shown_in(text))) } else { None })
+            .flat_map(|(id, paths)| paths.into_iter().map(move |p| (id, p))).collect();
+        if shown.is_empty() {
+            return;
+        }
+        let (shared, session) = (self.shared.clone(), st.meta.session.clone());
+        std::thread::spawn(move || shown.iter().for_each(|(item, path)| {
+            // What is not there is said where it was to be seen.
+            let _ = shared.disk.1.show(&session, *item, path, &cwd.join(path));
+        }));
     }
 
     fn fail(&self, st: &mut State, text: String) {

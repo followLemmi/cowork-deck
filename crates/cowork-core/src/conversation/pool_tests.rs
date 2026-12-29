@@ -371,3 +371,29 @@ async fn what_a_session_runs_is_listed_under_it_and_stopped_one_by_one() {
     rest(&c).await;
     assert_eq!(runs().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_is_seen_where_it_is_shown_after_its_file_is_gone() {
+    let (deck, _kept) = two();
+    let c = session(&deck, "draw it");
+    let said = rest(&c).await;
+    let path = deck.dir.path().join("look.gif").to_str().unwrap().to_string();
+    let item = lock(&c.state).log.as_ref().unwrap().all().find(|i| matches!(&i.body, Body::Text { text } if text.contains("Here"))).unwrap().id;
+    let get = |path: &str| deck.all.shown(&c.session(), item, path, 0).map(|s| serde_json::to_value(s).unwrap());
+    // Kept beside the turn, so it may take a moment.
+    for _ in 0..50 {
+        if deck.dir.path().join("files").join(c.session()).join("shown").is_dir() { break }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "Mine", "brief": "b", "own": true }] })).unwrap();
+    let report = |path: &str| call(&c, "report_task", json!({ "n": 1, "changed": "It is blue.", "checked": "Looked at.", "pictures": [{ "path": path, "about": "After" }] }));
+    assert!(report("/no/such.png").is_err() && report("/etc/passwd").is_err());
+    report(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(get(&path).unwrap(), json!({ "kind": "image/gif", "size": 3, "data": "R0lG" }), "{said:?}");
+    assert!(get("/etc/hosts.gif").is_err(), "nothing said so");
+    let picture = deck.all.shared.pools.get(&c.session()).unwrap().task(1).unwrap().report.clone().unwrap().pictures.remove(0);
+    assert_eq!(picture.about, "After");
+    assert_eq!(deck.all.picture(&picture.file.id, Some(&c.session())).unwrap(), "data:image/gif;base64,R0lG");
+}
