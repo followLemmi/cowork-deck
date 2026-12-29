@@ -1,10 +1,5 @@
 //! What a client may call, by name.
 //!
-//! The names and the parameters are those of the app's commands, so a frontend that
-//! calls one calls the other. [`NOT_SERVED`] is what the app has and this does not,
-//! and a test holds the two lists to the app's. What only the daemon has is in
-//! [`OWN`].
-//!
 //! # `now` and `work`
 //!
 //! `now` runs in the order the calls were sent and holds up the connection while it
@@ -31,52 +26,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
-
-/// The app's commands that stay the app's.
-#[cfg(test)]
-pub const NOT_SERVED: &[&str] = &[
-    // Windows, the tray, and quitting them.
-    "window_ready", "open_workspace_window", "quit_confirmed", "quit_cancelled",
-    "tray_update", "tray_resize", "tray_activate",
-    // Opens a file manager in front of whoever sits at the core's machine, which is
-    // not where the client is.
-    "reveal_path",
-    // In the core's greeting.
-    "host_platform",
-    // The daemon launches what comes due and answers for it itself.
-    "scheduler_ready", "schedule_ack",
-    // Sync through a git repository is not carried over: #594 takes its place.
-    "sync_summary", "sync_preflight", "sync_probe", "sync_create", "sync_connect",
-    "sync_disconnect", "sync_now", "sync_questions", "sync_merge_workspaces",
-    "sync_keep_distinct",
-];
-
-/// What the app has no command for.
-#[cfg(test)]
-pub const OWN: &[&str] = &[
-    "make_way", "list_sessions", "attach_session", "detach_session",
-    "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
-    "attach_file", "attach_issues", "read_attachment", "read_shown", "list_commands", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
-    "list_tasks", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
-    "read_recipe", "save_recipe", "list_issues", "list_heavy",
-    "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "save_tracker",
-    "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
-    "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
-    "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
-    "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
-    "read_jira_code", "read_jira_states", "save_jira_states", "reach_github", "read_jira_issues", "read_jira_news",
-    "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
-    "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
-    "read_notices", "save_notices", "i_am_here", "save_push", "forget_push",
-    "read_vault", "make_vault", "join_vault", "leave_vault", "erase_vault", "sync_vault", "invite_to_vault", "add_to_vault", "renew_vault_key", "remove_from_vault", "share_project", "bring_project", "answer_alike",
-    "read_profiles", "save_profile", "remove_profile", "choose_profile",
-    "list_automations", "run_automation",
-    "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
-    "list_hosts", "pair_with", "forget_host",
-    "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
-    "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser", "stop_agent_at_tab",
-    "far_projects", "far_start", "far_message", "far_stop", "far_ask",
-];
 
 /// The daemon, as one client calls into it.
 pub struct Attached {

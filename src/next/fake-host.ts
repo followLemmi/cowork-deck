@@ -1,6 +1,6 @@
 /** An invented daemon, for working on the interface in a browser and for tests.
  *
- *  `npm run dev`, then `/next.html`. `?fail=inUse` (or another kind of failure)
+ *  `npm run dev`, then `/`. `?fail=inUse` (or another kind of failure)
  *  shows that screen, `?empty` a deck with nothing in it, `?lose` a connection
  *  that breaks after a moment, `?busy` a run of twenty agents, `?old` a daemon of an earlier release. Another
  *  machine is `machine`: a server with one project, reached through a relay at
