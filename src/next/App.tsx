@@ -16,6 +16,7 @@ import { MachineLine, MachinesPage, wayTo, type Looking } from "./Machines";
 import { Ports } from "./Ports";
 import { OpenLink } from "./Markdown";
 import { farOf, nextWanting, sessionsOf, talksOf, wentOn, wanting, STATUS_WORD, type Goal, type JiraAccount, type Session } from "./model";
+import { NewSession } from "./NewSession";
 import { New } from "./New";
 import { StartSeveral, type Picked, type Several } from "./StartSeveral";
 import { Overview } from "./Overview";
@@ -327,6 +328,7 @@ export function App({ deck, looking, wanted, seen }: {
       page({ at: "add" }, "folder clone repository", false), ...(looking ? [page({ at: "machines" }, "remote pair", false)] : []), ...(synced?.on || synced?.server ? [page({ at: "sync" }, "computers cloud vault encrypted recovery", false)] : []), page({ at: "settings" }, "theme size notifications"),
     ];
   };
+  const many = machines.length > 1 ? { here: machines.find((m) => m.machine === looking!.current)?.name ?? "This machine", others: apart.filter((m) => m.state.known?.chats).map((m) => ({ name: m.name, workspaces: m.workspaces, go: (workspace: string) => looking!.visit(m.machine, { at: "new", workspace }) })) } : undefined;
   const stage = <>
         {/* Work is kept as it was left, to come back to the same place. */}
         {tabs.filter((t) => t.work).map((t) => {
@@ -344,13 +346,15 @@ export function App({ deck, looking, wanted, seen }: {
           <StartSeveral key={here.several.picks.map((p) => p.card.url).join(" ")} several={here.several} workspaces={known.workspaces.filter((w) => w.path)} deck={deck} codeOf={deck.jiraCode}
             started={(task) => { const s = sessionsOf(deck.read().known!).find((s) => s.task?.id === task && !s.agent); go(s ? { at: "session", id: s.id } : OVERVIEW); }}
             talk={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />
+        ) : here.at === "new" && known.pools && !here.ask && !here.joining && !here.chat && !here.jira ? (
+          <NewSession key={here.workspace} deck={deck} workspaces={known.workspaces} workspace={here.workspace} started={(id) => go({ at: "session", id })} machines={many} />
         ) : here.at === "new" ? (
           <New ask={here.ask} key={here.ask?.id ?? here.joining?.id ?? here.chat?.id ?? here.jira?.card.key ?? here.workspace} workspaces={known.workspaces} workspace={here.workspace} chat={here.chat}
             joining={here.joining} deck={deck} canTask={canTask}
             start={async (what, text, files) => go({ at: "session", id: await deck.start(what, text, files) })}
             join={async (task, text, files) => go({ at: "session", id: await deck.addAgent(task, text, files) })} issues={deck.listIssues} jira={here.jira} codeOf={deck.jiraCode} back={(issue, site) => go({ at: "work", issue, site })}
             settle={(workspace) => go({ at: "recipe", workspace })}
-            machines={machines.length > 1 ? { here: machines.find((m) => m.machine === looking!.current)?.name ?? "This machine", others: apart.filter((m) => m.state.known?.chats).map((m) => ({ name: m.name, workspaces: m.workspaces, go: (workspace) => looking!.visit(m.machine, { at: "new", workspace }) })) } : undefined} />
+            machines={many} />
         ) : here.at === "recipe" && projectOf ? <RecipePage key={projectOf.id} deck={deck} workspace={projectOf} />
           : here.at === "browser" && projectOf ? <BrowserPage key={projectOf.id} deck={deck} workspace={projectOf} from={here.from} go={go} />
           : here.at === "code" && projectOf ? (() => {

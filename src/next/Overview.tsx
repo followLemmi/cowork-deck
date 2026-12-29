@@ -1,6 +1,6 @@
 /** Every session by what it needs, the ones that wait for a person first. */
 import { useContext, useState } from "react";
-import { ago, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session, type Workspace } from "./model";
+import { ago, apart, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session, type Workspace } from "./model";
 import { Elsewhere } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Place } from "./App";
@@ -186,7 +186,7 @@ export function Overview({ projects, sessions: all, abroad = [], goals, heavy = 
   openGoal: (goal: Goal) => void;
 }) {
   // A review counts as its task's work, unless it asks something itself.
-  const shown = (all: Session[]) => newestRuns(all).filter((s) => !s.review || s.status === "needsYou");
+  const shown = (all: Session[]) => newestRuns(apart(all)).filter((s) => !s.review || s.status === "needsYou");
   const sessions = [...shown(all), ...shown(abroad.map((a) => a.s))];
   const away = new Map(abroad.map((a) => [a.s.id, a]));
   const [older, again] = useOlder(deck);

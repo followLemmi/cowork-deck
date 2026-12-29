@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode }
 import type { Place } from "./App";
 import type { OnMachine } from "./everywhere";
 import { WAYS } from "./Machines";
+import { sumOf, type Pool } from "./pool";
 import { newestRuns, wanting, type Goal, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { FindButton } from "./Finder";
@@ -58,11 +59,18 @@ function walk(e: KeyboardEvent<HTMLElement>): void {
   rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
 }
 
+/** How far what a session was given is. */
+function tally(pool: Pool): ReactNode {
+  const { done, all } = sumOf(pool);
+  return all > 0 && <span className="tally" title={`${done} of ${all} done`}>{done}/{all}</span>;
+}
+
 /** The goals and the projects of one machine, each with its sessions. */
 function Projects({ workspaces, sessions: all, talks = [], goals = [], openGoal, canChat, canTask, place, go, add }: Pick<Props, "workspaces" | "sessions" | "talks" | "goals" | "openGoal" | "canChat" | "canTask" | "place" | "go"> & { /** Between those of a project and those of none. */ add?: ReactNode }) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
-  const over = (s: Session) => s.status === "done" || (s.review && s.status !== "working" && s.status !== "needsYou");
+  // What works on a session's task is with that session, until it asks something itself.
+  const over = (s: Session) => s.status === "done" || (s.inPool && s.status !== "needsYou") || (s.review && s.status !== "working" && s.status !== "needsYou");
   const newest = newestRuns(all);
   const sessions = all.filter((s) => (!over(s) && newest.includes(s)) || (place.at === "session" && place.id === s.id));
   // What a session of a goal started is with it, or its own would be somewhere else.
@@ -88,6 +96,7 @@ function Projects({ workspaces, sessions: all, talks = [], goals = [], openGoal,
         <span className="cut" title={s.title}>{s.title}</span>
         {s.held ? <span className="kind dim" title={`On ${s.held.machine}`}><Icon name="machine" /></span>
           : s.automation ? <span className="kind" title="A run of an automation"><Icon name="clock" /></span>
+          : s.pool ? tally(s.pool)
           : s.kind === "chat" && !s.task && <span className="kind" title="A chat"><Icon name="bubble" /></span>}
         {s.parent && depth === 0 && <span className="kind dim" title={`Started by ${all.find((p) => p.id === s.parent)?.title ?? "a session that is gone"}`}><Icon name="tree" /></span>}
         {s.agent && <span className="kind dim" title={`Agent ${s.agent}`}>{s.agent}</span>}

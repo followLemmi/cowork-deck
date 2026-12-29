@@ -14,7 +14,7 @@ import { Others, StopWhich } from "./Started";
  *  event for every one of them would go to everyone who does not. */
 const EVERY = 2000;
 
-function useWorking(deck: Deck): { all: Working | null; problem: string | null; again: () => void } {
+export function useWorking(deck: Deck): { all: Working | null; problem: string | null; again: () => void } {
   const [all, set] = useState(deck.working);
   const [problem, setProblem] = useState<string | null>(null);
   const [turn, setTurn] = useState(0);
@@ -134,7 +134,7 @@ function Tree({ roots, label, at, choose, act }: {
 
 /** What was written between them, the last first. `of`: only what one of them wrote or
  *  was sent. */
-function Letters({ all, of, now }: { all: Letter[]; of?: string; now: number }) {
+export function Letters({ all, of, now }: { all: Letter[]; of?: string; now: number }) {
   const { sessions, far } = useContext(Others);
   const name = (id: string, was: string) => [...sessions, ...far].find((s) => s.id === id)?.title ?? was;
   const some = all.filter((m) => !of || m.from === of || m.to === of).reverse();
@@ -318,12 +318,16 @@ function parentOf(sessions: Session[], id: string): string {
 
 const SHOWN = "cowork-agents-beside";
 
-/** Whether the tree is beside the sessions of one. Kept, as it is a way to work. */
-export function useBeside(): [boolean, (on: boolean) => void] {
-  const [on, set] = useState(() => { try { return localStorage.getItem(SHOWN) === "yes"; } catch { return false; } });
+const WORK = "cowork-work-beside";
+
+/** Whether the tree is beside the sessions of one, or what a session gave out beside that.
+ *  Kept, as it is a way to work. */
+export function useBeside(work = false): [boolean, (on: boolean) => void] {
+  const key = work ? WORK : SHOWN;
+  const [on, set] = useState(() => { try { return (localStorage.getItem(key) ?? (work ? "yes" : "no")) === "yes"; } catch { return work; } });
   return [on, (on) => {
     set(on);
-    try { localStorage.setItem(SHOWN, on ? "yes" : "no"); } catch { /* It is forgotten with the window. */ }
+    try { localStorage.setItem(key, on ? "yes" : "no"); } catch { /* It is forgotten with the window. */ }
   }];
 }
 
