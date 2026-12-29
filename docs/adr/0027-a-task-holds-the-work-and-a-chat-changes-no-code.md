@@ -7,6 +7,8 @@ deciders:
 
 # ADR-0027 — A task holds the work, and a chat changes no code
 
+> Superseded in part by ADR-0035: a session is neither chat nor task.
+
 ## Context
 
 A session is one conversation with one agent. Real work is more: several agents,
