@@ -279,7 +279,7 @@ pub struct WireSkill {
 /// #249 is about, taking the long way round. A pin somebody ticked carries no
 /// mark and travels normally.
 pub fn project_skill(sk: &Skill) -> WireSkill {
-    let Skill { id, name, icon, prompt, workspace_id, schedule, works, pinned_by_migration } = sk;
+    let Skill { id, name, icon, prompt, workspace_id, schedule, works, profile: _this_machines_own, pinned_by_migration } = sk;
     WireSkill {
         works: *works,
         id: id.clone(),
@@ -318,6 +318,7 @@ pub fn merge_skill(wire: &WireSkill, local: Option<&Skill>) -> Skill {
 
     Skill {
         works: wire.works,
+        profile: local.and_then(|l| l.profile.clone()),
         id: wire.id.clone(),
         name: wire.name.clone(),
         icon: wire.icon.clone(),
@@ -397,7 +398,7 @@ mod tests {
 
     fn sk() -> Skill {
         Skill {
-            works: false,
+            works: false, profile: None,
             id: "sk-1".into(),
             name: "Nightly digest".into(),
             icon: "📰".into(),

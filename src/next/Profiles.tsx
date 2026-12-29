@@ -1,7 +1,8 @@
 /** Which agent profile a project's agents start with, and the profiles themselves:
  *  a runtime, a model, an endpoint, how freely it works, and where its key is read
  *  from (ADR-0020). A profile never holds a key, and the core refuses one that does. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { sayWhen } from "./automations";
 import type { Deck } from "./deck";
 import { useMachine } from "./elsewhere";
 import { messageOf } from "./host";
@@ -70,6 +71,10 @@ export function AgentPart({ deck, workspace, changed }: { deck: Deck; workspace:
   const [said, say] = useState<{ text: string; bad: boolean } | null>(null);
   const id = workspace.id;
   const usage = useUsage(deck);
+  const { all: automations } = useSyncExternalStore(deck.automations.watch, deck.automations.read);
+  /** What it is given to do by itself, and when next. */
+  const does = (p: Profile) => (automations ?? []).filter((a) => a.profile === p.id)
+    .map((a) => (a.schedule?.enabled && a.nextMs ? `${a.name}, next ${sayWhen(a.nextMs, Date.now())}` : a.name)).join(" · ");
 
   useEffect(() => {
     let left = false;
@@ -168,6 +173,7 @@ export function AgentPart({ deck, workspace, changed }: { deck: Deck; workspace:
                 <span className="name">{p.name}</span>
                 <span className="dim">{about(p, read.runtimes)}</span>
                 <span className="dim">{profileUsage(p, read.runtimes.find((r) => r.id === p.runtime), usage)}</span>
+                {does(p) && <span className="dim">Runs {does(p)}</span>}
               </span>
             </label>
             <Button look="plain" aria-label={`Change ${p.name}`} onClick={() => { say(null); edit(draftOf(p, keyOf(p.runtime))); }}>Change</Button>

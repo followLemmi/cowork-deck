@@ -466,7 +466,7 @@ mod tests {
                 defaults: Default::default(),
                 enabled: true,
             }),
-            works: false,
+            works: false, profile: None,
             pinned_by_migration: false,
         }
     }
