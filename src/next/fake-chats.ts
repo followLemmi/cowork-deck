@@ -608,6 +608,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   });
   const poolMethods: typeof methods = {
     list_pools: () => [...pools.values()].map(poolAs),
+    list_models: () => [["opus", "Opus 5.6"], ["fable", "Fable 5.2"], ["sonnet", "Sonnet 5.6"], ["haiku", "Haiku 5.5"]].map(([id, name]) => ({ id, name })),
     read_leader: () => roles.lead,
     choose_model({ session, model }) { changed(get(String(session)), { ledBy: String(model), model: null }); },
     begin_session({ workspaceId, text, files, model }) {

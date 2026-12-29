@@ -202,6 +202,7 @@ it("lets the person say which model leads the session, before it begins and in t
   await click("Everything for the shop this week");
   expect(pick()!.value).toBe("opus");
   expect(pick()!.title).toBe("claude-opus-5-6");
+  expect([...pick()!.options].map((o) => o.text)).toEqual(["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5", "As Claude Code is set"]);
   await choose("sonnet");
   expect(pick()!.value).toBe("sonnet");
 

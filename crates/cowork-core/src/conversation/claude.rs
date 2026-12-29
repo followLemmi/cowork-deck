@@ -10,6 +10,9 @@ use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Spent
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::process::Stdio;
+use std::time::Duration;
 
 /// The name of our hook, which it calls before every tool.
 const GATE: &str = "gate";
@@ -229,6 +232,31 @@ impl Runtime for ClaudeCode {
         name()
     }
 
+    fn models(&self) -> Option<Vec<super::models::Model>> {
+        let (program, env) = self.locate()?;
+        let mut command = std::process::Command::new(program);
+        // None of the person's settings, so that no hook of theirs runs for this.
+        command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", ""]);
+        command.envs(env).current_dir(std::env::temp_dir());
+        for name in self.unset(&mut std::env::vars_os().filter_map(|(k, _)| k.into_string().ok())) {
+            command.env_remove(name);
+        }
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let mut input = child.stdin.take()?;
+        let output = child.stdout.take()?;
+        // Nothing is said to a model, so this costs nothing.
+        let _ = writeln!(input, "{}", request("models", json!({ "subtype": "initialize" })));
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lines = BufReader::new(output).lines().map_while(Result::ok);
+            let _ = tell.send(lines.filter_map(|l| serde_json::from_str(&l).ok()).find_map(|m| super::models::read(&m)));
+        });
+        let found = told.recv_timeout(Duration::from_secs(20)).ok().flatten();
+        let _ = child.kill();
+        let _ = child.wait();
+        found
+    }
+
     fn forgotten(&self, complaint: &str) -> bool {
         forgotten(complaint)
     }
@@ -302,6 +330,10 @@ impl Link for Reader {
 
     fn commands(&self, m: &Value) -> Option<Vec<super::commands::Command>> {
         super::commands::read(m)
+    }
+
+    fn models(&self, m: &Value) -> Option<Vec<super::models::Model>> {
+        super::models::read(m)
     }
 
     fn limits(&self, m: &Value) -> Option<super::budget::Said> {
