@@ -134,10 +134,16 @@ impl Shared {
         let by = folders.entry(st.meta.cwd.clone()).or_insert_with(|| st.meta.session.clone());
         if *by != st.meta.session {
             let there = self.all.get().and_then(|a| a.upgrade()).and_then(|a| a.get(by).ok());
-            // Tried, since it may be asking the same of this one.
-            let busy = there.and_then(|c| match c.state.try_lock() {
-                Ok(other) => (other.turn && !other.removed).then(|| other.meta.title.clone()),
-                Err(_) => Some("another session".into()),
+            // Tried, since it may be asking the same of this one, and more than once, since
+            // whatever it does with its state takes a moment and says nothing of its work.
+            let busy = there.and_then(|c| {
+                for _ in 0..20 {
+                    if let Ok(other) = c.state.try_lock() {
+                        return (other.turn && !other.removed).then(|| other.meta.title.clone());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Some("another session".into())
             });
             if let Some(title) = busy {
                 return Some(format!("The session “{title}” is at work in this folder now. Give this to a task with `add_tasks`: it gets a \

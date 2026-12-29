@@ -151,7 +151,16 @@ async fn two_sessions_do_not_change_one_folder_at_the_same_time() {
     assert!(barred(&second).unwrap().contains("add_tasks"));
     first.stop();
     rest(&first).await;
+    // It is still writing something down, which is not to be at work.
+    let (held, holds) = std::sync::mpsc::channel();
+    let writing = std::thread::spawn(move || {
+        let _st = lock(&first.state);
+        held.send(()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    });
+    holds.recv().unwrap();
     assert_eq!(barred(&second), None);
+    writing.join().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
