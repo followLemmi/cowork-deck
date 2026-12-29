@@ -322,10 +322,23 @@ impl Store {
             .find(|r| r.run_id == run_id)
     }
 
-    fn runs_body(&self) -> String {
+    /// The same, for whoever would take "it cannot be read" for "there are none" (#235).
+    pub fn try_runs(&self) -> std::io::Result<Vec<RunRecord>> {
+        let mut all = fold_events(&self.try_runs_body()?);
+        all.reverse();
+        Ok(all)
+    }
+
+    fn try_runs_body(&self) -> std::io::Result<String> {
         match std::fs::read_to_string(self.runs_path()) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            read => read,
+        }
+    }
+
+    fn runs_body(&self) -> String {
+        match self.try_runs_body() {
             Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => {
                 eprintln!(
                     "warning: failed to read {} ({e}); treating the run journal as empty",
@@ -859,6 +872,14 @@ mod tests {
 
     /// **Newest first**, because that is the order a history is read in and the
     /// one thing every caller would otherwise re-sort for itself.
+    #[test]
+    fn a_journal_that_cannot_be_read_is_not_an_empty_one() {
+        let s = Store::new(tmp());
+        assert!(s.try_runs().unwrap().is_empty());
+        std::fs::create_dir(s.runs_path()).unwrap();
+        assert!(s.try_runs().is_err());
+    }
+
     #[test]
     fn runs_come_back_newest_first() {
         let s = Store::new(tmp());

@@ -8,7 +8,7 @@
 
 use super::Core;
 use crate::model::{RepoName, Tracked, TrackerConfig,
-        PreviousLocation, TrackerProvider, TrackerRoot, Workspace, TRACKER_CONFIG_VERSION,
+        TrackerProvider, TrackerRoot, Workspace, TRACKER_CONFIG_VERSION,
 };
 use crate::tasks::frontmatter::slugify;
 use crate::tasks::fs::{FsTaskProvider, RootCreation};
@@ -48,22 +48,12 @@ struct RootLayout {
 /// fail. A folder the person happens to have named `cowork-deck-tasks` is
 /// treated as ours, which is the answer we would want anyway.
 fn append_layout(picked: &std::path::Path, slug: &str) -> RootLayout {
-    // Already a project folder inside our container: the root is this project's
-    // folder beside it, and the container is the base. Keyed on the *parent*
-    // rather than on the leaf matching the slug, because the slug follows the
-    // workspace name and the name can be renamed. Matching the leaf would
-    // resolve a renamed workspace to `<container>/<old>/<container>/<new>` — a
-    // container nested inside a project folder, the exact doubling this layout
-    // exists to prevent. It subsumes the leaf rule: when the leaf already is
-    // the slug, `parent.join(slug)` is the picked folder itself.
-    if let Some(parent) = picked.parent() {
-        if parent.file_name().and_then(|s| s.to_str()) == Some(TRACKER_CONTAINER) {
-            return RootLayout { root: parent.join(slug), base: parent.to_path_buf() };
-        }
-    }
-    // Already the container: only the project folder is missing.
-    if picked.file_name().and_then(|s| s.to_str()) == Some(TRACKER_CONTAINER) {
-        return RootLayout { root: picked.join(slug), base: picked.to_path_buf() };
+    // The container, or anything in it: only this project's folder there will do.
+    // Asked of every level above the pick, because a workspace can be renamed, so its
+    // folder in the container is not known by its name, and because a folder further
+    // down would otherwise get a container of its own inside ours (#86).
+    if let Some(ours) = picked.ancestors().find(|a| a.file_name().is_some_and(|n| n == TRACKER_CONTAINER)) {
+        return RootLayout { root: ours.join(slug), base: ours.to_path_buf() };
     }
     RootLayout {
         root: picked.join(TRACKER_CONTAINER).join(slug),
@@ -134,117 +124,8 @@ pub fn resolve_root(ws: &Workspace) -> Option<(PathBuf, RootCreation)> {
     }
 }
 
-/// A workspace's effective root as a string, or `None` with no tracker.
-fn effective_root(ws: &Workspace) -> Option<String> {
-    resolve_root(ws).map(|(root, _)| root.to_string_lossy().to_string())
-}
-
-/// Whether this workspace's cards live in the in-project root, where every card
-/// is ours by construction.
-fn is_project_root(ws: &Workspace) -> bool {
-    matches!(
-        ws.tracker.as_ref().and_then(|c| c.one()),
-        Some(TrackerProvider::Fs { root: TrackerRoot::Project })
-    )
-}
-
-/// Stamp the config version and, when saving `new` moves the effective root,
-/// record where the cards were so the board can offer to bring them along.
-///
-/// Pure: no filesystem and no store access. Whether any cards are actually at
-/// the old root is the banner's question — asking it here would make saving a
-/// workspace depend on a directory read that can fail.
-pub fn with_previous_location(old: Option<&Workspace>, mut new: Workspace) -> Workspace {
-    if let Some(cfg) = new.tracker.as_mut() {
-        cfg.version = TRACKER_CONFIG_VERSION;
-    }
-
-    // Creating a workspace: there is no old root, and seeding one from a
-    // freshly picked folder would offer to move cards nobody has filed yet.
-    let Some(old) = old else { return new };
-
-    // Turning the tracker off: nowhere to move cards to, so nothing to record.
-    let Some(new_root) = effective_root(&new) else { return new };
-
-    // An un-acted-on pointer wins over the old effective root. A seeded v1
-    // config, or an earlier move nobody confirmed, still names where the cards
-    // physically are; nothing was ever written to a root that was configured
-    // and then left behind.
-    let previous = match old.tracker.as_ref().and_then(|c| c.previous_location.clone()) {
-        Some(pending) => pending,
-        None => match effective_root(old) {
-            Some(root) => PreviousLocation {
-                root,
-                project: old.name.clone(),
-                was_project_root: is_project_root(old),
-            },
-            None => return new,
-        },
-    };
-
-    // Configured back to where the cards already are: nothing to migrate.
-    if previous.root == new_root {
-        return new;
-    }
-    if let Some(cfg) = new.tracker.as_mut() {
-        cfg.previous_location = Some(previous);
-    }
-    new
-}
-
-/// An older config resolved a picked path to a different folder than this
-/// version does, so its cards are not where the board is about to look. Seed
-/// that folder as the previous location, or updating the app would empty the
-/// board with no explanation.
-pub fn seed_previous_location(mut ws: Workspace) -> Workspace {
-    let name = ws.name.clone();
-    // Computed before the mutable borrow below, and needed for the guard at the
-    // end: some picks resolve to the same folder under both layouts.
-    let current_root = effective_root(&ws);
-    let Some(cfg) = ws.tracker.as_mut() else { return ws };
-    if cfg.version >= TRACKER_CONFIG_VERSION || cfg.previous_location.is_some() {
-        return ws;
-    }
-    let picked = match cfg.one() {
-        Some(TrackerProvider::Fs { root: TrackerRoot::Path { path } }) => PathBuf::from(path),
-        // A project root never moved: `<ws.path>/.cowork/tasks` is what every
-        // version resolved to.
-        _ => return ws,
-    };
-    // Where that version's resolution actually put the files.
-    let was = if cfg.version <= 1 {
-        // Version 1 used the picked folder verbatim.
-        picked
-    } else {
-        // Version 2 appended the project folder and nothing else.
-        picked.join(slugify(&name))
-    };
-    let was = was.to_string_lossy().to_string();
-    // Picking the container itself resolves to the same folder under both
-    // layouts. Seeding here would offer to move cards from a folder into
-    // itself, and the banner could never be satisfied.
-    if current_root.as_deref() == Some(was.as_str()) {
-        return ws;
-    }
-    cfg.previous_location = Some(PreviousLocation {
-        root: was,
-        project: name,
-        was_project_root: false,
-    });
-    ws
-}
-
-/// Workspaces as the tracker sees them: a config written before
-/// `TRACKER_CONFIG_VERSION` gets its previous location seeded. Normalizing here
-/// rather than in `Store` keeps storage free of tracker semantics — and the
-/// seed needs `ws.name`, which is not on `TrackerConfig` at all.
-fn tracker_workspaces(state: &Core) -> Result<Vec<Workspace>, String> {
-    let store = state.store();
-    Ok(store.workspaces().into_iter().map(seed_previous_location).collect())
-}
-
 fn workspace(state: &Core, id: &str) -> Result<Workspace, String> {
-    tracker_workspaces(state)?
+    state.store().workspaces()
         .into_iter()
         .find(|w| w.id == id)
         .ok_or_else(|| format!("workspace not found: {id}"))
@@ -469,17 +350,17 @@ impl Core {
         })
     }
 
-    /// What this workspace's tracker is, in words, if it has one that can be used.
-    /// Asks nobody: the workspace's own repository is not named.
     /// Whether its tracker is on GitHub or in files, and not one a whole company reads.
     pub fn tracker_is_own(&self, workspace_id: &str) -> bool {
         workspace(self, workspace_id).ok().and_then(|ws| tracker_kind(&ws)).is_some_and(|k| !matches!(k, TrackerKind::Jira(_)))
     }
 
+    /// What this workspace's tracker is, in words, if it has one that can be used.
+    /// Asks nobody: the workspace's own repository is not named.
     pub fn tracker_name(&self, workspace_id: &str) -> Option<String> {
         let ws = workspace(self, workspace_id).ok()?;
         Some(match tracker_kind(&ws)? {
-            TrackerKind::Fs { .. } if is_project_root(&ws) => "the cards in this project's folder".to_string(),
+            TrackerKind::Fs { creation: RootCreation::Always, .. } => "the cards in this project's folder".to_string(),
             TrackerKind::Fs { root, .. } => {
                 let home = std::env::var_os("HOME").and_then(|h| Some(format!("~/{}", root.strip_prefix(h).ok()?.display())));
                 format!("the cards in {}", home.unwrap_or_else(|| root.display().to_string()))
@@ -536,7 +417,6 @@ impl Core {
         };
         ws.tracker = tracker.map(|t| TrackerConfig {
             tracker: Tracked::One(t),
-            previous_location: None,
             version: TRACKER_CONFIG_VERSION,
         });
         self.save_workspace(ws)?;
@@ -564,7 +444,6 @@ mod tests {
     fn tracker(root: TrackerRoot) -> TrackerConfig {
         TrackerConfig {
             tracker: Tracked::One(TrackerProvider::Fs { root }),
-            previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }
     }
@@ -572,7 +451,6 @@ mod tests {
     fn github_tracker() -> TrackerConfig {
         TrackerConfig {
             tracker: Tracked::One(TrackerProvider::GitHub { repo: None }),
-            previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }
     }
@@ -598,47 +476,15 @@ mod tests {
     fn a_source_this_build_cannot_read_yields_no_provider() {
         let w = ws(Some(TrackerConfig {
             tracker: Tracked::One(TrackerProvider::Unknown(serde_json::json!({"type": "jira"}))),
-            previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }));
         assert!(tracker_kind(&w).is_none());
         assert!(resolve_root(&w).is_none());
-        assert!(!is_project_root(&w));
     }
 
     #[test]
     fn resolve_root_is_none_for_a_github_workspace() {
         assert!(resolve_root(&ws(Some(github_tracker()))).is_none());
-    }
-
-    /// `is_project_root` matches on `Fs { Project }` directly, so a GitHub
-    /// workspace is not a project root — and the migration machinery downstream
-    /// of it stays quiet.
-    #[test]
-    fn a_github_workspace_is_not_a_project_root_and_has_no_effective_root() {
-        let w = ws(Some(github_tracker()));
-        assert!(!is_project_root(&w));
-        assert_eq!(effective_root(&w), None);
-    }
-
-    /// Switching to GitHub records no pointer, so the migration banner never
-    /// appears: its job is to move card *files* to another *folder*, and there is
-    /// no folder. Decision 8.
-    #[test]
-    fn switching_to_github_records_no_previous_location() {
-        let old = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        let new = with_previous_location(Some(&old), ws(Some(github_tracker())));
-        assert!(new.tracker.unwrap().previous_location.is_none());
-    }
-
-    /// `seed_previous_location` only recognises `Fs { Path }`, so an update does
-    /// not invent a root for a GitHub workspace.
-    #[test]
-    fn seeding_leaves_a_github_workspace_alone() {
-        let mut w = ws(Some(github_tracker()));
-        if let Some(cfg) = w.tracker.as_mut() { cfg.version = 1; }
-        let seeded = seed_previous_location(w);
-        assert!(seeded.tracker.unwrap().previous_location.is_none());
     }
 
     /// It has to pass the same validation a hand-written board.json does, or the
@@ -772,6 +618,14 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_deeper_in_the_container_does_not_get_one_of_its_own() {
+        let w = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault/cowork-deck-tasks/deck/old".into() })));
+        let (root, creation) = resolve_root(&w).expect("configured");
+        assert_eq!(root, std::path::Path::new("/home/u/vault/cowork-deck-tasks/cowork-deck"));
+        assert_eq!(creation, RootCreation::InsideExisting { base: "/home/u/vault/cowork-deck-tasks".into() });
+    }
+
+    #[test]
     fn a_folder_merely_sharing_the_project_name_is_an_ordinary_pick() {
         // Only a folder whose parent is the container counts as already ours.
         // Without the parent check, any folder named after the project would be
@@ -803,7 +657,6 @@ mod tests {
         assert!(resolve_root(&ws(None)).is_none());
         assert!(resolve_root(&ws(Some(TrackerConfig {
             tracker: Tracked::None,
-            previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         })))
         .is_none());
@@ -858,174 +711,6 @@ mod tests {
         assert!(root.is_dir(), "and it is ours to bring into existence");
     }
 
-    fn v1_external(path: &str) -> TrackerConfig {
-        TrackerConfig {
-            tracker: Tracked::One(TrackerProvider::Fs { root: TrackerRoot::Path { path: path.into() } }),
-            previous_location: None,
-            version: 1,
-        }
-    }
-
-    #[test]
-    fn a_v1_external_config_is_seeded_with_the_picked_folder_itself() {
-        // Version 1 resolved the picked folder verbatim, so that is where the
-        // cards physically are. Without seeding, the board would silently go
-        // empty the first time someone updated the app.
-        let out = seed_previous_location(ws(Some(v1_external("/home/u/vault/Tasks"))));
-        let prev = out.tracker.unwrap().previous_location.expect("seeded");
-        assert_eq!(prev.root, "/home/u/vault/Tasks");
-        assert_eq!(prev.project, "cowork-deck");
-        assert!(!prev.was_project_root);
-    }
-
-    #[test]
-    fn a_v1_project_config_is_not_seeded_because_its_path_did_not_move() {
-        let mut cfg = tracker(TrackerRoot::Project);
-        cfg.version = 1;
-        let out = seed_previous_location(ws(Some(cfg)));
-        assert!(out.tracker.unwrap().previous_location.is_none());
-    }
-
-    fn v2_external(path: &str) -> TrackerConfig {
-        TrackerConfig {
-            tracker: Tracked::One(TrackerProvider::Fs { root: TrackerRoot::Path { path: path.into() } }),
-            previous_location: None,
-            version: 2,
-        }
-    }
-
-    #[test]
-    fn a_v2_config_is_seeded_with_the_project_folder_it_used_to_resolve_to() {
-        // Version 2 added the project folder but no container, so that is where
-        // the cards physically are.
-        let out = seed_previous_location(ws(Some(v2_external("/home/u/vault"))));
-        let prev = out.tracker.unwrap().previous_location.expect("seeded");
-        assert_eq!(prev.root, "/home/u/vault/cowork-deck");
-        assert_eq!(prev.project, "cowork-deck");
-        assert!(!prev.was_project_root);
-    }
-
-    #[test]
-    fn a_v2_config_pointing_at_the_container_is_not_seeded() {
-        // Its v2 root and its v3 root are the same folder: v2 appended the slug
-        // to the container, and v3 recognises the container and does the same.
-        // A pointer here would offer to move cards from a folder into itself.
-        let out = seed_previous_location(ws(Some(v2_external("/home/u/vault/cowork-deck-tasks"))));
-        assert!(out.tracker.unwrap().previous_location.is_none());
-    }
-
-    #[test]
-    fn a_v3_config_is_left_alone_by_seeding() {
-        let out = seed_previous_location(ws(Some(tracker(
-            TrackerRoot::Path { path: "/home/u/vault".into() },
-        ))));
-        assert!(out.tracker.unwrap().previous_location.is_none());
-    }
-
-    #[test]
-    fn an_unanswered_v1_pointer_survives_the_upgrade_to_v3() {
-        // Someone who never answered the v1 banner still has a pointer at the
-        // picked folder, which is where the cards are. Recomputing it for v3
-        // would send the migration into an empty directory.
-        let mut seeded = seed_previous_location(ws(Some(v1_external("/home/u/vault/Tasks"))));
-        // Simulate the config being read again by a newer build.
-        seeded.tracker.as_mut().unwrap().version = 2;
-        let out = seed_previous_location(seeded);
-        let prev = out.tracker.unwrap().previous_location.expect("kept");
-        assert_eq!(prev.root, "/home/u/vault/Tasks");
-    }
-
-    #[test]
-    fn moving_the_root_records_where_the_cards_were() {
-        let old = ws(Some(tracker(TrackerRoot::Project)));
-        let new = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        let out = with_previous_location(Some(&old), new);
-        let prev = out.tracker.unwrap().previous_location.expect("recorded");
-        assert_eq!(prev.root, "/home/u/proj/.cowork/tasks");
-        assert_eq!(prev.project, "cowork-deck");
-        assert!(prev.was_project_root, "damaged cards come along from our own folder");
-    }
-
-    #[test]
-    fn renaming_the_workspace_records_the_old_name_and_the_old_root() {
-        let old = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        let mut new = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        new.name = "deck".into();
-        let out = with_previous_location(Some(&old), new);
-        let prev = out.tracker.unwrap().previous_location.expect("recorded");
-        // The folder is named for the project, so a rename moves the root too.
-        assert_eq!(prev.root, "/home/u/vault/cowork-deck-tasks/cowork-deck");
-        assert_eq!(prev.project, "cowork-deck");
-    }
-
-    #[test]
-    fn saving_without_moving_the_root_records_nothing() {
-        let old = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        let mut new = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        new.color = "#98c379".into();
-        let out = with_previous_location(Some(&old), new);
-        assert!(out.tracker.unwrap().previous_location.is_none());
-    }
-
-    #[test]
-    fn creating_a_workspace_records_nothing() {
-        let new = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        let out = with_previous_location(None, new);
-        assert!(out.tracker.unwrap().previous_location.is_none());
-    }
-
-    #[test]
-    fn an_unmoved_pending_pointer_wins_over_the_old_effective_root() {
-        // The cards are at the seeded location, not at the root the old config
-        // resolved to — nothing was ever written to a root that was configured
-        // and then left behind. Overwriting the pointer here would send the
-        // migration looking in an empty folder.
-        let old = seed_previous_location(ws(Some(v1_external("/home/u/vault/Tasks"))));
-        let new = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/other".into() })));
-        let out = with_previous_location(Some(&old), new);
-        let prev = out.tracker.unwrap().previous_location.expect("carried forward");
-        assert_eq!(prev.root, "/home/u/vault/Tasks");
-    }
-
-    #[test]
-    fn moving_back_to_where_the_cards_are_clears_the_pointer() {
-        // The cards are at /home/u/vault/cowork-deck-tasks/tasks, and pointing
-        // the tracker straight at that folder resolves to it unchanged — the
-        // third recognition case. There is nothing to migrate.
-        let old = seed_previous_location(ws(Some(v1_external(
-            "/home/u/vault/cowork-deck-tasks/tasks",
-        ))));
-        let mut new = ws(Some(tracker(TrackerRoot::Path {
-            path: "/home/u/vault/cowork-deck-tasks/tasks".into(),
-        })));
-        new.name = "Tasks".into();
-        let out = with_previous_location(Some(&old), new);
-        assert!(out.tracker.unwrap().previous_location.is_none());
-    }
-
-    #[test]
-    fn every_save_stamps_the_current_config_version() {
-        // A dismissed banner must not come back on the next read, which is only
-        // true while every persisting path leaves v at the current value.
-        let out = with_previous_location(None, ws(Some(v1_external("/home/u/vault/Tasks"))));
-        assert_eq!(out.tracker.unwrap().version, TRACKER_CONFIG_VERSION);
-    }
-
-    #[test]
-    fn turning_the_tracker_off_records_nothing() {
-        // There is nowhere to move cards to, so a pointer would describe a
-        // migration that can never be offered.
-        let old = ws(Some(tracker(TrackerRoot::Path { path: "/home/u/vault".into() })));
-        let out = with_previous_location(Some(&old), ws(None));
-        assert!(out.tracker.is_none());
-    }
-
-    // --- board editor: rewrite_step / step_usage / save_config ---
-    //
-    // A shared vault root holds other projects' cards, so every fixture below
-    // matches cards against a workspace named "proj" the same way `rewrite_step`
-    // and `step_usage` do.
-
     /// Each of the six refuses with one message, and the message says what is
     /// wrong rather than "not-configured" — which would be a lie: a tracker *is*
     /// configured, it just has no folder.
@@ -1065,7 +750,6 @@ mod tests {
                 TrackerProvider::Fs { root: TrackerRoot::Project },
                 TrackerProvider::Unknown(jira.clone()),
             ]),
-            previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }));
         w.path = dir.path().to_string_lossy().into();
