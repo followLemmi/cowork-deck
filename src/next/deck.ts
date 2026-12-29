@@ -6,6 +6,7 @@ import type { Core, Heard, Host, NotAttached, Way } from "./host";
 import { codeOf, messageOf } from "./host";
 import { Shells } from "./shell";
 import { BrowsersOf } from "./browser";
+import { Actions } from "./actions";
 import { Automations } from "./automations";
 import { Notes } from "./notes";
 import { Sync } from "./sync";
@@ -59,6 +60,7 @@ export class Deck {
   readonly shells: Shells;
   readonly browsers: BrowsersOf;
   readonly automations: Automations;
+  readonly actions: Actions;
   readonly notes: Notes;
   readonly memory: Memory;
   readonly sync = new Sync(this);
@@ -68,6 +70,7 @@ export class Deck {
     this.shells = new Shells(host);
     this.browsers = new BrowsersOf(host);
     this.automations = new Automations(host);
+    this.actions = new Actions(host);
     this.notes = new Notes(host);
     this.memory = new Memory(host);
     this.pulls = new Pulls(host);
@@ -321,6 +324,7 @@ export class Deck {
       this.set({ link: { at: "open", core } });
       for (const chat of this.chats.values()) chat.restart();
       this.automations.changed();
+      this.actions.changed();
       this.memory.changed();
       this.shells.restart();
       await this.refresh();
@@ -364,6 +368,9 @@ export class Deck {
         break;
       case "runs://changed":
         this.automations.changed();
+        break;
+      case "actions://changed":
+        this.actions.changed();
         break;
       case "vault://changed":
         void this.sync.load();

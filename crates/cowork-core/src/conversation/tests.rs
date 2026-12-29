@@ -197,6 +197,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         far: super::far::Far::open(dir.join("far.json")),
         all: OnceLock::new(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
+        actions: Arc::new(crate::work::actions::Actions::open(dir.join("actions"))),
         rules: crate::work::rules::AllRules::open(dir.join("rules")),
         profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
         browsers: crate::browser::Browsers::open(dir.join("browser"), |_| {}),

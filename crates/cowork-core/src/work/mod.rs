@@ -10,6 +10,7 @@
 //! for whoever does something to its copy, and one for the record, which is never held
 //! for long, so that a list of tasks never waits.
 
+pub mod actions;
 pub mod changes;
 pub mod copy;
 pub mod files;
