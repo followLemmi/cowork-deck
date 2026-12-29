@@ -7,6 +7,7 @@ import { FilesOf } from "./attach";
 import type { Deck } from "./deck";
 import { useMachine } from "./elsewhere";
 import type { Reach } from "./github";
+import { ModelPick } from "./models";
 import { messageOf, type Host, type PhoneSide } from "./host";
 import type { Workspace } from "./model";
 import { NoticesIn } from "./notices";
@@ -126,7 +127,6 @@ const DOES: [keyof Roles, string, string][] = [
   ["review", "Reviews", "Money, sign-in, stored data and large changes"],
   ["gather", "Runs tests and looks things up", "Changes nothing that stays"],
 ];
-const MODELS = [["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["", "As Claude Code is set"]] as const;
 
 function Models({ deck }: { deck: Deck }) {
   const [roles, set] = useState<Roles | null>(null);
@@ -142,17 +142,11 @@ function Models({ deck }: { deck: Deck }) {
   return (
     <section className="group" aria-label="Models">
       <h3>Models</h3>
-      <p className="dim settings-lead">Who does what in a session. A stronger model uses more of your limits. A project whose profile names a model keeps to that one.</p>
+      <p className="dim settings-lead">Who does what in a session. A stronger model uses more of your limits. What leads one session can be chosen in it. A project whose profile names a model keeps to that one.</p>
       <div className="sheet">
         {DOES.map(([role, name, about]) => (
           <Row key={role} name={name} about={about}>
-            <span className="pick">
-              <select aria-label={name} value={roles[role]} onChange={(e) => choose(role, e.target.value)}>
-                {!MODELS.some(([m]) => m === roles[role]) && <option value={roles[role]}>{roles[role]}</option>}
-                {MODELS.map(([m, called]) => <option key={m} value={m}>{called}</option>)}
-              </select>
-              <Icon name="chevron" />
-            </span>
+            <ModelPick label={name} value={roles[role]} onChange={(model) => choose(role, model)} />
           </Row>
         ))}
       </div>

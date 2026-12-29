@@ -340,7 +340,8 @@ impl Conversation {
 
 impl Conversations {
     /// Begin a session: a conversation with an orchestrator, in a project or about none.
-    pub fn start_session(&self, workspace_id: Option<String>, words: Words) -> Result<Listed, WireError> {
+    pub fn start_session(&self, workspace_id: Option<String>, words: Words, model: Option<String>) -> Result<Listed, WireError> {
+        let chosen = model.map(|m| roles::named(&m)).transpose().map_err(failed)?;
         let words = self.shared.something(words, None)?;
         let title = self.shared.title_of(&words);
         let cwd = match &workspace_id {
@@ -348,7 +349,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin_pooled(Beginning { title, workspace_id, cwd, words, ..Beginning::default() })
+        self.begin_pooled(Beginning { title, workspace_id, cwd, words, chosen, ..Beginning::default() })
     }
 
     /// Begin one that hands out work, whatever it comes out of.

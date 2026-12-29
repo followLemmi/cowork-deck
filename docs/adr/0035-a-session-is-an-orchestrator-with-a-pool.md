@@ -51,8 +51,9 @@ releasing to real users, and writing to other people. Where a merge itself relea
 a command with `sudo`, a file outside the project, or a service's tool that is given anything to execute.
 
 **The orchestrator picks the model by the role.** A strong one orchestrates, reviews and takes hard tasks; a middling
-one writes code; a cheap one runs tests and gathers facts. The person can change the table. A task that failed twice goes
-once to the strong model, and is then set aside with a question. Checks are never switched off or weakened.
+one writes code; a cheap one runs tests and gathers facts. The person can change the table, and choose for
+one session what leads it, when it begins or later. A task that failed twice goes once to the strong model, and is then
+set aside with a question. Checks are never switched off or weakened.
 
 **Review follows risk.** Money, data, sign-in and large changes are always reviewed. Where a review was skipped the
 report says why.

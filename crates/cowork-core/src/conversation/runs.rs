@@ -34,7 +34,7 @@ impl Conversations {
             (Some(id), true) => Some(self.shared.tasks.add(sk.name.clone(), id.clone(), Path::new(&cwd)).map_err(failed)?),
         };
         let begun = self.begin(Beginning {
-            pool: false, after: None,
+            pool: false, after: None, chosen: None,
             note: Some(note),
             told: String::new(),
             title: sk.name.clone(),

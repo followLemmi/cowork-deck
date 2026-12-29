@@ -84,6 +84,11 @@ export interface Head extends Listed {
   /** What the agent runs in, by its name for a person. */
   runtime: string;
   mode: Mode;
+  /** The model it was given, `""` for what its runtime is set to. `null` where there is no
+   *  choosing, and nothing from an older background service. */
+  ledBy?: string | null;
+  /** And its full name, once the runtime has said it. */
+  model?: string | null;
 }
 
 /** How far the agent goes without asking: a chat reads, and a task asks before every
@@ -175,6 +180,8 @@ export class Chat {
   readonly unqueue = (message: string) => this.call("unqueue_message", { message });
   /** With `below`, whatever it started as well. */
   readonly stop = (below = false) => this.call("stop_conversation", { below });
+  /** From its next step on. */
+  readonly chooseModel = (model: string) => this.call("choose_model", { model });
   readonly answer = (ask: string, reply: Reply) => this.call("answer_conversation", { ask, reply });
   readonly remove = () => this.call("remove_conversation");
 }

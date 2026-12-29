@@ -408,6 +408,11 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 
 .blank.new h2 { font-size: 22px; letter-spacing: -0.015em; }
 .dock .how { padding: 6px 12px 0; font-size: 12px; text-align: center; }
+.dock .how .pick { position: relative; display: inline-flex; align-items: center; gap: 3px; padding: 2px 3px; margin: -2px -3px; border-radius: 6px; color: var(--mid); font-weight: 500; }
+.dock .how .pick .icon { width: 10px; transform: rotate(90deg); }
+.dock .how .pick:hover { color: var(--fg); background: var(--hover); }
+.dock .how .pick:focus-within:has(:focus-visible) { outline: 2px solid var(--accent); }
+.dock .how select { position: absolute; inset: -5px -3px; width: calc(100% + 6px); opacity: 0; cursor: default; }
 .blank.new .composer { max-width: 680px; margin-top: 18px; }
 .blank .button { margin-top: 8px; }
 .blank.new .button { margin-top: 0; }
