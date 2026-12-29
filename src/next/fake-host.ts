@@ -122,12 +122,11 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"), ask.has("older"), ask.has("sync"), ask.has("pool"), ask.has("spent"));
   Object.assign(machines, fakeProjects(projects, (event) => tell({ kind: "event", event, data: null }), ask.has("jira")), fakeJira(ask.has("lists")));
   Object.assign(machines, fakeAutomations(ask.has("empty"), (a, workspaceId, text) => {
-    const head = chats[a.works ? "start_task" : "start_conversation"]({ workspaceId, text }) as Listed;
+    const head = chats[a.works ? "fake_task" : "fake_chat"]({ workspaceId, text }) as Listed;
     Object.assign(head, { title: a.name, automation: a.id });
     return head;
   }, (event) => tell({ kind: "event", event, data: null })));
   Object.assign(machines, fakeSync(ask.has("sync"), projects, (event) => tell({ kind: "event", event, data: null })));
-  let goal = ask.has("goal");
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;
   const theirs = (chats.list_tasks({}) as Task[]).find((t) => t.pull?.state === "OPEN" && t.workspaceId === "relay")?.pull;
@@ -153,30 +152,6 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return { version: "0.6.0", outdated: ask.has("old") };
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
-      if (goal) {
-        goal = false;
-        // Parts of one item, in three projects.
-        for (const [issue, workspaceId] of [["SHOP-12", "relay"], ["SHOP-15", "harbor"], ["SHOP-9", "atlas"]]) {
-          await this.call("start_task", { issue, workspaceId, jira: "jira0", text: "Do it." });
-          if (ask.get("goal") === "done") for (const transition of ["t3", "t6"]) await this.call("move_jira_issue", { account: "jira0", key: issue, transition }).catch(() => {});
-        }
-      }
-      if (method === "start_task" && params.jira) {
-        const work = params.jira === HUB ? (hub.asked.read_jira_issues({ keys: [params.issue] }) as Record<string, unknown>)[String(params.issue)] : machines.jira_work({ key: params.issue, workspaceId: params.workspaceId });
-        const { key, title, url, parent } = work as { key: string; title: string; url: string; parent?: { key: string; title: string } };
-        const up = parent && (parent.key.includes("/") ? `https://github.com/${parent.key.replace("#", "/issues/")}` : `https://acme.atlassian.net/browse/${parent.key}`);
-        params = { ...params, card: { id: key, title, url }, item: parent && { ...parent, url: up } };
-      }
-      if (method === "start_parts") {
-        const parts = params.parts as { account: string; issue: string; workspaceId: string }[];
-        const cards = parts.map((p) => (p.account === HUB ? (hub.asked.read_jira_issues({ keys: [p.issue] }) as Record<string, unknown>)[p.issue] : machines.jira_work({ key: p.issue, workspaceId: p.workspaceId })) as { key: string; title: string; url: string; parent?: { key: string; title: string } });
-        params = {
-          ...params, cards: cards.map(({ key, title, url }) => ({ id: key, title, url })),
-          items: cards.map(({ parent, url }) => parent && { ...parent, url: parent.key.includes("/") ? `https://github.com/${parent.key.replace("#", "/issues/")}` : `${new URL(url).origin}/browse/${parent.key}` }),
-          blockers: parts.map((p) => (p.account === HUB ? [] : (machines.open_jira_issue({ key: p.issue }) as { links: { how: string; card: { key: string; title: string; state: { done: boolean } } }[] }).links)
-            .filter((l) => l.how === "is blocked by" && !l.card.state.done).map((l) => ({ site: "acme.atlassian.net", key: l.card.key, title: l.card.title }))),
-        };
-      }
       if (params.account === HUB && method === "read_jira_code") return "relay" as T;
       if (params.account === HUB && method.includes("_jira_")) return structuredClone(hub.asked[method](params)) as T;
       if (method in chats) return structuredClone(await chats[method](params)) as T;
@@ -351,7 +326,6 @@ function otherMachine(lets: boolean, bySsh: boolean): Host {
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
       if (method in chats) return structuredClone(await chats[method](params)) as T;
-      if (method === "list_pools") throw { code: "unknown-method", message: "there is no method `list_pools`" };
       if (!(method in answers)) throw { code: "failed", message: "devices are paired and unpaired at the machine itself" };
       return structuredClone(answers[method]) as T;
     },

@@ -54,7 +54,7 @@ export function TalkPage({ deck, session: s, now, go }: { deck: Deck; session: S
             <Composer id={s.id} placeholder="Write to go on with it here" send={async (text, files) => go({ at: "session", id: await deck.goOn(s.id, text, files) })} />
             <p className="how dim">
               {live ? `The agent is still at it on ${machine}, and what you write begins from here. ` : ""}
-              {onTask ? `It goes on as a chat. The changes it made are on ${machine}.` : `Last written ${ago(lastMs, now)} on ${machine}.`}
+              {onTask ? `The changes it made are on ${machine}.` : `Last written ${ago(lastMs, now)} on ${machine}.`}
             </p>
           </>}
         </div>

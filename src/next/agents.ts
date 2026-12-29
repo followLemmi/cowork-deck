@@ -65,8 +65,8 @@ export interface Node {
 
 const SUB: Record<Subagent["progress"], Status> = { running: "working", done: "finished", failed: "failed", stopped: "ended" };
 
-/** The trees they make, each by its root. `sessions` says which are helpers on a task,
- *  who are shown under its first agent, and knows more of how a task stands. */
+/** The trees they make, each by its root. `sessions` knows more of how a
+ *  task stands. */
 export function treesOf(agents: Agent[], sessions: Session[]): Node[] {
   const known = new Map(sessions.map((s) => [s.id, s]));
   const nodes = new Map(agents.map((a): [string, Node] => {
@@ -80,10 +80,8 @@ export function treesOf(agents: Agent[], sessions: Session[]): Node[] {
     return [a.session, { id: a.session, title: a.title, status: live ? turn : known.get(a.session)?.status ?? turn, agent: a, sub: null, under }];
   }));
   const roots: Node[] = [];
-  for (const [id, node] of nodes) {
-    const s = known.get(id);
-    const first = s?.agent ? sessions.find((x) => !x.agent && x.task?.id === s.task?.id)?.id : undefined;
-    const above = nodes.get(node.agent.parent ?? first ?? "");
+  for (const node of nodes.values()) {
+    const above = nodes.get(node.agent.parent ?? "");
     if (above) above.under.push(node); else roots.push(node);
   }
   return roots;

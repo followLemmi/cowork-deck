@@ -392,7 +392,9 @@ async fn a_project_is_added_and_taken_off_without_a_file_dialog(deck: Deck) {
     let seen = a.call("look_in_folder", json!({ "path": shop })).await.unwrap();
     assert_eq!((&seen["project"], &made["name"]), (&json!("shop"), &json!("shop")));
 
-    let task = a.call("start_task", json!({ "workspaceId": made["id"], "text": "Fix the cart" })).await.unwrap();
+    let fix = json!({ "id": "fix", "name": "Fix", "icon": "bolt", "prompt": "Fix the cart", "workspaceId": made["id"], "works": true });
+    a.call("save_skill", json!({ "sk": fix })).await.unwrap();
+    let task = a.call("run_automation", json!({ "id": "fix" })).await.unwrap();
     let refused = a.call("remove_project", json!({ "workspaceId": made["id"] })).await.unwrap_err();
     assert!(refused.message.contains("1 of its tasks is not done"), "{refused:?}");
     a.call("remove_task", json!({ "task": task["task"], "meant": true })).await.unwrap();

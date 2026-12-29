@@ -180,7 +180,7 @@ mod tests {
 
     fn task() -> (tempfile::TempDir, PathBuf) {
         let (dir, shop) = project();
-        let mut copy = plan(&shop, None, "Fix the cart", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, "Fix the cart", "01ABCDEF", &[]).unwrap();
         make(&mut copy, &[]).unwrap();
         let at = PathBuf::from(&copy.path);
         std::fs::write(at.join("b.txt"), "1\n2\n3\n4\n5\n6\n7\n").unwrap();

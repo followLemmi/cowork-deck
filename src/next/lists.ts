@@ -91,8 +91,6 @@ export class Lists {
   /** A finished plan that is looked at. */
   private shown: string | null = null;
   private running: string[] = [];
-  /** Items that are goals here, which are read along with those of the lists. */
-  private goals: Where[] = [];
   /** What is unfolded in each list and how far it is scrolled, to come back to. */
   readonly kept = new Map<string, unknown>();
 
@@ -132,13 +130,6 @@ export class Lists {
     await this.look();
   };
 
-  /** Told which goals somebody is at work on, to say how far they are. */
-  readonly follow = (goals: Where[]) => {
-    const fresh = goals.some((g) => !this.goals.some((h) => idOf(h) === idOf(g)));
-    this.goals = goals;
-    if (fresh) void this.look();
-  };
-
   readonly show = (id: string) => { this.shown = id; void this.look(); };
 
   /** Read what the issues in sight are like, and what is new with them. */
@@ -146,7 +137,7 @@ export class Lists {
     const items = (this.state.lists ?? []).filter((l) => !l.finishedMs || l.id === this.shown).flatMap((l) => l.items);
     await Promise.all(this.accounts.filter((a, n) => this.accounts.findIndex((b) => b.site === a.site) === n).map(async (a) => {
       const here = [...new Map(items.filter((i) => i.site === a.site).map((i) => [i.key, i])).values()];
-      const keys = [...new Set([...here, ...this.goals.filter((g) => g.site === a.site)].map((i) => i.key))];
+      const keys = [...new Set(here.map((i) => i.key))];
       if (!keys.length) return;
       try {
         const cards = await this.deck.host.call<Record<string, JiraCard>>("read_jira_issues", { account: a.id, keys });
@@ -199,11 +190,7 @@ export class Lists {
     const w = whereOf(site, card);
     const item = this.state.lists?.flatMap((l) => l.items).find((i) => i.key === w.key && i.site === w.site);
     const id = idOf(w);
-    if (!item) {
-      // A goal is in no list, and what it is like is known by the same card.
-      if (this.goals.some((g) => idOf(g) === id)) this.set({ cards: { ...this.state.cards, [id]: card } });
-      return;
-    }
+    if (!item) return;
     const { [id]: _, ...told } = this.state.told;
     const seen = { updated: card.updated, parts: parts ?? this.state.parts[id]?.total ?? item.seen?.parts ?? 0 };
     this.set({ told, cards: { ...this.state.cards, [id]: card } });
@@ -317,7 +304,7 @@ export class Lists {
   /** The sessions on an issue or on a part of it that somebody may want to go to. */
   readonly runs = (w: Where, sessions: Session[]): Session[] => sessions.filter((s) => {
     const on = issueAt(s.task?.issue?.url);
-    if (!on || on.site !== w.site || s.agent || s.review || s.status === "done" || s.status === "ended" || s.status === "planned") return false;
+    if (!on || on.site !== w.site || s.review || s.status === "done" || s.status === "ended") return false;
     for (let key: string | null = on.key, n = 0; key && n <= UP; key = this.above.get(idOf({ site: w.site, key })) ?? null, n++) if (key === w.key) return true;
     return false;
   });

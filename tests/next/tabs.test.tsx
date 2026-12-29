@@ -47,7 +47,6 @@ const key = async (code: string, more: KeyboardEventInit = {}, on: HTMLElement =
 };
 const tabs = () => [...page.querySelectorAll('[role="tab"]')].map((t) => (t.getAttribute("aria-selected") === "true" ? `[${t.textContent}]` : t.textContent));
 const issue = (key: string) => page.querySelector<HTMLElement>(`.kept:not([data-away]) [data-issue="${key}"]`)!;
-const goal = () => page.querySelector<HTMLElement>('.sidebar [aria-label="Goal Pay by card"]')!;
 let calls: string[];
 
 async function start(flags: string) {
@@ -149,45 +148,5 @@ describe("what is open", () => {
     expect(page.querySelector(".kept:not([data-away]) .jira-issue")!.textContent).toContain("A broken link in the footer");
     await click(row("Work"));
     expect(page.querySelector(".jira-issue"), "pressed again it is the list").toBeNull();
-  });
-
-  it("puts sessions of one goal together, each with its project", async () => {
-    await start("jira&goal");
-    const rows = [...goal().querySelectorAll(".row")];
-    expect(rows.map((r) => [r.querySelector(".cut")!.textContent, r.querySelector(".swatch")!.getAttribute("aria-label")])).toEqual([
-      ["Show the total before the card is asked for", "In relay"], ["The pay button can be pressed twice", "In harbor"], ["Refunds from the order page", "In atlas"],
-    ]);
-    expect(goal().querySelector(".tally")!.textContent, "of its parts in the tracker").toBe("0/3");
-    expect(page.querySelector('.sidebar [aria-label="harbor"]')!.textContent).not.toContain("The pay button");
-    await click(goal().querySelector<HTMLElement>(".goal-name")!);
-    expect(page.querySelector(".kept:not([data-away]) .jira-issue")!.getAttribute("aria-label")).toBe("SHOP-1");
-  });
-
-  it("offers to close a goal whose parts are all done, and closes nothing by itself", async () => {
-    await start("jira&goal=done");
-    expect(goal().querySelector(".tally")!.textContent).toBe("3/3");
-    const line = () => [...page.querySelectorAll<HTMLElement>('.page [aria-label="Goals"] .line')].find((l) => l.textContent!.includes("Pay by card"));
-    expect(line()!.textContent).toContain("Can be closed");
-    await click(line()!);
-    const offer = () => page.querySelector<HTMLElement>(".kept:not([data-away]) .jira-through");
-    expect(offer()!.textContent).toBe("All 3 parts are done.Move to Done");
-    await click(offer()!.querySelector("button")!);
-    await wait(500);
-    expect(offer()).toBeNull();
-    expect(page.querySelector<HTMLOptionElement>('.kept:not([data-away]) [aria-label="State"] option')!.textContent).toBe("Done");
-    await click(row("Overview"));
-    expect(line()!.textContent, "its sessions are still at work").not.toContain("Can be closed");
-  });
-
-  it("makes a goal of an item when a part of it is started", async () => {
-    await start("github");
-    await click(row("Work"));
-    await click(page.querySelector<HTMLElement>('[aria-label="Parts of acme/relay/milestone/4"]')!);
-    await click(page.querySelector<HTMLElement>('[aria-label="Start work: acme/relay#204"]')!);
-    await click([...page.querySelectorAll("button")].find((b) => b.ariaLabel === "Send" || b.textContent === "Send")!);
-    await wait(500);
-    const made = page.querySelector<HTMLElement>('.sidebar [aria-label="Goal Release 2.4"]')!;
-    expect(made.textContent).toContain("Keep the basket for a month");
-    expect(made.querySelector(".tally")!.textContent).toBe("1/3");
   });
 });

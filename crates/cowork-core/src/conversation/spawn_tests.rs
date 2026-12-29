@@ -103,7 +103,7 @@ pub(super) fn chat(deck: &Deck, workspace: &str, text: &str) -> Arc<Conversation
 }
 
 pub(super) fn task(deck: &Deck, workspace: &str, text: &str) -> Arc<Conversation> {
-    let listed = deck.all.start_task(Some(workspace.into()), None, None, text.into()).unwrap();
+    let listed = deck.all.start_task(workspace, None, text.into()).unwrap();
     deck.all.get(&listed.session).unwrap()
 }
 
@@ -188,7 +188,7 @@ async fn what_cannot_be_started_is_refused_with_a_reason_before_anybody_is_asked
     };
     refused("b", one(json!({})), "do not let its agents start sessions").await;
     assert!(!read(&deck, "agent.args").contains("tools"), "and it is not given the tools");
-    refused("a", one(json!({ "kind": "task" })), "this is a chat: it changes nothing").await;
+    refused("a", one(json!({ "kind": "task" })), "this session only reads: it changes nothing").await;
     refused("a", one(json!({ "project": "Zoo" })), "There is no project “Zoo”").await;
     refused("a", one(json!({ "agent": "Hal" })), "There is no agent “Hal”").await;
     refused("a", one(json!({ "agent": "codex" })), "do not let Codex work on it").await;

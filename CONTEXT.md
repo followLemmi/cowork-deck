@@ -96,7 +96,7 @@ message. Erasing exists at one granularity, one scenario's history wholesale.
 
 ## Memory
 
-**Note** — what a finished task leaves behind, one of all who worked on it, written by a model, markdown on disk under
+**Note** — what a finished task leaves behind, written by a model, markdown on disk under
 the workspace's directory. It is somebody's notes, indexed — not a record of truth. Its
 `## TL;DR` is what a search reads first.
 
@@ -153,30 +153,21 @@ facts. A project may exist before its repository does.
 **Workspace** — in the rebuild, a project's folder on one host. A project with copies on two
 hosts has two workspaces.
 
-**Chat** — a conversation that changes no code. It is about a project or about none, and has
-no branch and no pull request. It can become a task, which carries over what was agreed.
-
-**Task** — a piece of work with a result, and the main thing a person sees. It holds its
-sessions, its branches, its pull requests and, where there is one, the tracker issue it came
+**Task** — a piece of work with a result, given to an agent by a session. It holds its
+conversation, its branch, its pull requests and, where there is one, the tracker issue it came
 from. Follow-up work a week later is the same task. Not to be confused with a **card**, which
 is an item in a tracker.
 
-**Goal** — something worth achieving that takes several tasks, often in different projects. It
-belongs to no repository, changes no code itself, and is reached when its tasks are. It is
-optional. Where it comes from a tracker, the deck shows it under the tracker's own name for
-it: one team's goals are Jira issues called Capabilities, another team may have none.
-
 **Plan** — a list of issues a person put together by hand to follow, from any project. It is
-theirs alone, starts nothing, and changes nothing in the tracker. It is not a goal: a goal has
-parts of its own, a plan only points at issues, goals among them. In the code it is a **list**,
-since the plan a chat makes of its steps (ADR-0029) has the word already.
+theirs alone, starts nothing, and changes nothing in the tracker. It is not a
+**pool**: no session sees it. In the code it is a **list**.
 
 **Favourites** — the list that is always there and is filled by a star: what a person means to
 get to and does not want to forget. An issue in it can have a note and a day to be reminded.
 
 **Session** — in the rebuild, a conversation in a project with an agent that orchestrates
-(ADR-0035). It is drawn by the deck and is not a terminal. It takes the place of chat and
-task as things a person starts; both words stay until the code of them is gone.
+(ADR-0035). It is drawn by the deck and is not a terminal, and it is the only thing a person starts.
+It makes small changes itself and gives everything longer to sessions of its own, each with a task.
 
 **Pool** — the tasks of one session, added at any time and related or not. The core keeps it,
 and the agent changes it through tools.
@@ -195,28 +186,24 @@ that speaks the same protocol. Chosen apart from the runtime (ADR-0020).
 one host. It holds no key, only where a key is read from. A project's agents start with the
 profile chosen for it.
 
-**Plan** — who a task's main agent wants to bring in, for what, on which model and at what
-estimated cost. A person approves it once; going beyond it asks again.
-
 **Spawned session** — a session another session started. It is independent of its parent.
 A **subagent** is the opposite: it lives inside the runtime that created it.
 
 **Task branch** — the one branch a task has in each project it touches, with one pull request.
-Each agent that changes code works in a copy of its own, and the main agent brings that work
-into the task branch.
+Its agent works in a copy of the project of its own.
 
 **Recipe** — how a project's working copy is prepared and checked: setup commands, local files
 to copy, services it needs, and the commands that decide whether it works.
 
-**Review** — a pass over a task's changes by an agent with one stated aim, before a pull
-request is offered. A project says how many there are and what each looks for.
+**Review** — a pass over a task's changes by an agent that did not make them, before they are
+merged. The session asks for one where a mistake would cost, and its report says so where there was none.
 
 **Heavy command** — one that can exhaust a host, such as a test run, a build or a container.
 Heavy commands wait in one queue per host, whichever agent asked.
 
 **Automation** — a saved prompt, what starts it, and the record of its runs. It takes the
-place of scenario, schedule and journal as three separate things. A run is a **chat** that only
-reads, or a **task** where the automation may change code.
+place of scenario, schedule and journal as three separate things. A run is a session that
+only reads, or a **task** where the automation may change code.
 
 ## Two words this project avoids
 

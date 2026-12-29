@@ -13,7 +13,7 @@ const ACT: &str = "browser_act";
 /// Why a person is asked. What they are shown says what for.
 pub const ASK: &str = "This uses the project's browser.";
 pub const NOT: &str = "This may not use the project's browser.";
-const READS: &str = "This is a chat: it reads pages and does nothing on them. Tell the person that this needs a task.";
+const READS: &str = "This session only reads pages and does nothing on them. Say what is to be done there instead.";
 
 /// A tool of the browser's, by what it is called on our server.
 fn own(tool: &str) -> Option<&str> {

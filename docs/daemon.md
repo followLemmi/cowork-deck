@@ -238,8 +238,8 @@ there. A machine without a window takes part too.
 - **A conversation** ([ADR-0033](adr/0033-conversations-are-on-every-machine.md)) of a project that is shared
   can be read on every machine, also while the one it is held on is off. It is sent within seconds of the end
   of a turn, and once a minute while the agent works. Whoever writes in it on another machine goes on with it
-  there, as a chat that begins with all that was said and with the runtime that machine uses. The first one is
-  not touched, and is listed again only when somebody writes in it. A chat about no project is shared where all
+  there, in a session that begins with all that was said and with the runtime that machine uses. The first one is
+  not touched, and is listed again only when somebody writes in it. One about no project is shared where all
   projects are. Files that were attached stay where they were sent from.
 - **What goes wrong** is said on the page about it and in the sidebar. A round that failed is tried again
   with the next.
@@ -256,9 +256,9 @@ What the daemon knows of the vault, its keys among it, is in `.sync/`, readable 
 
 ## Conversations
 
-A chat with an agent is run by the daemon, which talks to `claude` itself and shows no terminal. What was
+A conversation with an agent is run by the daemon, which talks to `claude` itself and shows no terminal. What was
 said is kept in `conversations/` in the config directory, two files for each, and clients are sent it from
-there. The process behind a chat ends after ten minutes without work and is started again by the next
+there. The process behind one ends after ten minutes without work and is started again by the next
 message. A turn that stopping the daemon cut off is marked as such, and the conversation goes on from it.
 
 Files can go with a message: chosen with `+`, pasted, or dropped on the window, up to 50 MB each. They are
@@ -270,12 +270,24 @@ refused while another machine is looked at, because the agent there could not re
 A link to `localhost` that an agent on another machine wrote opens here through a forward of that port, as
 the line of ports does.
 
-A chat changes nothing: every tool the agent calls is judged before it runs, by the rules in
+One that only reads, as those that look something up for a session do, changes nothing: every tool its agent calls is
+judged before it runs, by the rules in
 `crates/cowork-core/src/conversation/chat.rs`, and what is not known to only read is refused.
+
+### Sessions and their pools
+
+What a person starts is a session ([ADR-0035](adr/0035-a-session-is-an-orchestrator-with-a-pool.md)):
+`begin_session{workspaceId, text, files}`. Its agent works in the project's own folder, makes small changes there, and
+puts everything longer into its **pool** as tasks. The daemon keeps the pool in `pools/`, starts each task when
+there is room for it and nothing it waits for is left, and gives it a session of its own with a copy of the project.
+
+`list_pools` gives them all: the tasks, each with its stage and its report, and the questions. `answer_question{session,
+n, answer?}` closes a question, and without an answer agrees with what the agent chose meanwhile. `accept_task{session,
+n}` takes a finished task off the list of what is to be looked at. A session does not end by itself.
 
 ## A shell beside a session
 
-A project's chat, a task and a session of the old interface each have a shell of their own: the terminal
+A session, a task and a session of the old interface each have a shell of their own: the terminal
 button in the bar, or `Ctrl+`` `. It is the person's login shell, on the machine the session is on and in
 the folder it works in, for a task its copy. The agent neither sees it nor is told of it.
 
@@ -391,27 +403,10 @@ before?}`, `note_in_list{list, item, note, remind}` and `saw_issues{issues: [{si
 what the person has seen. On the day of `remind`, from nine in the morning, the daemon tells of it on its own desktop,
 once, unless notices are off or the issue is done.
 
-`start_task{workspaceId, issue, jira}` begins the work of an issue of any project, read by the account `jira`. Which
-workspace it was is kept by site and project, in `jira-code.json`, and `read_jira_code{account, project}` answers
-with it. The window asks only where no one workspace is bound to the project and nothing is remembered.
-
-What the issue is a part of becomes a goal then (ADR-0030): `list_goals` gives it an `item`, `{site, key, url}`, and it is
-one goal whatever workspaces its tasks are in. Work that was begun on the whole of it before joins it. The tracker says
-what it is called and how many of its parts are done, so neither is kept as the goal's own.
-
-`start_parts{parts: [{account, issue, workspaceId}], atOnce, text?}` starts several, up to twenty, with one to three at
-work at once. All are read first, and nothing is made if one cannot be. Each becomes a planned task under its goal, and
-as many begin as there is room for. The next begins when one that was begun has a pull request. What the tracker says is
-blocked by another issue is passed over until that is merged, or is done where no task here is the work of it; that is
-asked again each time there is room, and where it cannot be asked the part waits. A task that was marked done with nothing
-merged frees nothing until its issue is done too. `list_queues` gives what is not all begun, as `{id, atOnce, held,
-tasks, why?}`, kept in `queues.json`, and it is looked at after every look at the pull requests, so a restart loses
-nothing. `change_queue{queue, held?, atOnce?}` pauses one, lets it go on or changes how many; `remove_task` takes a part
-out. The person may begin any of them before its turn with `start_planned`.
-
-The agent of a part is told its own issue in full, the text of what it is a part of, and of the other parts only their
-names and states. `start_conversation{workspaceId, issues: [{account, issue}], text}` is the start that does no work: a
-chat that is told what the issues say.
+Issues go to a session as files (ADR-0035): `attach_issues{issues: [{account, issue}], workspaceId}` writes what each says,
+up to twenty of them, and answers with the files, which a message takes as any other. The workspace is remembered as the
+one that has the code of their projects, by site and project, in `jira-code.json`, and `read_jira_code{account, project}`
+answers with it. The window asks only where no one workspace is bound to the project and nothing is remembered.
 
 An issue in Jira follows the work on it where a person said how for its project. `read_jira_states{account, project}`
 answers with the project's `states` and, if that was said, `ways: {started, review, done}`, each a state's name or `null`
@@ -442,7 +437,7 @@ None of them takes a tracker, a project or a repository. The core takes the trac
 conversation is in, so an agent has no way to name another, and an id that is not of that tracker is not found.
 That holds for another project's card in the same folder too. A session that reviews has none of them.
 
-Reading asks nobody. Filing an issue and moving one ask the person every time, in a chat and in a task alike,
+Reading asks nobody. Filing an issue and moving one ask the person every time, whatever the session is,
 with the text or the issue's name and the tracker in view. What was allowed is done once, and a call that comes
 in any other way is refused. An issue has to have been read before it is moved, which is how the question can
 say what it is called. A card that an agent filed carries `origin: session` and the session's id; GitHub has no
@@ -450,43 +445,16 @@ place for that. The scope is a guard and no sandbox: an agent with a shell can s
 command that changes something on GitHub is asked about as any other is.
 
 An agent whose task is the work of an issue in Jira or on GitHub has two more, whichever tracker its project has:
-`comment_on_issue{text}` and `add_part{title, body, under}`, where `under` is `issue` for a part of its own issue or
-`goal` for one beside it. Neither takes an id or a site: the core knows which issue the task is the work of. The person
+`comment_on_issue{text}` and `add_part{title, body}`, a part of its own issue. Neither takes an id or a site: the core knows which issue the task is the work of. The person
 sees the text and where it goes, and each is done once, under their account, only when they allow it. The type of a
 part follows from the level it is to be on. A site that wants more filled in refuses it, and the agent is told why.
 
-### From an issue
+### The issue of a task
 
 `list_issues{workspaceId}` lists the open issues of the workspace's tracker: a folder of cards, or GitHub
-through `gh`. `start_task` with `issue` set to one of their ids begins a task that is the work of that issue.
-The issue is read before anything is made, and a task whose issue cannot be read is not begun. The task is
-named after the issue, keeps its id, title and address, and its agent is told what the issue says. Where the
-issue is on GitHub the agent is also asked to write `Closes <owner>/<name>#<number>` in the pull request, so
-that merging it closes the issue, whichever repository it is in.
-
-### From a plan
-
-A chat's agent that is asked for a plan ends its answer with a fenced `plan` block, which the window shows as
-a card the person edits. `create_plan{chat, plan}` makes it: a goal (`list_goals`) and a task for each step,
-each with an issue in the workspace's tracker if it has one. Nothing starts. A planned task is listed with
-`planned: {brief, after}`, where `after` names the tasks whose pull requests it was to wait for, and has no
-conversation and no copy yet.
-
-`start_planned{task, text?}` begins one. Its agent is told the goal and its tasks in order, what the
-discussion settled, and the issue, and is sent `text` or else the brief. Not the chat itself: what the
-discussion settled is a summary of it, made once, in the background, by the cheap model that writes memory
-(`claude -p --model haiku`). Without it a task still has its brief and its issue.
-
-A goal runs its tasks one at a time once the person has begun one of them. When none of its begun tasks is
-at work, because each is in review or merged, it starts the first planned one, unless that one waits for a
-task that is not merged yet. It looks after every look at the pull requests, once a minute, and when a task
-is marked done; its note says why it started. `hold_goal{goal, held}` pauses a goal, so that its next task
-waits for the person, and lets it go on.
-
-Any agent asked to make a task of something on the side ends its answer with a fenced `task` block, shown as a
-card. `plan_task{session, title, brief}` makes one planned task in the conversation's workspace, with its
-issue. It joins the goal of the conversation's task, or the newest goal made of the chat's plans, and is
-otherwise in none. Nothing starts and the conversation goes on.
+through `gh`. A task keeps the id, title and address of the issue it is the work of, and its agent is told what
+the issue says. Where the issue is on GitHub the agent is also asked to write `Closes <owner>/<name>#<number>`
+in the pull request, so that merging it closes the issue, whichever repository it is in.
 
 ### Tests, builds and containers
 
@@ -512,7 +480,7 @@ The rest of ADR-0028. Every number is a setting of the machine, in `limits.json`
 changes them. The overview shows them and lets the person change them.
 
 - **Places.** An agent at work holds a place from the message it is given to the end of its answer: three at
-  once that change code (tasks) and four that only read (chats). A message that finds none waits, says
+  once that change code (tasks) and four that only read. A message that finds none waits, says
   "Waiting for room on this machine", and goes in the order it came once a place is free. Stopping it then
   gives up its turn. While less than a tenth of the memory is left, nothing new begins, unless no agent at
   all is at work.
@@ -534,14 +502,14 @@ carried by `cowork_report tools`. It works the same for every runtime. An agent 
 
 - **`list_projects`**: the projects of this machine, with the profiles and runtimes each may be worked on with.
 - **`start_sessions`**: start one or several, each with a title, a prompt, a project, a profile and a model,
-  as a chat that only reads or as a task with its own copy and branch.
+  as one that only reads or as a task with its own copy and branch.
 - **`list_sessions`**, **`wait_for_sessions`** and **`stop_session`**: only those below its own. Waiting costs
   no tokens, frees the agent's place on the machine, and gives it each session's last message.
 
 One call of `start_sessions` is a plan. The person sees who does what, where and in what, and approves or
 refuses it as a whole. What was approved is started once. No rule or profile skips this question.
 
-**A started session never may do more than the one that started it.** A chat starts only chats. Of the rules
+**A started session never may do more than the one that started it.** One that only reads starts only such. Of the rules
 of every project above it and its own, the stricter one counts for each approval, and so does the stricter
 way of working unasked. A runtime the target project does not allow is refused.
 
@@ -621,23 +589,6 @@ them. Another machine says how all of its part stands with each answer to `far_a
 when one of them comes to work, to rest or to a question; while somebody looks it is asked every five seconds
 for the steps as well.
 
-### Several agents
-
-A task has one agent by default. `add_agent{task, text}` sets another to work on it, in a copy of its own on
-a branch that starts from where the task's copy is. It is told it is one of several, to keep its branch, and
-to leave pushing and the pull request to the first agent.
-
-Whenever an agent on the task stops, and the first one is not at work, the daemon brings the others' new
-commits into the task's branch with `git merge-tree`, which needs no working tree and no model. The task's
-copy then only moves forward to the merge. If that agent has committed meanwhile, or has changes in the same
-files that are not committed, it waits for the next stop. Where both changed the same lines nothing changes:
-the first agent's conversation shows both sides as git left them, and the agent whose work it is is asked to
-settle it in its own branch. That is the only time a model is called for it. The merge that follows shows
-what the settled files became.
-
-Finishing a task removes the other agents' copies too, and their branches once everything on them is in the
-task's.
-
 ### Pull request
 
 Every minute the daemon asks GitHub, through the workspace's account, for the pull request of each task's
@@ -662,8 +613,7 @@ right. It has three lists, each relative to the workspace's folder:
   where the file system can, and a file already in the copy is left as it is.
 - **setup**, commands run in order in a new copy, up to the first that fails. The agent is told what that
   one printed, and the conversation says it stopped.
-- **checks**, commands run in order before a pull request and whenever somebody asks (`check_task`), all of them whatever one says.
-  The agent is told them too. How they went last is kept with the task.
+- **checks**, the commands that decide whether the work is right. The agent is told to run them before it says it is done.
 
 A recipe runs commands on the host, so only one a person saved is run. `read_recipe` offers a draft read
 from the project's lockfiles, `package.json` scripts and ignored files for them to correct, and a recipe
@@ -694,33 +644,8 @@ are read with `read_rules{workspaceId}` and saved with `save_rules{workspaceId, 
   it on. See [Sessions that start sessions](#sessions-that-start-sessions).
 
 A project with no rules written down, and one whose rules cannot be read, is strict: everything is asked
-about and only Claude Code works on it. A chat about nothing in particular has no project and no rules
+about and only Claude Code works on it. A session about nothing in particular has no project and no rules
 to keep.
-
-### Reviews
-
-What an agent looks for in a task's changes before its pull request is a list of the project's own, on
-its page, in `<config>/reviews/<workspace>.json`: `read_reviews{workspaceId}` and
-`save_reviews{workspaceId, reviews}`. Each has a name, one aim, and an agent profile if it is to run with
-another model than the project's agents do. A project has none until a person writes them, and six at
-most, since each reads the changes anew.
-
-`prepare_pull{task}` runs a round, which is the task's `round` in `list_tasks`:
-
-1. The recipe's checks. If one fails, the round is held and the task offers to have it fixed.
-2. Each review in order, in a session of its own under the task's. It works in the task's copy, changes
-   nothing, and ends with what it found as a list. An answer without that list is not taken for a clean
-   one: the round is held.
-3. After each, the task's agent gets what was serious, once, and fixes it. There is no second look at the
-   fix. The rest stays with the task, each on its line, until the person asks for it or dismisses it
-   (`dismiss_finding{task, finding}`).
-4. The checks again if anything was committed or an agent was asked to fix something.
-5. The pull request, or the push where one is open, is offered. The agent opens it when the person says so.
-
-`skip_review{task, review}` leaves one out, by its place, unless its findings are being fixed.
-`hold_reviews{task}` stops the round where it is, and `prepare_pull` goes on from there. A round that was
-going when the daemon stopped is held. While a project has reviews, an agent that opens a pull request
-before they are through is asked about, even where the rules let it go ahead.
 
 ### What a task has changed
 
@@ -807,7 +732,7 @@ under the message box.
 
 | Mode | Where | Without asking | A person is asked | Refused |
 | --- | --- | --- | --- | --- |
-| `reads` | every chat | reading files, commands that only read | connected services, skills | everything that changes something |
+| `reads` | one that only reads | reading files, commands that only read | connected services, skills | everything that changes something |
 | `edits` | a task, unless its profile says `ask` | edits and commands in the task's own copy | what reaches beyond the copy, unless the project's rules allow it | another working copy |
 | `ask` (`asks`) | a task whose profile says `ask` | reading, and the recipe's checks exactly as written | every edit, every command not known to only read, and the above | another working copy |
 
@@ -818,9 +743,9 @@ What each runtime adds:
 
 - **Claude Code** is started with `--permission-mode default`. The person's own settings still apply
   where the hook has nothing against a call. Its `plan`, `acceptEdits` and `bypassPermissions` modes are
-  not used: the first is what a chat is for, and the hook stands above the others.
+  not used: the first is what one that only reads is for, and the hook stands above the others.
 - **Codex** is started with `approvalPolicy: untrusted`, and its approvals are answered as the hook
-  decided. A chat also has its `read-only` sandbox with the network open. A task has none
+  decided. One that only reads also has its `read-only` sandbox with the network open. A task has none
   (`danger-full-access`), because the project's tools need the machine, as with Claude Code.
 
 A command that hides what it does, in a script say, is not seen through. In a task the modes are a
@@ -837,7 +762,7 @@ profile names Codex and its rules let Codex work on it. The deck speaks to `code
   about every command, patch and connected service before it runs. The hook is
   `cowork_report gate <port> <word>`, and refuses when the daemon does not answer. If Codex does not list
   the hook, the agent does not start; if it ever runs something the hook did not let through, it is ended.
-- **A chat** also runs in Codex's read-only sandbox, with the network open.
+- **One that only reads** also runs in Codex's read-only sandbox, with the network open.
 - **What is typed into a command that already runs** does not come to the hook. A shell opened only to be
   typed into is refused for that reason.
 - **Memory.** Its tools come as the server `cowork_memory`. What memory has on a message is added to it by a
@@ -850,7 +775,7 @@ Every agent has the project's memory, whichever runtime it is in: the tools `sea
 a word in its instructions on when to use them, and what memory has on a message, added to the message. It
 takes `cowork_memory` beside the daemon; without it the agents do without.
 
-A task leaves one note when it is done, and a chat can leave one before it is deleted. The note is written by
+A task leaves one note when it is done, and a session can leave one before it is deleted. The note is written by
 `claude -p --model haiku`, on the person's account, from what was said and not from what was run, at most 24,000
 characters of it. It is read from the deck's own log of the conversations, so a task on which Claude Code and
 Codex both worked has one note of both. Reviews are left out. A task taken up again gets a note of what was
@@ -874,7 +799,7 @@ are there without being brought over. `list_automations` answers each with when 
 newest run, `run_automation` runs one now, and `save_skill`, `remove_skill`, `list_runs` and
 `delete_skill_history` are the app's.
 
-- **A run is a session.** A chat, which only reads, unless the automation says `works`: then it is a task
+- **A run is a session.** It only reads, unless the automation says `works`: then it is a task
   with a copy of its own. A scenario from before there was that choice only reads until a person changes it.
 - **A schedule runs whether or not anybody is attached**, in the one project it names. The run is over when
   its agent stops; what is said in the session afterwards does not change the record.
@@ -938,7 +863,7 @@ page is not told of the pointing.
 **Agents** use the same browser and the same tabs, once a project's rule "Use the project's browser" is on.
 It is off to begin with, and turning it on reaches an agent when its process next starts. The agent opens an address, reads
 the page as lines of text with a number at everything that can be used, clicks, types, chooses, presses
-keys, and takes a picture; it is told the page's errors too. A chat only opens and reads. A reviewer
+keys, and takes a picture; it is told the page's errors too. One that only reads only opens and reads. A reviewer
 gets none of it.
 
 - **Pages of the machine's own `localhost`** need no leave. Any other site is asked about once for each

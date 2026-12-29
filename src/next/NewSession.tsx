@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { Composer } from "./Composer";
 import type { Deck } from "./deck";
 import type { ReadRules, Workspace } from "./model";
-import type { Machines } from "./New";
 import { Choice, Icon } from "./parts";
+
+/** Where else one can begin: the projects of the other machines. */
+export interface Machines { here: string; others: { name: string; workspaces: Workspace[]; go: (workspace: string) => void; add: () => void }[] }
 
 const LAST = "cowork.workspace";
 const TRUSTS = [["ask", "Ask me"], ["own", "On their own"]] as const;

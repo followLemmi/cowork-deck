@@ -19,7 +19,6 @@ export type Item = Placed & (
   | { kind: "text" | "note" | "failure"; text: string }
   | { kind: "tool"; tool: string; input: Record<string, unknown>; progress: Progress; output: string | null }
   | { kind: "subagent"; title: string; agentType: string; progress: Progress; now: string | null; tokens: number }
-  | { kind: "merge"; agent: number; files: string[]; commit: string | null; conflict: string | null; settled: string | null }
   | { kind: "other"; name: string; data: unknown }
 );
 export type Of<K extends Item["kind"]> = Extract<Item, { kind: K }>;

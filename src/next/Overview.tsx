@@ -1,6 +1,6 @@
 /** Every session by what it needs, the ones that wait for a person first. */
 import { useState } from "react";
-import { ago, apart, byStatus, newestRuns, STATUS_WORD, type Goal, type MachineState, type Session, type Status, type Workspace } from "./model";
+import { ago, apart, byStatus, newestRuns, STATUS_WORD, type MachineState, type Session, type Status, type Workspace } from "./model";
 import { askedOf, Asks, endedOf, From, QuestionsOf, ReportsOf, type Placed } from "./Pool";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
@@ -9,9 +9,6 @@ import { FAVOURITES, idOf, isDue, lies, sayDay, useLists, type Item } from "./li
 import { OlderPart, useOlder } from "./Older";
 import { Hold } from "./Resources";
 import { UsagePart } from "./Usage";
-
-/** Whether a task is through: its pull request merged, or it marked done. */
-export const through = (s: Session | undefined) => !!s?.task && (s.task.pull?.state === "MERGED" || !!s.task.doneMs);
 
 /** As many as are shown of what waits for its turn. */
 const SHORT = 5;
@@ -41,50 +38,18 @@ function Favourites({ items, now, go }: { items: Item[]; now: number; go: (to: P
   );
 }
 
-/** The goals with something left to do, be it only to close them, and how far each has got. */
-function Goals({ goals, sessions, openGoal }: { goals: Goal[]; sessions: Session[]; openGoal: (goal: Goal) => void }) {
-  const of = (id: string) => sessions.find((s) => s.task?.id === id && !s.agent);
-  const open = goals.map((g) => ({ g, tasks: g.tasks.map(of).filter((s): s is Session => !!s) }))
-    .filter(({ g, tasks }) => g.closable || tasks.some((t) => !through(t)));
-  if (open.length === 0) return null;
-  return (
-    <section className="group goals" aria-label="Goals">
-      <h3><span>Goals</span><span className="dim">{open.length}</span></h3>
-      <ul className="sheet">
-        {open.map(({ g, tasks }) => {
-          const far = g.far?.total ? g.far : { done: tasks.filter(through).length, total: tasks.length };
-          const next = tasks.find((t) => !through(t));
-          return (
-            <li key={g.id}>
-              <button type="button" className="line" onClick={() => openGoal(g)} title={g.item || !next ? g.title : `Next: ${next.title}`}>
-                <Icon name="goal" />
-                <span className="name cut">{g.title}</span>
-                <span className="place cut">{g.closable ? "Can be closed" : g.held ? "Paused" : next?.workspace?.name}</span>
-                <span className="progress" aria-hidden="true"><span style={{ width: `${(100 * far.done) / far.total}%` }} /></span>
-                <span className="count">{far.done} of {far.total}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-export function Overview({ projects, sessions: all, abroad = [], goals, machine, deck, canChat, now, go, openGoal, placed = [] }: {
+export function Overview({ projects, sessions: all, abroad = [], machine, deck, canChat, now, go, placed = [] }: {
   /** All of them again, each with the daemon that has it, for what is answered here. */
   placed?: Placed[];
   projects?: Workspace[];
   sessions: Session[];
   /** Those on the other machines, with where that is. */
   abroad?: { s: Session; on: string; open: () => void }[];
-  goals: Goal[];
   machine?: MachineState | null;
   deck?: Deck;
   canChat: boolean;
   now: number;
   go: (to: Place) => void;
-  openGoal: (goal: Goal) => void;
 }) {
   // A review counts as its task's work, unless it asks something itself.
   const shown = (all: Session[]) => newestRuns(apart(all)).filter((s) => !s.review || s.status === "needsYou");
@@ -97,10 +62,10 @@ export function Overview({ projects, sessions: all, abroad = [], goals, machine,
     return (
       <div className="blank">
         <h2>Begin with a project</h2>
-        <p>A project is a folder with your code. Agents work on its tasks in copies of their own.</p>
+        <p>A project is a folder with your code. A session in it splits the work and gives it to agents with copies of their own.</p>
         <div className="row-of">
           <Button look="filled" onClick={() => go({ at: "add" })}>Add a project</Button>
-          {canChat && <Button look="edged" onClick={() => go({ at: "new", workspace: null })}>Just chat</Button>}
+          {canChat && <Button look="edged" onClick={() => go({ at: "new", workspace: null })}>Without a project</Button>}
         </div>
       </div>
     );
@@ -110,7 +75,7 @@ export function Overview({ projects, sessions: all, abroad = [], goals, machine,
       <div className="blank">
         <h2>Nothing is running</h2>
         <p>Everything that runs appears here, and what needs you comes first.</p>
-        {canChat && <Button look="filled" onClick={() => go({ at: "new", workspace: null })}>New</Button>}
+        {canChat && <Button look="filled" onClick={() => go({ at: "new", workspace: null })}>New session</Button>}
       </div>
     );
   }
@@ -132,7 +97,7 @@ export function Overview({ projects, sessions: all, abroad = [], goals, machine,
                   <Mark status={status} label={false} />
                   <span className="name cut">{s.title}</span>
                   {(s.scheduled || s.automation) && <span className="dim" title={s.automation ? "A run of an automation" : "Started by its schedule"}><Icon name="clock" /></span>}
-                  {/* The folder of a chat about nothing in particular is nobody's business. */}
+                  {/* The folder of a session without a project is nobody's business. */}
                   <span className="place cut" title={s.cwd}>{[s.workspace?.name ?? (s.kind === "chat" ? "" : s.cwd), away.get(s.id)?.on].filter(Boolean).join(" on ")}</span>
                   <span className="when">{ago(s.startedMs, now)}</span>
                 </button>
@@ -156,7 +121,6 @@ export function Overview({ projects, sessions: all, abroad = [], goals, machine,
       {ended > 0 && <section className="group" aria-label="To look at"><h3><span className="word is-finished">To look at</span><span className="dim">{ended}</span></h3><div className="cards"><ReportsOf all={placed} /></div></section>}
       {list(rows.filter(first))}
       <Favourites items={waiting} now={now} go={go} />
-      <Goals goals={goals} sessions={sessions} openGoal={openGoal} />
       {list(rows.filter((r) => !first(r)))}
       {deck && <OlderPart deck={deck} older={older} again={again} workspaces={projects ?? []} now={now} open={(id) => go({ at: "session", id })} />}
       {deck && <UsagePart deck={deck} now={now} />}

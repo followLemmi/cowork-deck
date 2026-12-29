@@ -120,7 +120,7 @@ const key = async (on: HTMLElement, key: string, altKey = false) => {
   act(() => { on.dispatchEvent(new KeyboardEvent("keydown", { key, altKey, bubbles: true, cancelable: true })); });
   await wait(50);
 };
-const button = (text: string) => [...page.querySelectorAll("button")].find((b) => b.textContent === text || b.ariaLabel === text)!;
+const button = (text: string, within: ParentNode = page) => [...within.querySelectorAll("button")].find((b) => b.textContent === text || b.ariaLabel === text)!;
 const click = async (on: HTMLElement) => { act(() => on.click()); await wait(50); };
 const did = (method: string) => calls.filter(([m]) => m === method).map(([, p]) => p);
 const said = () => [...page.querySelectorAll(".jira-said")].map((p) => p.textContent).join(" ");
@@ -561,8 +561,8 @@ it("opens an issue as a page, its parts from there, and comes back the way it we
   await click(issue()!.querySelector<HTMLElement>(".back")!);
   expect(issue()).toBeNull();
   expect((document.activeElement as HTMLElement).dataset.issue).toBe("BILL-1");
-  await click(page.querySelector<HTMLElement>('[aria-label="Start work: BILL-2"]')!);
-  expect(page.textContent).toContain("Which project has the code of BILL?");
+  await click(page.querySelector<HTMLElement>('[aria-label="To a session: BILL-2"]')!);
+  expect(button("New session", page.querySelector(".give")!).title).toBe("Choose the project that has the code of BILL.");
 });
 
 /** Open a filter, unless it is, and press one of its values. */
@@ -643,33 +643,22 @@ it("opens the issue whose key or address is pasted, on whatever page and layout"
 const start = async (key: string) => {
   await click(at(key));
   await wait(50);
-  await click(button("Start work"));
+  await click(button("To a session"));
 };
 const jiraRow = () => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent === "Work")!;
 
 it("asks once which code an unbound project belongs to, and remembers", async () => {
   await start("15");
-  expect(page.textContent).toContain("Which project has the code of SHOP?");
-  expect(page.querySelector(".composer"), "nothing can begin before it is known").toBeNull();
+  const give = () => page.querySelector<HTMLElement>(".give")!;
+  const project = () => give().querySelector<HTMLSelectElement>('[aria-label="Project"]')!;
+  expect(project().value).toBe("");
+  expect(button("New session", give()).disabled, "nothing can begin before it is known").toBe(true);
   await pick("Project", "relay");
-  await click(button("Send"));
+  await click(button("New session", give()));
   await wait(400);
-  expect(did("start_task")).toMatchObject([{ workspaceId: "relay", issue: "SHOP-15", jira: "jira0", text: "Do what the issue asks." }]);
-
-  await click(jiraRow());
-  await wait(100);
-  await start("17");
-  expect(page.textContent).not.toContain("Which project has the code");
-  expect(page.querySelector<HTMLSelectElement>('[aria-label="Project"]')!.value).toBe("relay");
-  await click(button("Back to the issue"));
-  expect(page.querySelector(".jira-issue")!.textContent).toContain("Say why a card was refused");
-
-  // What was begun is gone to, and not begun twice.
-  await click(at("15"));
-  await wait(50);
-  await click(button("Open its task"));
-  expect(page.querySelector(".kept:not([data-away])")).toBeNull();
-  expect(did("start_task")).toHaveLength(1);
+  expect(did("attach_issues")).toEqual([{ issues: [{ account: "jira0", issue: "SHOP-15" }], workspaceId: "relay" }]);
+  expect(page.querySelector<HTMLTextAreaElement>(".composer textarea")!.value).toBe("Do what the attached issue asks.");
+  expect(page.querySelector<HTMLSelectElement>('.new [aria-label="Project"]')!.value).toBe("relay");
 });
 
 it("does not ask where a project here is bound to it", async () => {

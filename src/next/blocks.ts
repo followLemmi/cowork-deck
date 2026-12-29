@@ -4,7 +4,7 @@ import type { Item, Of } from "./chat";
 import type { Issue } from "./model";
 
 export type Block =
-  | { kind: "item"; id: number; item: Of<"person" | "text" | "note" | "failure" | "merge" | "other"> }
+  | { kind: "item"; id: number; item: Of<"person" | "text" | "note" | "failure" | "other"> }
   | { kind: "steps"; id: number; steps: Of<"tool">[] }
   | { kind: "started"; id: number; started: StartedOne[] }
   | { kind: "sent"; id: number; sent: SentOne }

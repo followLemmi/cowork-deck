@@ -91,14 +91,6 @@ it("leaves the name alone on Escape, when empty, and says why it could not be ke
   expect(field()!.value).toBe("Another");
 });
 
-it("calls a planned task something else by its own id", async () => {
-  await openRow(".session.planned");
-  await click(button("Rename the session"));
-  type(field()!, "Later");
-  await submit(field()!);
-  expect(heading()).toBe("Later");
-});
-
 it("gives a project a name, a colour and an account", async () => {
   await click(page.querySelector('[aria-label="Settings"]'));
   await click([...page.querySelectorAll(".settings button")].find((b) => b.querySelector(".swatch") && b.textContent!.includes("relay")));

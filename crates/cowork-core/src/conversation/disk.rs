@@ -94,9 +94,6 @@ pub struct Work {
     pub task: String,
     /// The root of the task's copy, which is where it may write.
     pub copy: String,
-    /// Which of the task's agents it is, if not the first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<u32>,
 }
 
 pub struct Disk(PathBuf, pub Files);

@@ -119,7 +119,7 @@ function About({ part, low, deck, browser, workspace, cancel, told, fresh }: {
       <div>
         <span className="web-to">
           <select aria-label="To" value={to?.id ?? ""} onChange={(e) => choose(e.target.value)}>
-            {all.map((s) => <option key={s.id} value={s.id}>{s.title}{s.agent ? `, agent ${s.agent}` : ""}</option>)}
+            {all.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
             <option value="">Something new</option>
           </select>
           <Icon name="chevron" />

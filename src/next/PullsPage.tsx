@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
+import { addToDraft } from "./drafts";
 import type { Reach } from "./github";
 import { messageOf } from "./host";
 import { Described } from "./Described";
@@ -116,7 +117,7 @@ function One({ deck: { pulls }, at, number, sessions, now, go }: Props & { at: W
         {back}
         <h2 className="title cut" title={p.title}>{p.title}</h2>
         {task && <Button onClick={() => go({ at: "session", id: task.id })}>Open its task</Button>}
-        <Button title="Starts a chat, in which an agent reads it" onClick={() => go({ at: "new", workspace: at.id, ask: { id: `pull:${p.url}`, text: askAbout(p) } })}>Ask about it</Button>
+        <Button title="In a session, whose agent reads it" onClick={() => { addToDraft("new", askAbout(p)); go({ at: "new", workspace: at.id }); }}>Ask about it</Button>
         {!gone && <Button look="edged" aria-expanded={asking === "close"} onClick={() => ask(asking === "close" ? null : "close")}>Close</Button>}
         {!gone && <Button look="filled" disabled={!!not} title={not ?? undefined} aria-expanded={asking === "merge"} onClick={() => ask(asking === "merge" ? null : "merge")}>Merge</Button>}
       </header>

@@ -93,14 +93,6 @@ impl FakeJira {
         FakeJira { site, like, asked }
     }
 
-    /// Have one issue name another as its parent.
-    pub fn part_of(&self, key: &str, parent: &str, title: &str) {
-        self.change(|like| {
-            let part = like.issues.iter_mut().find(|i| i["key"] == key).unwrap();
-            part["fields"]["parent"] = json!({ "key": parent, "fields": { "summary": title } });
-        });
-    }
-
     pub fn flows(&self) {
         self.change(|like| like.flows = true);
     }
@@ -111,18 +103,6 @@ impl FakeJira {
 
     pub fn set_state(&self, key: &str, name: &str) {
         self.change(|like| like.go(key, name));
-    }
-
-    pub fn has(&self, key: &str, title: &str) {
-        self.change(|like| like.issues.push(issue(key, title, "To Do", false)));
-    }
-
-    /// `key` is blocked by the others.
-    pub fn blocked(&self, key: &str, by: &[&str]) {
-        self.change(|like| {
-            let links = by.iter().map(|b| json!({ "type": { "inward": "is blocked by", "outward": "blocks" }, "inwardIssue": like.issues.iter().find(|i| i["key"] == *b).unwrap() })).collect();
-            like.issues.iter_mut().find(|i| i["key"] == key).unwrap()["fields"]["issuelinks"] = Value::Array(links);
-        });
     }
 
     fn change(&self, f: impl FnOnce(&mut Site)) {

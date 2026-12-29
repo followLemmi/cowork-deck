@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Deck } from "./deck";
 import { codeOf, messageOf } from "./host";
 import type { Folder, JiraAccount, JiraProject, Workspace } from "./model";
-import type { Machines } from "./New";
+import type { Machines } from "./NewSession";
 import { Button, Choice, Icon } from "./parts";
 
 const within = (path: string, name: string) => `${path.replace(/\/$/, "")}/${name}`;
@@ -200,7 +200,7 @@ export function AddProject({ deck, known, machine, machines, accounts, near, add
 
 function about({ path, project, repository }: Folder): string {
   if (project) return `This folder is already the project ${project}.`;
-  if (!repository) return `${last(path)} is not a git repository. Chats work in it; tasks need a repository with a commit.`;
+  if (!repository) return `${last(path)} is not a git repository. A session can work in it, but its agents need a repository with a commit for copies of their own.`;
   if (repository !== path) return `${last(path)} is a part of the repository ${last(repository)}. A task copies all of that, and works in this folder.`;
   return `${last(path)} is a git repository.`;
 }
