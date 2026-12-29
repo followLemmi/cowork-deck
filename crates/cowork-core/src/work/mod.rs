@@ -20,6 +20,7 @@ pub mod profiles;
 pub mod recipe;
 pub mod roles;
 pub mod rules;
+pub mod secrets;
 pub mod watch;
 
 use crate::store::Store;
@@ -175,7 +176,7 @@ impl Tasks {
     /// Somebody is to work on it in its copy: have that there, made ready by `recipe` if
     /// it is new, and have the task open again if it was finished. Blocks, for as long as
     /// setup takes.
-    pub fn take_up(&self, id: &str, env: &[(String, String)], recipe: Option<&Recipe>) -> Result<Taken, String> {
+    pub fn take_up(&self, id: &str, env: &[(String, String)], recipe: Option<(&Recipe, &secrets::Read)>) -> Result<Taken, String> {
         let entry = self.entry(id)?;
         let _hands = lock(&entry.hands);
         // It may have been removed while the hands were busy.
@@ -190,10 +191,10 @@ impl Tasks {
             let made = copy.clone();
             self.change(id, |t| (t.copy, t.port, t.done_ms) = (made, port, None))?;
         }
-        if let (Some(_), Some(recipe)) = (&taken.note, recipe) {
+        if let (Some(_), Some((recipe, secrets))) = (&taken.note, recipe) {
             let project = Path::new(&copy.project).join(&copy.inside);
             let env = with_port(env, taken.port);
-            let prepared = recipe::prepare(recipe, &project, Path::new(&copy.folder()), &env);
+            let prepared = recipe::prepare(recipe, &project, Path::new(&copy.folder()), &env, secrets);
             taken.note = [taken.note.take(), prepared.note].into_iter().flatten().reduce(|a, b| format!("{a} {b}"));
             taken.agent = prepared.agent;
         }
@@ -454,11 +455,11 @@ mod tests {
             checks: vec![],
         };
         let task = all.add("Ready".into(), "w".into(), &shop.join("api")).unwrap();
-        let taken = all.take_up(&task.id, &[], Some(&recipe)).unwrap();
+        let taken = all.take_up(&task.id, &[], Some((&recipe, &|_| Ok(Vec::new())))).unwrap();
         assert!(taken.port > 0 && taken.agent.is_none());
         let folder = PathBuf::from(all.get(&task.id).unwrap().copy.folder());
         assert_eq!(std::fs::read_to_string(folder.join("port")).unwrap(), format!("{}\n", taken.port));
-        assert_eq!(all.take_up(&task.id, &[], Some(&recipe)).unwrap(), Taken { port: taken.port, ..Taken::default() }, "set up once");
+        assert_eq!(all.take_up(&task.id, &[], Some((&recipe, &|_| Ok(Vec::new())))).unwrap(), Taken { port: taken.port, ..Taken::default() }, "set up once");
 
         let other = all.add("Other".into(), "w".into(), &shop).unwrap();
         assert_ne!(all.take_up(&other.id, &[], None).unwrap().port, taken.port);

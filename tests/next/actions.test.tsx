@@ -13,7 +13,7 @@ let called: [string, Record<string, unknown> | undefined][];
 let gone: boolean;
 
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
-const part = () => page.querySelector<HTMLElement>(".actions-part")!;
+const part = () => page.querySelector<HTMLElement>('[aria-labelledby="actions"]')!;
 const button = (name: string, within: ParentNode = page) => {
   const all = [...within.querySelectorAll("button")];
   return all.find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name) ?? all.find((b) => b.textContent!.includes(name))!;

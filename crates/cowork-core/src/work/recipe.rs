@@ -9,6 +9,7 @@
 //! Everything in it is relative to the workspace's folder, which in a copy is
 //! [`super::Copy::folder`].
 
+use super::secrets;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -51,6 +52,8 @@ const LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// How much of what a command printed is kept: its last lines are what says why.
 const TAIL: usize = 4 * 1024;
+/// What it is taken from, which is more, for the longest secret a line may hold.
+const KEPT: usize = 32 * 1024;
 
 /// Where saved recipes are, one file per workspace.
 pub struct Recipes {
@@ -121,13 +124,21 @@ pub struct Prepared {
 
 /// Make a new copy ready: bring its files over, then run its setup, stopping at the
 /// first command that fails. Blocks for as long as setup takes.
-pub fn prepare(recipe: &Recipe, project: &Path, copy: &Path, env: &[(String, String)]) -> Prepared {
+pub fn prepare(recipe: &Recipe, project: &Path, copy: &Path, env: &[(String, String)], secrets: &secrets::Read) -> Prepared {
     let mut said = Vec::new();
     let missing: Vec<&str> = recipe.files.iter().map(String::as_str).filter(|f| !bring(project, copy, f)).collect();
     if !missing.is_empty() {
         said.push(format!("Not brought over from the project: {}.", missing.join(", ")));
     }
-    let failed = recipe.setup.iter().map(|command| run(command, copy, env)).find(|ran| !ran.ok);
+    let values = if recipe.setup.is_empty() { Ok(Vec::new()) } else { secrets(copy) };
+    let values = match values {
+        Ok(values) => values,
+        Err(why) => {
+            said.push(format!("Setup did not run. {why}"));
+            return Prepared { note: Some(said.join(" ")), agent: Some(format!("Setting up this copy did not run: {why}")) };
+        }
+    };
+    let failed = recipe.setup.iter().map(|command| run(command, copy, env, &values)).find(|ran| !ran.ok);
     let agent = failed.as_ref().map(|ran| {
         format!("Setting up this copy stopped at `{}`, and what came after it did not run. It printed:\n\n{}", ran.command, ran.tail)
     });
@@ -160,21 +171,23 @@ fn bring(project: &Path, copy: &Path, name: &str) -> bool {
 
 /// Run one command with the shell, in a process session of its own so that what it
 /// starts ends with it. Never fails: how it went is in what it says.
-pub fn run(command: &str, folder: &Path, env: &[(String, String)]) -> Ran {
-    run_for(command, folder, env, LIMIT, &AtomicBool::new(false))
+///
+/// `values` are secrets: it is given them as well, and they are hidden in what it says.
+pub fn run(command: &str, folder: &Path, env: &[(String, String)], values: &[(String, String)]) -> Ran {
+    run_for(command, folder, env, values, LIMIT, &AtomicBool::new(false))
 }
 
 /// The same, for as long as `stop` is not set.
-pub fn run_until(command: &str, folder: &Path, env: &[(String, String)], stop: &AtomicBool) -> Ran {
-    run_for(command, folder, env, LIMIT, stop)
+pub fn run_until(command: &str, folder: &Path, env: &[(String, String)], values: &[(String, String)], stop: &AtomicBool) -> Ran {
+    run_for(command, folder, env, values, LIMIT, stop)
 }
 
-fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Duration, stop: &AtomicBool) -> Ran {
+fn run_for(command: &str, folder: &Path, env: &[(String, String)], values: &[(String, String)], limit: Duration, stop: &AtomicBool) -> Ran {
     let started = Instant::now();
     let ran = |ok: bool, tail: String| Ran { command: command.into(), ok, ms: started.elapsed().as_millis() as u64, tail };
 
     let mut sh = Command::new("sh");
-    sh.args(["-c", command]).current_dir(folder).envs(env.iter().cloned());
+    sh.args(["-c", command]).current_dir(folder).envs(env.iter().chain(values).cloned());
     sh.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // Not one that a test would take for something to wait for a person on.
     sh.env("CI", "1").env("GIT_TERMINAL_PROMPT", "0");
@@ -201,7 +214,7 @@ fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Durati
                 while let Ok(n @ 1..) = pipe.read(&mut buf) {
                     let mut out = out.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     out.extend_from_slice(&buf[..n]);
-                    let over = out.len().saturating_sub(TAIL * 2);
+                    let over = out.len().saturating_sub(KEPT);
                     out.drain(..over);
                 }
             })
@@ -223,8 +236,12 @@ fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Durati
     for reader in readers {
         let _ = reader.join();
     }
-    let out = std::mem::take(&mut *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    let tail = tail(&plain(&String::from_utf8_lossy(&out)));
+    let mut out = std::mem::take(&mut *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    // What was cut off at its beginning may be the rest of a secret, which nobody would know.
+    if out.len() >= KEPT {
+        out.drain(..out.iter().position(|b| *b == b'\n').map_or(KEPT / 2, |n| n + 1));
+    }
+    let tail = tail(&secrets::hide(&plain(&String::from_utf8_lossy(&out)), values));
     match status {
         Some(status) if status.success() => ran(true, tail),
         Some(status) => ran(false, match status.code() {
@@ -353,7 +370,7 @@ mod tests {
             checks: vec![],
         };
         let env = [(PORT.to_string(), "4321".to_string())];
-        let Prepared { note, agent } = prepare(&recipe, &shop, copy.path(), &env);
+        let Prepared { note, agent } = prepare(&recipe, &shop, copy.path(), &env, &|_| Ok(Vec::new()));
         let (note, agent) = (note.unwrap(), agent.unwrap());
         assert_eq!(std::fs::read_to_string(copy.path().join(".env")).unwrap(), "KEY=1\n");
         assert_eq!(std::fs::read_to_string(copy.path().join("port")).unwrap(), "4321\n");
@@ -362,14 +379,14 @@ mod tests {
         assert!(agent.contains("`false`") && agent.contains("ended with 1"), "{agent}");
 
         std::fs::write(shop.join(".env"), "KEY=2\n").unwrap();
-        assert_eq!(prepare(&Recipe { files: vec![".env".into()], ..Recipe::default() }, &shop, copy.path(), &env), Prepared::default());
+        assert_eq!(prepare(&Recipe { files: vec![".env".into()], ..Recipe::default() }, &shop, copy.path(), &env, &|_| Ok(Vec::new())), Prepared::default());
         assert_eq!(std::fs::read_to_string(copy.path().join(".env")).unwrap(), "KEY=1\n", "what is there stays");
     }
 
     #[test]
     fn a_command_says_how_it_went() {
         let dir = tempfile::tempdir().unwrap();
-        let ran = ["echo fine", "echo broken >&2; exit 3", "echo after"].iter().map(|c| run(c, dir.path(), &[])).collect::<Vec<_>>();
+        let ran = ["echo fine", "echo broken >&2; exit 3", "echo after"].iter().map(|c| run(c, dir.path(), &[], &[])).collect::<Vec<_>>();
         assert_eq!(ran.iter().map(|r| r.ok).collect::<Vec<_>>(), [true, false, true]);
         assert_eq!(ran[0].tail, "fine");
         assert_eq!(plain("\x1b[31mNo tests\x1b[39m \x1b[2;1mfound\x1b[0m"), "No tests found");
@@ -381,7 +398,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let started = Instant::now();
         // The child keeps the pipe open after the shell is gone.
-        let ran = run_for("sleep 30 & echo begun; wait", dir.path(), &[], Duration::from_millis(500), &AtomicBool::new(false));
+        let ran = run_for("sleep 30 & echo begun; wait", dir.path(), &[], &[], Duration::from_millis(500), &AtomicBool::new(false));
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(!ran.ok && ran.tail.starts_with("begun") && ran.tail.contains("longer than"), "{ran:?}");
     }
@@ -389,7 +406,7 @@ mod tests {
     #[test]
     fn a_lot_of_output_neither_blocks_nor_is_all_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let ran = run("seq 1 200000; echo last", dir.path(), &[]);
+        let ran = run("seq 1 200000; echo last", dir.path(), &[], &[]);
         assert!(ran.ok && ran.tail.ends_with("200000\nlast") && ran.tail.len() <= TAIL, "{}", ran.tail.len());
         assert!(ran.tail.lines().next().unwrap().parse::<u32>().is_ok(), "from the start of a line");
     }

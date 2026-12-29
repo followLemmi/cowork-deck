@@ -15,7 +15,7 @@
 //! that queue, since a person started it and is looking.
 
 use super::recipe::{self, Ran};
-use super::Task;
+use super::{secrets, Task};
 use crate::conversation::{heavy, machine};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -101,6 +101,13 @@ pub struct Of {
 struct Live {
     round: Round,
     stop: Arc<AtomicBool>,
+}
+
+/// What a command is given.
+pub struct Given {
+    pub env: Vec<(String, String)>,
+    /// Asked for each place. One that cannot be read keeps the command from running there.
+    pub secrets: Box<secrets::Read<'static>>,
 }
 
 /// A project and one of its actions.
@@ -196,11 +203,11 @@ impl Actions {
         let _ = std::fs::remove_file(self.path(workspace));
     }
 
-    /// Run one in `places`, on threads of its own. `env` is asked for on one of them, since it
+    /// Run one in `places`, on threads of its own. `given` is asked for on one of them, since it
     /// takes seconds. `tell` is called when anything is not what it was.
     pub fn start(
         self: &Arc<Self>, workspace: &str, id: &str, places: Vec<Place>, now_ms: i64,
-        env: impl FnOnce() -> Vec<(String, String)> + Send + 'static, tell: impl Fn() + Send + Sync + 'static,
+        given: impl FnOnce() -> Given + Send + 'static, tell: impl Fn() + Send + Sync + 'static,
     ) -> Result<(), String> {
         let action = self.load(workspace)?.actions.into_iter().find(|a| a.id == id).ok_or("there is no such action")?;
         if places.is_empty() {
@@ -226,7 +233,7 @@ impl Actions {
         let at_once = if heavy::is_heavy(&action.command, &[]) { 1 } else { (machine::takes() as usize).min(MOST) };
         let this = self.clone();
         std::thread::spawn(move || {
-            let env = env();
+            let given = given();
             let next = AtomicUsize::new(0);
             std::thread::scope(|scope| {
                 for _ in 0..at_once.min(count) {
@@ -235,7 +242,7 @@ impl Actions {
                         if n >= count {
                             break;
                         }
-                        this.run_one(&key, n, &action.command, &env, &stop);
+                        this.run_one(&key, n, &action.command, &given, &stop);
                         tell();
                     });
                 }
@@ -246,7 +253,7 @@ impl Actions {
         Ok(())
     }
 
-    fn run_one(&self, key: &Key, n: usize, command: &str, env: &[(String, String)], stop: &AtomicBool) {
+    fn run_one(&self, key: &Key, n: usize, command: &str, given: &Given, stop: &AtomicBool) {
         let set = |went: Went, ran: Option<Ran>| {
             let mut live = lock(&self.live);
             let record = &mut live.get_mut(key)?.round.records[n];
@@ -261,8 +268,12 @@ impl Actions {
             return;
         }
         let Some(place) = set(Went::Running, None) else { return };
-        let env = super::with_port(env, place.port.unwrap_or(0));
-        let ran = recipe::run_until(command, Path::new(&place.folder), &env, stop);
+        let env = super::with_port(&given.env, place.port.unwrap_or(0));
+        let folder = Path::new(&place.folder);
+        let ran = (given.secrets)(folder).map_or_else(
+            |why| Ran { command: command.into(), ok: false, ms: 0, tail: format!("It did not run. {why}") },
+            |values| recipe::run_until(command, folder, &env, &values, stop),
+        );
         let went = if ran.ok { Went::Ok } else if stop.load(Ordering::SeqCst) { Went::Stopped } else { Went::Failed };
         set(went, Some(ran));
     }
@@ -332,6 +343,12 @@ mod tests {
     use super::super::copy::tests::{project, run};
     use super::*;
 
+    impl Default for Given {
+        fn default() -> Given {
+            Given { env: Vec::new(), secrets: Box::new(|_| Ok(Vec::new())) }
+        }
+    }
+
     fn act(id: &str, command: &str) -> Action {
         Action { id: id.into(), name: id.into(), command: command.into() }
     }
@@ -371,7 +388,7 @@ mod tests {
         std::fs::write(dir.path().join("bad/bad"), "").unwrap();
         let mut places = places;
         places[2].port = Some(5174);
-        all.start("w", "a", places, 7, Vec::new, || {}).unwrap();
+        all.start("w", "a", places, 7, Given::default, || {}).unwrap();
         let round = ended(&all, "a");
         assert_eq!(went(&round), [Went::Ok, Went::Failed, Went::Ok]);
         assert_eq!(round.records[2].tail.trim(), "5174");
@@ -383,8 +400,8 @@ mod tests {
     fn it_does_not_run_twice_at_once_and_stops_when_told() {
         let (dir, all) = book(vec![act("a", "sleep 60")]);
         let places: Vec<Place> = (0..6).map(|n| at(&dir.path().join(n.to_string()), "x")).collect();
-        all.start("w", "a", places.clone(), 0, Vec::new, || {}).unwrap();
-        assert!(all.start("w", "a", places, 0, Vec::new, || {}).unwrap_err().contains("already"));
+        all.start("w", "a", places.clone(), 0, Given::default, || {}).unwrap();
+        assert!(all.start("w", "a", places, 0, Given::default, || {}).unwrap_err().contains("already"));
         assert!(all.save("w", vec![]).unwrap_err().contains("Stop it first"));
         all.stop("w", "a");
         assert_eq!(went(&ended(&all, "a")), [Went::Stopped; 6]);
@@ -395,7 +412,7 @@ mod tests {
     #[test]
     fn one_of_a_project_that_was_removed_stops_and_leaves_nothing() {
         let (dir, all) = book(vec![act("a", "echo $$ > ../pid; exec sleep 60")]);
-        all.start("w", "a", vec![at(&dir.path().join("x"), "x")], 0, Vec::new, || {}).unwrap();
+        all.start("w", "a", vec![at(&dir.path().join("x"), "x")], 0, Given::default, || {}).unwrap();
         let since = Instant::now();
         let pid = loop {
             if let Some(pid) = std::fs::read_to_string(dir.path().join("pid")).ok().and_then(|p| p.trim().parse::<i32>().ok()) {
@@ -429,7 +446,7 @@ mod tests {
     fn heavy_ones_go_one_at_a_time() {
         let (dir, all) = book(vec![act("a", "make -v >/dev/null 2>&1; mkdir ../held || exit 1; sleep 0.1; rmdir ../held")]);
         let places: Vec<Place> = (0..3).map(|n| at(&dir.path().join(n.to_string()), "x")).collect();
-        all.start("w", "a", places, 0, Vec::new, || {}).unwrap();
+        all.start("w", "a", places, 0, Given::default, || {}).unwrap();
         assert_eq!(went(&ended(&all, "a")), [Went::Ok; 3]);
     }
 
@@ -463,5 +480,23 @@ mod tests {
         let inside = places(&repo.join("app"), &[]);
         assert!(inside[1].folder.ends_with("by-hand/app"), "{inside:?}");
         assert_eq!(of(places(dir.path(), &[])), [""], "a folder in no repository is one place");
+    }
+
+    #[test]
+    fn a_secret_is_given_and_not_kept_and_without_it_nothing_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let all = Arc::new(Actions::open(dir.path().join("kept")));
+        all.save("w", vec![act("a", "echo has $KEY")]).unwrap();
+        let bad = dir.path().join("bad");
+        std::fs::create_dir(&bad).unwrap();
+        let locked = bad.clone();
+        let given = move || Given { env: Vec::new(), secrets: Box::new(move |f| if f == locked { Err("KEY: it is locked.".into()) } else { Ok(vec![("KEY".into(), "sesame".into())]) }) };
+        all.start("w", "a", vec![at(dir.path(), "x"), at(&bad, "y")], 0, given, || {}).unwrap();
+        while all.busy() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let round = &all.of("w").unwrap().rounds["a"];
+        assert_eq!(round.records.iter().map(|r| (r.went, r.tail.as_str())).collect::<Vec<_>>(), [(Went::Ok, "has •••"), (Went::Failed, "It did not run. KEY: it is locked.")]);
+        assert!(!std::fs::read_to_string(dir.path().join("kept/w.json")).unwrap().contains("sesame"));
     }
 }

@@ -147,7 +147,7 @@ pub const HERE: &[&str] = &[
     "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
     "attach_file", "attach_issues", "read_attachment", "read_shown", "list_commands", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
     "list_tasks", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
-    "read_recipe", "save_recipe", "list_actions", "list_places", "save_actions", "run_action", "stop_action", "list_issues", "list_heavy",
+    "read_recipe", "save_recipe", "list_actions", "list_places", "save_actions", "run_action", "stop_action", "list_secrets", "set_secret", "remove_secret", "list_issues", "list_heavy",
     "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
@@ -660,6 +660,7 @@ impl Attached {
                     }
                     daemon.core.remove_workspace(&p.workspace_id)?;
                     daemon.conversations.forget_actions(&p.workspace_id);
+                    daemon.conversations.forget_secrets(&p.workspace_id);
                     tokio::runtime::Handle::current().block_on(daemon.browsers.forget(&p.workspace_id));
                     daemon.ear.workspaces_changed();
                     Ok(())
@@ -947,7 +948,7 @@ impl Attached {
             }
             "connect_jira" => {
                 #[derive(Deserialize)]
-                struct P { site: String, email: String, token: crate::jira::keep::Token }
+                struct P { site: String, email: String, token: crate::keep::Token }
                 let p: P = read(params)?;
                 work(move || daemon.core.jira.connect(&p.site, &p.email, &p.token))
             }
@@ -1290,6 +1291,27 @@ impl Attached {
                 let p: P = read(params)?;
                 daemon.conversations.stop_action(&p.workspace_id, &p.id);
                 now(ok(()))
+            }
+            "list_secrets" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.secrets(&p.workspace_id))
+            }
+            "set_secret" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, name: String, #[serde(default)] folder: Option<String>, value: crate::keep::Token }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.set_secret(&p.workspace_id, &p.name, p.folder.as_deref(), &p.value))
+            }
+            "remove_secret" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, id: String }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.remove_secret(&p.workspace_id, &p.id))
             }
 
             _ => from_table(core.clone(), method, params)?,

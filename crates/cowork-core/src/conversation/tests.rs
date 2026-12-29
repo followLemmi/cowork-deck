@@ -198,6 +198,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         all: OnceLock::new(),
         recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
         actions: Arc::new(crate::work::actions::Actions::open(dir.join("actions"))),
+        secrets: Arc::new(crate::work::secrets::Secrets::open(dir, crate::core::keychain())),
         rules: crate::work::rules::AllRules::open(dir.join("rules")),
         profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(dir)),
         browsers: crate::browser::Browsers::open(dir.join("browser"), |_| {}),
@@ -689,7 +690,7 @@ async fn an_issue_follows_the_work_on_it_where_its_project_says_how() {
     let all = deck.all.clone();
     let at = site.site.clone();
     let (account, begun) = tokio::task::spawn_blocking(move || {
-        let account = all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
+        let account = all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::keep::Token::new("ATATT-good-token")).unwrap().id;
         let begun = all.start_task("w", Some(("SHOP-1", &format!("https://{at}/browse/SHOP-1"))), "Do it".into()).unwrap();
         all.move_issues();
         (account, begun)

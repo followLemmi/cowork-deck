@@ -165,7 +165,7 @@ async fn an_agent_proposes_a_comment_and_a_part_for_the_issue_its_task_is_the_wo
     next(&deck, tracker::COMMENT, json!({ "text": "It is the **timer**.", "id": "BANK-1" }));
     let (all, at) = (deck.all.clone(), site.site.clone());
     let begun = tokio::task::spawn_blocking(move || {
-        all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap();
+        all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::keep::Token::new("ATATT-good-token")).unwrap();
         all.start_task("a", Some(("SHOP-1", &format!("https://{at}/browse/SHOP-1"))), "touch the board".into()).unwrap()
     }).await.unwrap();
     let c = deck.all.get(&begun.session).unwrap();

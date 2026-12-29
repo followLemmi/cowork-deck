@@ -98,7 +98,8 @@ impl Conversation {
         if let Some(id) = &launch.task {
             self.copying(&launch, true);
             let recipe = ws.and_then(|ws| self.shared.recipes.get(ws));
-            let taken = self.shared.tasks.take_up(id, &env, recipe.as_ref())?;
+            let secrets = |folder: &Path| ws.map_or_else(|| Ok(Vec::new()), |ws| self.shared.secrets.values(ws, folder));
+            let taken = self.shared.tasks.take_up(id, &env, recipe.as_ref().map(|r| (r, &secrets as &crate::work::secrets::Read)))?;
             if let Some(text) = taken.note {
                 self.with(|st| self.log(st).push(None, Body::Note { text }));
                 (self.shared.listed)();

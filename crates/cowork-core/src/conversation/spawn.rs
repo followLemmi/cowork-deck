@@ -360,6 +360,7 @@ impl Conversation {
         let sessions = if self.starts_others() { Some(TOLD) } else { self.has_others().then_some(TALKS) };
         let told: Vec<String> = sessions.map(String::from).into_iter().chain(self.tracker().map(|t| tracker::told(&t)))
             .chain(self.told_of_pool().map(String::from))
+            .chain(self.told_of_actions())
             .chain(self.has_own().then(|| tracker::TOLD_OWN.to_string()))
             .chain(self.browses().then(|| crate::browser::TOLD_AGENT.to_string())).collect();
         (!told.is_empty()).then(|| told.join("\n\n"))
@@ -376,6 +377,7 @@ impl Conversation {
             all.extend(tracker::tools().as_array().cloned().unwrap_or_default());
         }
         all.extend(self.pool_tools());
+        all.extend(self.action_tools());
         if self.has_own() {
             all.extend(tracker::own_tools().as_array().cloned().unwrap_or_default());
         }
@@ -478,6 +480,7 @@ impl Conversation {
                     "move_issue" => self.move_issue(input),
                     "comment_on_issue" => self.comment_on_issue(input),
                     "add_part" => self.add_part(input),
+                    "run_action" => self.run_action(number, input),
                     name => Err(format!("There is no tool {name}.")),
                 });
                 let bad = did.is_err();
