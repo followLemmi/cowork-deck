@@ -134,6 +134,8 @@ struct Shared {
     queues: crate::work::queues::Queues,
     /// Held while it is decided which of the queues goes on.
     advancing: Mutex<()>,
+    /// Which model does what in a session with a pool.
+    roles: crate::work::roles::Roles,
     /// The same for deleting the working copies of tasks that are over.
     tidying: Mutex<()>,
     /// Held while issues are moved for their tasks.
@@ -195,6 +197,8 @@ struct Beginning {
     review: bool,
     /// The automation it is a run of. See [`runs`].
     automation: Option<String>,
+    /// What it does for a session with a pool.
+    role: Option<crate::work::roles::Role>,
     /// What was said on another machine, which it goes on from. See [`talks`].
     after: Option<(Vec<Item>, talks::From)>,
 }
@@ -249,7 +253,7 @@ struct State {
     /// [`permit`] names it.
     allowed: HashSet<String>,
     removed: bool,
-    /// It works on a task and has stopped since anybody looked: another agent's work
+    /// It works on a task, or for a session with a pool, and has stopped since anybody looked: another agent's work
     /// may be brought into the task's branch now.
     rested: bool,
     /// As last told to clients and to the disk.
@@ -324,6 +328,7 @@ impl Conversations {
             moving: Mutex::new(()),
             heavy: heavy::Queue::default(),
             limits: machine::Settings::open(dir.join("limits.json")),
+            roles: crate::work::roles::Roles::open(dir.join("roles.json")),
             places: machine::Places::default(),
             trees: tree::Trees::open(dir.join("trees.json")),
             far: far::Far::open(dir.join("far.json")),
@@ -425,6 +430,15 @@ impl Conversations {
         }
     }
 
+    pub fn roles(&self) -> crate::work::roles::Table {
+        self.shared.roles.get()
+    }
+
+    /// Say which model does what. It holds for whatever is started from here on.
+    pub fn save_roles(&self, table: crate::work::roles::Table) -> Result<crate::work::roles::Table, WireError> {
+        self.shared.roles.save(table).map_err(failed)
+    }
+
     /// Change the machine's limits. Those at work keep their places; the memory share
     /// holds from now on.
     pub fn save_limits(&self, limits: machine::Limits) -> Result<machine::Machine, WireError> {
@@ -501,7 +515,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { pool: false, title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None, after: None })
+        self.begin(Beginning { pool: false, title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None, role: None, after: None })
     }
 
     /// Where a workspace is on this machine.
@@ -515,7 +529,7 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { pool, title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation, after } = new;
+        let Beginning { pool, title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation, role, after } = new;
         let (runtime, profile) = match runs {
             Some(runs) => runs,
             None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
@@ -530,6 +544,7 @@ impl Conversations {
             session,
             title,
             named: false,
+            role,
             workspace_id,
             cwd,
             started_ms: chrono::Utc::now().timestamp_millis(),
@@ -1278,6 +1293,7 @@ impl Conversation {
             agent: st.meta.work.as_ref().and_then(|w| w.agent),
             profile: st.meta.profile.clone(),
             pool: st.meta.pool,
+            role: if st.meta.pool { Some(crate::work::roles::Role::Lead) } else { st.meta.role },
         };
         st.child = Some(child);
         let this = self.clone();
@@ -1376,7 +1392,7 @@ impl Conversation {
         // What it did not get to start it asks for anew.
         st.approved.clear();
         st.agreed.clear();
-        st.rested = st.meta.work.is_some();
+        st.rested = st.meta.work.is_some() || st.meta.role.is_some();
         let stopped = st.stopping.take().is_some() || stopped;
         st.turn = false;
         if let Some(since) = st.since.take() {

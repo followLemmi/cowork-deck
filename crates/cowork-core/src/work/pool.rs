@@ -4,6 +4,7 @@
 //! conversation is compacted or started again. What is here is only the record. Who
 //! works on a task, and when, is [`crate::conversation`]'s.
 
+use super::roles::Role;
 use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,6 +50,17 @@ pub struct Entry {
     /// The session does it itself, in the project's folder.
     #[serde(default)]
     pub own: bool,
+    #[serde(default)]
+    pub role: Role,
+    /// The task whose changes it reviews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u32>,
+    /// What was tried and did not work out, each time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<String>,
+    /// Why it is to be reviewed before it is merged, as its changes were last seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
     pub stage: Stage,
     /// Who works on it, and on which of the deck's tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +142,10 @@ pub struct New {
     pub after: Vec<u32>,
     #[serde(default)]
     pub own: bool,
+    #[serde(default)]
+    pub role: Role,
+    #[serde(default)]
+    pub of: Option<u32>,
 }
 
 /// The answer that has the deck delete a task's working copy.
@@ -181,9 +197,22 @@ impl Pool {
             if let Some(bad) = t.after.iter().find(|a| **a >= n || (**a < first && self.task(**a).is_err())) {
                 return Err(format!("“{}” would get number {n} and is to come after {bad}, which is not a task before it.", t.title));
             }
+            if t.role == Role::Lead {
+                return Err("You lead this session. No task does.".into());
+            }
+            if (t.role == Role::Review) != t.of.is_some() {
+                return Err(format!("“{}”: a review says with `of` which task it is of, and nothing else has that.", t.title));
+            }
+            if let Some(of) = t.of {
+                let of = self.task(of)?;
+                if of.own || of.of.is_some() {
+                    return Err(format!("Task {} has no changes of its own to review.", of.n));
+                }
+            }
             added.push(Entry {
-                n, title: t.title.trim().into(), brief: t.brief, after: t.after, own: t.own,
-                stage: if t.own { Stage::Started } else { Stage::Ready },
+                n, title: t.title.trim().into(), brief: t.brief, after: t.after, own: t.own && t.of.is_none(),
+                role: t.role, of: t.of, tried: Vec::new(), risk: None,
+                stage: if t.own && t.of.is_none() { Stage::Started } else { Stage::Ready },
                 session: None, task: None, trouble: None, report: None, accepted: false,
             });
         }
@@ -255,6 +284,33 @@ impl Pool {
     /// The task a session works on.
     pub fn of(&self, session: &str) -> Option<&Entry> {
         self.tasks.iter().find(|t| t.session.as_deref() == Some(session))
+    }
+
+    /// Another agent has read what it changed.
+    pub fn reviewed(&self, n: u32) -> bool {
+        self.tasks.iter().any(|t| t.of == Some(n) && t.stage == Stage::Done)
+    }
+
+    /// Note down that a task did not work out, and say how often that was.
+    pub fn failed(&mut self, n: u32, tried: &str) -> Result<usize, String> {
+        if !said(tried) {
+            return Err("Say what was tried, for whoever takes it up next.".into());
+        }
+        let task = self.task_mut(n)?;
+        if task.session.is_none() || task.stage != Stage::Started {
+            return Err(format!("No agent is on task {n}."));
+        }
+        task.tried.push(tried.trim().into());
+        // The strong one has its try once, whenever it began.
+        if task.tried.len() == 2 && task.role == Role::Hard {
+            task.tried.push("The strong model had it from the start.".into());
+        }
+        match task.tried.len() {
+            1 => {}
+            2 => task.role = Role::Hard,
+            _ => task.stage = Stage::Aside,
+        }
+        Ok(task.tried.len())
     }
 
     /// The question that has a task stay unmerged, if one does.
@@ -334,7 +390,7 @@ mod tests {
     use super::*;
 
     fn new(title: &str, after: &[u32]) -> New {
-        New { title: title.into(), brief: "b".into(), after: after.into(), own: false }
+        New { title: title.into(), brief: "b".into(), after: after.into(), own: false, role: Role::Code, of: None }
     }
 
     fn asked(task: u32, chose: Option<&str>, dear: bool) -> Asked {

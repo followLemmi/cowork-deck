@@ -309,7 +309,7 @@ impl Conversations {
             session: None,
             runs: None,
             review: false,
-            automation: None,
+            automation: None, role: None,
         });
         if begun.is_err() {
             // As it was, to be begun again.

@@ -95,7 +95,7 @@ impl Conversations {
             worked_ms: 0,
             model: None,
             review: false,
-            automation: None,
+            automation: None, role: None,
             noted: 0,
             last_ms: 0,
             from: None,

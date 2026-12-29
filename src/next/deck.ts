@@ -11,7 +11,7 @@ import { Sync } from "./sync";
 import { Memory, type Fetching } from "./memory";
 import { Pulls } from "./pulls";
 import type { Agent, Working } from "./agents";
-import type { Pool } from "./pool";
+import type { Pool, Roles } from "./pool";
 import type { Changes, Patch, Written } from "./changes";
 import type { Declared, Listing, Names, Opened, Spots, Whose } from "./code";
 import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraRelation, JiraSpent, Laid, MadeIssue, OpenedIssue, Parts, Which } from "./jira-board";
@@ -331,6 +331,9 @@ export class Deck {
     await this.host.call("save_tracker", { workspaceId, tracker });
     await this.refresh();
   };
+  /** Which model does what in a session. */
+  readonly readRoles = () => this.host.call<Roles>("read_roles");
+  readonly saveRoles = (roles: Roles) => this.host.call<Roles>("save_roles", { roles });
   readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
   readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
   readonly readReviews = (workspaceId: string) => this.host.call<Review[]>("read_reviews", { workspaceId });
