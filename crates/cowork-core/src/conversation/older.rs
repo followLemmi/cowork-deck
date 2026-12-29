@@ -76,6 +76,7 @@ impl Conversations {
         self.shared.core.store().leave_layout(session).map_err(|e| failed(e.to_string()))?;
         let c = Conversation::new(&self.shared, Meta {
             pool: false,
+            named: false,
             session: ulid::Ulid::generate().to_string(),
             title: title(&e, &file),
             workspace_id: e.workspace_id.clone(),
