@@ -1,0 +1,450 @@
+//! A session and its pool (ADR-0035): the tools its agent keeps the pool with, and who
+//! starts the tasks in it.
+//!
+//! The agent says what there is to do. The deck starts each task as soon as it may, in a
+//! session of its own with a copy of the project, and tells the agent when that one
+//! stops. So nobody waits in a call, and the person can always talk to the agent.
+//!
+//! A task's own agent has one of these tools, to ask the person something. What it asks
+//! is kept in the pool its task is in.
+
+use super::model::{Queued, Sender, Words};
+use super::spawn::Wanted;
+use super::tree::Origin;
+use super::{failed, lock, Beginning, Conversation, Conversations, Listed, Shared, State};
+use crate::model::SessionState;
+use crate::wire::message::WireError;
+use crate::work::pool::{Asked, Entry, New, Pool, Question, Report, Stage};
+use crate::work::watch;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+/// The tools, by the names a hook sees. None reaches beyond the pool, so none is asked
+/// about.
+pub const TOOLS: &[&str] = &[
+    "mcp__cowork__read_pool", "mcp__cowork__add_tasks", "mcp__cowork__change_task", "mcp__cowork__report_task",
+    "mcp__cowork__ask_person", "mcp__cowork__close_question",
+];
+
+/// What the agent of a session is told in place of what a chat or a task is.
+pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck. The person talks to you, adds work at any \
+    time, related or not, and is often away. You work in the project's own folder.\n\n\
+    The pool is the deck's record of this session: its tasks and the questions to the person. It outlives your memory, so \
+    keep it true with the tools of the `cowork` server, and read it with `read_pool` when you are not sure how things stand.\n\n\
+    - A small change you make yourself, at once, here.\n\
+    - Everything longer, and several things at once, goes into the pool with `add_tasks`. The deck starts every task that \
+    is clear by itself, each with an agent, a copy of the project and a branch of its own, and you go on talking to the person. \
+    An agent knows only its brief: put in it all it needs, where to look, and how to tell that it is done. Two tasks that \
+    would change the same places go one `after` the other.\n\
+    - When the person gives you work, look into the code first, then answer once: how you split it, and what is unclear. Do not \
+    ask whether you may begin.\n\
+    - You are told when a task's agent stops. Look at what it did, have it put right with `send_message` what is not right, and see \
+    its pull request through its checks and merge, one at a time. Then call `report_task`.\n\
+    - Never make a check pass by weakening or skipping it. After two failed attempts at a task, set it aside with `change_task` \
+    and ask a question that says what was tried. The rest goes on.\n\n\
+    Questions go through `ask_person`, never only in your text, since the person reads them in one list. Where a choice is cheap \
+    to undo, choose, say what you chose, and go on. Mark as `dear` what is hard to change later. Leave `chose` out only when \
+    nothing can be done without the answer. When you find the answer yourself, close the question and say where you found it.\n\n\
+    Four things need the person every time: spending money, deleting data for good, releasing to real users, and writing to \
+    other people. Where merging releases by itself, so does merging.";
+
+/// What the agent of a task in a pool is told beside its brief.
+const CHILD: &str = "This task is one of a pool. Finish it with a pull request, unless you were told otherwise, and do not merge it: \
+    the session that started you does. What only the person can say you ask with the `ask_person` tool of the `cowork` server, with \
+    what you chose meanwhile, and you go on. If you cannot go on without the answer, stop after asking: it comes as your next message.";
+
+const TOLD_OWN: &str = "With `list_sessions` of the `cowork` server you see the agents of your tasks, with `send_message` you write to one, \
+    and with `stop_session` you stop one.";
+const TOLD_CHILD: &str = "`ask_person` of the `cowork` server puts a question to the person. They may answer much later.";
+
+/// A task of a pool as a client shows it: the record, and how it stands now.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskView {
+    #[serde(flatten)]
+    entry: Entry,
+    /// What its agent is at. `None` before one was started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<SessionState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+    /// Its working copy, while there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    copy: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pull: Option<watch::Pull>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolView {
+    session: String,
+    tasks: Vec<TaskView>,
+    questions: Vec<Question>,
+}
+
+impl Shared {
+    /// Whether these sessions are those of a pool. They have a person's trust or ask, and
+    /// are not stopped to ask for more of the same.
+    pub(super) fn pooled(&self, st: &State) -> bool {
+        self.pools.has(st.root())
+    }
+
+    /// Why nothing of this may be merged yet: a question about it is open. For the task a
+    /// session works on, or in the session itself for the one whose pull request is named.
+    pub(super) fn bars_merging(&self, st: &State, line: &str) -> Option<String> {
+        let pool = self.pools.get(st.root())?;
+        let named = |t: &Entry| {
+            let pull = t.task.as_ref().and_then(|id| self.tasks.get(id).ok()).and_then(|t| t.pull);
+            pull.is_some_and(|p| line.split(|c: char| !c.is_ascii_digit()).any(|w| w == p.number.to_string()))
+        };
+        let own = |t: &&Entry| t.session.as_ref() == Some(&st.meta.session);
+        let task = pool.tasks.iter().find(own).or_else(|| pool.tasks.iter().find(|t| named(t)))?;
+        pool.bar(task.n).map(|q| format!("Question {} about this task is not answered, and is dear to change later: “{}” Do not merge \
+            before the person has answered. Go on with something else.", q.n, q.text))
+    }
+
+    /// Why a session may not change the project's folder now: another one is at it.
+    pub(super) fn folder_taken(&self, st: &State) -> Option<String> {
+        let mut folders = lock(&self.folders);
+        let by = folders.entry(st.meta.cwd.clone()).or_insert_with(|| st.meta.session.clone());
+        if *by != st.meta.session {
+            let there = self.all.get().and_then(|a| a.upgrade()).and_then(|a| a.get(by).ok());
+            // Tried, since it may be asking the same of this one.
+            let busy = there.and_then(|c| match c.state.try_lock() {
+                Ok(other) => (other.turn && !other.removed).then(|| other.meta.title.clone()),
+                Err(_) => Some("another session".into()),
+            });
+            if let Some(title) = busy {
+                return Some(format!("The session “{title}” is at work in this folder now. Give this to a task with `add_tasks`: it gets a \
+                    copy of its own."));
+            }
+            by.clone_from(&st.meta.session);
+        }
+        None
+    }
+}
+
+impl Conversation {
+    /// Whether it is a session with a pool, and not one of the tasks in it.
+    pub(super) fn has_pool(&self) -> bool {
+        lock(&self.state).meta.pool
+    }
+
+    /// The session whose pool its task is in.
+    fn pool_above(&self) -> Option<String> {
+        let st = lock(&self.state);
+        st.meta.origin.as_ref().filter(|o| o.machine.is_none() && self.shared.pools.has(&o.root)).map(|o| o.root.clone())
+    }
+
+    pub(super) fn told_of_pool(&self) -> Option<&'static str> {
+        if self.has_pool() { Some(TOLD_OWN) } else { self.pool_above().map(|_| TOLD_CHILD) }
+    }
+
+    pub(super) fn pool_tools(&self) -> Vec<Value> {
+        let all = tools();
+        match (self.has_pool(), self.pool_above()) {
+            (true, _) => all,
+            (false, Some(_)) => all.into_iter().filter(|t| t["name"] == "ask_person").collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// One of [`TOOLS`]. `None` for any other name.
+    pub(super) fn use_pool(self: &Arc<Self>, tool: &str, input: &Value) -> Option<Result<Value, String>> {
+        if !TOOLS.iter().any(|t| t.strip_prefix("mcp__cowork__") == Some(tool)) {
+            return None;
+        }
+        let own = self.has_pool();
+        let Some(root) = own.then(|| self.session()).or_else(|| self.pool_above()) else {
+            return Some(Err("This session has no pool.".into()));
+        };
+        if !own && tool != "ask_person" {
+            return Some(Err("The pool is kept by the session that started this one. You may ask the person with `ask_person`.".into()));
+        }
+        let did = self.shared.all().map_err(|e| e.message).and_then(|all| {
+            let did = self.change_pool(&all, &root, tool, input);
+            all.advance_pool(&root);
+            (self.shared.listed)();
+            did
+        });
+        Some(did)
+    }
+
+    fn change_pool(&self, all: &Arc<Conversations>, root: &str, tool: &str, input: &Value) -> Result<Value, String> {
+        fn bad(e: serde_json::Error) -> String {
+            format!("This is not how it is called: {e}.")
+        }
+        let pools = &self.shared.pools;
+        let n = || input["n"].as_u64().map(|n| n as u32).ok_or_else(|| "`n` is the number of one in the pool.".to_string());
+        let text = |k: &str| input[k].as_str().map(str::to_string).filter(|t| !t.trim().is_empty());
+        match tool {
+            "read_pool" => serde_json::to_value(all.pool(root).map_err(|e| e.message)?).map_err(bad),
+            "add_tasks" => {
+                if lock(&self.state).meta.workspace_id.is_none() {
+                    return Err("This session belongs to no project, so there is nothing to make a copy of.".into());
+                }
+                let new: Vec<New> = serde_json::from_value(input["tasks"].clone()).map_err(bad)?;
+                let added = pools.change(root, |p| p.add(new))?;
+                Ok(json!({ "added": added, "note": "Those that may start are started. You are told when one stops, so do not wait for it." }))
+            }
+            "ask_person" => {
+                let mut asked: Asked = serde_json::from_value(input.clone()).map_err(bad)?;
+                let session = self.session();
+                let n = pools.change(root, |p| {
+                    if session != root {
+                        asked.task = p.of(&session).map(|t| t.n);
+                    }
+                    p.ask(&session, asked)
+                })?;
+                Ok(json!({ "question": n, "note": "The answer comes as a message." }))
+            }
+            "close_question" => {
+                let q = pools.change(root, |p| p.close(n()?, false, input["how"].as_str()))?;
+                Ok(json!({ "closed": q.n }))
+            }
+            "report_task" => {
+                let (Some(changed), Some(checked)) = (text("changed"), text("checked")) else {
+                    return Err("The person needs to know what changed and how it was checked.".into());
+                };
+                let report = Report { changed, checked, unreviewed: text("unreviewed") };
+                let n = pools.change(root, |p| {
+                    let task = p.task_mut(n()?)?;
+                    (task.stage, task.report, task.accepted) = (Stage::Done, Some(report), false);
+                    Ok(task.n)
+                })?;
+                Ok(json!({ "done": n }))
+            }
+            "change_task" => {
+                let to = match input["to"].as_str() {
+                    None => None,
+                    Some("ready") => Some(Stage::Ready),
+                    Some("aside") => Some(Stage::Aside),
+                    Some("dropped") => Some(Stage::Dropped),
+                    Some(other) => return Err(format!("A task is not made {other}. It can be ready, aside or dropped.")),
+                };
+                let after = input["after"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as u32).collect::<Vec<_>>());
+                let (n, stopped) = pools.change(root, |p| {
+                    let n = n()?;
+                    if let Some(bad) = after.iter().flatten().find(|a| **a >= n || p.task(**a).is_err()) {
+                        return Err(format!("{n} cannot come after {bad}."));
+                    }
+                    let task = p.task_mut(n)?;
+                    if (text("brief").is_some() || after.is_some()) && task.session.is_some() {
+                        return Err("It has begun. Write to its agent with `send_message`.".into());
+                    }
+                    task.title = text("title").unwrap_or(std::mem::take(&mut task.title));
+                    task.brief = text("brief").unwrap_or(std::mem::take(&mut task.brief));
+                    task.after = after.unwrap_or(std::mem::take(&mut task.after));
+                    if let Some(to) = to {
+                        // What has an agent goes on with that one.
+                        task.stage = if to == Stage::Ready && (task.session.is_some() || task.own) { Stage::Started } else { to };
+                        task.trouble = None;
+                    }
+                    Ok((n, task.session.clone().filter(|_| matches!(to, Some(Stage::Aside | Stage::Dropped)))))
+                })?;
+                if let Some(child) = stopped.and_then(|s| all.get(&s).ok()) {
+                    child.stop();
+                }
+                Ok(json!({ "changed": n }))
+            }
+            _ => Err(format!("There is no tool {tool}.")),
+        }
+    }
+}
+
+impl Conversations {
+    /// Begin a session: a conversation with an orchestrator, in a project or about none.
+    pub fn start_session(&self, workspace_id: Option<String>, words: Words) -> Result<Listed, WireError> {
+        let words = self.shared.something(words, None)?;
+        let title = self.shared.title_of(&words);
+        let cwd = match &workspace_id {
+            None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
+            Some(id) => self.folder(id)?,
+        };
+        self.shared.may_run(workspace_id.as_deref())?;
+        let session = ulid::Ulid::generate().to_string();
+        // First: its agent is given its tools by it.
+        self.shared.pools.begin(&session).map_err(failed)?;
+        let begun = self.begin(Beginning {
+            pool: true, title, workspace_id, cwd, work: None, note: None, review: false, words, told: String::new(), origin: None,
+            session: Some(session.clone()), runs: None, automation: None, after: None,
+        });
+        if begun.is_err() {
+            self.shared.pools.forget(&session);
+        }
+        begun
+    }
+
+    pub fn pool(&self, session: &str) -> Result<PoolView, WireError> {
+        let pool = self.shared.pools.get(session).ok_or_else(|| failed("this session has no pool"))?;
+        Ok(self.viewed(session, pool))
+    }
+
+    pub fn pools(&self) -> Vec<PoolView> {
+        self.shared.pools.all().into_iter().map(|(s, p)| self.viewed(&s, p)).collect()
+    }
+
+    fn viewed(&self, session: &str, pool: Pool) -> PoolView {
+        let tasks = pool.tasks.into_iter().map(|entry| {
+            let task = entry.task.as_ref().and_then(|t| self.shared.tasks.get(t).ok());
+            let state = entry.session.as_ref().and_then(|s| self.get(s).ok()).map(|c| lock(&c.state).shown());
+            let there = task.as_ref().filter(|t| std::path::Path::new(&t.copy.path).is_dir());
+            TaskView {
+                state,
+                branch: task.as_ref().map(|t| t.copy.branch.clone()),
+                copy: there.map(|t| t.copy.path.clone()),
+                pull: task.as_ref().and_then(|t| t.pull.clone()),
+                entry,
+            }
+        }).collect();
+        PoolView { session: session.into(), tasks, questions: pool.questions }
+    }
+
+    /// The person answers a question. Without an answer they agree with what was chosen.
+    /// Whoever asked is told, unless they went on with just that.
+    pub fn answer_question(self: &Arc<Self>, session: &str, n: u32, answer: Option<&str>) -> Result<(), WireError> {
+        let (was, q, task) = self.shared.pools.change(session, |p| {
+            let was = p.questions.iter().find(|q| q.n == n).cloned();
+            let q = p.close(n, true, answer)?;
+            let task = q.task.and_then(|n| p.task(n).ok().cloned());
+            Ok((was, q, task))
+        }).map_err(failed)?;
+        let how = q.closed.map(|c| c.how).unwrap_or_default();
+        let settled = q.chose.as_deref() == Some(how.as_str());
+        if !settled || was.is_some_and(|q| q.bars_merging()) {
+            let over = task.as_ref().is_some_and(|t| t.stage == Stage::Done);
+            let note = if over { "\n\nThis task is done. If the answer changes what was done, add a task that puts it right." } else { "" };
+            // Its own agent, while that one is on it, or else the session.
+            let to = task.filter(|t| t.stage == Stage::Started && t.session.as_deref() == Some(&q.from)).and_then(|_| self.get(&q.from).ok());
+            let to = to.map_or_else(|| self.get(session), Ok)?;
+            to.send(format!("My answer to question {n}, “{}”: {how}{note}", q.text.trim()).into(), false)?;
+        }
+        self.advance_pool(session);
+        (self.shared.listed)();
+        Ok(())
+    }
+
+    /// The person has seen how a task ended.
+    pub fn accept_task(&self, session: &str, n: u32) -> Result<(), WireError> {
+        self.shared.pools.change(session, |p| {
+            let task = p.task_mut(n)?;
+            if task.stage != Stage::Done {
+                return Err("This task is not done yet.".into());
+            }
+            task.accepted = true;
+            Ok(())
+        }).map_err(failed)?;
+        (self.shared.listed)();
+        Ok(())
+    }
+
+    /// Start whatever of a pool may start, as many as may change code here at once.
+    pub(super) fn advance_pool(&self, root: &str) {
+        // One at a time, or two would start the same task.
+        let _one = lock(&self.shared.advancing);
+        let Ok(session) = self.get(root) else { return };
+        let Some(pool) = self.shared.pools.get(root) else { return };
+        let limits = self.shared.limits.get();
+        let at_work = |t: &&Entry| t.session.as_ref().and_then(|s| self.get(s).ok()).is_some_and(|c| c.at_work());
+        let busy = pool.tasks.iter().filter(at_work).count();
+        let free = (limits.changing as usize).saturating_sub(busy);
+        for n in pool.ready().into_iter().take(free) {
+            let Ok(entry) = pool.task(n) else { continue };
+            let did = self.start_entry(&session, entry);
+            let _ = self.shared.pools.change(root, |p| {
+                let task = p.task_mut(n)?;
+                match did {
+                    Ok((child, work)) => (task.stage, task.session, task.task, task.trouble) = (Stage::Started, Some(child), work, None),
+                    Err(why) => (task.stage, task.trouble) = (Stage::Aside, Some(why.message)),
+                }
+                Ok(())
+            });
+        }
+    }
+
+    fn start_entry(&self, session: &Arc<Conversation>, entry: &Entry) -> Result<(String, Option<String>), WireError> {
+        let (sender, origin, workspace) = {
+            let st = lock(&session.state);
+            let id = st.meta.session.clone();
+            (st.sender(), Origin { parent: id.clone(), root: id, depth: 1, above: st.above(), machine: None }, st.meta.workspace_id.clone())
+        };
+        let wanted = Wanted::task(&entry.title, format!("{}\n\n{CHILD}", entry.brief));
+        let draft = self.shared.drafted_here(workspace.as_deref(), wanted).map_err(failed)?;
+        let child = self.start_for(None, draft, origin, sender)?;
+        let work = self.get(&child).ok().and_then(|c| lock(&c.state).meta.work.as_ref().map(|w| w.task.clone()));
+        Ok((child, work))
+    }
+
+    /// The agent of a task in a pool has stopped: tell the session it is for, and let the
+    /// next one start.
+    pub(super) fn task_stopped(&self, child: &Arc<Conversation>) {
+        let Some(root) = child.pool_above() else { return };
+        // It goes on with what waits for it.
+        if child.at_work() {
+            return;
+        }
+        let (id, title) = { let st = lock(&child.state); (st.meta.session.clone(), st.meta.title.clone()) };
+        let entry = self.shared.pools.get(&root).and_then(|p| p.of(&id).cloned()).filter(|t| t.stage == Stage::Started);
+        if let (Some(entry), Ok(session)) = (entry, self.get(&root)) {
+            let how = child.outcome();
+            let said = |k: &str| how[k].as_str().unwrap_or_default().to_string();
+            let text = format!("Task {} has stopped ({}), on the branch {}. Its last message:\n\n{}", entry.n, said("state"), said("branch"), said("last_message"));
+            let from = Sender { session: id, title, machine: None };
+            let _ = session.receive(Queued { id: ulid::Ulid::generate().to_string(), text, files: Vec::new(), from: Some(from) });
+        }
+        self.advance_pool(&root);
+        (self.shared.listed)();
+    }
+
+    /// The pull request of a task was merged, by whomever. It is done, and what waited
+    /// for it may start.
+    pub(super) fn task_merged(&self, task: &str) {
+        for (root, pool) in self.shared.pools.all() {
+            let Some(n) = pool.tasks.iter().find(|t| t.task.as_deref() == Some(task) && t.stage != Stage::Done).map(|t| t.n) else { continue };
+            let _ = self.shared.pools.change(&root, |p| p.task_mut(n).map(|t| t.stage = Stage::Done));
+            self.advance_pool(&root);
+        }
+    }
+}
+
+/// The tools for a pool.
+fn tools() -> Vec<Value> {
+    let text = |about: &str| json!({ "type": "string", "description": about });
+    let number = |about: &str| json!({ "type": "integer", "description": about });
+    let tool = |name: &str, about: &str, required: &[&str], properties: Value| json!({
+        "name": name, "description": about, "inputSchema": { "type": "object", "required": required, "properties": properties },
+    });
+    vec![
+        tool("read_pool", "The tasks of this session and the questions to the person, as they stand now: the agents' states, branches, working copies and pull requests.", &[], json!({})),
+        tool("add_tasks", "Add tasks to the pool. Each that waits for nothing is started at once, by an agent of its own.", &["tasks"], json!({ "tasks": {
+            "type": "array", "minItems": 1, "items": { "type": "object", "required": ["title", "brief"], "properties": {
+                "title": text("A few words, for the person."),
+                "brief": text("Everything its agent needs to know: it sees nothing of this conversation. What to build, where, and how to tell it is done."),
+                "after": { "type": "array", "items": { "type": "integer" }, "description": "The numbers of the tasks that are to be done first. Those of one call are numbered on from the last in the pool." },
+                "own": { "type": "boolean", "description": "You do it yourself, in this folder. For what is worth a report but not an agent." },
+            } },
+        } })),
+        tool("change_task", "Change a task that has not begun, set one aside, drop it, or make it ready again. One set aside or dropped is stopped.", &["n"], json!({
+            "n": number("Its number."), "to": { "type": "string", "enum": ["ready", "aside", "dropped"] },
+            "title": text("Another title."), "brief": text("Another brief."), "after": { "type": "array", "items": { "type": "integer" } },
+        })),
+        tool("report_task", "Say that a task is done. The person sees this as a card.", &["n", "changed", "checked"], json!({
+            "n": number("Its number."), "changed": text("What is different now, in a sentence the person understands without the code."),
+            "checked": text("What was run or looked at, and how it came out. Say what was not checked."),
+            "unreviewed": text("Why nobody reviewed it, if nobody did."),
+        })),
+        tool("ask_person", "Put a question to the person. It is kept until it is answered, and the answer comes as a message.", &["text"], json!({
+            "text": text("The question, which they read without knowing what you are at."),
+            "task": number("The task it is about, by its number."),
+            "options": { "type": "array", "items": { "type": "string" }, "description": "Answers to pick from, if there are a few." },
+            "chose": text("What you do until it is answered. Leave it out only if the task cannot go on."),
+            "why": text("Why you chose that."),
+            "dear": { "type": "boolean", "description": "It is hard to change later. Nothing of the task is merged before the answer." },
+        })),
+        tool("close_question", "Close a question whose answer you found yourself.", &["n", "how"], json!({
+            "n": number("Its number."), "how": text("The answer, and where you found it."),
+        })),
+    ]
+}

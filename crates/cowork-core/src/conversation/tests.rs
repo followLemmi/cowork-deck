@@ -182,6 +182,8 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         disk: Disk::open(dir.join("conversations")),
         tasks: Tasks::open(dir.join("work")),
         goals: crate::work::goals::Goals::open(dir.join("goals")),
+        pools: crate::work::pool::Pools::open(dir.join("pools")),
+        folders: Mutex::default(),
         queues: crate::work::queues::Queues::open(dir.join("queues.json")),
         advancing: Mutex::new(()),
         moving: Mutex::new(()),
