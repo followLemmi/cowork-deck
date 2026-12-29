@@ -97,7 +97,7 @@ export function taskStatus(t: PoolTask): Status {
   }
   if (!t.state) return t.own ? "working" : "idle";
   if (t.until) return "planned";
-  const turn = statusOf({ state: t.state, exit: null });
+  const turn = statusOf(t.state);
   return t.pull?.state === "OPEN" && turn !== "working" && turn !== "needsYou" ? "inReview" : turn;
 }
 

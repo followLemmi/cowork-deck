@@ -174,7 +174,7 @@ impl Drop for Deck {
 pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>) {
     let heard = Arc::new(Recorder::default());
     let reporter_path = dir.join("cowork_report").to_string_lossy().into_owned();
-    let host = Host { listener_port: 0, reporter_path, task_bin_path: String::new() };
+    let host = Host { listener_port: 0, reporter_path };
     let core = Arc::new(Core::new(dir.to_path_buf(), heard.clone(), host));
     let all = Conversations::over(Shared {
         core,
@@ -425,11 +425,12 @@ async fn a_session_of_the_terminal_window_goes_on_here() {
     };
     let none = serde_json::json!({});
     store(&|s| {
-        s.save_layout("main", &[
+        let all = [
             entry("one", serde_json::json!({ "resumeId": "sid0" })), entry("gone", none.clone()),
             entry("other", serde_json::json!({ "cliKind": "codex" })), entry("moved", serde_json::json!({ "cwd": "/no/such", "userName": "Mine" })),
-        ]).unwrap();
-        s.save_layout("second", &[entry("elsewhere", none.clone())]).unwrap();
+            entry("elsewhere", serde_json::json!({ "owner": "second" })),
+        ];
+        std::fs::write(s.dir.join("sessions.json"), serde_json::to_string(&all).unwrap()).unwrap();
         let said = |role: &str, text: &str| serde_json::json!({ "type": role, "message": { "role": role, "content": text } }).to_string();
         let log = [said("user", "This session is being continued from a previous conversation that ran out of context."), said("user", "Почему **так**?"), said("assistant", "Because."), r#"{"type":"ai-title","aiTitle":"Why it is so"}"#.into()].join("\n");
         for id in ["sid0", "other", "moved", "elsewhere"] {

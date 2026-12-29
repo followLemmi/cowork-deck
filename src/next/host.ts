@@ -92,10 +92,17 @@ export interface Host {
   phone?: PhoneSide;
 }
 
+/** What the core says of GitHub in a word, somewhere in the message. */
+const MARKS: [mark: string, says: string][] = [
+  ["no-account", "gh is not signed in where this project is from. Run gh auth login in a terminal."],
+  ["no-auth", "GitHub no longer accepts this project's account. Sign in again with gh auth login in a terminal."],
+  ["gh-not-found", "GitHub is reached with its own tool, gh, which is not on this machine."],
+];
+
 /** The text of whatever was thrown: one of the two above, or a defect. */
 export function messageOf(why: unknown): string {
-  if (typeof why === "object" && why !== null && "message" in why) return String(why.message);
-  return String(why);
+  const said = typeof why === "object" && why !== null && "message" in why ? String(why.message) : String(why);
+  return MARKS.find(([mark]) => said.includes(mark))?.[1] ?? said;
 }
 
 /** The `code` of a {@link CallFailed}, or null for anything else. */

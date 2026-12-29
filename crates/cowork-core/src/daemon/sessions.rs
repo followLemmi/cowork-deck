@@ -16,7 +16,6 @@ const MAX_UNREAD: usize = 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
-    Agent,
     Command,
     Shell,
 }
@@ -27,11 +26,9 @@ pub enum Kind {
 pub struct Info {
     pub session: String,
     pub kind: Kind,
-    /// Where it was started. Where it works now is `session_cwds`.
+    /// Where it was started.
     pub cwd: String,
     pub workspace_id: Option<String>,
-    /// The scenario whose schedule started it, when nobody else did.
-    pub scheduled_skill_id: Option<String>,
     pub started_ms: i64,
     pub state: SessionState,
     /// How its process ended. A session stays listed after that, so that what it
@@ -46,7 +43,6 @@ impl Info {
             kind,
             cwd: cwd.to_string(),
             workspace_id: workspace_id.map(str::to_string),
-            scheduled_skill_id: None,
             started_ms: chrono::Utc::now().timestamp_millis(),
             state: SessionState::Idle,
             exit: None,
@@ -82,10 +78,6 @@ pub struct Starting<'a> {
     sessions: &'a Sessions,
     log: Arc<OutputLog>,
     session: String,
-    /// What was listed under this id before.
-    before: Option<Entry>,
-    /// Whether that one still runs, asked when the start has failed.
-    survived: &'a dyn Fn(&str) -> bool,
     done: bool,
 }
 
@@ -124,11 +116,8 @@ impl Sessions {
         idle
     }
 
-    /// List a session that is about to be started. `replace` says that one with this
-    /// id may be running and is to give way.
-    pub fn begin<'a>(
-        &'a self, info: Info, replace: bool, survived: &'a dyn Fn(&str) -> bool,
-    ) -> Result<(Starting<'a>, Writer), WireError> {
+    /// List a session that is about to be started.
+    pub fn begin(&self, info: Info) -> Result<(Starting<'_>, Writer), WireError> {
         let session = info.session.clone();
         // It names the output on the wire, where there is one byte for its length.
         if session.is_empty() || session.len() > u8::MAX as usize {
@@ -138,12 +127,12 @@ impl Sessions {
         if self.closed.load(Ordering::SeqCst) {
             return Err(WireError::new(Code::Failed, "this cowork-deckd is being replaced by a newer one"));
         }
-        if !replace && all.contains_key(&session) {
+        if all.contains_key(&session) {
             return Err(WireError::new(Code::Failed, format!("session {session} is already running")));
         }
         let log = Arc::new(OutputLog::default());
-        let before = all.insert(session.clone(), Entry { info, log: log.clone(), input: Default::default() });
-        Ok((Starting { sessions: self, log: log.clone(), session, before, survived, done: false }, Writer(log)))
+        all.insert(session.clone(), Entry { info, log: log.clone(), input: Default::default() });
+        Ok((Starting { sessions: self, log: log.clone(), session, done: false }, Writer(log)))
     }
 
     pub fn list(&self) -> Vec<Info> {
@@ -180,7 +169,7 @@ impl Sessions {
 }
 
 impl Starting<'_> {
-    /// It runs, and whatever was there before is over.
+    /// It runs.
     pub fn done(mut self) -> Arc<OutputLog> {
         self.done = true;
         self.log.clone()
@@ -194,14 +183,8 @@ impl Drop for Starting<'_> {
         }
         let mut all = self.sessions.all();
         // Somebody else may have started it again in the meantime.
-        if !all.get(&self.session).is_some_and(|e| Arc::ptr_eq(&e.log, &self.log)) {
-            return;
-        }
-        all.remove(&self.session);
-        if let Some(before) = self.before.take() {
-            if (self.survived)(&self.session) {
-                all.insert(self.session.clone(), before);
-            }
+        if all.get(&self.session).is_some_and(|e| Arc::ptr_eq(&e.log, &self.log)) {
+            all.remove(&self.session);
         }
     }
 }

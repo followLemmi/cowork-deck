@@ -10,7 +10,7 @@ import type { NoteOf } from "./notes";
 import type { Pool, PoolTask } from "./pool";
 import type { RunsOfSession } from "./Resources";
 import type { Changed } from "./changes";
-import type { FarOne, Issue, Limits, Listed, MachineState, Profile, Pull, Recipe, Rules, Standing, TalkOne, Task } from "./model";
+import type { FarOne, Issue, Limits, Listed, MachineState, Profile, Pull, Recipe, Reported, Rules, Standing, TalkOne, Task } from "./model";
 
 const MIN = 60_000;
 
@@ -348,6 +348,19 @@ const said = (): Letter[] => ([
   ["t1", "Take euros on the build server", BUSY, "Take payments in euros everywhere", "The endpoint is up. The load test starts once the certificate is renewed, which needs a person."],
 ] as const).map(([from, fromTitle, to, toTitle, text], i) => ({ id: `s${i}`, root: BUSY, from, fromTitle, to, toTitle, text, atMs: Date.now() - (20 - i * 7) * MIN }));
 
+/** Conversations with nothing in them to look at. */
+const started: [title: string, workspace: string | null, state: Reported, minutes: number][] = [
+  ["Stop retrying settled refunds", "relay", "working", 18],
+  ["Review the retry policy", "relay", "idle", 4],
+  ["Show refund status to support", "harbor", "waitingInput", 26],
+  ["Checkout page jumps on load", "harbor", "working", 3],
+  ["Flaky timer in CI", "harbor", "error", 64],
+  ["Import the old notes", "atlas", "done", 47],
+  ["Move invoices to the new ledger without losing the rounding rules we agreed on", "billing-api", "working", 190],
+  ["Обновить токены темы", "design-system", "done", 75],
+  ["Look through the logs", null, "idle", 1500],
+];
+
 export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false, elsewhere = false, pooled = false, spent = false) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
@@ -412,6 +425,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     ], { session: FAR.id, parent: LEAD.session, parentOn: HERE, spent: 212_000, state: "working", busy: true, activity: "thinking" });
   }
   if (!empty) {
+    started.forEach(([title, workspace, state, minutes], i) => add(title, workspace, minutes, [{ kind: "person", text: title }], { session: `s${i}`, state, busy: state === "working" || state === "waitingInput" }));
     add("Read the refund again before each attempt", "relay", 20, MADE, { task: addTask("Read the refund again before each attempt", "relay", 20, "fix-refund-retry", 2, 1) });
     add("Round invoices the way the ledger does", "billing-api", 4000, [{ kind: "person", text: "Round invoices the way the ledger does" }, { kind: "text", text: "It is merged." }],
       { task: addTask("Round invoices the way the ledger does", "billing-api", 4000, "ledger-rounding", 4, 0, { doneMs: Date.now() - 900 * MIN }) });

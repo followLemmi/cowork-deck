@@ -69,7 +69,7 @@ impl Drop for Deck {
 async fn deck(way: In) -> Deck {
     let dir = tempfile::tempdir().unwrap();
     let (ear, _due) = Ear::new();
-    let host = Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() };
+    let host = Host { listener_port: 0, reporter_path: String::new() };
     let core = Arc::new(Core::new(dir.path().to_path_buf(), ear.clone(), host));
     let daemon = Daemon::new(core, ear, true);
     tokio::spawn(daemon.clone().serve(listen(dir.path()).unwrap()));
@@ -316,18 +316,11 @@ async fn a_start_that_fails_changes_nothing(deck: Deck) {
     c.call("write_session", json!({ "session": "s", "data": "on\n" })).await.unwrap();
     until(&mut heard, "got-on").await;
 
-    // An agent with nowhere to run, in place of one that is running.
-    let req = json!({ "req": {
-        "session": "s", "cwd": "", "cols": 80, "rows": 24, "resume": false, "replace": true,
-        "workspaceId": null, "initialPrompt": null, "taskId": null, "scenario": null,
-    } });
-    let refused = c.call("start_session", req.clone()).await.unwrap_err();
-    assert!(refused.to_string().starts_with("no-local-path"), "{refused}");
-    assert_eq!(listed(&c, "s").await["kind"], "command", "what was there is still there");
-
-    let mut fresh = req;
-    fresh["req"]["session"] = json!("fresh");
-    assert!(c.call("start_session", fresh).await.is_err());
+    // One whose process could not be started is not left in the list.
+    let sh = ["-c".to_string(), "read x".to_string()];
+    deck.daemon.core.pty.spawn("fresh", "sh", &sh, "/tmp", 80, 24, &[], |_| {}, |_| {}).unwrap();
+    let fresh = json!({ "session": "fresh", "cwd": "/tmp", "command": "echo", "cols": 80, "rows": 24 });
+    assert!(c.call("start_command_session", fresh).await.is_err());
     assert_eq!(listed(&c, "fresh").await, Value::Null);
 }
 
@@ -551,7 +544,8 @@ async fn a_daemon_asks_another_for_the_sake_of_its_sessions_and_is_no_client_of_
     let ticket = ticket["ticket"].as_str().unwrap().parse().unwrap();
     let machine = ours.pair_with_at(&ticket, theirs.addr().unwrap()).await.unwrap();
     let folder = server.dir.path().to_string_lossy().into_owned();
-    here.call("save_workspace", json!({ "ws": { "id": "b", "name": "Bank", "path": folder, "color": "#fff" } })).await.unwrap();
+    let bank = json!({ "id": "b", "name": "Bank", "path": folder, "color": "#fff" });
+    server.daemon.core.save_workspace(serde_json::from_value(bank).unwrap()).unwrap();
     drop(here);
     soon("the last client to go", async { while !server.daemon.ear.hub.nobody() { tokio::time::sleep(Duration::from_millis(20)).await } }).await;
 

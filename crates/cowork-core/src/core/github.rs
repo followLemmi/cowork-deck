@@ -4,7 +4,6 @@ use super::Core;
 use crate::gh;
 use crate::hub::{self, Hub};
 use crate::model::WorkspaceGithub;
-use serde::Serialize;
 
 /// Cap on one page of pull requests. Named rather than inlined because the
 /// frontend prints "showing N of M" against it: a silently truncated list reads
@@ -234,17 +233,12 @@ const GH_EXIT_AUTH: i32 = 4;
 /// fact that always exists, is the fallback.
 ///
 /// Exit 4 is `gh`'s "authentication required", and `no-account` is appended so
-/// `unavailableFrom` (`src/issues.ts:124`) resolves it to a screen that says what
-/// to do about it. The nearest of the three states rather than an exact one: it
-/// covers a workspace with no account bound, and this is a bound account whose
-/// credentials `gh` will not accept — but "Bind an account" is the right action
-/// for both, and the alternative is an unrecognised error.
+/// `messageOf` (`src/next/host.ts`) turns it into a sentence. It is not `no-account`:
+/// the workspace has an account, and `gh` will not accept what it holds for it (#150).
 ///
-/// **stderr is kept verbatim and the marker is appended, never substituted:**
-/// `unavailableFrom` matches with `includes`, which survives an added prefix or
-/// suffix but not a replaced body. The marker is bare for the same reason — it is
-/// a contract with that table, and prose around it invites a rewording that
-/// breaks the match.
+/// **stderr is kept verbatim and the marker is appended, never substituted:** the
+/// page matches with `includes`. The marker is bare for the same reason, since prose
+/// around it invites a rewording that breaks the match.
 ///
 /// Redaction happens here rather than at the two call sites, because this is the
 /// only place a failed `gh` becomes a message and therefore the only place that
@@ -258,7 +252,7 @@ fn gh_failure(code: Option<i32>, stderr: &str) -> String {
         (true, None) => "gh was killed before it could write an error".to_string(),
     };
     if code == Some(GH_EXIT_AUTH) {
-        msg.push_str(" (no-account)");
+        msg.push_str(" (no-auth)");
     }
     msg
 }
@@ -433,11 +427,6 @@ impl Core {
         gh::status().accounts.into_iter().find(|a| a.host == site && a.state == "success").map(|a| hub::account_id(&a.host, &a.login))
     }
 
-    /// An issue with its text and its links, by an account of whichever tracker.
-    pub fn opened(&self, account: &str, key: &str) -> Result<crate::jira::board::Opened, String> {
-        if hub::is_hub(account) { self.hub(account)?.open_issue(key) } else { self.jira.open_issue(account, key) }
-    }
-
     pub fn comment(&self, account: &str, key: &str, text: &str) -> Result<(), String> {
         if hub::is_hub(account) { self.hub(account)?.comment(key, text) } else { self.jira.comment(account, key, text) }.map(|_| ())
     }
@@ -487,35 +476,6 @@ impl Core {
         let (site, key) = url.strip_prefix("https://")?.split_once("/browse/")?;
         Some((site.to_string(), crate::jira::board::key(key).ok()?))
     }
-
-}
-
-/// Split `gh api --include` output into the remaining GraphQL budget and the
-/// body. The budget is the proactive rate-limit signal of decision 9: the
-/// refusal's own text is unverified, so nothing matches on it.
-fn split_gh_response(out: &str) -> (Option<u64>, &str) {
-    let (head, body) = match out.split_once("\r\n\r\n") {
-        Some(p) => p,
-        None => match out.split_once("\n\n") {
-            Some(p) => p,
-            // No header block: the call was made without `--include`, or gh
-            // changed. The body is all of it, and there is no signal — which is
-            // `None`, never `0`: zero means exhausted and would raise the
-            // banner on every tick.
-            None => return (None, out),
-        },
-    };
-    let remaining = head.lines().find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.trim().eq_ignore_ascii_case("x-ratelimit-remaining").then(|| v.trim().parse().ok())?
-    });
-    (remaining, body)
-}
-
-pub fn issue_totals_argv_with_headers(repo: &str) -> Vec<String> {
-    let mut argv = crate::tasks::gh_issues::issue_totals_argv(repo);
-    argv.push("--include".into());
-    argv
 }
 
 /// `owner/name` and the default branch for a workspace, resolved once and
@@ -548,32 +508,6 @@ impl Core {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         run_gh_with_deadline(self, workspace_id, &args, std::time::Duration::from_secs(30))
     }
-
-    /// How many issues the repository has, in both states. One GraphQL point, and
-    /// the frontend only calls it when the open page came back full — a shorter page
-    /// *is* the total.
-    pub fn issue_totals(&self, workspace_id: String) -> Result<IssueTotalsView, String> {
-        let ws = self.store().workspaces().into_iter().find(|w| w.id == workspace_id);
-        let named = ws.as_ref().and_then(super::tracker::tracker_kind).and_then(|k| match k {
-            super::tracker::TrackerKind::GitHub { repo } => repo,
-            super::tracker::TrackerKind::Fs { .. } | super::tracker::TrackerKind::Jira(_) => None,
-        });
-        let repo = super::tracker::issue_repo_for(self, &workspace_id, named.as_ref())?;
-        let out = run_gh_for_workspace(self, &workspace_id, &issue_totals_argv_with_headers(&repo))?;
-        let (remaining, body) = split_gh_response(&out);
-        let t = crate::tasks::gh_issues::parse_issue_totals(body)?;
-        Ok(IssueTotalsView { open: t.open, closed: t.closed, rate_remaining: remaining })
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IssueTotalsView {
-    pub open: u64,
-    pub closed: u64,
-    /// GraphQL points left this hour, from the response headers. `None` when the
-    /// headers said nothing — never `0`, which means exhausted.
-    pub rate_remaining: Option<u64>,
 }
 
 impl Core {
@@ -724,11 +658,6 @@ impl Core {
         let args: Vec<String> = vec!["pr".into(), "close".into(), number.to_string()];
         run_gh_for_workspace(self, &workspace_id, &args).map(|_| ())
     }
-
-    pub fn pr_reopen(&self, workspace_id: String, number: u64) -> Result<(), String> {
-        let args: Vec<String> = vec!["pr".into(), "reopen".into(), number.to_string()];
-        run_gh_for_workspace(self, &workspace_id, &args).map(|_| ())
-    }
 }
 
 #[cfg(test)]
@@ -778,11 +707,10 @@ mod tests {
         }
     }
 
-    /// stderr survives verbatim, because that is what the frontend matches on:
-    /// `unavailableFrom` (`src/issues.ts:124`) uses `includes`, which survives an
-    /// added prefix or suffix but not a replaced body.
+    /// stderr survives verbatim, because that is what the page matches on
+    /// and what a person is shown.
     #[test]
-    fn stderr_is_kept_verbatim_so_the_frontends_markers_still_match() {
+    fn stderr_is_kept_verbatim_so_the_pages_markers_still_match() {
         for said in [
             "gh: no git remotes found",
             "fatal: not a git repository (or any of the parent directories): .git",
@@ -793,20 +721,18 @@ mod tests {
         }
     }
 
-    /// Exit 4 is `gh`'s own "authentication required", and it is the signal
-    /// `src/issues.ts` wanted and could not have while the status was dropped
-    /// here. The marker is appended, never substituted, so a stderr that names
+    /// Exit 4 is `gh`'s own "authentication required". The marker is appended, never substituted, so a stderr that names
     /// something the table also knows is still readable.
     #[test]
-    fn exit_four_is_reported_as_the_no_account_state() {
+    fn exit_four_is_an_account_that_is_signed_in_no_longer() {
         let msg = gh_failure(Some(4), "gh: To get started with GitHub CLI, please run: gh auth login");
-        assert!(msg.contains("no-account"), "{msg}");
+        assert!(msg.contains("no-auth") && !msg.contains("no-account"), "{msg}");
         assert!(msg.contains("gh auth login"), "the cause is still in it: {msg}");
         // And only exit 4: every other status stays an ordinary error, which
         // keeps the last good list on screen beside it.
         for code in [Some(1), Some(2), Some(3), Some(128), None] {
             let msg = gh_failure(code, "something else went wrong");
-            assert!(!msg.contains("no-account"), "{code:?} claimed an auth failure: {msg}");
+            assert!(!msg.contains("no-auth"), "{code:?} claimed an auth failure: {msg}");
         }
     }
 
@@ -922,43 +848,5 @@ mod tests {
     #[test]
     fn an_unknown_strategy_is_rejected() {
         assert!(merge_strategy_flag("cherry-pick").is_none());
-    }
-
-    /// `gh api --include` prints the response headers, a blank line, then the
-    /// body. The remaining budget is read from the headers and the body is
-    /// handed on untouched — a parser that fed the whole thing to serde would
-    /// report a perfectly good response as unreadable JSON.
-    #[test]
-    fn headers_and_body_are_split_and_the_budget_is_read() {
-        let out = "HTTP/2.0 200 OK\r\nX-Ratelimit-Resource: graphql\r\n\
-                   X-Ratelimit-Remaining: 4873\r\n\r\n{\"data\":{}}";
-        let (remaining, body) = split_gh_response(out);
-        assert_eq!(remaining, Some(4873));
-        assert_eq!(body.trim(), "{\"data\":{}}");
-    }
-
-    /// Header names are case-insensitive on the wire and gh does not normalise
-    /// them; a match on one exact spelling would read as "no signal" forever.
-    #[test]
-    fn the_budget_header_is_matched_case_insensitively() {
-        let (remaining, _) = split_gh_response("x-ratelimit-remaining: 12\n\n{}");
-        assert_eq!(remaining, Some(12));
-    }
-
-    /// No headers at all — an older gh, or a call made without `--include`. The
-    /// body must survive and the signal must simply be absent, never zero: zero
-    /// means "exhausted" and would raise the banner on every tick.
-    #[test]
-    fn a_response_without_headers_keeps_its_body_and_reports_no_budget() {
-        let (remaining, body) = split_gh_response("{\"data\":{}}");
-        assert_eq!(remaining, None);
-        assert_eq!(body, "{\"data\":{}}");
-    }
-
-    #[test]
-    fn the_totals_call_asks_for_headers() {
-        let argv = issue_totals_argv_with_headers("o/n");
-        assert!(argv.iter().any(|a| a == "--include"), "the budget comes from the headers");
-        assert!(argv.iter().any(|a| a.starts_with("query=")));
     }
 }

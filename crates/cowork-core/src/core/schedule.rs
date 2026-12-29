@@ -1,49 +1,13 @@
 //! What the schedules owe, what their runs left behind, and who may be told.
 
 use super::Core;
-use serde::Serialize;
 
-/// The outcome of a fire whose session was launched and did not start.
 /// The outcome of one that was held back because little is left of the model's limits.
 pub const LOW: &str = "low";
 /// The outcome of one whose session did not begin.
 pub const FAILED_TO_START: &str = "failed-to-start";
 
-/// Runtime schedule state for the UI. The backend owns this file; without a
-/// way to read it the frontend could only guess whether a schedule had ever
-/// run, and "last run" had nowhere to come from.
-#[derive(Serialize)]
-pub struct ScheduleView {
-    #[serde(flatten)]
-    run: crate::model::ScheduleRun,
-    /// Next firing time, computed by the side that actually fires. The
-    /// frontend had its own copy of this arithmetic; two implementations of
-    /// the same rule drift apart silently, with nothing to compare them by.
-    #[serde(rename = "nextRunMs")]
-    next_run_ms: Option<i64>,
-}
-
 impl Core {
-    pub fn load_schedule_state(&self) -> std::collections::HashMap<String, ScheduleView> {
-        let store = self.store();
-        let runs = store.schedule_state();
-        let skills = store.skills();
-        let now = chrono::Local::now().naive_local();
-        runs.into_iter()
-            .map(|(id, run)| {
-                let next = skills
-                    .iter()
-                    .find(|s| s.id == id)
-                    .and_then(|s| s.schedule.as_ref())
-                    .filter(|sch| sch.enabled)
-                    .map(|sch| crate::scheduler::to_epoch_ms(
-                        crate::scheduler::next_occurrence(&sch.preset, now),
-                    ));
-                (id, ScheduleView { run, next_run_ms: next })
-            })
-            .collect()
-    }
-
     /// Report what a `schedule://fire` actually produced. The loop records only
     /// that it made an attempt; this is what lets `lastRun` mean "a session really
     /// started" instead of "an event was emitted into the void".

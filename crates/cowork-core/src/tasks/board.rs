@@ -8,8 +8,7 @@ fn board_v1() -> u8 { 1 }
 fn is_false(b: &bool) -> bool { !*b }
 
 /// A step id and a kind id are both strings and both travel through the same
-/// functions — `cowork_task status <id> <step>`, the drag handler, the modal's
-/// two selects. Newtypes so swapping them is a compile error rather than a card
+/// functions. Newtypes so swapping them is a compile error rather than a card
 /// written into the wrong field.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -30,11 +29,11 @@ impl KindId {
 pub struct Step {
     pub id: StepId,
     pub label: String,
-    /// The target of ✓ and of `cowork_task done`, and "closed" for the sidebar
-    /// counts. More than one is legal; the first in order is what ✓ writes.
+    /// Where a finished card is. More than one is legal; the first in order is where
+    /// one is sent.
     #[serde(default, skip_serializing_if = "is_false")]
     pub terminal: bool,
-    /// Where ▶ moves a card when it launches a session. At most one.
+    /// Where a card moves when an agent takes it. At most one.
     #[serde(default, skip_serializing_if = "is_false")]
     pub working: bool,
 }
@@ -151,7 +150,7 @@ impl BoardConfig {
         Ok(())
     }
 
-    /// Where ✓ and `cowork_task done` send a card. Never panics on a validated
+    /// Where a finished card is sent. Never panics on a validated
     /// config: `validate` refuses one with no terminal step, and every
     /// `BoardConfig` in the program comes through `parse` or `default_config`.
     pub fn first_terminal(&self) -> &StepId {
@@ -177,10 +176,6 @@ impl BoardConfig {
 
     pub fn is_terminal(&self, id: &StepId) -> bool {
         self.steps.iter().any(|s| &s.id == id && s.terminal)
-    }
-
-    pub fn working_step(&self) -> Option<&StepId> {
-        self.steps.iter().find(|s| s.working).map(|s| &s.id)
     }
 
     pub fn has_step(&self, id: &StepId) -> bool {
@@ -209,55 +204,32 @@ pub fn parse(text: &str) -> Result<BoardConfig, BoardConfigError> {
 use crate::tasks::model::TaskError;
 use std::path::Path;
 
-/// A configuration and, when the file on disk could not be used, the reason.
-/// Both together: the board must draw either way, and the person must be told.
-pub struct Loaded {
-    pub config: BoardConfig,
-    pub error: Option<String>,
-}
-
-fn fallback(reason: String) -> Loaded {
-    Loaded { config: BoardConfig::default_config(), error: Some(reason) }
+fn fallback(reason: String) -> BoardConfig {
+    eprintln!("warning: {reason}; the ordinary steps are used");
+    BoardConfig::default_config()
 }
 
 /// Read the project's configuration, writing the default when there is none.
 ///
-/// A file that cannot be used is never rewritten: the default is returned with
-/// the reason attached, and the bytes on disk stay as they are so the person can
-/// fix their own typo.
-pub fn load_or_create(root: &Path) -> Loaded {
+/// A file that cannot be used is never rewritten: the default is used, and the bytes
+/// on disk stay as they are so the person can fix their own typo.
+pub fn load_or_create(root: &Path) -> BoardConfig {
     let path = root.join(BOARD_FILE);
     match std::fs::read_to_string(&path) {
-        Ok(text) => match parse(&text) {
-            Ok(config) => Loaded { config, error: None },
-            Err(e) => fallback(format!("{}: {e}", BOARD_FILE)),
-        },
+        Ok(text) => parse(&text).unwrap_or_else(|e| fallback(format!("{}: {e}", path.display()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let config = BoardConfig::default_config();
-            match save(root, &config) {
-                Ok(()) => Loaded { config, error: None },
-                Err(e) => fallback(format!("could not create {}: {e}", BOARD_FILE)),
-            }
+            save(root, &config)
+                .map(|()| config)
+                .unwrap_or_else(|e| fallback(format!("could not create {}: {e}", path.display())))
         }
-        Err(e) => fallback(format!("could not read {}: {e}", BOARD_FILE)),
+        Err(e) => fallback(format!("could not read {}: {e}", path.display())),
     }
 }
 
 pub fn save(root: &Path, cfg: &BoardConfig) -> Result<(), TaskError> {
     let text = serde_json::to_string_pretty(cfg).map_err(|e| TaskError::Io(e.to_string()))?;
     std::fs::write(root.join(BOARD_FILE), text + "\n").map_err(|e| TaskError::Io(e.to_string()))
-}
-
-/// Carry a configuration to a root that has none. Best effort by design: it runs
-/// during a card migration, and a migration that moved every card must not be
-/// reported as failed because a configuration copy did not land.
-pub fn copy_if_absent(from: &Path, to: &Path) {
-    let src = from.join(BOARD_FILE);
-    let dst = to.join(BOARD_FILE);
-    if dst.exists() || !src.exists() {
-        return;
-    }
-    let _ = std::fs::copy(&src, &dst);
 }
 
 #[cfg(test)]
@@ -285,19 +257,18 @@ mod tests {
     }
 
     #[test]
-    fn reports_the_terminal_and_working_steps() {
+    fn reports_the_terminal_step() {
         let c = parse(GOOD).unwrap();
         assert_eq!(c.first_terminal().as_str(), "done");
-        assert_eq!(c.working_step().map(StepId::as_str), Some("doing"));
         assert!(c.is_terminal(&StepId("done".into())));
         assert!(!c.is_terminal(&StepId("todo".into())));
     }
 
     #[test]
-    fn a_config_without_a_working_step_is_valid_and_reports_none() {
+    fn a_config_without_a_working_step_is_valid() {
         let text = r#"{"steps":[{"id":"a","label":"A","terminal":true}],
                        "kinds":[{"id":"k","label":"K"}]}"#;
-        assert_eq!(parse(text).unwrap().working_step(), None);
+        assert!(parse(text).is_ok());
     }
 
     #[test]
@@ -336,7 +307,6 @@ mod tests {
         c.validate().expect("the default must be valid");
         assert_eq!(c.step_ids(), vec!["open", "done"]);
         assert_eq!(c.first_terminal().as_str(), "done");
-        assert_eq!(c.working_step(), None);
         let kinds: Vec<&str> = c.kinds.iter().map(|k| k.id.as_str()).collect();
         assert_eq!(kinds, vec!["bug", "task", "idea"]);
     }
@@ -439,8 +409,7 @@ mod tests {
     fn creates_the_default_when_the_file_is_absent() {
         let dir = tempfile::tempdir().unwrap();
         let loaded = load_or_create(dir.path());
-        assert!(loaded.error.is_none());
-        assert_eq!(loaded.config.step_ids(), vec!["open", "done"]);
+        assert_eq!(loaded.step_ids(), vec!["open", "done"]);
         let on_disk = std::fs::read_to_string(dir.path().join(BOARD_FILE)).expect("written");
         assert_eq!(parse(&on_disk).unwrap().step_ids(), vec!["open", "done"]);
     }
@@ -452,21 +421,18 @@ mod tests {
         std::fs::write(&path, GOOD).unwrap();
         let before = std::fs::read(&path).unwrap();
         let loaded = load_or_create(dir.path());
-        assert!(loaded.error.is_none());
-        assert_eq!(loaded.config.step_ids(), vec!["todo", "doing", "done"]);
+        assert_eq!(loaded.step_ids(), vec!["todo", "doing", "done"]);
         assert_eq!(std::fs::read(&path).unwrap(), before, "an existing file is not rewritten");
     }
 
     #[test]
-    fn a_broken_file_yields_the_default_plus_an_error_and_is_left_alone() {
+    fn a_broken_file_yields_the_default_and_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(BOARD_FILE);
         std::fs::write(&path, "{ \"steps\": [ oops").unwrap();
         let before = std::fs::read(&path).unwrap();
         let loaded = load_or_create(dir.path());
-        assert_eq!(loaded.config.step_ids(), vec!["open", "done"]);
-        let msg = loaded.error.expect("the person has to see why");
-        assert!(msg.contains("board.json"), "{msg}");
+        assert_eq!(loaded.step_ids(), vec!["open", "done"]);
         // Overwriting would erase the typo together with what they meant to write.
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
@@ -479,16 +445,14 @@ mod tests {
         std::fs::write(&path, r#"{"steps":[{"id":"a","label":"A"}],"kinds":[{"id":"k","label":"K"}]}"#).unwrap();
         let before = std::fs::read(&path).unwrap();
         let loaded = load_or_create(dir.path());
-        assert_eq!(loaded.config.step_ids(), vec!["open", "done"]);
-        assert!(loaded.error.unwrap().contains("terminal"));
+        assert_eq!(loaded.step_ids(), vec!["open", "done"]);
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]
-    fn an_unreachable_root_reports_an_error_rather_than_panicking() {
+    fn an_unreachable_root_yields_the_default() {
         let loaded = load_or_create(std::path::Path::new("/definitely/not/here"));
-        assert_eq!(loaded.config.step_ids(), vec!["open", "done"]);
-        assert!(loaded.error.is_some());
+        assert_eq!(loaded.step_ids(), vec!["open", "done"]);
     }
 
     #[test]
@@ -496,37 +460,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = parse(GOOD).unwrap();
         save(dir.path(), &cfg).expect("saved");
-        assert_eq!(load_or_create(dir.path()).config.step_ids(), vec!["todo", "doing", "done"]);
-    }
-
-    #[test]
-    fn copy_if_absent_carries_the_configuration_to_a_new_root() {
-        let from = tempfile::tempdir().unwrap();
-        let to = tempfile::tempdir().unwrap();
-        std::fs::write(from.path().join(BOARD_FILE), GOOD).unwrap();
-        copy_if_absent(from.path(), to.path());
-        // Without this the destination would fall back to open/done and every
-        // migrated card would land in the unknown-step column.
-        assert_eq!(load_or_create(to.path()).config.step_ids(), vec!["todo", "doing", "done"]);
-    }
-
-    #[test]
-    fn copy_if_absent_does_not_overwrite_a_destination_that_has_one() {
-        let from = tempfile::tempdir().unwrap();
-        let to = tempfile::tempdir().unwrap();
-        std::fs::write(from.path().join(BOARD_FILE), GOOD).unwrap();
-        let mine = r#"{"steps":[{"id":"mine","label":"Mine","terminal":true}],
-                       "kinds":[{"id":"k","label":"K"}]}"#;
-        std::fs::write(to.path().join(BOARD_FILE), mine).unwrap();
-        copy_if_absent(from.path(), to.path());
-        assert_eq!(load_or_create(to.path()).config.step_ids(), vec!["mine"]);
-    }
-
-    #[test]
-    fn copy_if_absent_is_silent_when_the_source_has_none() {
-        let from = tempfile::tempdir().unwrap();
-        let to = tempfile::tempdir().unwrap();
-        copy_if_absent(from.path(), to.path());
-        assert!(!to.path().join(BOARD_FILE).exists());
+        assert_eq!(load_or_create(dir.path()).step_ids(), vec!["todo", "doing", "done"]);
     }
 }

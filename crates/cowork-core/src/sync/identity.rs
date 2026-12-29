@@ -38,7 +38,6 @@
 
 use crate::model::{Workspace, WorkspaceRepo};
 use crate::sync::git;
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------- resolving
@@ -121,125 +120,6 @@ pub fn repo_url(w: &Workspace) -> Option<&str> {
 }
 
 // ---------------------------------------------------------------- the ledger
-
-/// Where the answers live, inside the sync root so they reach the other machine.
-pub fn ledger_path(root: &Path) -> PathBuf {
-    root.join("identity.json")
-}
-
-/// One record folded into another, and the direction it went.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Merge {
-    /// The id that stops being a workspace.
-    pub from: String,
-    /// The id that keeps being one.
-    pub into: String,
-    /// When the answer was given, epoch seconds. Kept for the history screen
-    /// this does not have yet, and because a bare pair of ids is unreadable in
-    /// six months.
-    #[serde(default)]
-    pub at: i64,
-}
-
-/// Two records somebody has said are *not* the same project.
-///
-/// Stored with the ids sorted, so the pair is one fact rather than two — a
-/// question raised from the other direction on the other machine has to find it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Distinct {
-    pub a: String,
-    pub b: String,
-}
-
-/// Every identity decision anyone has made about these records.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ledger {
-    /// Storage format. Present from the first write so a later shape has
-    /// something to branch on.
-    #[serde(rename = "v", default = "ledger_v1")]
-    pub version: u8,
-    #[serde(default)]
-    pub merges: Vec<Merge>,
-    #[serde(default)]
-    pub distinct: Vec<Distinct>,
-}
-
-fn ledger_v1() -> u8 {
-    1
-}
-
-pub const LEDGER_VERSION: u8 = 1;
-
-impl Ledger {
-    /// Read it, treating anything unreadable as empty.
-    ///
-    /// Quiet on purpose, and this is the one file where that is not the usual
-    /// laziness: the cost of misreading it as empty is a duplicate question
-    /// asked twice, and the cost of failing the pull instead is a machine that
-    /// stops syncing over a file it can rewrite.
-    pub fn load(root: &Path) -> Ledger {
-        std::fs::read_to_string(ledger_path(root))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    pub fn save(&self, root: &Path) -> std::io::Result<()> {
-        std::fs::write(ledger_path(root), serde_json::to_string_pretty(self)? + "\n")
-    }
-
-    /// The id this one has become, following the chain to its end.
-    ///
-    /// Chains happen: merge B into A, then somebody on the other machine merges
-    /// C into B. Bounded by the number of merges rather than trusting the data
-    /// to be acyclic — this file is edited by two machines and resolved by git,
-    /// and a cycle would otherwise be an app that hangs on the next pull.
-    pub fn canonical(&self, id: &str) -> String {
-        let mut cur = id.to_string();
-        for _ in 0..=self.merges.len() {
-            match self.merges.iter().find(|m| m.from == cur) {
-                Some(m) => cur = m.into.clone(),
-                None => return cur,
-            }
-        }
-        id.to_string()
-    }
-
-    /// Whether somebody has already said these two are different projects.
-    pub fn is_distinct(&self, a: &str, b: &str) -> bool {
-        let (x, y) = sorted(a, b);
-        self.distinct.iter().any(|d| d.a == x && d.b == y)
-    }
-
-    /// Record that `from` is the same project as `into`.
-    ///
-    /// A no-op when the answer is already known, so answering twice — or pulling
-    /// an answer this machine gave before — does not grow the file.
-    pub fn record_merge(&mut self, from: &str, into: &str, at: i64) {
-        if from == into || self.merges.iter().any(|m| m.from == from) {
-            return;
-        }
-        self.merges.push(Merge { from: from.into(), into: into.into(), at });
-    }
-
-    /// Record that these two are not the same project, which is what stops the
-    /// question coming back on every tick.
-    pub fn record_distinct(&mut self, a: &str, b: &str) {
-        if a == b || self.is_distinct(a, b) {
-            return;
-        }
-        let (x, y) = sorted(a, b);
-        self.distinct.push(Distinct { a: x, b: y });
-    }
-}
-
-fn sorted(a: &str, b: &str) -> (String, String) {
-    if a <= b {
-        (a.to_string(), b.to_string())
-    } else {
-        (b.to_string(), a.to_string())
-    }
-}
 
 // ---------------------------------------------------------------- applying
 
@@ -634,62 +514,6 @@ mod tests {
         items[0].path = elsewhere.to_str().unwrap().into();
         assert!(refresh(&mut items), "the old answer described the old folder");
         assert_eq!(items[0].repo.as_ref().unwrap().from, elsewhere.to_str().unwrap());
-    }
-
-    #[test]
-    fn the_ledger_round_trips_and_an_unreadable_one_is_empty() {
-        let r = root("ledger");
-        let mut l = Ledger { version: LEDGER_VERSION, ..Default::default() };
-        l.record_merge("ws-b", "ws-a", 1_756_000_000);
-        l.record_distinct("ws-d", "ws-c");
-        l.save(&r).unwrap();
-
-        let back = Ledger::load(&r);
-        assert_eq!(back, l);
-        assert_eq!(back.distinct[0], Distinct { a: "ws-c".into(), b: "ws-d".into() }, "sorted");
-
-        fs::write(ledger_path(&r), "{ not json").unwrap();
-        assert_eq!(Ledger::load(&r), Ledger::default());
-        assert_eq!(Ledger::load(Path::new("/nonexistent")), Ledger::default());
-    }
-
-    #[test]
-    fn the_same_answer_twice_is_one_record() {
-        let mut l = Ledger::default();
-        l.record_merge("ws-b", "ws-a", 1);
-        l.record_merge("ws-b", "ws-a", 2);
-        l.record_distinct("ws-c", "ws-d");
-        l.record_distinct("ws-d", "ws-c");
-        assert_eq!(l.merges.len(), 1);
-        assert_eq!(l.distinct.len(), 1);
-        assert!(l.is_distinct("ws-c", "ws-d") && l.is_distinct("ws-d", "ws-c"));
-    }
-
-    /// Merge B into A here, C into B there, and both machines have to agree
-    /// where C ended up.
-    #[test]
-    fn a_chain_of_merges_resolves_to_its_end() {
-        let mut l = Ledger::default();
-        l.record_merge("ws-b", "ws-a", 1);
-        l.record_merge("ws-c", "ws-b", 2);
-        assert_eq!(l.canonical("ws-c"), "ws-a");
-        assert_eq!(l.canonical("ws-a"), "ws-a");
-        assert_eq!(l.canonical("ws-unknown"), "ws-unknown");
-    }
-
-    /// Two machines editing one file, resolved by git, can produce a cycle no
-    /// person ever asked for. It must not be an app that hangs on the next pull.
-    #[test]
-    fn a_cycle_terminates_instead_of_hanging() {
-        let l = Ledger {
-            version: 1,
-            merges: vec![
-                Merge { from: "a".into(), into: "b".into(), at: 0 },
-                Merge { from: "b".into(), into: "a".into(), at: 0 },
-            ],
-            distinct: Vec::new(),
-        };
-        assert_eq!(l.canonical("a"), "a", "and says so by answering with the id it was given");
     }
 
     #[test]

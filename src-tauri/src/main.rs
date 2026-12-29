@@ -96,7 +96,6 @@ impl From<Failed> for NotAttached {
             Failed::Refused(_) => "refused",
             Failed::InUse => "inUse",
             Failed::DidNotStart(_) => "didNotStart",
-            Failed::Unreachable(_) => "unreachable",
         };
         NotAttached { kind, message: why.to_string() }
     }
@@ -118,7 +117,7 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
         return Ok(Attached { core: found.core, outdated: found.outdated });
     };
 
-    let unreachable = |why: String| NotAttached::from(Failed::Unreachable(why));
+    let unreachable = |why: String| NotAttached { kind: "unreachable", message: format!("The machine could not be reached: {why}") };
     let host: peer::EndpointId = machine.parse().map_err(|_| unreachable(format!("`{machine}` is not a machine's id")))?;
     let caller = deck.caller(&app).await.map_err(unreachable)?;
     let peer::Reached { link, client, arrivals, core } = caller.attach(host, &Hello::client(cowork_core::version())).await

@@ -96,9 +96,9 @@ export function Overview({ projects, sessions: all, abroad = [], machine, deck, 
                 <button type="button" className="line" onClick={() => { const a = away.get(s.id); if (a) a.open(); else go({ at: "session", id: s.id }); }}>
                   <Mark status={status} label={false} />
                   <span className="name cut">{s.title}</span>
-                  {(s.scheduled || s.automation) && <span className="dim" title={s.automation ? "A run of an automation" : "Started by its schedule"}><Icon name="clock" /></span>}
+                  {s.automation && <span className="dim" title="A run of an automation"><Icon name="clock" /></span>}
                   {/* The folder of a session without a project is nobody's business. */}
-                  <span className="place cut" title={s.cwd}>{[s.workspace?.name ?? (s.kind === "chat" ? "" : s.cwd), away.get(s.id)?.on].filter(Boolean).join(" on ")}</span>
+                  <span className="place cut" title={s.cwd}>{[s.workspace?.name, away.get(s.id)?.on].filter(Boolean).join(" on ")}</span>
                   <span className="when">{ago(s.startedMs, now)}</span>
                 </button>
               </li>

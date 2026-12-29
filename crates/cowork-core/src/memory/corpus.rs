@@ -28,11 +28,11 @@
 //! room, because `Diaries/2026-08.md` is two segments but the room is where the
 //! scope's second half comes from.
 //!
-//! Every shape written here is also on `sync::manifest::ALLOWED`. A shape that
-//! is written but not allowed is written and then ignored by git, which on the
-//! second machine looks like data loss and reads like a sync bug —
-//! [`tests::every_shape_this_module_writes_is_allowed_to_travel`] is what keeps
-//! the two lists from drifting apart.
+//! Every shape written here is also one [`crate::sync::cloud::files::kind`] knows. A
+//! shape that is written and not known stays behind, which on the second machine
+//! looks like data loss and reads like a sync bug —
+//! [`tests::every_shape_this_module_writes_travels`] keeps the two from drifting
+//! apart.
 //!
 //! # The shapes come from the reference, not from taste
 //!
@@ -379,8 +379,8 @@ impl Corpus {
 
     /// A note somebody wrote themselves, in the same shape and the same place.
     ///
-    /// The same shape because the layout IS the scope: `sync::manifest::ALLOWED`
-    /// fixes three, `scan::detect_scope` reads the first segment, and a fourth
+    /// The same shape because the layout IS the scope: `sync::cloud::files`
+    /// knows three, `scan::detect_scope` reads the first segment, and a fourth
     /// shape would be written, not synced, not indexed, and silent about all
     /// three. What differs is the frontmatter, which no longer calls it a
     /// session (`Wrote::ByHand`) — nothing was closed.
@@ -701,45 +701,6 @@ impl Corpus {
     }
 }
 
-/// One fact still standing, as `Facts.md` records it.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct Fact {
-    /// `YYYY-MM-DD`, the day it was recorded.
-    pub date: String,
-    /// The claim itself, without the date or the `[active]` marker: what
-    /// [`Corpus::supersede_fact`] matches on, which is why it is returned
-    /// separately rather than left for a caller to parse back out.
-    pub body: String,
-}
-
-impl Corpus {
-    /// Every `[active]` fact of one workspace, in the order the file has them.
-    ///
-    /// This is what gives [`Corpus::supersede_fact`] a caller. It shipped in
-    /// #363 with a comment saying what was missing — "something that *knows* a
-    /// fact has been superseded" — and a person knows: they pick the line.
-    ///
-    /// A superseded line is not returned. Its history is the point of keeping it
-    /// (ADR-0004), and offering it for replacement again would mark a line that
-    /// is already marked.
-    pub fn active_facts(&self, workspace_id: &str) -> io::Result<Vec<Fact>> {
-        let path = self.root.join(facts_rel(workspace_id)?);
-        let text = read_or_empty(&path)?;
-        let mut out = Vec::new();
-        for line in text.lines() {
-            let Some(body) = active_fact_body(line) else { continue };
-            let date = line
-                .trim_start()
-                .strip_prefix("- ")
-                .and_then(|r| r.split_whitespace().next())
-                .unwrap_or_default()
-                .to_string();
-            out.push(Fact { date, body: body.to_string() });
-        }
-        Ok(out)
-    }
-}
-
 fn list_dir(root: &Path, dir: &Path, out: &mut Vec<Listed>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         // Best-effort, exactly as the sidecar's walk is: one unreadable subtree
@@ -804,8 +765,8 @@ fn list_dir(root: &Path, dir: &Path, out: &mut Vec<Listed>) {
 /// What a relative path says about the note at it: its scope, its room, its
 /// shape and its date.
 ///
-/// The three shapes are the ones this module writes and `sync::manifest::ALLOWED`
-/// allows, so the fourth arm is not a fallback for a bug — it is a file somebody
+/// The three shapes are the ones this module writes and `sync::cloud::files`
+/// knows, so the fourth arm is not a fallback for a bug — it is a file somebody
 /// put in the corpus themselves, which is a directory of markdown and theirs.
 /// Shown by what can be read off it rather than dropped.
 fn locate(rel: &str) -> Option<(String, Option<String>, &'static str, String)> {
@@ -937,8 +898,6 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
-    use std::process::Command;
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
@@ -1086,44 +1045,6 @@ mod tests {
     }
 
     // ----- the facts a person can replace -----
-
-    /// `supersede_fact` shipped in #363 with no caller, and this is half of the
-    /// one it gets: the list a person picks the outdated line from.
-    #[test]
-    fn only_the_facts_that_still_stand_are_offered_for_replacement() {
-        let root = tmp("facts-active");
-        let c = Corpus::new(root.clone());
-        c.append_facts("ws-1", d(2026, 8, 1), &["memory — is — a port".to_string()]).unwrap();
-        c.append_facts("ws-1", d(2026, 8, 2), &["the model — is — 479 MB".to_string()]).unwrap();
-        c.supersede_fact("ws-1", d(2026, 8, 31), "memory — is — a port", "memory — is — a sidecar")
-            .unwrap();
-
-        let facts = c.active_facts("ws-1").unwrap();
-        let bodies: Vec<&str> = facts.iter().map(|f| f.body.as_str()).collect();
-        // The marked line is gone from the list and still in the file: its
-        // history is the point of keeping it (ADR-0004), and offering it again
-        // would mark a line that is already marked. The replacement is FIRST,
-        // because it goes directly under the line it replaces rather than at the
-        // end — a reader scanning for the fact finds the correction without
-        // scrolling, and this list is in the file's own order.
-        assert_eq!(bodies, ["memory — is — a sidecar", "the model — is — 479 MB"]);
-        let text = std::fs::read_to_string(root.join("ws-1/Facts.md")).unwrap();
-        assert!(text.contains("[superseded 2026-08-31] memory — is — a port"));
-    }
-
-    #[test]
-    fn a_fact_carries_the_day_it_was_recorded() {
-        let root = tmp("facts-dated");
-        let c = Corpus::new(root);
-        c.append_facts("ws-1", d(2026, 8, 31), &["a — b — c".to_string()]).unwrap();
-        assert_eq!(c.active_facts("ws-1").unwrap()[0].date, "2026-08-31");
-    }
-
-    #[test]
-    fn a_workspace_with_no_facts_file_has_no_facts_rather_than_an_error() {
-        let root = tmp("facts-none");
-        assert!(Corpus::new(root).active_facts("ws-1").unwrap().is_empty());
-    }
 
     // ----- the listing -----
 
@@ -1662,15 +1583,11 @@ mod tests {
 
     // ----- the contract with sync -----
 
-    /// The guarantee that this module and `sync::manifest` cannot drift apart,
-    /// asserted against real git for the reason the manifest's own test gives:
-    /// what travels is decided by git, so git is what has to agree.
-    ///
-    /// A shape written here but not allowed there is written and then silently
-    /// ignored — on the second machine that is a note that never arrived, and it
-    /// reads like a sync bug rather than like a missing line in a list.
+    /// A shape written here and not known there is a note that never arrives on the
+    /// second machine, and it reads like a sync bug rather than like a missing line in
+    /// a list.
     #[test]
-    fn every_shape_this_module_writes_is_allowed_to_travel() {
+    fn every_shape_this_module_writes_travels() {
         let root = tmp("travels");
         let c = Corpus::new(root.clone());
 
@@ -1681,53 +1598,15 @@ mod tests {
             what: "x".into(),
             avoid: "y".into(),
         };
-        let mut expected: BTreeSet<String> = BTreeSet::new();
-        for rel in [
+        for path in [
             c.write_session_note("ws-1", d(2026, 8, 24), "a topic", &note("x")).unwrap(),
             c.write_session_note("ws-1", d(2026, 8, 24), "a topic", &note("x")).unwrap(),
             c.write_session_note("ws-1", d(2026, 8, 24), "Память проекта", &note("x")).unwrap(),
             c.append_facts("ws-1", d(2026, 8, 24), &["a fact".into()]).unwrap(),
             c.append_diary("reviewer", d(2026, 8, 24), &entry).unwrap(),
         ] {
-            expected.insert(
-                rel.strip_prefix(&root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
+            let path = path.strip_prefix(&root).unwrap().to_str().unwrap().to_string();
+            assert!(crate::sync::cloud::files::kind(&path).is_some(), "{path} would stay behind");
         }
-        expected.insert(".gitignore".to_string());
-
-        std::fs::write(root.join(".gitignore"), crate::sync::manifest::gitignore()).unwrap();
-        // `core.quotePath=false`, or `ls-files` returns the Cyrillic note as
-        // `"ws-1/Sessions/2026-08/24-\320\277..."` — C-quoted and octal-escaped,
-        // which compares equal to nothing and looks exactly like a path that did
-        // not travel. The neighbouring test in `sync::manifest` never meets this
-        // because every fixture it writes is ASCII.
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(["-c", "core.quotePath=false"])
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .output()
-                .expect("git");
-            assert!(
-                out.status.success(),
-                "git {args:?} failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        };
-        git(&["init", "-q"]);
-        git(&["add", "-A"]);
-        let tracked: BTreeSet<String> = git(&["ls-files"]).lines().map(str::to_string).collect();
-
-        assert_eq!(
-            tracked, expected,
-            "every path this module writes must be on sync::manifest::ALLOWED\n  \
-             not travelling: {:?}",
-            expected.difference(&tracked).collect::<Vec<_>>()
-        );
     }
 }

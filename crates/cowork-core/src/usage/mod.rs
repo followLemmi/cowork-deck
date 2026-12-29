@@ -15,21 +15,19 @@ pub mod claude;
 pub mod codex;
 pub mod gemini;
 pub mod model;
-pub mod observed;
 pub mod provider;
 pub mod registry;
 pub mod reported;
 
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 /// Every provider this build knows about.
 ///
 /// The registry line #308 measures: adding an AI is this list, its own file, and
 /// a detection entry inside that file. Order is the order the block draws in.
-pub fn registry(reported_enabled: Arc<AtomicBool>) -> registry::Registry {
+pub fn registry() -> registry::Registry {
     registry::Registry::with(vec![
-        Arc::new(claude::ClaudeUsage::new(reported_enabled)),
+        Arc::new(claude::ClaudeUsage),
         Arc::new(codex::CodexUsage),
         Arc::new(gemini::GeminiUsage),
     ])

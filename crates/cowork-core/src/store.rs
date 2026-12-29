@@ -1,77 +1,8 @@
 use crate::model::{
-    ScheduleRun, SessionEntry, Skill, TerminalLayout, UiState, UiStatePatch, Workspace,
+    ScheduleRun, SessionEntry, Skill, UiState, UiStatePatch, Workspace,
 };
 use crate::runs::{fold_events, retain_recent, RunEvent, RunRecord, RUNS_PER_SKILL};
-use crate::ownership::MAIN as MAIN_WINDOW;
 use std::path::PathBuf;
-
-/// Does this entry belong to `owner`?
-///
-/// The absent-means-main rule lives here rather than at the two call sites, so
-/// reading and writing cannot drift apart — a filter that disagreed with the
-/// merge by one case would either restore an entry twice or drop it.
-fn is_owned_by(e: &SessionEntry, owner: &str) -> bool {
-    match e.owner.as_deref() {
-        Some(label) => label == owner,
-        None => owner == MAIN_WINDOW,
-    }
-}
-
-/// The entries `owner` should restore.
-///
-/// An entry owned by a window that does not currently exist is deliberately
-/// restored by **nobody** here, rather than falling back to the main window.
-/// Re-homing those is #245 (closing a window returns its workspace) and #246 (a
-/// workspace deleted while detached); guessing at it in the loader would put a
-/// tile in the main window that a workspace window is about to claim, which is
-/// the duplicate-`--resume` this whole issue exists to prevent. Today no entry
-/// can name a window other than the main one, so this branch is unreachable
-/// until those land.
-pub fn owned_by(entries: Vec<SessionEntry>, owner: &str) -> Vec<SessionEntry> {
-    entries.into_iter().filter(|e| is_owned_by(e, owner)).collect()
-}
-
-/// Fold one window's list into the file without disturbing another's.
-///
-/// `incoming` is the complete list of tiles `owner` currently has, which is what
-/// `persistLayout` sends: so the rule is **replace this owner's entries, keep
-/// everyone else's**. A tile that was closed is simply absent from `incoming` and
-/// drops out, so there is no forget-this-entry command.
-///
-/// #238 sketched one, beside an upsert keyed on `sessionId`, preferring it to a
-/// per-window write because that "needs no bookkeeping about who authored which
-/// entry". But `owner` — added by the same issue — *is* that bookkeeping, and it
-/// is stamped here from the window label rather than trusted from the caller, so
-/// the objection does not survive its own first bullet. A command whose only job
-/// is to delete a row the next save would drop anyway is a second way to be
-/// wrong about which rows are gone.
-///
-/// The second filter is the one that is easy to miss. While a session is moving
-/// between windows (#241) both windows list it for a moment, so an entry for it
-/// can already be in the file under the *other* owner. Dropping any entry whose
-/// session the incoming list claims keeps `sessionId` unique across the whole
-/// file, and makes the last writer the owner. Without it a move that raced a
-/// save would leave two entries for one session — and two `claude --resume` on
-/// the next launch, which is exactly the defect this is fixing.
-pub fn merge_layout(
-    existing: Vec<SessionEntry>,
-    incoming: &[SessionEntry],
-    owner: &str,
-) -> Vec<SessionEntry> {
-    let claimed: std::collections::HashSet<&str> =
-        incoming.iter().map(|e| e.session_id.as_str()).collect();
-    let mut merged: Vec<SessionEntry> = existing
-        .into_iter()
-        .filter(|e| !is_owned_by(e, owner) && !claimed.contains(e.session_id.as_str()))
-        .collect();
-    merged.extend(incoming.iter().cloned().map(|mut e| {
-        // Stamped here and nowhere else. Whatever the caller sent is discarded:
-        // the label comes from the runtime, one layer up.
-        e.owner = Some(owner.to_string());
-        e
-    }));
-    merged
-}
 
 pub struct Store {
     pub dir: PathBuf,
@@ -248,29 +179,6 @@ impl Store {
     /// Every entry in the file, whoever owns it. What a window restores from is
     /// `layout_for`; this is the whole record, for merging and for tests.
     pub fn layout(&self) -> Vec<SessionEntry> { Self::read_vec(&self.layout_path()) }
-    /// The entries `owner` should restore.
-    pub fn layout_for(&self, owner: &str) -> Vec<SessionEntry> {
-        owned_by(self.layout(), owner)
-    }
-    /// Write `owner`'s tiles, leaving every other window's alone.
-    ///
-    /// This was a whole-file replace, which was correct only while one window
-    /// existed: the last window to save deleted every other window's sessions
-    /// from the file, and the next launch restored half the deck. `save_ui_state`
-    /// below stopped being a replace for the same reason.
-    ///
-    /// `try_read_vec`, not `layout()`, and for the reason the NOTE above
-    /// `upsert_workspace` gives: this is now a read-before-write, so a read that
-    /// fails must abort rather than be taken for "the file was empty". The
-    /// best-effort read would turn one unreadable `sessions.json` into the
-    /// permanent loss of every other window's sessions on the next save — #117,
-    /// in a second place. Refusing costs a layout that is not persisted this
-    /// tick, which the caller already tolerates and logs.
-    pub fn save_layout(&self, owner: &str, items: &[SessionEntry]) -> std::io::Result<()> {
-        let existing: Vec<SessionEntry> = Self::try_read_vec(&self.layout_path())?;
-        let merged = merge_layout(existing, items, owner);
-        Self::write_vec(&self.layout_path(), &merged)
-    }
 
     /// Take one session off the layout, whichever window has it.
     pub fn leave_layout(&self, session: &str) -> std::io::Result<()> {
@@ -278,69 +186,6 @@ impl Store {
         let had = all.len();
         all.retain(|e| e.session_id != session);
         if all.len() == had { Ok(()) } else { Self::write_vec(&self.layout_path(), &all) }
-    }
-
-    /// Write down which conversation each session is in, over whatever the file
-    /// already says, for every id in `ids`.
-    ///
-    /// The fork a `/clear` produces is learned by a hook, kept in
-    /// [`crate::resume_ids`] for the life of the app run, and reaches this file
-    /// through the frontend's poll. That leaves a window: a `/clear` and then a
-    /// quit before the next tick wrote a layout with no `resumeId`, and the next
-    /// launch resumed the conversation the person cleared away — #199 again. The
-    /// quit path calls this, so the last thing the app does is agree with what it
-    /// learned.
-    ///
-    /// The window is not five seconds wide, either. Since #251 the poll is armed
-    /// only while the deck has focus, so a session cleared in a window the person
-    /// then tabbed away from is never polled again — and without this, never
-    /// written down.
-    ///
-    /// Every window's entries at once, which is why this is not `save_layout`:
-    /// at exit there is no window to attribute a write to, and which conversation
-    /// a session is in is a fact about the conversation rather than about who was
-    /// showing it. Entries this does not recognise are left exactly as they are.
-    ///
-    /// `try_read_vec` for the reason `save_layout` gives — a read-before-write
-    /// that took an unreadable file for an empty one would replace every other
-    /// session in it with nothing.
-    pub fn update_resume_ids(
-        &self,
-        ids: &std::collections::HashMap<String, String>,
-    ) -> std::io::Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let mut existing: Vec<SessionEntry> = Self::try_read_vec(&self.layout_path())?;
-        let mut touched = false;
-        for entry in existing.iter_mut() {
-            let Some(id) = ids.get(&entry.session_id) else { continue };
-            if entry.resume_id.as_deref() == Some(id.as_str()) {
-                continue;
-            }
-            entry.resume_id = Some(id.clone());
-            touched = true;
-        }
-        // A write that would change nothing is not worth the rename, and at exit
-        // it is the common case: the poll tick has usually already been here.
-        if !touched {
-            return Ok(());
-        }
-        Self::write_vec(&self.layout_path(), &existing)
-    }
-
-    fn terminals_path(&self) -> PathBuf { self.dir.join("terminals.json") }
-    /// The drawer's tabs. A missing or damaged file is an empty drawer, the same
-    /// forgiveness the deck layout gets: a person who loses their terminal tabs
-    /// to a bad write should get an empty drawer, not a launch that fails.
-    pub fn terminals(&self) -> TerminalLayout {
-        match std::fs::read_to_string(self.terminals_path()) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
-            Err(_) => TerminalLayout::default(),
-        }
-    }
-    pub fn save_terminals(&self, layout: &TerminalLayout) -> std::io::Result<()> {
-        Self::write_json(&self.terminals_path(), layout)
     }
 
     fn ui_path(&self) -> PathBuf { self.dir.join("ui_state.json") }
@@ -351,41 +196,8 @@ impl Store {
         }
     }
     /// Merge a patch into what is on disk rather than replacing the file.
-    ///
-    /// This took a whole `UiState` and wrote it out, which was safe while there was
-    /// exactly one field and exactly one caller sending it. With a second field it
-    /// would have meant every workspace switch writing `uiScale` back to whatever
-    /// the caller happened to have — in practice the default, since the only caller
-    /// sends the active workspace and nothing else.
     pub fn save_ui_state(&self, patch: &UiStatePatch) -> std::io::Result<()> {
         let mut st = self.ui_state();
-        if patch.active_workspace_id.is_some() {
-            st.active_workspace_id = patch.active_workspace_id.clone();
-        }
-        if let Some(scale) = patch.ui_scale {
-            st.ui_scale = scale;
-        }
-        if let Some(cols) = patch.pr_diff_cols {
-            st.pr_diff_cols = cols;
-        }
-        if let Some(dismissed) = patch.sync_offer_dismissed {
-            st.sync_offer_dismissed = dismissed;
-        }
-        // Each of the three is set only when the person has dragged that thing, and
-        // a patch that omits one must not clear it — the same rule every field above
-        // follows.
-        if let Some(px) = patch.panel_px {
-            st.panel_px = Some(px);
-        }
-        if let Some(px) = patch.wsp_px {
-            st.wsp_px = Some(px);
-        }
-        if let Some(px) = patch.wsp_wide_px {
-            st.wsp_wide_px = Some(px);
-        }
-        if let Some(px) = patch.tool_px {
-            st.tool_px = Some(px);
-        }
         if let Some(on) = patch.record_scenario_runs {
             st.record_scenario_runs = on;
         }
@@ -395,19 +207,6 @@ impl Store {
         // to never-asked" cannot both be spelled `None` here.
         if let Some(on) = patch.capture_on_close {
             st.capture_on_close = Some(on);
-        }
-        if let Some(rows) = patch.terminal_rows {
-            st.terminal_rows = rows;
-        }
-        // Whether the left panel is showing — a preference rather than a width,
-        // and one that is in this file only because a person chose it. It used to
-        // be whatever the last zoom had made it (#480), which is not a thing to
-        // remember on anybody's behalf.
-        if let Some(on) = patch.panel_collapsed {
-            st.panel_collapsed = on;
-        }
-        if let Some(on) = patch.usage_reported {
-            st.usage_reported = on;
         }
         Self::write_json(&self.ui_path(), &st)
     }
@@ -454,30 +253,6 @@ impl Store {
         st: &std::collections::HashMap<String, ScheduleRun>,
     ) -> std::io::Result<()> {
         Self::write_json(&self.schedule_state_path(), st)
-    }
-
-    fn usage_state_path(&self) -> PathBuf { self.dir.join("usage_state.json") }
-
-    /// The limits this app has watched a session be refused by (#303).
-    ///
-    /// A `Vec` rather than a map, and read through `read_vec` like the workspaces
-    /// and the skills, because that path already has the rule this file needs: an
-    /// unparseable non-empty file refuses the read rather than reporting an
-    /// emptiness a save would then write back over it.
-    ///
-    /// Losing this file costs one fact — that the budget was spent — and the app
-    /// carries on saying "unknown" until the next banner goes past. That is why
-    /// there is no warning printed here where `schedule_state` prints one: this
-    /// degrades to the state the feature was designed to sit in anyway.
-    pub fn usage_state(&self) -> Vec<crate::model::UsageExhaustion> {
-        Self::read_vec(&self.usage_state_path())
-    }
-
-    pub fn save_usage_state(
-        &self,
-        items: &[crate::model::UsageExhaustion],
-    ) -> std::io::Result<()> {
-        Self::write_vec(&self.usage_state_path(), items)
     }
 
     /// The scenario run journal, beside `skills.json` and `schedule_state.json`.
@@ -688,7 +463,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::model::{
-        NameKind, SessionEntry, TerminalEntry, TrackerProvider, UiState, UiStatePatch, Workspace,
+        TrackerProvider, UiState, UiStatePatch, Workspace,
         SCHEDULE_STATE_VERSION,
     };
 
@@ -726,79 +501,6 @@ mod tests {
         // delete
         let after = s.delete_workspace("w1").unwrap();
         assert!(after.is_empty());
-    }
-
-    /// A layout entry for the resume-id tests: a session, and whatever the file
-    /// already says about which conversation it should resume.
-    fn entry_for(session_id: &str, resume_id: Option<&str>) -> SessionEntry {
-        SessionEntry { resume_id: resume_id.map(Into::into), ..entry(session_id, None) }
-    }
-
-    /// The quit path's last word. A `/clear` inside the final five seconds never
-    /// reached the file through the poll tick, and resuming what the file said
-    /// would bring back the conversation the person cleared away (#199).
-    #[test]
-    fn update_resume_ids_writes_what_the_tick_did_not() {
-        let dir = tmp();
-        let s = Store::new(dir);
-        s.save_layout(MAIN_WINDOW, &[entry_for("s1", None), entry_for("s2", None)]).unwrap();
-        let mut ids = std::collections::HashMap::new();
-        ids.insert("s2".to_string(), "after-the-clear".to_string());
-        s.update_resume_ids(&ids).unwrap();
-
-        let back = s.layout();
-        // The one that was cleared, and only it.
-        assert_eq!(back.iter().find(|e| e.session_id == "s2").unwrap().resume_id.as_deref(),
-                   Some("after-the-clear"));
-        assert_eq!(back.iter().find(|e| e.session_id == "s1").unwrap().resume_id, None);
-    }
-
-    /// An id for a session the file has never heard of changes nothing — a tile
-    /// closed before the quit, or one another machine's layout owns.
-    #[test]
-    fn update_resume_ids_leaves_sessions_it_does_not_know() {
-        let dir = tmp();
-        let s = Store::new(dir);
-        s.save_layout(MAIN_WINDOW, &[entry_for("s1", Some("already-here"))]).unwrap();
-        let mut ids = std::collections::HashMap::new();
-        ids.insert("gone".to_string(), "nowhere".to_string());
-        s.update_resume_ids(&ids).unwrap();
-
-        let back = s.layout();
-        assert_eq!(back.len(), 1);
-        assert_eq!(back[0].resume_id.as_deref(), Some("already-here"));
-    }
-
-    /// Every other window's sessions survive it: this is the one writer with no
-    /// window to attribute itself to, so a whole-file rewrite is what it does and
-    /// leaving the rest alone is the whole requirement.
-    #[test]
-    fn update_resume_ids_does_not_disturb_another_window() {
-        let dir = tmp();
-        let s = Store::new(dir);
-        s.save_layout(MAIN_WINDOW, &[entry_for("s1", None)]).unwrap();
-        s.save_layout("w2", &[entry_for("s2", None)]).unwrap();
-        let mut ids = std::collections::HashMap::new();
-        ids.insert("s1".to_string(), "after-the-clear".to_string());
-        s.update_resume_ids(&ids).unwrap();
-
-        assert_eq!(s.layout().len(), 2);
-        assert_eq!(s.layout_for("w2").len(), 1, "the other window is still there");
-        assert_eq!(s.layout_for(MAIN_WINDOW)[0].resume_id.as_deref(), Some("after-the-clear"));
-    }
-
-    /// An unreadable file refuses rather than replacing every session in it with
-    /// nothing — `save_layout`'s rule (#117), in a third place.
-    #[test]
-    fn update_resume_ids_refuses_an_unreadable_layout() {
-        let dir = tmp();
-        let s = Store::new(dir.clone());
-        std::fs::write(dir.join("sessions.json"), "[{\"sessionId\": ").unwrap();
-        let mut ids = std::collections::HashMap::new();
-        ids.insert("s1".to_string(), "after-the-clear".to_string());
-        assert!(s.update_resume_ids(&ids).is_err());
-        // And the half-written file is still there to be recovered by hand.
-        assert!(std::fs::read_to_string(dir.join("sessions.json")).unwrap().contains("sessionId"));
     }
 
     #[test]
@@ -867,321 +569,31 @@ mod tests {
     }
 
     #[test]
-    fn layout_round_trips_and_defaults_empty() {
-        let s = Store::new(tmp());
-        assert!(s.layout().is_empty()); // NotFound -> empty
-        let entries = vec![
-            SessionEntry {
-                session_id: "s1".into(), cwd: "/tmp/a".into(), name: "▶ Fix".into(),
-                workspace_id: Some("w1".into()), task_id: Some("01AAA".into()),
-                scheduled_skill_id: None, user_name: None,
-                name_kind: Some(NameKind::Context), skill_id: None, run_id: None,
-                owner: None, cli_kind: None, resume_id: None,
-            },
-            SessionEntry {
-                session_id: "s2".into(), cwd: "/tmp/b".into(), name: "terminal · P".into(),
-                workspace_id: None, task_id: None, scheduled_skill_id: None,
-                // The whole point of the field: this one survives the round trip.
-                user_name: Some("the one I must not close".into()),
-                name_kind: Some(NameKind::Placeholder), skill_id: None, run_id: None,
-                // The other field a stale copy of which would lose work: this
-                // one says which conversation the next launch resumes.
-                owner: None, cli_kind: None, resume_id: Some("after-the-clear".into()),
-            },
-        ];
-        s.save_layout(MAIN_WINDOW, &entries).unwrap();
-        let reloaded = Store::new(s.dir.clone()).layout();
-        // Everything round trips, and the owner is stamped on the way in: the
-        // frontend does not send it, so the save is the only place it can come
-        // from.
-        let stamped: Vec<SessionEntry> = entries
-            .into_iter()
-            .map(|mut e| { e.owner = Some(MAIN_WINDOW.into()); e })
-            .collect();
-        assert_eq!(reloaded, stamped);
-    }
-
-    /// A layout entry with only the fields the multi-window tests care about.
-    fn entry(session_id: &str, owner: Option<&str>) -> SessionEntry {
-        SessionEntry {
-            session_id: session_id.into(), cwd: "/tmp".into(), name: session_id.into(),
-            workspace_id: None, task_id: None, scheduled_skill_id: None,
-            user_name: None, name_kind: None, skill_id: None, run_id: None,
-            owner: owner.map(Into::into), cli_kind: None, resume_id: None,
-        }
-    }
-
-    fn ids_owned_by(s: &Store, owner: &str) -> Vec<String> {
-        s.layout_for(owner).into_iter().map(|e| e.session_id).collect()
-    }
-
-    /// The defect this issue leads the epic for: whichever window saved last used
-    /// to remove every other window's sessions from the file, and the next launch
-    /// restored half the deck.
-    #[test]
-    fn two_windows_saving_in_turn_keep_both_sets() {
-        let s = Store::new(tmp());
-        s.save_layout(MAIN_WINDOW, &[entry("s1", None), entry("s2", None)]).unwrap();
-        s.save_layout("project:w1", &[entry("s3", None)]).unwrap();
-        // ...and again from the first, which is the ordering that used to lose s3.
-        s.save_layout(MAIN_WINDOW, &[entry("s1", None), entry("s2", None)]).unwrap();
-
-        assert_eq!(ids_owned_by(&s, MAIN_WINDOW), ["s1", "s2"]);
-        assert_eq!(ids_owned_by(&s, "project:w1"), ["s3"]);
-        assert_eq!(s.layout().len(), 3, "and nothing is duplicated");
-    }
-
-    /// Closing a tile is just a save without it, so no forget-this-entry command
-    /// is needed — but it must remove that entry and no one else's.
-    #[test]
-    fn closing_a_tile_removes_exactly_its_own_entry() {
-        let s = Store::new(tmp());
-        s.save_layout(MAIN_WINDOW, &[entry("s1", None), entry("s2", None)]).unwrap();
-        s.save_layout("project:w1", &[entry("s3", None)]).unwrap();
-
-        s.save_layout(MAIN_WINDOW, &[entry("s1", None)]).unwrap();
-
-        assert_eq!(ids_owned_by(&s, MAIN_WINDOW), ["s1"]);
-        assert_eq!(ids_owned_by(&s, "project:w1"), ["s3"], "another window's tile is untouched");
-    }
-
-    /// Every `sessions.json` on disk today predates the field, and every entry in
-    /// one belongs to the main window. So an upgrade restores exactly what it
-    /// restored before, into the same window, with nothing to migrate.
-    #[test]
-    fn a_layout_written_before_the_owner_field_belongs_to_the_main_window() {
-        let s = Store::new(tmp());
-        std::fs::write(
-            s.layout_path(),
-            r#"[{"sessionId":"s1","cwd":"/a","name":"session · deck"}]"#,
-        ).unwrap();
-
-        assert_eq!(ids_owned_by(&s, MAIN_WINDOW), ["s1"]);
-        assert!(
-            s.layout_for("project:w1").is_empty(),
-            "an ownerless entry is the main window's, not everyone's",
-        );
-    }
-
-    /// The move race from #241: both windows list the session for a moment, so a
-    /// save from each can reach the file. Two entries for one session would mean
-    /// two `claude --resume` on the next launch — the very thing being fixed.
-    #[test]
-    fn a_session_claimed_by_another_window_appears_exactly_once() {
-        let s = Store::new(tmp());
-        s.save_layout(MAIN_WINDOW, &[entry("s1", None)]).unwrap();
-        s.save_layout("project:w1", &[entry("s1", None)]).unwrap();
-
-        assert_eq!(s.layout().len(), 1);
-        assert_eq!(ids_owned_by(&s, "project:w1"), ["s1"], "the last writer owns it");
-        assert!(s.layout_for(MAIN_WINDOW).is_empty());
-    }
-
-    /// #117, in the second place it can now happen: the save reads before it
-    /// writes, so a read it cannot trust must abort instead of being taken for an
-    /// empty file — which would delete every other window's sessions for good.
-    #[test]
-    fn an_unreadable_layout_refuses_the_save_rather_than_truncating_it() {
-        let s = Store::new(tmp());
-        std::fs::create_dir_all(&s.dir).unwrap();
-        std::fs::write(s.layout_path(), "[{ not json }]").unwrap();
-
-        assert!(s.save_layout(MAIN_WINDOW, &[entry("s1", None)]).is_err());
-        assert_eq!(
-            std::fs::read_to_string(s.layout_path()).unwrap(),
-            "[{ not json }]",
-            "and the evidence of what was there is still on disk",
-        );
-    }
-
-    #[test]
     fn ui_state_round_trips_and_defaults_empty() {
         let s = Store::new(tmp());
-        assert_eq!(s.ui_state(), UiState::default()); // NotFound -> default
-        // Not 0.0, which derive would give, and not 1.0 — the shipped default is a
-        // step above the stylesheet's base. Must match `DEFAULT_SCALE` in `ui-scale.ts`.
-        assert_eq!(UiState::default().ui_scale, 1.15);
-        // Must match the `width` on `.pr-drawer` in `styles.css`, which is what the
-        // drawer is drawn at until JS writes a width to it.
-        assert_eq!(UiState::default().pr_diff_cols, 62);
-        // On. A journal nobody switched on records nothing, and the first
-        // question a history screen would raise is why it is empty.
+        assert_eq!(s.ui_state(), UiState::default());
+        // A journal nobody switched on records nothing, and a question about spending
+        // somebody's money that nobody asked is not answered.
         assert!(UiState::default().record_scenario_runs);
-        // Must match `DEFAULT_TERMINAL_ROWS` in `src/drawer.ts`, which is the
-        // height the drawer opens at before a stored value has been read.
-        assert_eq!(UiState::default().terminal_rows, 14);
-        // Off: nobody has been asked yet, so nobody has declined.
-        assert!(!UiState::default().sync_offer_dismissed);
-        // Open: a panel nobody has collapsed is a panel showing.
-        assert!(!UiState::default().panel_collapsed);
-        // On. Asking spends no quota and reads no credential, and the
-        // alternative default is a screen saying "unknown" to somebody who
-        // never knew there was a switch.
-        assert!(UiState::default().usage_reported);
-        // Never asked, which is a third state and not `false`. A default either
-        // way would answer a question about spending somebody's money on their
-        // behalf — see the field's own note.
         assert_eq!(UiState::default().capture_on_close, None);
-        let patch = UiStatePatch {
-            active_workspace_id: Some("w-1".into()),
-            ui_scale: Some(1.3),
-            pr_diff_cols: Some(80),
-            sync_offer_dismissed: Some(true),
-            record_scenario_runs: Some(false),
-            capture_on_close: Some(true),
-            terminal_rows: Some(20),
-            usage_reported: Some(false),
-            panel_px: Some(340),
-            wsp_px: Some(720),
-            wsp_wide_px: None,
-            tool_px: Some(360),
-            panel_collapsed: Some(true),
-        };
-        s.save_ui_state(&patch).unwrap();
-        let reloaded = Store::new(s.dir.clone()).ui_state();
-        assert_eq!(reloaded.active_workspace_id, Some("w-1".into()));
-        assert_eq!(reloaded.ui_scale, 1.3);
-        assert_eq!(reloaded.pr_diff_cols, 80);
-        // The three that were set come back; the one the patch left out stays unset
-        // rather than being cleared to a number nobody chose.
-        assert_eq!(reloaded.panel_px, Some(340));
-        assert_eq!(reloaded.tool_px, Some(360));
-        assert_eq!(reloaded.wsp_px, Some(720));
-        assert_eq!(reloaded.wsp_wide_px, None);
-        assert!(!reloaded.record_scenario_runs);
-        assert_eq!(reloaded.terminal_rows, 20);
-        // An offer that comes back after being waved away is not an offer.
-        assert!(reloaded.sync_offer_dismissed);
-        // And the panel stays where the person left it, which is the whole reason
-        // it is in this file: it used to come back as whatever the last zoom made
-        // it.
-        assert!(reloaded.panel_collapsed);
-    }
 
-    /// The drawer's own file, and the reason it is a struct rather than the bare
-    /// `Vec` the deck layout is: neither the tab in front nor whether the drawer
-    /// is up has anywhere else to live — and both are **per workspace**, because
-    /// the drawer is.
-    #[test]
-    fn terminals_round_trip_and_default_to_an_empty_drawer() {
-        let s = Store::new(tmp());
-        assert_eq!(s.terminals(), TerminalLayout::default());
-        assert!(s.terminals().items.is_empty());
-        assert!(s.terminals().active.is_empty());
-        assert!(s.terminals().open.is_empty(), "a drawer nobody opened is shut");
-
-        let layout = TerminalLayout {
-            items: vec![
-                TerminalEntry {
-                    session_id: "t1".into(),
-                    cwd: "/tmp/a".into(),
-                    name: "zsh · api".into(),
-                    workspace_id: Some("w1".into()),
-                },
-                TerminalEntry {
-                    session_id: "t2".into(),
-                    cwd: "/tmp/b".into(),
-                    name: "build".into(),
-                    workspace_id: Some("w2".into()),
-                },
-                // Opened with no workspace active. Keyed by "" below, because a
-                // JSON object has no null key.
-                TerminalEntry {
-                    session_id: "t3".into(),
-                    cwd: "/tmp/c".into(),
-                    name: "zsh".into(),
-                    workspace_id: None,
-                },
-            ],
-            active: [("w1".to_string(), "t1".to_string()), (String::new(), "t3".to_string())]
-                .into_iter()
-                .collect(),
-            // Up in one workspace and shut in the other, which is the whole
-            // point of the field.
-            open: vec!["w1".into()],
-        };
-        s.save_terminals(&layout).unwrap();
-        assert_eq!(Store::new(s.dir.clone()).terminals(), layout);
-    }
-
-    /// The shape written before the drawer was scoped per workspace: one active
-    /// tab for the app, no `open` list at all. It has to keep loading — the tabs
-    /// are the part worth saving, and losing them to a field that moved would be
-    /// the upgrade eating a person's terminals.
-    #[test]
-    fn a_terminals_file_from_before_the_drawer_was_scoped_still_loads() {
-        let s = Store::new(tmp());
-        std::fs::write(
-            s.dir.join("terminals.json"),
-            r#"{"items":[{"sessionId":"t1","cwd":"/tmp/a","name":"zsh","workspaceId":"w1"}],"active":"t1"}"#,
-        )
-        .unwrap();
-        let loaded = s.terminals();
-        assert_eq!(loaded.items.len(), 1, "the tabs survive the shape change");
-        assert_eq!(loaded.items[0].session_id, "t1");
-        // The old `active` was a string where a map now is; unreadable rather
-        // than wrong, so it falls back to nothing and the drawer picks the first
-        // tab. Shut, because the old file could not say otherwise per workspace.
-        assert!(loaded.active.is_empty());
-        assert!(loaded.open.is_empty());
-    }
-
-    /// A drawer whose file is damaged opens empty rather than failing the launch
-    /// — the same forgiveness `ui_state` gets, and for the same reason: nobody
-    /// should lose the app to a half-written list of terminal tabs.
-    #[test]
-    fn a_damaged_terminals_file_is_an_empty_drawer() {
-        let s = Store::new(tmp());
-        std::fs::write(s.dir.join("terminals.json"), "{ not json").unwrap();
-        assert_eq!(s.terminals(), TerminalLayout::default());
-    }
-
-    /// The migration case, and the reason `ui_scale` carries `#[serde(default)]`.
-    /// Every `ui_state.json` written before the field existed looks like this, and
-    /// without the default the whole parse fails — which `ui_state()` swallows with
-    /// `unwrap_or_default()`, so the symptom is not an error but the active
-    /// workspace being silently forgotten on the first launch after upgrade.
-    #[test]
-    fn ui_state_reads_a_file_written_before_ui_scale_existed() {
-        let s = Store::new(tmp());
-        std::fs::write(s.ui_path(), r#"{"activeWorkspaceId":"w-7"}"#).unwrap();
-        let st = s.ui_state();
-        assert_eq!(st.active_workspace_id, Some("w-7".into()));
-        // Such a file migrates *up*: its owner never chose a size, so they get the
-        // shipped default rather than the base the field did not exist to record.
-        assert_eq!(st.ui_scale, 1.15);
-        // And the same again for the field added after *that*. Every file on disk
-        // today is missing this key, so it is not a hypothetical migration.
-        assert_eq!(st.pr_diff_cols, 62);
-        // And once more for the newest field. Every `ui_state.json` on disk
-        // today predates it, and the migration has to land on "on" — a journal
-        // that silently recorded nothing after an upgrade would look exactly
-        // like a feature that does not work.
-        assert!(st.record_scenario_runs);
-    }
-
-    /// The other half of the same bug. `save_ui_state` used to write the file from a
-    /// whole `UiState`, and its only caller sends the active workspace alone — so a
-    /// workspace switch would have reset the text size every time.
-    #[test]
-    fn saving_one_field_leaves_the_other_alone() {
-        let s = Store::new(tmp());
-        s.save_ui_state(&UiStatePatch { ui_scale: Some(1.45), ..Default::default() }).unwrap();
-        // Exactly what the drawer's `pointerup` sends, and nothing else.
-        s.save_ui_state(&UiStatePatch { pr_diff_cols: Some(96), ..Default::default() }).unwrap();
-        // Exactly what the settings checkbox sends, and nothing else.
-        s.save_ui_state(&UiStatePatch {
-            record_scenario_runs: Some(false), ..Default::default()
-        }).unwrap();
-        // Exactly what `workspaces.ts` sends, and nothing else.
-        s.save_ui_state(&UiStatePatch {
-            active_workspace_id: Some("w-2".into()), ..Default::default()
-        }).unwrap();
+        s.save_ui_state(&UiStatePatch { capture_on_close: Some(true), ..Default::default() }).unwrap();
+        s.save_ui_state(&UiStatePatch { record_scenario_runs: Some(false), ..Default::default() }).unwrap();
         let st = Store::new(s.dir.clone()).ui_state();
-        assert_eq!(st.active_workspace_id, Some("w-2".into()));
-        assert_eq!(st.ui_scale, 1.45, "a workspace switch must not reset the text size");
-        assert_eq!(st.pr_diff_cols, 96, "nor the width of the diff drawer");
-        assert!(!st.record_scenario_runs, "nor whether runs are being recorded");
+        assert_eq!((st.capture_on_close, st.record_scenario_runs), (Some(true), false), "one leaves the other alone");
+        s.clear_capture_on_close().unwrap();
+        assert_eq!(s.ui_state().capture_on_close, None);
+    }
+
+    /// `ui_state()` swallows a file it cannot parse, so the symptom would be an answer
+    /// silently forgotten on the first launch after an upgrade.
+    #[test]
+    fn ui_state_reads_what_an_older_deck_wrote() {
+        let s = Store::new(tmp());
+        std::fs::write(s.ui_path(), r#"{"activeWorkspaceId":"w-7","uiScale":1.3,"captureOnClose":true}"#).unwrap();
+        let st = s.ui_state();
+        assert_eq!((st.active_workspace_id.as_deref(), st.capture_on_close), (Some("w-7"), Some(true)));
+        assert!(st.record_scenario_runs);
     }
 
     #[test]
@@ -1628,111 +1040,6 @@ mod tests {
         assert_eq!(runs.iter().filter(|r| r.skill_id == "nightly").count(), 1);
     }
 
-    /// #145, and the mechanism rather than the crash: a save must publish a
-    /// *finished* file by renaming it over the target, never empty the target
-    /// and fill it back in. Provoking a real torn write is not something a unit
-    /// test can do, so what is pinned here is the property that makes one
-    /// harmless — there is no moment at which the target holds neither the old
-    /// records nor the new ones.
-    ///
-    /// The inode is the witness. `fs::write` truncates and refills the same
-    /// file, so the number is unchanged; a rename puts a different file at the
-    /// name. Nothing else distinguishes the two after the fact, which is why the
-    /// assertion is this and not a byte comparison.
-    ///
-    /// **Every write path in this file, not the one the issue was reported
-    /// against.** `write_vec`'s three callers were the reported ones, and
-    /// `ui_state.json` — named in the same report — never went through it at
-    /// all; a fix applied to some of them is a fix somebody will assume covers
-    /// the rest.
-    #[test]
-    fn every_save_replaces_the_file_rather_than_truncating_it() {
-        use std::os::unix::fs::MetadataExt;
-
-        let s = Store::new(tmp());
-        let ino = |p: &PathBuf| std::fs::metadata(p).unwrap().ino();
-        let replaced = |p: &PathBuf, before: u64, what: &str| {
-            assert_ne!(
-                before,
-                ino(p),
-                "{what} was written in place: between the truncate and the write \
-                 it holds neither the old records nor the new ones",
-            );
-        };
-
-        let ws = |id: &str| Workspace {
-            id: id.into(), name: id.into(), path: "/tmp/a".into(), color: "#fff".into(),
-            github: None, tracker: None, repo: None,
-        };
-        s.save_workspaces(&[ws("w1")]).unwrap();
-        let before = ino(&s.ws_path());
-        s.save_workspaces(&[ws("w1"), ws("w2")]).unwrap();
-        replaced(&s.ws_path(), before, "workspaces.json");
-        assert_eq!(s.workspaces().len(), 2, "and the new records are the ones on disk");
-
-        let sk = |id: &str| Skill {
-            works: false,
-            id: id.into(), name: id.into(), icon: "play".into(), prompt: "p".into(),
-            workspace_id: None, schedule: None, pinned_by_migration: false,
-        };
-        s.save_skills(&[sk("s1")]).unwrap();
-        let before = ino(&s.sk_path());
-        s.save_skills(&[sk("s1"), sk("s2")]).unwrap();
-        replaced(&s.sk_path(), before, "skills.json");
-        assert_eq!(s.skills().len(), 2);
-
-        s.save_layout(MAIN_WINDOW, &[entry("t1", None)]).unwrap();
-        let before = ino(&s.layout_path());
-        s.save_layout(MAIN_WINDOW, &[entry("t1", None), entry("t2", None)]).unwrap();
-        replaced(&s.layout_path(), before, "sessions.json");
-        assert_eq!(s.layout().len(), 2);
-
-        s.save_ui_state(&UiStatePatch { active_workspace_id: Some("w1".into()), ..Default::default() })
-            .unwrap();
-        let before = ino(&s.ui_path());
-        s.save_ui_state(&UiStatePatch { active_workspace_id: Some("w2".into()), ..Default::default() })
-            .unwrap();
-        replaced(&s.ui_path(), before, "ui_state.json");
-        assert_eq!(s.ui_state().active_workspace_id, Some("w2".into()));
-
-        let drawer = |name: &str| TerminalLayout {
-            items: vec![TerminalEntry {
-                session_id: "t1".into(), cwd: "/tmp/a".into(), name: name.into(),
-                workspace_id: None,
-            }],
-            ..Default::default()
-        };
-        s.save_terminals(&drawer("zsh")).unwrap();
-        let before = ino(&s.terminals_path());
-        s.save_terminals(&drawer("bash")).unwrap();
-        replaced(&s.terminals_path(), before, "terminals.json");
-        assert_eq!(s.terminals().items[0].name, "bash");
-
-        let fired = |at: i64| {
-            let mut m = std::collections::HashMap::new();
-            m.insert("s1".to_string(), ScheduleRun {
-                last_attempt: at, last_run: Some(at), last_outcome: Some("launched".into()),
-                preset: None, version: SCHEDULE_STATE_VERSION,
-            });
-            m
-        };
-        s.save_schedule_state(&fired(1)).unwrap();
-        let before = ino(&s.schedule_state_path());
-        s.save_schedule_state(&fired(2)).unwrap();
-        replaced(&s.schedule_state_path(), before, "schedule_state.json");
-        assert_eq!(s.schedule_state()["s1"].last_attempt, 2);
-
-        // The journal's compaction, the one place it is not append-only. It had
-        // this manoeuvre before the rest of the file did; it now shares the
-        // implementation, so it is pinned here with everything else.
-        for i in 0..(RUNS_PER_SKILL + 2) {
-            s.append_run_event(&a_run(&format!("r{i}"), "s1", i as i64)).unwrap();
-        }
-        let before = ino(&s.runs_path());
-        assert!(s.compact_runs().unwrap() > 0, "the fixture must actually provoke a rewrite");
-        replaced(&s.runs_path(), before, "runs.jsonl");
-    }
-
     /// The consequence, stated as the issue states it: a write that fails
     /// cannot leave a zero-byte file where the records were.
     ///
@@ -1841,5 +1148,91 @@ mod tests {
         std::fs::create_dir_all(&s.dir).unwrap();
         std::fs::write(s.ws_path(), "").unwrap();
         assert!(s.try_workspaces().unwrap().is_empty());
+    }
+
+    /// #145, and the mechanism rather than the crash: a save must publish a
+    /// *finished* file by renaming it over the target, never empty the target
+    /// and fill it back in. Provoking a real torn write is not something a unit
+    /// test can do, so what is pinned here is the property that makes one
+    /// harmless — there is no moment at which the target holds neither the old
+    /// records nor the new ones.
+    ///
+    /// The inode is the witness. `fs::write` truncates and refills the same
+    /// file, so the number is unchanged; a rename puts a different file at the
+    /// name. Nothing else distinguishes the two after the fact, which is why the
+    /// assertion is this and not a byte comparison.
+    ///
+    /// **Every write path in this file, not the one the issue was reported
+    /// against.** `write_vec`'s three callers were the reported ones, and
+    /// `ui_state.json` — named in the same report — never went through it at
+    /// all; a fix applied to some of them is a fix somebody will assume covers
+    /// the rest.
+    #[test]
+    fn every_save_replaces_the_file_rather_than_truncating_it() {
+        use std::os::unix::fs::MetadataExt;
+
+        let s = Store::new(tmp());
+        let ino = |p: &PathBuf| std::fs::metadata(p).unwrap().ino();
+        let replaced = |p: &PathBuf, before: u64, what: &str| {
+            assert_ne!(
+                before,
+                ino(p),
+                "{what} was written in place: between the truncate and the write \
+                 it holds neither the old records nor the new ones",
+            );
+        };
+
+        let ws = |id: &str| Workspace {
+            id: id.into(), name: id.into(), path: "/tmp/a".into(), color: "#fff".into(),
+            github: None, tracker: None, repo: None,
+        };
+        s.save_workspaces(&[ws("w1")]).unwrap();
+        let before = ino(&s.ws_path());
+        s.save_workspaces(&[ws("w1"), ws("w2")]).unwrap();
+        replaced(&s.ws_path(), before, "workspaces.json");
+        assert_eq!(s.workspaces().len(), 2, "and the new records are the ones on disk");
+
+        let sk = |id: &str| Skill {
+            works: false,
+            id: id.into(), name: id.into(), icon: "play".into(), prompt: "p".into(),
+            workspace_id: None, schedule: None, pinned_by_migration: false,
+        };
+        s.save_skills(&[sk("s1")]).unwrap();
+        let before = ino(&s.sk_path());
+        s.save_skills(&[sk("s1"), sk("s2")]).unwrap();
+        replaced(&s.sk_path(), before, "skills.json");
+        assert_eq!(s.skills().len(), 2);
+
+        s.save_ui_state(&UiStatePatch { capture_on_close: Some(false), ..Default::default() })
+            .unwrap();
+        let before = ino(&s.ui_path());
+        s.save_ui_state(&UiStatePatch { capture_on_close: Some(true), ..Default::default() })
+            .unwrap();
+        replaced(&s.ui_path(), before, "ui_state.json");
+        assert_eq!(s.ui_state().capture_on_close, Some(true));
+
+        let fired = |at: i64| {
+            let mut m = std::collections::HashMap::new();
+            m.insert("s1".to_string(), ScheduleRun {
+                last_attempt: at, last_run: Some(at), last_outcome: Some("launched".into()),
+                preset: None, version: SCHEDULE_STATE_VERSION,
+            });
+            m
+        };
+        s.save_schedule_state(&fired(1)).unwrap();
+        let before = ino(&s.schedule_state_path());
+        s.save_schedule_state(&fired(2)).unwrap();
+        replaced(&s.schedule_state_path(), before, "schedule_state.json");
+        assert_eq!(s.schedule_state()["s1"].last_attempt, 2);
+
+        // The journal's compaction, the one place it is not append-only. It had
+        // this manoeuvre before the rest of the file did; it now shares the
+        // implementation, so it is pinned here with everything else.
+        for i in 0..(RUNS_PER_SKILL + 2) {
+            s.append_run_event(&a_run(&format!("r{i}"), "s1", i as i64)).unwrap();
+        }
+        let before = ino(&s.runs_path());
+        assert!(s.compact_runs().unwrap() > 0, "the fixture must actually provoke a rewrite");
+        replaced(&s.runs_path(), before, "runs.jsonl");
     }
 }

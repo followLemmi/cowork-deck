@@ -15,7 +15,7 @@ import { fakeMemory } from "./fake-memory";
 import { fakePulls } from "./fake-pulls";
 import { fakeGithub, HUB } from "./fake-github";
 import { fakeJira } from "./fake-jira";
-import type { Github, Info, JiraAccount, JiraProject, Listed, Placed, Reported, Tracker, Task, Workspace } from "./model";
+import type { Github, Info, JiraAccount, JiraProject, Listed, Tracker, Task, Workspace } from "./model";
 import type { Machine } from "./Machines";
 
 const MIN = 60_000;
@@ -35,35 +35,12 @@ const TRACKERS: Record<string, Workspace["tracker"]> = {
 
 const JIRA: JiraProject[] = [{ key: "BILL", name: "Billing" }, { key: "OPS", name: "Operations" }, { key: "SHOP", name: "Shop" }];
 
-const started: [title: string, workspace: string | null, state: Reported, minutes: number][] = [
-  ["Stop retrying settled refunds", "relay", "working", 18],
-  ["Review the retry policy", "relay", "idle", 4],
-  ["Show refund status to support", "harbor", "waitingInput", 26],
-  ["Checkout page jumps on load", "harbor", "working", 3],
-  ["Flaky timer in CI", "harbor", "ended", 64],
-  ["Import the old notes", "atlas", "done", 47],
-  ["Move invoices to the new ledger without losing the rounding rules we agreed on", "billing-api", "working", 190],
-  ["Обновить токены темы", "design-system", "done", 75],
-  ["Look through the logs", null, "idle", 1500],
-];
-
-
 const BUILD: Machine = { ...SERVER, pairedMs: Date.now() - 3 * 86_400_000 };
 
 export function fakeHost(ask: URLSearchParams, machine: string | null = null): Host {
   if (machine) return otherMachine(machine === SERVER.id, ask.get("route") === "ssh");
   const now = Date.now();
-  const sessions: Info[] = ask.has("empty") ? [] : started.map(([, workspaceId, state, minutes], i) => ({
-    session: `s${i}`,
-    kind: "agent",
-    cwd: `/home/dev/work/${workspaceId ?? "tmp"}`,
-    workspaceId,
-    scheduledSkillId: i === 5 ? "import" : null,
-    startedMs: now - minutes * MIN,
-    state,
-    exit: state === "ended" ? { session: `s${i}`, ok: false, code: 101, signal: null, unknown: false } : null,
-  }));
-  const placed: Placed[] = started.map(([name], i) => ({ sessionId: `s${i}`, name }));
+  const sessions: Info[] = [];
   // Pairing, as far as the window sees it.
   let hosts: Machine[] = ask.has("empty") ? [] : [BUILD];
   let devices: Machine[] = ask.has("empty") ? [] : [{ id: "a1b2c3".padEnd(64, "0"), name: "travel-laptop", pairedMs: now - 20 * 86_400_000 }];
@@ -115,8 +92,6 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   const answers: Record<string, unknown> = {
     list_workspaces: projects,
     list_sessions: { you: "client-1", sessions },
-    load_layout: placed,
-    session_snapshots: {},
   };
   let tell = (_: Heard) => {};
   const chats = fakeChats((event, data) => tell({ kind: "event", event, data }), ask.has("empty"), false, ask.has("busy"), ask.has("older"), ask.has("sync"), ask.has("pool"), ask.has("spent"));
@@ -309,8 +284,6 @@ function otherMachine(lets: boolean, bySsh: boolean): Host {
   const answers: Record<string, unknown> = {
     list_workspaces: [{ id: "deploy", name: "deploy", color: "#7fb7be", path: "/srv/deploy" }],
     list_sessions: { you: "client-2", sessions: [] },
-    load_layout: [],
-    session_snapshots: {},
     list_ports: [
       { port: 5173, program: "node", dir: "/srv/deploy/.worktrees/preview-banner" },
       { port: 8080, program: "java", dir: "/srv/deploy" },

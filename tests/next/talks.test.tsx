@@ -81,7 +81,7 @@ it("leaves one that went on elsewhere to that one, unless something is to be don
   const chat = (session: string, more: Partial<Listed> = {}): Listed => ({ session, title: session, workspaceId: null, cwd: "", startedMs: 1, state: "done", ...more });
   const to = (session: string) => ({ goneOn: { session, machine: "laptop" } });
   const known = {
-    workspaces: [], sessions: [], placed: [], titles: {}, goals: [], tasks: [],
+    workspaces: [], sessions: [], goals: [], tasks: [],
     chats: [chat("a", to("b")), chat("b", to("c")), chat("d", { ...to("e"), state: "waitingInput" }), chat("f", { ...to("g"), task: "t" })],
   } as Known;
   expect(sessionsOf(known).map((s) => s.id)).toEqual(["d", "f"]);

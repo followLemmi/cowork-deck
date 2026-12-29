@@ -22,9 +22,8 @@
 //!   foreground group, SIGHUP and SIGTERM to the leader, a grace period, then
 //!   SIGKILL to whatever is still standing in that session. Nothing is given an
 //!   unbounded wait and nothing is left behind.
-//! - **One id, one live process.** `spawn` refuses an id that is already running
-//!   unless the caller explicitly asks to replace it, and every callback carries
-//!   the generation it was born in — so a process the app has already forgotten
+//! - **One id, one live process.** `spawn` refuses an id that is already
+//!   running, and every callback carries the generation it was born in — so a process the app has already forgotten
 //!   can neither paint into its successor's terminal nor mark it ended.
 //! - **Exit is reported as what happened**, not as a boolean. "Exited with code
 //!   1" and "we hung it up at shutdown" are different facts and the frontend
@@ -127,11 +126,6 @@ fn classify(status: &portable_pty::ExitStatus) -> Exit {
     }
 }
 
-/// Where a session's output goes: a slot that can be pointed somewhere else,
-/// holding a handle that can be cloned out and called with the lock released.
-/// Both halves are load-bearing — see `Session::sink` and `retarget`.
-type Sink = Arc<Mutex<Arc<dyn Fn(Vec<u8>) + Send + Sync>>>;
-
 /// Collect reads that arrive within `window` of each other and pass them on as
 /// one.
 ///
@@ -152,7 +146,7 @@ type Sink = Arc<Mutex<Arc<dyn Fn(Vec<u8>) + Send + Sync>>>;
 /// no run can outlive turns every already-queued read into a single callback, a
 /// zero window turns each one into its own, and neither answer moves when the
 /// machine is busy. Every caller in the app passes `COALESCE_WINDOW`.
-fn coalesce(rx: mpsc::Receiver<Vec<u8>>, window: Duration, live: Arc<AtomicBool>, sink: Sink) {
+fn coalesce(rx: mpsc::Receiver<Vec<u8>>, window: Duration, live: Arc<AtomicBool>, send: impl Fn(Vec<u8>)) {
     // `recv` blocks, so nothing is polled while the session is idle, and it
     // ends the loop when the reader thread hits EOF and drops its sender.
     while let Ok(mut batch) = rx.recv() {
@@ -177,23 +171,11 @@ fn coalesce(rx: mpsc::Receiver<Vec<u8>>, window: Duration, live: Arc<AtomicBool>
         if !live.load(Ordering::SeqCst) {
             break;
         }
-        // Cloned out under the lock and called with it released, so a
-        // batch crossing into the webview never holds up a `retarget`.
-        let send = Arc::clone(&sink.lock().unwrap());
         send(batch);
         if closed {
             break;
         }
     }
-}
-
-/// A session with processes still running inside it, and how many besides the
-/// session's own leader. What "there is something to lose here" is measured
-/// with — see the app-level exit handler in `main.rs`.
-#[derive(Debug, Clone, Serialize)]
-pub struct LiveWork {
-    pub session: String,
-    pub processes: usize,
 }
 
 struct Session {
@@ -211,19 +193,6 @@ struct Session {
     /// birth cannot be looked up wrong, and cannot be confused by an id that is
     /// spawned, killed and spawned again.
     live: Arc<AtomicBool>,
-    /// Where this session's output goes, and it can be pointed somewhere else.
-    ///
-    /// The reader thread used to capture `on_output` by value, which made the
-    /// destination part of the thread and fixed for the life of the process. A
-    /// session that moves to another window has to keep running while its output
-    /// starts arriving in a different webview, so the destination has to be a
-    /// slot rather than a capture — see `retarget`.
-    ///
-    /// `Mutex<Arc<..>>` and not `Mutex<Box<..>>`: the reader clones the `Arc` out
-    /// under the lock and calls it with the lock released. Calling through the
-    /// lock would make every batch — an IPC crossing — block a `retarget`, and
-    /// `retarget` runs while a person is dragging a window.
-    sink: Sink,
 }
 
 #[derive(Clone)]
@@ -260,12 +229,9 @@ impl PtyManager {
 
     /// Start a process on a new pty under `session`.
     ///
-    /// `replace` is the difference between the restart button and a bug. An id
-    /// that is already running is **refused** by default, because the two ways
-    /// this app spawns — the restart button and any spawn-on-demand — are
-    /// unguarded async, so two spawns can be in flight before the first
-    /// resolves. Refusing makes the second harmless; the old unconditional kill
-    /// made it destructive. The restart button, which means it, passes `true`.
+    /// An id that is already running is **refused**: two starts of it can be in
+    /// flight before the first resolves, and refusing makes the second harmless
+    /// where taking its place would be destructive.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn<F>(
         &self,
@@ -276,35 +242,17 @@ impl PtyManager {
         cols: u16,
         rows: u16,
         env: &[(String, String)],
-        replace: bool,
         on_output: F,
         on_exit: impl Fn(Exit) + Send + 'static,
     ) -> std::io::Result<()>
     where
         F: Fn(Vec<u8>) + Send + Sync + 'static,
     {
-        // The check and the removal happen under one lock, so two concurrent
-        // spawns of the same id cannot both find it free.
-        let displaced = {
-            let mut map = self.sessions.lock().unwrap();
-            match map.remove(session) {
-                Some(prev) if replace => Some(prev),
-                Some(prev) => {
-                    map.insert(session.to_string(), prev);
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::AlreadyExists,
-                        format!("session {session} is already running"),
-                    ));
-                }
-                None => None,
-            }
-        };
-        // Outside the lock: tearing a session down signals a process group and
-        // may hand a sweep to a helper thread, and none of that may hold the map
-        // against every other session's writes.
-        if let Some(prev) = displaced {
-            let sid = terminate(prev);
-            sweep_later(sid);
+        if self.sessions.lock().unwrap().contains_key(session) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("session {session} is already running"),
+            ));
         }
 
         let pty = native_pty_system();
@@ -385,25 +333,17 @@ impl PtyManager {
 
         // Coalescer thread: one callback per burst of reads. See `coalesce`.
         let live_out = Arc::clone(&live);
-        let sink: Sink = Arc::new(Mutex::new(Arc::new(on_output)));
-        let sink_out = Arc::clone(&sink);
-        std::thread::spawn(move || {
-            coalesce(rx, COALESCE_WINDOW, live_out, Arc::clone(&sink_out));
-            // There is no more output, so whoever it went to is let go of. Being
-            // dropped is how a callback learns that: the process's exit says
-            // something else, since what it printed may still be on its way here.
-            let done: Arc<dyn Fn(Vec<u8>) + Send + Sync> = Arc::new(|_| {});
-            let gone = std::mem::replace(&mut *sink_out.lock().unwrap(), done);
-            drop(gone);
-        });
+        // The callback goes with the thread. Its being dropped is how whoever it writes to
+        // learns that there is no more output: the process's exit says something else,
+        // since what it printed may still be on its way here.
+        std::thread::spawn(move || coalesce(rx, COALESCE_WINDOW, live_out, on_output));
 
         // Waiter thread: report what became of the process.
         //
         // Silent for a generation the app has ended itself. A `kill` is not news
         // — the caller that asked for it has already moved the tile on — and an
         // exit arriving after a replacement would otherwise mark the *new*
-        // session ended while it is running, which is what the restart button
-        // used to do.
+        // session ended while it is running.
         let live_wait = Arc::clone(&live);
         std::thread::spawn(move || {
             let exit = match child.wait() {
@@ -418,30 +358,8 @@ impl PtyManager {
 
         self.sessions.lock().unwrap().insert(
             session.to_string(),
-            Session { master: pair.master, writer, killer, pid, live, sink },
+            Session { master: pair.master, writer, killer, pid, live },
         );
-        Ok(())
-    }
-
-    /// Send this session's output somewhere else from now on.
-    ///
-    /// What makes a session able to move between windows without stopping. The
-    /// PTY, the process and everything inside it are untouched; only the far end
-    /// of the pipe changes.
-    ///
-    /// There is no gap and no overlap: the swap happens under the same lock the
-    /// reader takes to read the destination, so a batch is delivered wholly to
-    /// the old sink or wholly to the new one. A batch already in flight — cloned
-    /// out and being sent — lands in the old window, which is why the receiving
-    /// window claims *before* the source disposes and reconciles what it
-    /// buffered against the scrollback it was handed.
-    pub fn retarget<F>(&self, session: &str, on_output: F) -> std::io::Result<()>
-    where
-        F: Fn(Vec<u8>) + Send + Sync + 'static,
-    {
-        let map = self.sessions.lock().unwrap();
-        let Some(s) = map.get(session) else { return Err(no_such_session(session)) };
-        *s.sink.lock().unwrap() = Arc::new(on_output);
         Ok(())
     }
 
@@ -480,41 +398,6 @@ impl PtyManager {
         Ok(())
     }
 
-    /// Sessions running a **job**, and how many processes that job is.
-    ///
-    /// A job is a process in the session that put itself in a process group of
-    /// its own, which is exactly what a shell does with every command it is
-    /// given — `npm run build`, in the foreground or behind an `&`. It is the
-    /// distinction between something the person asked for and something the
-    /// session started for itself: an agent's MCP servers, a language server, a
-    /// helper the shell forked — all of those stay in the leader's group and are
-    /// not counted. They are always there, and a quit that asked about them
-    /// every time would teach the person to click through the question, which
-    /// costs more than it saves.
-    ///
-    /// The blind spot is worth stating: an agent running a long tool call
-    /// spawns it in its own group too, so this does not see it. The tile's own
-    /// state chip does, and this is the measure for "the person will be angry if
-    /// this dies silently", not for "something is happening".
-    ///
-    /// An entry whose process has already exited reports nothing and is simply
-    /// absent from the answer.
-    pub fn live_work(&self) -> Vec<LiveWork> {
-        let map = self.sessions.lock().unwrap();
-        let mut out: Vec<LiveWork> = map
-            .iter()
-            .filter_map(|(id, s)| {
-                let leader = s.pid.map(|p| p as i32)?;
-                match jobs_in_session(leader) {
-                    0 => None,
-                    n => Some(LiveWork { session: id.clone(), processes: n }),
-                }
-            })
-            .collect();
-        out.sort_by(|a, b| a.session.cmp(&b.session));
-        out
-    }
-
     /// Whether this id is one the manager still holds.
     ///
     /// "Still holds" rather than "still running": an entry outlives its process
@@ -526,52 +409,14 @@ impl PtyManager {
         self.sessions.lock().unwrap().contains_key(session)
     }
 
-    /// Where this session's leader is working right now, read from the OS.
+    /// How many jobs one session is running, or zero for an id the manager does
+    /// not hold.
     ///
-    /// **The leader, deliberately, and not its foreground descendant.** The
-    /// leader is the process this app started, and its directory is a fact about
-    /// the session; a descendant's is a fact about whatever the session is
-    /// running this second, so following it would swing a tile's badge to a
-    /// tool's directory for the length of a tool call and back. Being right
-    /// about the wrong question is worse than the answer this gives.
-    ///
-    /// For a shell that is exactly right: `cd` moves the leader. For an agent it
-    /// is the launch directory, because the agent does not move — see the header
-    /// of `crate::session_cwd`, where that is measured rather than assumed.
-    ///
-    /// `None` for an id the manager does not hold, for a leader that has already
-    /// exited, and on any platform with no cheap way to ask.
-    pub fn cwd(&self, session: &str) -> Option<String> {
-        let pid = self.sessions.lock().unwrap().get(session)?.pid?;
-        leader_cwd(pid as i32)
-    }
-
-    /// Where every session this manager holds is working, as directories.
-    ///
-    /// [`Self::cwd`] for the whole deck, and it exists because a *caller* needs
-    /// the set rather than one answer: `core::files::git_roots` has to let a path
-    /// through for being where some live session is, without being told which
-    /// session is being asked about (#508). The ids are dropped for that reason —
-    /// the question there is "is anything of ours in this folder", not "whose".
-    ///
-    /// The pids are collected under the lock and read after it is dropped, the
-    /// same discipline `kill` and `kill_all` state: a `readlink` per session is
-    /// cheap but it is still a syscall, and no caller of this should be able to
-    /// hold up a write to an unrelated session.
-    ///
-    /// A session whose leader has exited, or which never had a pid, contributes
-    /// nothing — as on any platform that cannot answer the question at all.
-    pub fn cwds(&self) -> Vec<String> {
-        let pids: Vec<i32> = {
-            let map = self.sessions.lock().unwrap();
-            map.values().filter_map(|s| s.pid.map(|p| p as i32)).collect()
-        };
-        pids.into_iter().filter_map(leader_cwd).collect()
-    }
-
-    /// How many jobs one session is running — `live_work`, for a caller that
-    /// already knows which session it is asking about. Zero for an id the
-    /// manager does not hold.
+    /// A job is a process that put itself in a process group of its own, which is
+    /// what a shell does with every command it is given — `npm run build`, in the
+    /// foreground or behind an `&`. What the shell forked for itself stays in the
+    /// leader's group and is not counted: it is always there, and a close that
+    /// asked about it every time would teach the person to click through.
     pub fn jobs(&self, session: &str) -> usize {
         let map = self.sessions.lock().unwrap();
         match map.get(session).and_then(|s| s.pid) {
@@ -755,8 +600,8 @@ fn session_members(_sid: i32) -> Vec<i32> {
 }
 
 /// How many processes of this session belong to a process group other than the
-/// leader's own — see `live_work` for why that is the line between a job and a
-/// helper. The leader is a group leader itself (`setsid` makes it one), so its
+/// leader's own — see [`PtyManager::jobs`] for why that is the line between a job
+/// and a helper. The leader is a group leader itself (`setsid` makes it one), so its
 /// own group is its pid.
 #[cfg(unix)]
 fn jobs_in_session(leader: i32) -> usize {
@@ -769,90 +614,6 @@ fn jobs_in_session(leader: i32) -> usize {
 #[cfg(not(unix))]
 fn jobs_in_session(_leader: i32) -> usize {
     0
-}
-
-/// One process's working directory, by pid.
-///
-/// Three implementations and no portable one, which is the same shape as
-/// `all_pids` below and for the same reason: there is no syscall that asks this
-/// about another process.
-///
-/// Linux reads the symlink the kernel already keeps. macOS asks `proc_pidinfo`
-/// for the vnode path info, whose `pvi_cdir` is the answer — `libproc`'s own
-/// route, and the reason `libc` is a dependency of this file already. Windows
-/// has neither: reaching it needs a remote read of the process's PEB, which is
-/// the kind of thing this layer does not do (see the header — the process tree
-/// is unreachable there too).
-///
-/// Empty or unreadable answers `None`, never an empty string: a caller falls back
-/// to the launch directory on `None`, and `""` would reach `git -C`.
-#[cfg(target_os = "linux")]
-fn leader_cwd(pid: i32) -> Option<String> {
-    if pid <= 0 {
-        return None;
-    }
-    let path = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?;
-    // A directory the process has since had deleted under it reads back as
-    // "/some/where (deleted)", which is not a path and must not be handed on.
-    let text = path.to_str()?.to_string();
-    if text.is_empty() || text.ends_with(" (deleted)") {
-        return None;
-    }
-    Some(text)
-}
-
-#[cfg(target_os = "macos")]
-fn leader_cwd(pid: i32) -> Option<String> {
-    if pid <= 0 {
-        return None;
-    }
-    // Zeroed rather than `MaybeUninit`: the call fills the whole struct on
-    // success and this is read only when it reports having written all of it,
-    // and a zeroed `vip_path` is an empty C string rather than garbage on the
-    // path where it does not.
-    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
-    let written = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDVNODEPATHINFO,
-            0,
-            &mut info as *mut _ as *mut libc::c_void,
-            size,
-        )
-    };
-    // A short write is a struct only partly filled, which is not an answer.
-    if written < size {
-        return None;
-    }
-    // `vip_path` is `[[c_char; 32]; 32]` — libc spells `[c_char; MAXPATHLEN]`
-    // that way to keep supporting an old rustc, so it is flattened back here.
-    let flat = info.pvi_cdir.vip_path;
-    c_string(flat.iter().flatten().map(|&c| c as u8))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn leader_cwd(_pid: i32) -> Option<String> {
-    None
-}
-
-/// The path in a fixed-size C buffer: bytes up to the NUL, as a `String`.
-///
-/// Split out of the macOS branch above so that the half with rules in it is
-/// under test on every platform — `cfg(test)` beside `macos` is what puts it in
-/// a Linux runner's build. Only the syscall is macOS-only; where the path ends,
-/// and what an empty or non-UTF-8 buffer means, are decisions a Linux test can
-/// hold, and the whole of `libproc`'s answer is a buffer of this shape.
-///
-/// `None` rather than `""` for an empty buffer, because the caller falls back to
-/// the launch directory on `None` and would hand an empty string to `git -C`.
-#[cfg(any(target_os = "macos", test))]
-fn c_string(bytes: impl Iterator<Item = u8>) -> Option<String> {
-    let taken: Vec<u8> = bytes.take_while(|&b| b != 0).collect();
-    if taken.is_empty() {
-        return None;
-    }
-    String::from_utf8(taken).ok()
 }
 
 #[cfg(target_os = "linux")]
@@ -917,7 +678,6 @@ mod tests {
         mgr: &PtyManager,
         session: &str,
         script: &str,
-        replace: bool,
         on_output: impl Fn(Vec<u8>) + Send + Sync + 'static,
         on_exit: impl Fn(Exit) + Send + 'static,
     ) -> std::io::Result<()> {
@@ -925,97 +685,9 @@ mod tests {
         let (prog, args) = ("cmd", vec!["/C".to_string(), script.to_string()]);
         #[cfg(not(windows))]
         let (prog, args) = ("/bin/sh", vec!["-c".to_string(), script.to_string()]);
-        mgr.spawn(session, prog, &args, ".", 80, 24, &[], replace, on_output, on_exit)
+        mgr.spawn(session, prog, &args, ".", 80, 24, &[], on_output, on_exit)
     }
 
-    /// A session moving between windows keeps running; only the far end of its
-    /// pipe changes. The process must not notice, and no byte may be lost or
-    /// doubled at the seam.
-    ///
-    /// "Later" is enforced by a handshake, not by a clock. The script blocks on
-    /// `read` until the test writes a newline, which it only does once `retarget`
-    /// has returned — so `after` is *provably* written after the swap. The
-    /// earlier version slept five seconds instead and raced its own five-second
-    /// wait: on a loaded runner the sleep overshot the deadline and the test
-    /// reported lost output where a shell had merely been slow (#337). A timed
-    /// version has a second failure mode too, and shortening the sleep makes it
-    /// worse — stall the test thread past the sleep and `after` reaches the old
-    /// window. Neither mode survives a handshake, so there is no margin left to
-    /// tune.
-    // The script needs a POSIX shell's `read`.
-    #[cfg(unix)]
-    #[test]
-    fn retargeting_sends_later_output_to_the_new_window_and_the_process_carries_on() {
-        let mgr = PtyManager::new();
-        let (first_tx, first_rx) = mpsc::channel();
-        spawn_sh(
-            &mgr, "s1",
-            "printf before; read _; printf after",
-            false,
-            move |b| { let _ = first_tx.send(b); },
-            |_| {},
-        ).unwrap();
-
-        assert!(wait_for(&first_rx, "before").contains("before"));
-
-        let (second_tx, second_rx) = mpsc::channel();
-        mgr.retarget("s1", move |b| { let _ = second_tx.send(b); }).unwrap();
-
-        // Release the `read`. Anything the script writes from here on is output
-        // the new window is owed. The newline may sit in the tty input queue if
-        // the shell has not reached `read` yet; it is consumed when it does.
-        mgr.write("s1", b"\n").unwrap();
-
-        assert!(
-            wait_for(&second_rx, "after").contains("after"),
-            "output after the swap belongs to the window that claimed the session",
-        );
-        mgr.kill("s1");
-    }
-
-    /// The whole point of reading the leader rather than remembering the launch
-    /// argument: a shell that has `cd`-ed is somewhere else, and the manager can
-    /// say where (#508).
-    ///
-    /// The `cd` is provably done before the read, not probably: the script
-    /// announces itself only after it has moved and then blocks on `read`, so a
-    /// slow machine makes this test slower and never wrong. `canonicalize` on the
-    /// expectation because macOS resolves `/tmp` to `/private/tmp`, and the
-    /// kernel answers with the resolved path either way.
-    // Needs a POSIX shell's `read`, and a `/proc` or `libproc` to ask.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn a_sessions_directory_is_read_from_the_leader_and_follows_a_cd() {
-        let mgr = PtyManager::new();
-        let here = std::env::current_dir().unwrap();
-        let (tx, rx) = mpsc::channel();
-        spawn_sh(
-            &mgr, "s-cwd",
-            "printf started; read _; cd /tmp && printf moved; read _",
-            false,
-            move |b| { let _ = tx.send(b); },
-            |_| {},
-        ).unwrap();
-
-        assert!(wait_for(&rx, "started").contains("started"));
-        assert_eq!(
-            mgr.cwd("s-cwd").map(std::path::PathBuf::from),
-            Some(here.canonicalize().unwrap()),
-            "before the cd, the leader is where it was spawned",
-        );
-
-        mgr.write("s-cwd", b"\n").unwrap();
-        assert!(wait_for(&rx, "moved").contains("moved"));
-        assert_eq!(
-            mgr.cwd("s-cwd").map(std::path::PathBuf::from),
-            Some(std::path::Path::new("/tmp").canonicalize().unwrap()),
-            "after the cd, the leader is where it went",
-        );
-        mgr.kill("s-cwd");
-    }
-
-    /// An id the manager does not hold has no directory — which is what a caller
-    /// falls back to the launch path on, so it must be `None` and not a guess.
     /// Linux leaves a blocked write waiting for ever when the process it was for is
     /// killed, and the thread with it.
     #[cfg(unix)]
@@ -1024,7 +696,7 @@ mod tests {
         let mgr = PtyManager::new();
         let (tx, rx) = mpsc::channel();
         spawn_sh(
-            &mgr, "s-deaf", "stty raw -echo; printf ready; exec sleep 600", false,
+            &mgr, "s-deaf", "stty raw -echo; printf ready; exec sleep 600",
             move |b| { let _ = tx.send(b); }, |_| {},
         ).unwrap();
         assert!(wait_for(&rx, "ready").contains("ready"));
@@ -1038,99 +710,6 @@ mod tests {
         mgr.kill("s-deaf");
         let ended = done.recv_timeout(Duration::from_secs(5)).expect("the write is still waiting");
         assert!(ended.is_err(), "what was not read cannot have been written");
-    }
-
-    #[test]
-    fn a_session_that_is_not_there_has_no_directory() {
-        assert_eq!(PtyManager::new().cwd("nobody"), None);
-    }
-
-    /// The set the reachability roots are built from: a session that has moved is
-    /// listed at the folder it moved TO, not the one it was spawned in (#508).
-    ///
-    /// This is the half of `Core::session_dirs` that matters there. The other
-    /// half — the directory a Claude Code hook reports — always names the launch
-    /// directory, which every workspace root already contains; a session that
-    /// genuinely walks out of every workspace is one of these, so a root set
-    /// derived without them would refuse exactly the paths the displays had just
-    /// started following.
-    ///
-    /// Sequenced like the test above, and for the same reason: the script speaks
-    /// only after the `cd` has happened.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    #[test]
-    fn every_live_sessions_directory_is_listed_and_follows_a_cd() {
-        let mgr = PtyManager::new();
-        let here = std::env::current_dir().unwrap().canonicalize().unwrap();
-        let (tx, rx) = mpsc::channel();
-        spawn_sh(
-            &mgr, "s-cwds",
-            "printf started; read _; cd /tmp && printf moved; read _",
-            false,
-            move |b| { let _ = tx.send(b); },
-            |_| {},
-        ).unwrap();
-
-        assert!(wait_for(&rx, "started").contains("started"));
-        let dirs: Vec<std::path::PathBuf> =
-            mgr.cwds().into_iter().map(std::path::PathBuf::from).collect();
-        assert!(dirs.contains(&here), "{dirs:?} should hold {here:?}");
-
-        mgr.write("s-cwds", b"\n").unwrap();
-        assert!(wait_for(&rx, "moved").contains("moved"));
-        let moved = std::path::Path::new("/tmp").canonicalize().unwrap();
-        let dirs: Vec<std::path::PathBuf> =
-            mgr.cwds().into_iter().map(std::path::PathBuf::from).collect();
-        assert!(dirs.contains(&moved), "{dirs:?} should hold {moved:?}");
-        mgr.kill("s-cwds");
-    }
-
-    /// A manager holding nothing contributes no roots. It has to be empty rather
-    /// than anything else: `Roots::add` is handed this, and one bogus entry there
-    /// would widen what a path from the webview is allowed to name.
-    #[test]
-    fn a_manager_with_no_sessions_lists_no_directories() {
-        assert_eq!(PtyManager::new().cwds(), Vec::<String>::new());
-    }
-
-    /// The parsing half of the macOS read, which no Linux runner can reach
-    /// through `leader_cwd` itself. `libproc` hands back a fixed 1024-byte
-    /// buffer, so everything after the NUL is whatever was there before.
-    #[test]
-    fn a_path_in_a_fixed_buffer_ends_at_the_nul() {
-        let mut buf = [0u8; 32];
-        buf[..8].copy_from_slice(b"/p/deck\0");
-        // Junk past the NUL, which a length-based read would have included.
-        buf[9] = b'!';
-        buf[31] = b'?';
-        assert_eq!(c_string(buf.into_iter()).as_deref(), Some("/p/deck"));
-    }
-
-    /// An all-zero buffer is the call having written nothing useful, and a
-    /// non-UTF-8 path is one this app cannot name. Both are `None`, so the caller
-    /// falls back to the launch directory rather than passing `""` to `git -C`.
-    #[test]
-    fn an_empty_or_undecodable_buffer_is_no_answer() {
-        assert_eq!(c_string([0u8; 8].into_iter()), None);
-        assert_eq!(c_string(std::iter::empty()), None);
-        assert_eq!(c_string([0xff, 0xfe, 0].into_iter()), None);
-    }
-
-    /// A buffer full to its last byte with no NUL at all: the whole buffer is the
-    /// path, rather than a read that runs off the end.
-    #[test]
-    fn a_buffer_with_no_nul_is_read_to_its_end() {
-        assert_eq!(c_string(b"/p/deck".iter().copied()).as_deref(), Some("/p/deck"));
-    }
-
-    /// A claim for an id nothing is running under has to fail, or the window
-    /// asking would build a panel for a session that does not exist and wait for
-    /// output that can never come.
-    #[test]
-    fn retargeting_a_session_that_is_not_there_is_an_error() {
-        let mgr = PtyManager::new();
-        let err = mgr.retarget("nobody", |_| {}).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 
     /// Read from `rx` until `needle` shows up or the deadline passes.
@@ -1155,7 +734,7 @@ mod tests {
         let (etx, erx) = mpsc::channel::<Exit>();
 
         spawn_sh(
-            &mgr, "s1", "printf COWORK_OK", false,
+            &mgr, "s1", "printf COWORK_OK",
             move |bytes| { let _ = tx.send(bytes); },
             move |e| { let _ = etx.send(e); },
         ).unwrap();
@@ -1195,10 +774,7 @@ mod tests {
 
         let batches: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&batches);
-        let sink: Sink =
-            Arc::new(Mutex::new(Arc::new(move |b: Vec<u8>| seen.lock().unwrap().push(b))));
-
-        coalesce(rx, window, Arc::new(AtomicBool::new(true)), sink);
+        coalesce(rx, window, Arc::new(AtomicBool::new(true)), move |b| seen.lock().unwrap().push(b));
 
         // `coalesce` returns only once the stream is finished, so nothing is
         // still in flight and this lock is uncontended.
@@ -1320,7 +896,7 @@ mod tests {
         );
 
         mgr.spawn(
-            "coalesce", prog, &args, ".", 80, 24, &[], false,
+            "coalesce", prog, &args, ".", 80, 24, &[],
             move |bytes| { let _ = tx.send(bytes); },
             move |exit| { let _ = etx.send(exit); },
         )
@@ -1386,7 +962,6 @@ mod tests {
             80,
             24,
             &[("COWORK_TEST_VAR".to_string(), "injected-value".to_string())],
-            false,
             move |bytes| { let _ = tx.send(bytes); },
             move |e| { let _ = etx.send(e); },
         )
@@ -1413,7 +988,7 @@ mod tests {
             vec!["-c".to_string(), r#"printf '%s %s' "$TERM" "$COLORTERM""#.to_string()],
         );
 
-        mgr.spawn(session, prog, &args, ".", 80, 24, env, false, move |b| { let _ = tx.send(b); }, |_| {})
+        mgr.spawn(session, prog, &args, ".", 80, 24, env, move |b| { let _ = tx.send(b); }, |_| {})
             .unwrap();
 
         let mut got = Vec::new();
@@ -1507,7 +1082,7 @@ mod tests {
     fn a_failing_command_reports_its_own_exit_code() {
         let mgr = PtyManager::new();
         let (etx, erx) = mpsc::channel::<Exit>();
-        spawn_sh(&mgr, "code3", "exit 3", false, |_| {}, move |e| { let _ = etx.send(e); }).unwrap();
+        spawn_sh(&mgr, "code3", "exit 3", |_| {}, move |e| { let _ = etx.send(e); }).unwrap();
         let exit = erx.recv_timeout(Duration::from_secs(5)).expect("exit not reported");
         assert_eq!(exit.code, Some(3), "{exit:?}");
         assert!(!exit.signalled(), "nothing signalled it: {exit:?}");
@@ -1521,7 +1096,7 @@ mod tests {
     fn a_signalled_process_is_not_reported_as_a_failed_one() {
         let mgr = PtyManager::new();
         let (etx, erx) = mpsc::channel::<Exit>();
-        spawn_sh(&mgr, "sig", "kill -TERM $$", false, |_| {}, move |e| { let _ = etx.send(e); })
+        spawn_sh(&mgr, "sig", "kill -TERM $$", |_| {}, move |e| { let _ = etx.send(e); })
             .unwrap();
         let exit = erx.recv_timeout(Duration::from_secs(5)).expect("exit not reported");
         assert!(exit.signalled(), "a SIGTERMed shell must report a signal: {exit:?}");
@@ -1535,13 +1110,12 @@ mod tests {
     #[test]
     fn a_live_session_id_is_refused_rather_than_replaced() {
         let mgr = PtyManager::new();
-        spawn_sh(&mgr, "dup", "sleep 30", false, |_| {}, |_| {}).unwrap();
-        let second = spawn_sh(&mgr, "dup", "printf SECOND", false, |_| {}, |_| {});
+        spawn_sh(&mgr, "dup", "sleep 30", |_| {}, |_| {}).unwrap();
+        let second = spawn_sh(&mgr, "dup", "printf SECOND", |_| {}, |_| {});
         assert!(second.is_err(), "a second spawn under a live id must be refused");
         assert_eq!(second.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
         // And the refusal left the first one alone.
-        spawn_sh(&mgr, "dup", "printf THIRD", true, |_| {}, |_| {})
-            .expect("an explicit replacement is still allowed");
+        assert!(mgr.is_live("dup"));
         mgr.kill("dup");
     }
 
@@ -1556,14 +1130,15 @@ mod tests {
         let mgr = PtyManager::new();
         let (old_tx, old_rx) = mpsc::channel::<Vec<u8>>();
         spawn_sh(
-            &mgr, "gen", "while true; do printf OLD; sleep 0.05; done", false,
+            &mgr, "gen", "while true; do printf OLD; sleep 0.05; done",
             move |b| { let _ = old_tx.send(b); }, |_| {},
         ).unwrap();
         // Make sure the first generation really is running and painting.
         let seen = wait_for(&old_rx, "OLD");
         assert!(seen.contains("OLD"), "the first generation never produced output: {seen:?}");
 
-        spawn_sh(&mgr, "gen", "sleep 30", true, |_| {}, |_| {}).unwrap();
+        mgr.kill("gen");
+        spawn_sh(&mgr, "gen", "sleep 30", |_| {}, |_| {}).unwrap();
 
         // Drain whatever was already in flight when the replacement happened,
         // then require silence: the old process may still be alive for a moment,
@@ -1584,9 +1159,10 @@ mod tests {
     fn a_replaced_generation_does_not_report_its_exit() {
         let mgr = PtyManager::new();
         let (etx, erx) = mpsc::channel::<Exit>();
-        spawn_sh(&mgr, "genexit", "sleep 30", false, |_| {}, move |e| { let _ = etx.send(e); })
+        spawn_sh(&mgr, "genexit", "sleep 30", |_| {}, move |e| { let _ = etx.send(e); })
             .unwrap();
-        spawn_sh(&mgr, "genexit", "sleep 30", true, |_| {}, |_| {}).unwrap();
+        mgr.kill("genexit");
+        spawn_sh(&mgr, "genexit", "sleep 30", |_| {}, |_| {}).unwrap();
         assert!(
             erx.recv_timeout(Duration::from_secs(3)).is_err(),
             "the replaced session reported an exit for the id its successor now holds",
@@ -1619,7 +1195,7 @@ mod tests {
             "set -m; sleep 300 & printf 'JOB=%s\\n' $!; wait".to_string(),
         ];
         mgr.spawn(
-            "grp", "/bin/bash", &args, ".", 80, 24, &[], false,
+            "grp", "/bin/bash", &args, ".", 80, 24, &[],
             move |b| { let _ = tx.send(b); }, |_| {},
         )
         .unwrap();
@@ -1662,12 +1238,11 @@ mod tests {
         }
     }
 
-    /// What the app-level exit handler asks before tearing anything down: a job
-    /// — a command the person gave the shell, which job control puts in a group
+    /// What a close asks before it ends a terminal: a job — a command the person gave the shell, which job control puts in a group
     /// of its own — is live work.
     #[cfg(unix)]
     #[test]
-    fn live_work_sees_a_job_the_session_was_told_to_run() {
+    fn a_job_the_session_was_told_to_run_is_counted() {
         if !std::path::Path::new("/bin/bash").exists() {
             eprintln!("skipped: needs bash for `set -m`");
             return;
@@ -1675,44 +1250,38 @@ mod tests {
         let mgr = PtyManager::new();
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
         let args = vec!["-c".to_string(), "set -m; sleep 300 & printf READY\\n; wait".to_string()];
-        mgr.spawn("busy", "/bin/bash", &args, ".", 80, 24, &[], false,
+        mgr.spawn("busy", "/bin/bash", &args, ".", 80, 24, &[],
             move |b| { let _ = tx.send(b); }, |_| {})
             .unwrap();
         assert!(wait_for(&rx, "READY").contains("READY"), "the session never started");
 
-        let work = mgr.live_work();
-        let found = work.iter().find(|w| w.session == "busy");
-        assert!(found.is_some(), "a session running a job reports no live work: {work:?}");
-        assert_eq!(found.unwrap().processes, 1, "{work:?}");
+        assert_eq!(mgr.jobs("busy"), 1);
+        assert_eq!(mgr.jobs("nobody"), 0);
 
         mgr.kill("busy");
     }
 
-    /// And the other half, which is what keeps the quit question worth reading:
+    /// And the other half, which is what keeps the question worth reading:
     /// a process the session started **for itself** — an agent's MCP server, a
     /// helper the shell forked — stays in the leader's own process group and is
-    /// not a job. Without this distinction every quit would ask about every
-    /// session that has ever forked anything, which is a question people learn
+    /// not a job. Without this distinction every close would ask about every
+    /// terminal that has ever forked anything, which is a question people learn
     /// to click through.
     #[cfg(unix)]
     #[test]
-    fn live_work_ignores_a_helper_in_the_leaders_own_group() {
+    fn a_helper_in_the_leaders_own_group_is_no_job() {
         let mgr = PtyManager::new();
         let (tx, rx) = mpsc::channel::<Vec<u8>>();
         // No `set -m`: `sh` runs the background command in its own process
         // group only when job control is on, and it is off here — so this child
         // is in the shell's group, exactly like a helper process.
         spawn_sh(
-            &mgr, "helper", "sleep 300 & printf READY\\n; wait", false,
+            &mgr, "helper", "sleep 300 & printf READY\\n; wait",
             move |b| { let _ = tx.send(b); }, |_| {},
         ).unwrap();
         assert!(wait_for(&rx, "READY").contains("READY"), "the session never started");
 
-        let work = mgr.live_work();
-        assert!(
-            !work.iter().any(|w| w.session == "helper"),
-            "a process in the leader's own group was reported as a job: {work:?}",
-        );
+        assert_eq!(mgr.jobs("helper"), 0, "a process in the leader's own group was reported as a job");
         mgr.kill("helper");
     }
 

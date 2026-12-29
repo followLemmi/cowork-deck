@@ -7,6 +7,8 @@ deciders:
 
 # ADR-0013 — The tray panel is a window, and a menu is the Linux fallback
 
+> Superseded by ADR-0021: there is no tray.
+
 ## Context
 
 The app exists only as its windows. Everything it knows — what each AI has left,

@@ -36,12 +36,9 @@ use crate::browser::Browsers;
 use crate::conversation::Conversations;
 use crate::core::Core;
 use crate::events::{
-    EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, TasksChanged,
-};
+    EventSink, ExitPayload, FirePayload, OwnerPayload, RunsChanged, StatePayload, };
 use crate::memory::ModelDownload;
 use crate::peer::Peers;
-use crate::pty::LiveWork;
-use crate::sync::job::SyncState;
 use crate::wire::hello::Hello;
 use crate::wire::hub::Hub;
 use crate::wire::server;
@@ -116,15 +113,11 @@ impl EventSink for Ear {
         let _ = self.due.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(e);
     }
     fn session_owner(&self, e: OwnerPayload) { self.hub.session_owner(e) }
-    fn usage_changed(&self) { self.hub.usage_changed() }
-    fn tasks_changed(&self, e: TasksChanged) { self.hub.tasks_changed(e) }
     fn runs_changed(&self, e: RunsChanged) { self.hub.runs_changed(e) }
     fn schedule_broken(&self, why: String) { self.hub.schedule_broken(why) }
     fn memory_changed(&self) { self.hub.memory_changed() }
     fn memory_model(&self, e: ModelDownload) { self.hub.memory_model(e) }
-    fn sync_state(&self, e: SyncState) { self.hub.sync_state(e) }
     fn workspaces_changed(&self) { self.hub.workspaces_changed() }
-    fn quit_blocked(&self, work: Vec<LiveWork>) { self.hub.quit_blocked(work) }
 }
 
 /// A core, the sessions it runs, and the clients on it.
@@ -206,7 +199,7 @@ impl Daemon {
             for (of, shell) in shells {
                 let there = daemon.conversations.get(&of).is_ok() || daemon.ear.sessions.log(&of).is_ok();
                 if !there || !Path::new(&shell.cwd).is_dir() {
-                    daemon.close(&shell.session, None);
+                    daemon.close(&shell.session);
                 }
             }
         });
@@ -430,11 +423,6 @@ impl Daemon {
     /// End every session and leave what the next start needs. Takes a few seconds
     /// when a process has to be made to stop.
     pub fn stop(&self) {
-        // Before the sessions go: which conversation each one is in is learned from
-        // a hook and kept in memory, and the next start resumes by it (#199).
-        if let Err(e) = self.core.store().update_resume_ids(&crate::resume_ids::all()) {
-            eprintln!("warning: could not write the conversations to resume ({e})");
-        }
         self.conversations.stop();
         self.core.pty.kill_all();
     }
