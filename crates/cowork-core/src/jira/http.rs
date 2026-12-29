@@ -3,7 +3,7 @@
 //! The token goes into one header and nowhere else. No redirect is followed, so it is
 //! sent to no host but the site and Atlassian's own gateway, and no error quotes it.
 
-use super::keep::Token;
+use crate::keep::Token;
 use base64::{prelude::BASE64_STANDARD, Engine};
 use serde_json::Value;
 use std::time::Duration;

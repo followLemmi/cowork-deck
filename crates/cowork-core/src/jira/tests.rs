@@ -16,6 +16,12 @@ pub(crate) struct Pocket {
     absent: bool,
 }
 
+impl Pocket {
+    pub(crate) fn absent() -> Pocket {
+        Pocket { absent: true, ..Pocket::default() }
+    }
+}
+
 impl Keychain for Pocket {
     fn put(&self, id: &str, token: &Token) -> Result<(), String> {
         if self.absent {

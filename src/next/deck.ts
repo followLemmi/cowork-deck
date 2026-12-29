@@ -48,6 +48,18 @@ export const PAUSE = 2000;
 /** `ways::Ways` in the core: the state an issue goes to at each stage, `null` to leave it. */
 export interface Ways { started: string | null; review: string | null; done: string | null }
 
+/** A variable of a project's commands. Its value stays in the core. */
+export interface Secret {
+  id: string;
+  name: string;
+  /** The copy it is for, with what that was called. `null` for the whole project. */
+  folder: string | null;
+  copy: string | null;
+  held: "keychain" | "file";
+  /** That copy is not there any more. */
+  gone: boolean;
+}
+
 export class Deck {
   private state: DeckState = { link: { at: "connecting" }, known: null, problem: null, way: null };
   private watchers = new Set<() => void>();
@@ -190,6 +202,12 @@ export class Deck {
   readonly listIssues = (workspaceId: string) => this.host.call<Issue[]>("list_issues", { workspaceId });
 
   /** What a person saved, or a draft read from the project, which nothing runs. */
+  readonly secrets = {
+    list: (workspaceId: string) => this.host.call<Secret[]>("list_secrets", { workspaceId }),
+    set: (workspaceId: string, name: string, folder: string | null, value: string) => this.host.call("set_secret", { workspaceId, name, folder, value }),
+    remove: (workspaceId: string, id: string) => this.host.call("remove_secret", { workspaceId, id }),
+  };
+
   readonly readRecipe = (workspaceId: string) => this.host.call<{ recipe: Recipe; saved: boolean }>("read_recipe", { workspaceId });
   /** `null` forgets it. */
   readonly saveRecipe = (workspaceId: string, recipe: Recipe | null) => this.host.call("save_recipe", { workspaceId, recipe });

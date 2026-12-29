@@ -57,6 +57,8 @@ fn free(tool: &str, input: &Value, copy: &Path) -> Verdict {
         "EnterWorktree" => Verdict::No(NO_COPIES),
         "Agent" | "Task" | "Skill" | "KillShell" | "KillBash" | "TaskStop" => Verdict::Yes,
         _ if super::pool::TOOLS.contains(&tool) => Verdict::Yes,
+        // One a person wrote down, and nothing of the agent's in it.
+        super::acting::RUN => Verdict::Yes,
         _ if tool.starts_with("mcp__") => match chat::may(tool, input) {
             Verdict::Yes => Verdict::Yes,
             Verdict::Ask(why @ (super::spawn::PLAN | super::tracker::CHANGE)) => Verdict::Ask(why),
