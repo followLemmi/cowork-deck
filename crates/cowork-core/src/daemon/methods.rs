@@ -163,6 +163,7 @@ pub const HERE: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
+    "read_dictation", "fetch_dictation", "start_dictation", "end_dictation", "drop_dictation", "list_words",
     "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser", "stop_agent_at_tab",
     "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
@@ -229,6 +230,14 @@ impl Attached {
         match self.device {
             None => Ok(()),
             Some(_) => Err(WireError::new(Code::Failed, "who else gets in is decided at the machine itself")),
+        }
+    }
+
+    /// Nobody else turns its microphone on.
+    fn heard_here(&self) -> Result<(), WireError> {
+        match self.device {
+            None => Ok(()),
+            Some(_) => Err(WireError::new(Code::Failed, "the microphone of a machine is for who sits at it")),
         }
     }
 
@@ -796,6 +805,38 @@ impl Attached {
             "list_ports" => {
                 read::<Nothing>(params)?;
                 work(|| ok(crate::ports::listening()))
+            }
+            // Dictating: see `hearing`.
+            "read_dictation" | "fetch_dictation" | "start_dictation" | "drop_dictation" => {
+                self.heard_here()?;
+                read::<Nothing>(params)?;
+                let method = method.to_string();
+                work(move || {
+                    match method.as_str() {
+                        "read_dictation" => return answer(ok(daemon.hearing.look())),
+                        "fetch_dictation" => daemon.hearing.fetch()?,
+                        "start_dictation" => daemon.hearing.start()?,
+                        _ => daemon.hearing.drop_it(),
+                    }
+                    Ok::<_, WireError>(Value::Null)
+                })
+            }
+            "end_dictation" => {
+                self.heard_here()?;
+                #[derive(Deserialize)]
+                struct P { #[serde(default)] words: Vec<String> }
+                let p: P = read(params)?;
+                work(move || daemon.hearing.end(&p.words))
+            }
+            // The names a session or a project has, for what is dictated on another machine.
+            "list_words" => {
+                #[derive(Deserialize)]
+                struct P { session: Option<String>, workspace: Option<String> }
+                let p: P = read(params)?;
+                work(move || Ok::<_, WireError>(match daemon.conversations.folder_of(p.session.as_deref(), p.workspace.as_deref())? {
+                    Some(folder) => crate::hearing::words::of(&folder),
+                    None => Vec::new(),
+                }))
             }
             // A project's browser on this machine: see `browser`.
             "read_browser" | "rest_browser" => {
