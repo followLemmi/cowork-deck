@@ -4,23 +4,20 @@
 //! task is closed here where that did not do it: GitHub does so for the default branch
 //! alone, and an agent may forget to name it (#741).
 
-use super::plan::through;
+use super::tasks::through;
 use super::{lock, Conversations};
 use crate::core::Core;
 use crate::jira::ways::{Stage, Went};
 use crate::work::Task;
 
-/// How far the work is, or `None` before it begins.
-fn stage_of(task: &Task) -> Option<Stage> {
-    if task.planned.is_some() {
-        return None;
-    }
-    Some(match task.pull.as_ref().map(|p| p.state.as_str()) {
+/// How far the work is.
+fn stage_of(task: &Task) -> Stage {
+    match task.pull.as_ref().map(|p| p.state.as_str()) {
         Some("MERGED") => Stage::Done,
         Some("OPEN") => Stage::Review,
         // One that was closed unmerged is worked on again.
         _ => Stage::Started,
-    })
+    }
 }
 
 /// The site and the key of the issue it is the work of, if that is in Jira.
@@ -28,19 +25,10 @@ fn in_jira(task: &Task) -> Option<(String, String)> {
     Core::issue_at(task.issue.as_ref()?.url.as_deref()?).filter(|(_, key)| !key.contains('/'))
 }
 
-/// How a branch says whose work it is: by the key of its issue, or by its number.
-pub(super) fn mark_of(url: &str) -> Option<String> {
-    let (_, key) = Core::issue_at(url)?;
-    match key.split_once('#') {
-        Some((_, number)) => Some(number.to_string()),
-        None => (!key.contains('/')).then_some(key),
-    }
-}
-
 /// The issue on GitHub to close, if the task is merged and nobody was at it since.
 fn to_close(task: &Task, all: &[Task]) -> Option<(String, String)> {
     let hub = |t: &Task| Core::issue_at(t.issue.as_ref()?.url.as_deref()?).filter(|(_, key)| key.contains('#'));
-    let own = hub(task).filter(|_| stage_of(task) == Some(Stage::Done) && task.stage != Some(Stage::Done))?;
+    let own = hub(task).filter(|_| stage_of(task) == Stage::Done && task.stage != Some(Stage::Done))?;
     let more = all.iter().any(|t| t.id != task.id && !through(t) && hub(t).as_ref() == Some(&own));
     (!more).then_some(own)
 }
@@ -49,7 +37,7 @@ impl Conversations {
     /// What an agent is told of the key and the state of its issue. Nothing on GitHub.
     pub(super) fn told_of_state(&self, url: &str) -> Option<String> {
         let (site, key) = Core::issue_at(url).filter(|(_, key)| !key.contains('/'))?;
-        let mut told = format!("Keep {key} in the branch's name whatever you call it, and in the title of the pull request: Jira links them to the issue by it.");
+        let mut told = format!("Put {key} in the branch's name whatever you call it, and in the title of the pull request: Jira links them to the issue by it.");
         if self.shared.core.jira.ways_at(&site, project(&key)).is_some() {
             told.push_str(&format!(" cowork-deck moves {key} to its next state as the work moves, so do not move it yourself."));
         }
@@ -81,7 +69,8 @@ impl Conversations {
             let _ = self.shared.tasks.at_stage(&task.id, Stage::Done);
         }
         for task in &tasks {
-            let (Some(stage), Some((site, key))) = (stage_of(task), in_jira(task)) else { continue };
+            let stage = stage_of(task);
+            let Some((site, key)) = in_jira(task) else { continue };
             // One that was over before anybody asked for this stays as it is.
             if task.stage == Some(stage) || (task.done_ms.is_some() && task.stage.is_none()) {
                 continue;
@@ -120,7 +109,7 @@ mod tests {
 
     fn task(id: &str, url: &str, state: &str) -> Task {
         serde_json::from_value(json!({
-            "id": id, "title": id, "workspaceId": "a", "startedMs": 1, "doneMs": null, "chat": null,
+            "id": id, "title": id, "workspaceId": "a", "startedMs": 1, "doneMs": null,
             "copy": { "path": "/x", "inside": "", "branch": "b", "base": "main", "project": "/p", "checks": [] },
             "issue": { "id": "12", "title": "Coupon", "url": url },
             "pull": { "number": 1, "url": "u", "state": state, "head": "h", "checks": { "kind": "none" }, "conflicts": false, "heard": 0 },

@@ -25,13 +25,13 @@ const sub = (id: number, within: number | null, progress: Subagent["progress"] =
   ({ id, within, title: `sub ${id}`, agentType: "Explore", progress, now: null, tokens: 0 });
 const shape = (roots: ReturnType<typeof treesOf>) => flat(roots).map(({ node, depth }) => `${"  ".repeat(depth)}${node.id}`);
 
-it("whoever started one is above it, and a helper on a task is under its first agent", () => {
+it("whoever started one is above it, and how its task stands is known", () => {
   const task = { id: "t" } as Task;
-  const sessions = [["first", null], ["helper", 2]].map(([id, n]) => ({ id, agent: n, task, status: "inReview" }) as unknown as Session);
+  const sessions = [{ id: "first", task, status: "inReview" } as unknown as Session];
   const roots = treesOf([
-    agent("lead", null, { subagents: [sub(3, null), sub(5, 3)] }), agent("child", "lead"), agent("orphan", "gone"), agent("first", null, { state: "done" }), agent("helper"),
+    agent("lead", null, { subagents: [sub(3, null), sub(5, 3)] }), agent("child", "lead"), agent("orphan", "gone"), agent("first", null, { state: "done" }),
   ], sessions);
-  expect(shape(roots)).toEqual(["lead", "  lead/3", "    lead/5", "  child", "orphan", "first", "  helper"]);
+  expect(shape(roots)).toEqual(["lead", "  lead/3", "    lead/5", "  child", "orphan", "first"]);
   expect(roots[2].status).toBe("inReview");
 });
 

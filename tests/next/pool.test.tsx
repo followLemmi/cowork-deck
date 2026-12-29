@@ -182,7 +182,7 @@ it("shows beside a session what it runs besides its agents", async () => {
 });
 
 it("begins a session, and asks once how far a project's agents are trusted", async () => {
-  await click("New in relay");
+  await click("New session in relay");
   expect(page.querySelector(".new h2")!.textContent).toBe("What do you want done?");
   expect(page.textContent).toContain("How should agents work in relay?");
   await click("On their own", page.querySelector(".trust")!);
@@ -192,6 +192,6 @@ it("begins a session, and asks once how far a project's agents are trusted", asy
   expect(page.querySelector(".bar h2")!.textContent).toBe("Two things at once");
   expect(sessionsOf(deck.read().known!).find((s) => s.title === "Two things at once")!.pool).toBeTruthy();
   expect((await deck.readRules("relay")).rules.trusted).toBe(true);
-  await click("New in relay");
+  await click("New session in relay");
   expect(page.textContent).not.toContain("How should agents work in relay?");
 });

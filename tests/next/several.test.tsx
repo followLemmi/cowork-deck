@@ -22,7 +22,6 @@ const write = async (to: string, at: HTMLTextAreaElement | HTMLSelectElement) =>
   await wait(50);
 };
 const rows = () => [...page.querySelectorAll<HTMLElement>(".batch li")];
-const codeIn = (row: HTMLElement) => row.querySelector("select")!;
 const last = (method: string) => calls.filter(([m]) => m === method).pop()?.[1];
 
 beforeEach(async () => {
@@ -50,57 +49,9 @@ async function choose() {
   await wait(500);
   await click(page.querySelector('[data-issue="SHOP-1"]')!);
   await wait(500);
-  await click(button("Start several"));
+  await click([...page.querySelectorAll("button")].filter((b) => b.textContent === "To a session").pop()!);
   await wait(200);
 }
-
-it("starts chosen parts of an item, so many at once, each in its own project", async () => {
-  await choose();
-  expect(page.querySelector(".batch h2")!.textContent).toBe("Start work on Pay by card");
-  expect(button("Start", page.querySelector(".batch")!).disabled).toBe(true);
-  await click(button("Choose all"));
-  // Asked once for a project, and one of it can be elsewhere.
-  for (const r of rows()) if (!codeIn(r).value) await write("relay", codeIn(r));
-  await write("harbor", codeIn(rows()[1]));
-  expect(codeIn(rows()[0]).value).toBe("relay");
-  await click(button("2"));
-  const n = rows().length;
-  await click(button(`Start ${n}`));
-  await wait(300);
-  const asked = last("start_parts") as { parts: { issue: string; workspaceId: string }[]; atOnce: number };
-  expect([asked.atOnce, asked.parts.length, asked.parts[0].workspaceId, asked.parts[1].workspaceId]).toEqual([2, n, "relay", "harbor"]);
-  const { tasks, queues } = deck.read().known!;
-  expect(tasks!.filter((t) => queues![0].tasks.includes(t.id) && !t.planned)).toHaveLength(2);
-  expect(queues![0].tasks).toHaveLength(n);
-  expect(page.querySelector(".batch")).toBeNull();
-});
-
-it("says what a queued part waits for, pauses the queue and takes a part out", async () => {
-  await deck.startParts(["SHOP-12", "SHOP-15", "SHOP-14"].map((issue) => ({ account: "jira0", issue, workspaceId: "relay" })), 1);
-  await wait(200);
-  const row = (key: string) => { const t = deck.read().known!.tasks!.find((t) => t.issue?.id === key)!; return [...page.querySelectorAll(".sidebar .row")].find((r) => r.textContent!.startsWith(t.title))!; };
-  await click(row("SHOP-15"));
-  const said = () => page.querySelector('.planned [role="status"]')!.textContent;
-  expect(said()).toMatch(/^Starts by itself once “.+” \(SHOP-9\) is merged\./);
-  await click(button("Pause"));
-  expect(said()).toContain("The queue is paused");
-  expect(last("change_queue")).toMatchObject({ held: true });
-  await click(page.querySelector('.planned [aria-label^="Take "]')!);
-  expect(deck.read().known!.queues![0].tasks).toHaveLength(2);
-});
-
-it("talks about several before any work", async () => {
-  const before = deck.read().known!.tasks!.length;
-  await choose();
-  await click(button("Choose all"));
-  await click(button("Talk first"));
-  expect(rows()[0].querySelector("select")).toBeNull();
-  await write("Which of these is first?", page.querySelector(".batch textarea")!);
-  await click(button("Start the chat"));
-  await wait(300);
-  expect((last("start_conversation") as { issues: unknown[] }).issues.length).toBeGreaterThan(1);
-  expect(deck.read().known!.tasks).toHaveLength(before);
-});
 
 it("moves issues by themselves only once it was said where to", async () => {
   await choose();

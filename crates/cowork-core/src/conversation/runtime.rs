@@ -209,7 +209,6 @@ mod tests {
         ("mod.rs", include_str!("mod.rs")),
         ("process.rs", include_str!("process.rs")),
         ("instructions.rs", include_str!("instructions.rs")),
-        ("plan.rs", include_str!("plan.rs")),
         ("spawn.rs", include_str!("spawn.rs")),
         ("tree.rs", include_str!("tree.rs")),
         ("tasks.rs", include_str!("tasks.rs")),

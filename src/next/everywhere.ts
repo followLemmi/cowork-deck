@@ -2,7 +2,7 @@
  *  together (ADR-0034). Everything else is of the one machine that is looked at. */
 import type { Deck, DeckState } from "./deck";
 import type { Machines } from "./Machines";
-import { sessionsOf, talksOf, type Goal, type Session, type Workspace } from "./model";
+import { sessionsOf, talksOf, type Session, type Workspace } from "./model";
 
 export interface OnMachine {
   /** Its id, or `null` for this one. */
@@ -13,7 +13,6 @@ export interface OnMachine {
   sessions: Session[];
   /** Those of machines that are not here themselves. */
   talks: Session[];
-  goals: Goal[];
   deck: Deck;
 }
 
@@ -29,12 +28,12 @@ export const NOWHERE: Everywhere = { watch: () => () => {}, read: () => NONE };
 export function everywhere(decks: ReadonlyMap<string | null, Deck>, machines: Machines): Everywhere {
   let from: unknown[] = [];
   let all = NONE;
-  const parts = new WeakMap<DeckState, Pick<OnMachine, "workspaces" | "sessions" | "talks" | "goals">>();
+  const parts = new WeakMap<DeckState, Pick<OnMachine, "workspaces" | "sessions" | "talks">>();
   const partsOf = (state: DeckState) => {
     let of = parts.get(state);
     if (!of) {
       const { known } = state;
-      parts.set(state, of = { workspaces: known?.workspaces ?? [], sessions: known ? sessionsOf(known) : [], talks: known ? talksOf(known) : [], goals: known?.goals ?? [] });
+      parts.set(state, of = { workspaces: known?.workspaces ?? [], sessions: known ? sessionsOf(known) : [], talks: known ? talksOf(known) : [] });
     }
     return of;
   };

@@ -13,32 +13,37 @@
 
 <br />
 
-<img src="docs/images/overview.webp" alt="The Overview page: tests and builds running now, goals with how far each is, and the sessions that need the person, that failed and that work. Beside it a panel with the pages, the plans, and every session under its goal or project." width="960" />
+<img src="docs/images/overview.webp" alt="The Overview page: two questions of a session with what was chosen meanwhile and a field for another answer, and sessions that wait for the person. Beside it a panel with the pages, the plans, and every session under its project." width="960" />
 
 </div>
 
-Agents run as conversations, each task in a copy of the project of its own. The deck says which of them
-needs you, shows what each changed, and leaves every step that reaches other people to you.
+A session is a conversation with an agent that splits the work and hands it out. The deck shows who does what,
+keeps everything they have to ask in one list, and brings you what is finished.
 
 ## Sessions
 
-**A chat changes no code. A task does**, in its own git worktree and on its own branch, so several can
-work on one project at once. A task goes on to a pull request: the project's checks run, reviewers of
-your choice read the diff, and then it is offered to you. You push and merge.
+**You talk to one agent, and it hands out the work.** Begin a session in a project and write what you want done:
+one thing or several, related or not, now or later. It makes small changes itself. Everything longer goes to
+agents of its own, each in a git worktree on its own branch, as many at once as the machine can take.
+
+**What it has to ask is a list, and the work goes on meanwhile.** Each question says what was chosen for now, and
+is closed when you answer or agree. Only money, deleting for good, releases and messages to other people wait for you.
+
+**A finished task is a card:** what changed, pictures of before and after, what was checked, and its pull request.
+You accept it or say what to fix.
 
 Agents are **Claude Code** or **Codex**, signed in the way they already are on your machine, or another
-model server you name. A session can start others and hear back from them, within limits you set.
+model server you name. Which model leads, which writes code and which only gathers is yours to say.
 
 Sessions run in a small background service, so closing the window ends nothing, and they are taken up
 again after a restart.
 
-<img src="docs/images/session.webp" alt="A task's conversation in the dark theme: a conflict between two agents settled, and a card offering to file what was noticed on the way as a task for later. Above it are its issue, its pull request, and buttons for its changes and for preparing the push." width="960" />
+<img src="docs/images/session.webp" alt="A session in the dark theme: several things asked for in one message and how they were split. Beside it the questions it has, and its agents as connected blocks with what each does now." width="960" />
 
 ## Work
 
 Jira Cloud and GitHub issues on one page, as a list or a board, with filters, saved views and the
-tracker's own fields. Start an issue and it becomes a task with its text, parent and links. Start one
-with parts and they are done one after another, as a goal. **Plans** and **Favourites** are lists you
+tracker's own fields. Give an issue, or several, to a session, and it does what they say. **Plans** and **Favourites** are lists you
 fill by hand from any board.
 
 <img src="docs/images/work.webp" alt="The Work page on a Jira project: filters, a list of issues with type, state and assignee, an epic with how many of its parts are done, and a button to start each." width="960" />
@@ -56,7 +61,7 @@ fill by hand from any board.
 - **Your phone:** point its camera at the code on the Machines page. It shows the same sessions, answers
   what an agent asks, and is told of a question while the page is closed. How it is built:
   [phone/README.md](phone/README.md).
-- **A project's own rules:** its GitHub account, checks, reviewers, and what agents may do in it.
+- **A project's own rules:** its GitHub account, checks, and what agents may do in it.
 
 <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd> goes to anything by name, and <kbd>Ctrl</kbd>/<kbd>⌘</kbd>
 <kbd>Shift</kbd> <kbd>]</kbd> to the next session that needs you.
@@ -71,7 +76,7 @@ system's keychain or by `gh`.
 
 `cowork-deck --old` opens the terminal deck of 0.6 for one release more. It and the background service
 use the same files in turn, so quit one before the other. Its terminal sessions are listed on the
-Overview page of this window, and each can go on there as a chat.
+Overview page of this window, and each can go on there.
 
 ## Install
 

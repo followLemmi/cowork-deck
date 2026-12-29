@@ -222,7 +222,7 @@ impl Shared {
         }
         all.into_iter().map(|w| {
             if w.kind == Kind::Task && meta.work.is_none() {
-                return Err(format!("“{}” is a task, and this is a chat: it changes nothing, and neither may what it starts. \
+                return Err(format!("“{}” is a task, and this session only reads: it changes nothing, and neither may what it starts. \
                     Start a chat, or tell the person that this needs a task.", w.title));
             }
             match &w.machine {
@@ -894,7 +894,7 @@ impl Conversations {
         };
         let title: String = wanted.title.trim().chars().take(super::TITLE).collect();
         let work = match (wanted.kind, &workspace_id) {
-            (Kind::Task, Some(id)) => Some(self.shared.tasks.add(title.clone(), id.clone(), Path::new(&cwd), None, None).map_err(failed)?),
+            (Kind::Task, Some(id)) => Some(self.shared.tasks.add(title.clone(), id.clone(), Path::new(&cwd)).map_err(failed)?),
             _ => None,
         };
         let task = work.as_ref().map(|t| t.id.clone());
@@ -905,7 +905,7 @@ impl Conversations {
             title,
             workspace_id,
             cwd: work.as_ref().map_or(cwd, |t| t.copy.folder()),
-            work: work.map(|t| Work { task: t.id, copy: t.copy.path, agent: None }),
+            work: work.map(|t| Work { task: t.id, copy: t.copy.path }),
             words: wanted.prompt.into(),
             origin: Some((origin, sender)),
             session,

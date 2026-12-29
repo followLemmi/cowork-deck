@@ -6,7 +6,7 @@ import type { Deck } from "./deck";
 import { useMachine } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Profile, ReadProfiles, Workspace } from "./model";
-import { Button, Choice } from "./parts";
+import { Button, Choice, Icon } from "./parts";
 import { profileUsage, useUsage } from "./Usage";
 
 type KeyFrom = "own" | "variable" | "command";
@@ -143,10 +143,10 @@ export function AgentPart({ deck, workspace, changed }: { deck: Deck; workspace:
   const keyRuntime = read.runtimes.find((r) => r.id === draft?.profile.runtime) ?? runtime;
 
   return (
-    <section className="agent-part" aria-labelledby="agent-part">
-      <h3 id="agent-part" className="part-of">Agent</h3>
+    <details className="agent-part folded" open={!!chosen || undefined}>
+      <summary><Icon name="chevron" />Another account, server or runtime{chosen && <span className="dim">{chosen.name}</span>}</summary>
       <p className="lead">
-        Which profile this project's agents start with. Profiles are kept on {machine} for all its projects, and hold
+        Usually Claude Code with its own login, and which model does what is in Settings. Which profile this project's agents start with. Profiles are kept on {machine} for all its projects, and hold
         no keys, only where a key is read from.
       </p>
       <ul className="sheet profiles" role="radiogroup" aria-label="This project's profile">
@@ -254,6 +254,6 @@ export function AgentPart({ deck, workspace, changed }: { deck: Deck; workspace:
           </div>
         </form>
       )}
-    </section>
+    </details>
   );
 }

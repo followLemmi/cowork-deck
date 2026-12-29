@@ -25,7 +25,7 @@ afterEach(() => { act(() => root.unmount()); at.remove(); });
 const button = (name: string) => [...at.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
 const press = (name: string) => act(async () => { button(name).click(); await new Promise((r) => setTimeout(r, 20)); });
 const session = (id: string, more: Partial<Session> = {}): Session => ({
-  id, kind: "chat", title: id, status: "working", workspace: null, cwd: "/", startedMs: 0, scheduled: false, exit: null, task: null, agent: null, parent: null, spent: 0, ...more,
+  id, kind: "chat", title: id, status: "working", workspace: null, cwd: "/", startedMs: 0, scheduled: false, exit: null, task: null, parent: null, spent: 0, ...more,
 });
 
 const plan: Ask = {
@@ -41,7 +41,7 @@ it("a plan says who does what, where and in what, and is approved as a whole", a
   act(() => root.render(<AskCard ask={plan} cwd="/" answer={answer} />));
   const said = at.textContent!;
   for (const part of ["Start 2 sessions?", "Shop · Codex", "Reads only", "Bank · Small · haiku", "Changes code on its own branch", "used 2M tokens"]) expect(said).toContain(part);
-  expect(said).not.toContain("Allow in this chat");
+  expect(said).not.toContain("Allow in this session");
   await press("Start all 2");
   expect(answer).toHaveBeenCalledWith({ allow: true });
 });
@@ -71,7 +71,7 @@ it("a new issue is shown as it would read, and filed only when that is wanted", 
   act(() => root.render(<AskCard ask={ask} cwd="/" answer={answer} />));
   for (const part of ["File this issue?", "Tooltips overlap", "On hover.", "In the GitHub issues of acme/shop."]) expect(at.textContent).toContain(part);
   expect(at.querySelector("strong")!.textContent).toBe("hover");
-  expect(at.textContent).not.toContain("Allow in this chat");
+  expect(at.textContent).not.toContain("Allow in this session");
   await press("File it");
   expect(answer).toHaveBeenCalledWith({ allow: true });
 });

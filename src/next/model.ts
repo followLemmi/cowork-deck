@@ -93,8 +93,6 @@ export interface Listed {
   state: Reported;
   /** The task it works on. An older daemon has none and does not say so. */
   task?: string | null;
-  /** Which of the task's agents it is, if not the first. */
-  agent?: number | null;
   /** The session that started it, which may be gone. A person started one without. */
   parent?: string | null;
   /** The machine that one is on, if it is another. */
@@ -156,112 +154,15 @@ export interface Task {
   workspaceId: string;
   startedMs: number;
   doneMs: number | null;
-  /** The chat it came out of. */
-  chat: string | null;
   copy: { project: string; path: string; branch: string; base: string | null };
   /** Its copy's own port. An older daemon gives none. */
   port?: number | null;
-  /** How the recipe's checks went last. */
-  checked?: Checked | null;
   /** Its pull request, as it was last seen. */
   pull?: Pull | null;
   /** What it waits for a person to decide, until they say something in it. */
   waiting?: Waiting | null;
-  /** How its pull request is being prepared, or was last. */
-  round?: Round | null;
   /** The issue in the project's tracker it is the work of. */
   issue?: Issue | null;
-  /** Its other agents, each in a copy of its own. */
-  helpers?: { agent: number; copy: { path: string; branch: string } }[];
-  /** The goal it is one of the tasks of. */
-  goal?: string | null;
-  /** What it is to start from, while nobody has begun it. */
-  planned?: Planned | null;
-}
-
-/** `reviews::Review` in the core: a pass over a task's changes with one aim. */
-export interface Review {
-  name: string;
-  aim: string;
-  /** The agent profile it runs with. The project's usual one if there is none. */
-  profile?: string;
-}
-
-/** `reviews::Finding`. */
-export interface Finding {
-  id: string;
-  path: string;
-  line: number | null;
-  /** That line as it was then. */
-  code: string;
-  text: string;
-  serious: boolean;
-  /** The task's agent was asked to fix it. */
-  asked: boolean;
-}
-
-/** `reviews::Pass`: one review of a round. */
-export interface Pass extends Review {
-  state: "waiting" | "reading" | "fixing" | "done" | "skipped" | "failed";
-  session?: string;
-  findings: Finding[];
-}
-
-/** `reviews::Round`. */
-export interface Round {
-  atMs: number;
-  phase: "checking" | "reviewing" | "held" | "ready";
-  /** Why it is held. Nothing if the person stopped it. */
-  why?: string;
-  passes: Pass[];
-}
-
-export interface Planned {
-  /** What to build and how to tell it is done. */
-  brief: string;
-  /** The tasks whose pull requests are to be merged before it starts. */
-  after?: string[];
-  /** What its issue waits for, as the tracker said last. */
-  blockers?: { site: string; key: string; title: string }[];
-}
-
-/** `queues::Queue` in the core: issues that were started together. */
-export interface Queue {
-  id: string;
-  atOnce: number;
-  held: boolean;
-  /** Those that were begun too, in the order they were chosen in. */
-  tasks: string[];
-  /** Why the next one could not begin, the last time it was tried. */
-  why?: string;
-}
-
-/** `Goal` in the core's `work::goals`: what several tasks add up to. */
-export interface Goal {
-  id: string;
-  title: string;
-  workspaceId: string;
-  /** The chat whose plan it is. */
-  chat: string | null;
-  createdMs: number;
-  /** In the order they are to be done. */
-  tasks: string[];
-  /** What the discussion settled, once the cheap model has said. */
-  summary?: string | null;
-  /** The person paused it: its next task waits for them. */
-  held?: boolean;
-  /** What it is in a tracker, whose parts its tasks are. */
-  item?: { site: string; key: string; url: string };
-  /** How many of those parts are done, as the window last read it. */
-  far?: { done: number; total: number };
-  /** All its parts are done there and it is not. It is never closed by itself (ADR-0025). */
-  closable?: boolean;
-}
-
-/** A plan as `create_plan` takes it. `after` counts places, from 0. */
-export interface Plan {
-  title: string;
-  tasks: { title: string; brief: string; after: number[] }[];
 }
 
 /** An issue in a project's tracker, as a task names it. `id` is a number on GitHub. */
@@ -303,20 +204,6 @@ export interface Recipe {
   checks: string[];
 }
 
-/** How one command went. */
-export interface Ran {
-  command: string;
-  ok: boolean;
-  ms: number;
-  /** The end of what it printed. */
-  tail: string;
-}
-
-export interface Checked {
-  atMs: number;
-  ran: Ran[];
-}
-
 /** What a task's copy holds, as `look_at_task` has it. */
 export interface Standing {
   here: boolean;
@@ -352,10 +239,9 @@ export const STATUS_WORD: Record<Status, string> = {
 /** A session as it is shown. */
 export interface Session {
   id: string;
-  /** A chat is drawn here. A terminal runs in the old window. A planned task has
-   *  no conversation yet, and its id is the task's. One held on another computer is
-   *  read here and goes on as a chat of this one. */
-  kind: "chat" | "terminal" | "planned" | "elsewhere";
+  /** A chat is drawn here. A terminal runs in the old window. One held on another computer is
+   *  read here and goes on in one of this one. */
+  kind: "chat" | "terminal" | "elsewhere";
   title: string;
   status: Status;
   /** The workspace it is in, when that still exists. */
@@ -364,10 +250,8 @@ export interface Session {
   startedMs: number;
   scheduled: boolean;
   exit: Exit | null;
-  /** What it works on. A chat works on nothing. */
+  /** What it works on, if it was given a task. */
   task: Task | null;
-  /** Which of the task's agents it is, if not the first. */
-  agent: number | null;
   /** The session that started it, which may be gone. */
   parent: string | null;
   /** The machine that one is on, if it is another. */
@@ -435,12 +319,8 @@ export interface Known {
   talks?: TalkOne[] | null;
   /** `null` likewise. */
   tasks: Task[] | null;
-  /** `null` likewise. */
-  goals: Goal[] | null;
   /** What each session has to do. An older daemon has none. */
   pools?: Pool[] | null;
-  /** What was started together and is not all begun. An older daemon has none. */
-  queues?: Queue[] | null;
   /** Tests, builds and containers that run on the machine, then those that wait. An older daemon has none. */
   heavy?: Heavy[] | null;
   /** What the agents may take of the machine, and take now. An older daemon does not say. */
@@ -607,7 +487,6 @@ export function sessionsOf(known: Known): Session[] {
       scheduled: info.scheduledSkillId !== null,
       exit: info.exit,
       task: null,
-      agent: null,
       parent: null,
       spent: 0,
     }));
@@ -618,11 +497,9 @@ export function sessionsOf(known: Known): Session[] {
   // changes are here.
   const chats = (known.chats ?? []).filter((c) => !c.goneOn || c.task || c.state === "working" || c.state === "waitingInput").map((c): Session => {
     const task = tasks.get(c.task ?? "") ?? null;
-    const agent = c.agent ?? null;
-    // What its pull request waits for is the first agent's to see to.
     const turn = c.until ? "planned" : statusOf({ state: c.state, exit: null });
     const pool = pools.get(c.session);
-    const status = pool ? sessionStatus(pool, turn) : !agent ? taskStatus(task, turn) : task?.doneMs && turn !== "working" && turn !== "needsYou" ? "done" : turn;
+    const status = pool ? sessionStatus(pool, turn) : taskStatus(task, turn);
     return {
       id: c.session,
       kind: "chat",
@@ -634,7 +511,6 @@ export function sessionsOf(known: Known): Session[] {
       scheduled: false,
       exit: null,
       task,
-      agent,
       parent: c.parent ?? null,
       parentOn: c.parentOn,
       spent: c.spent ?? 0,
@@ -646,26 +522,11 @@ export function sessionsOf(known: Known): Session[] {
       inPool: inPools.get(c.session),
     };
   });
-  const planned = (known.tasks ?? []).filter((t) => t.planned).map((t): Session => ({
-    id: t.id,
-    kind: "planned",
-    title: t.title,
-    status: "planned",
-    workspace: workspace(t.workspaceId),
-    cwd: t.copy.project,
-    startedMs: t.startedMs,
-    scheduled: false,
-    exit: null,
-    task: t,
-    agent: null,
-    parent: null,
-    spent: 0,
-  }));
-  return [...terminals, ...chats, ...planned].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
+  return [...terminals, ...chats].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
 }
 
-/** Those held on the person's other computers, but for the helpers of a task. */
-export const talksOf = (known: Known): Session[] => (known.talks ?? []).filter((t) => !t.agent && !t.review).map((t): Session => ({
+/** Those held on the person's other computers. */
+export const talksOf = (known: Known): Session[] => (known.talks ?? []).filter((t) => !t.review).map((t): Session => ({
   id: t.session,
   kind: "elsewhere",
   title: t.title,
@@ -676,7 +537,6 @@ export const talksOf = (known: Known): Session[] => (known.talks ?? []).filter((
   scheduled: false,
   exit: null,
   task: null,
-  agent: null,
   parent: t.parent ?? null,
   held: { machine: t.machine, lastMs: t.lastMs, onTask: t.onTask },
   spent: t.spent ?? 0,
@@ -693,18 +553,13 @@ export function wentOn(known: Known, id: string): string {
   return id;
 }
 
-/** Its pull request is being prepared. */
-export const going = (task: Task) => task.round?.phase === "checking" || task.round?.phase === "reviewing";
-
 /** What a task's conversation is, given what its last turn was. What its pull request
  *  waits for counts for more than how a turn went, and a turn at work for more than both. */
 function taskStatus(task: Task | null, status: Status): Status {
   if (!task || status === "working") return status;
-  if (going(task)) return status === "needsYou" ? status : "working";
   if (task.waiting) return "needsYou";
   // How its last turn went is of no interest any more.
   if (task.doneMs) return status === "needsYou" ? status : "done";
-  if (task.round?.phase === "held" && task.round.why) return "needsYou";
   if (task.pull?.state === "OPEN" && status !== "needsYou" && status !== "failed") return "inReview";
   return status;
 }
@@ -722,7 +577,6 @@ export const farOf = (known: Known): Session[] => (known.far?.sessions ?? []).ma
   scheduled: false,
   exit: null,
   task: null,
-  agent: null,
   parent: f.parent,
   on: f.machine,
   away: f.away,
@@ -795,3 +649,6 @@ export function exitWords(exit: Exit): string {
   if (exit.ok) return "Ended normally";
   return exit.code === null ? "Ended with an error" : `Ended with code ${exit.code}`;
 }
+
+/** `#12` where an issue has a number, else its id as it is. */
+export const issueName = (i: Issue) => (i.url && /^\d+$/.test(i.id) ? `#${i.id}` : i.id);

@@ -22,7 +22,7 @@ impl Conversations {
         let task = match (&workspace_id, sk.works) {
             (_, false) => None,
             (None, true) => return Err(failed("a task needs a workspace to change")),
-            (Some(id), true) => Some(self.shared.tasks.add(sk.name.clone(), id.clone(), Path::new(&cwd), None, None).map_err(failed)?),
+            (Some(id), true) => Some(self.shared.tasks.add(sk.name.clone(), id.clone(), Path::new(&cwd)).map_err(failed)?),
         };
         let begun = self.begin(Beginning {
             pool: false, after: None,
@@ -31,7 +31,7 @@ impl Conversations {
             title: sk.name.clone(),
             workspace_id,
             cwd: task.as_ref().map_or(cwd, |t| t.copy.folder()),
-            work: task.as_ref().map(|t| Work { task: t.id.clone(), copy: t.copy.path.clone(), agent: None }),
+            work: task.as_ref().map(|t| Work { task: t.id.clone(), copy: t.copy.path.clone() }),
             words,
             origin: None,
             session: Some(session),
@@ -85,8 +85,7 @@ impl Conversations {
                 Some(work) => {
                     let Ok(task) = self.shared.tasks.get(&work.task) else { continue };
                     let empty = task.done_ms.is_some()
-                        || task.pull.is_none() && task.helpers.is_empty()
-                            && self.shared.tasks.look(&work.task).is_ok_and(|s| s.here && s.commits == 0 && s.uncommitted == 0);
+                        || task.pull.is_none() && self.shared.tasks.look(&work.task).is_ok_and(|s| s.here && s.commits == 0 && s.uncommitted == 0);
                     match (empty, old) {
                         (false, _) => Ok(()),
                         (true, true) => self.remove_task(&work.task, false),

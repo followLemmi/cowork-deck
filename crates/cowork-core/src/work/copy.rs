@@ -44,9 +44,8 @@ pub(super) fn known(repo: &Path, name: &str) -> bool {
 }
 
 /// Where a task called `title` is to work. Nothing is made yet, and `taken` are the
-/// names of copies that are not made yet either. `mark` comes first in the name of the
-/// branch, as it is: the key of an issue, by which its tracker finds the branch.
-pub fn plan(project: &Path, mark: Option<&str>, title: &str, id: &str, taken: &[String]) -> Result<Copy, String> {
+/// names of copies that are not made yet either.
+pub fn plan(project: &Path, title: &str, id: &str, taken: &[String]) -> Result<Copy, String> {
     let root = git(project, &["rev-parse", "--show-toplevel"])
         .map_err(|_| format!("{} is not a git repository, and a task needs one.", project.display()))?;
     let inside = git(project, &["rev-parse", "--show-prefix"])?;
@@ -61,12 +60,7 @@ pub fn plan(project: &Path, mark: Option<&str>, title: &str, id: &str, taken: &[
     let base = crate::tasks::frontmatter::slugify(title);
     // Both names get into scripts and onto servers that expect no other letters. The
     // agent gives the branch a better one.
-    let base = match (mark, base.is_ascii()) {
-        (Some(mark), true) => format!("{mark}-{base}"),
-        (Some(mark), false) => mark.to_string(),
-        (None, true) => base,
-        (None, false) => format!("task-{}", id[id.len() - 6..].to_lowercase()),
-    };
+    let base = if base.is_ascii() { base } else { format!("task-{}", id[id.len() - 6..].to_lowercase()) };
     let name = free_name(&root, &home, &base, taken);
     Ok(Copy {
         project: root.to_string_lossy().into_owned(),
@@ -84,157 +78,6 @@ fn free_name(root: &Path, home: &Path, base: &str, taken: &[String]) -> String {
         !path.exists() && !taken.iter().any(|t| Path::new(t) == path) && !known(root, &format!("refs/heads/{name}"))
     };
     (1..).map(|n| if n == 1 { base.to_string() } else { format!("{base}-{n}") }).find(free).expect("some number is free")
-}
-
-/// Where another agent on the same task is to work: beside `main`, on a branch of its
-/// own that starts from the task's when it is made.
-pub fn plan_beside(main: &Copy, agent: u32, taken: &[String]) -> Copy {
-    let root = PathBuf::from(&main.project);
-    let home = Path::new(&main.path).parent().map_or_else(|| root.clone(), Path::to_path_buf);
-    let folder = Path::new(&main.path).file_name().map_or_else(|| "task".into(), |n| n.to_string_lossy().into_owned());
-    let name = free_name(&root, &home, &format!("{folder}-agent-{agent}"), taken);
-    Copy { project: main.project.clone(), path: home.join(&name).to_string_lossy().into_owned(), inside: main.inside.clone(), branch: name, base: None }
-}
-
-/// Make another agent's copy if it is not there, from where the task's copy is now.
-pub fn make_beside(copy: &mut Copy, main: &Copy) -> Result<Option<String>, String> {
-    let (repo, path) = (PathBuf::from(&copy.project), PathBuf::from(&copy.path));
-    if path.join(".git").exists() {
-        return Ok(None);
-    }
-    git(&repo, &["worktree", "prune"])?;
-    if known(&repo, &format!("refs/heads/{}", copy.branch)) {
-        git(&repo, &["worktree", "add", &copy.path, &copy.branch])?;
-        return Ok(Some(format!("Goes on in a new copy of the project, on the branch {}.", copy.branch)));
-    }
-    let from = git(Path::new(&main.path), &["rev-parse", "HEAD"])?;
-    git(&repo, &["worktree", "add", "--no-track", "-b", &copy.branch, &copy.path, &from])?;
-    copy.base = Some(from);
-    Ok(Some(format!("Works in a copy of its own, on the branch {}, from where the task is.", copy.branch)))
-}
-
-/// What became of bringing one agent's commits into the task's branch.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Brought {
-    /// There was nothing that is not in it already.
-    Nothing,
-    Merged { commit: String, files: Vec<String> },
-    /// Both changed the same lines. `shown` is how the merge left them, with both sides.
-    Conflict { files: Vec<String>, shown: String },
-    /// Not now, and why: the task's copy is busy with it.
-    Later(String),
-}
-
-/// How much of a conflict is shown.
-const SHOWN: usize = 6 * 1024;
-
-/// Bring the commits of `helper` into the branch the task's copy is on, without a
-/// working tree and so without a model: the merge is made by git, and the task's
-/// copy only moves forward to it. A conflict changes nothing.
-pub fn bring_in(main: &Copy, helper: &Copy, message: &str) -> Result<Brought, String> {
-    let (here, theirs) = (Path::new(&main.path), Path::new(&helper.path));
-    if !here.join(".git").exists() || !theirs.join(".git").exists() {
-        return Ok(Brought::Later("A copy is not there.".into()));
-    }
-    let ours = git(here, &["rev-parse", "HEAD"])?;
-    let other = git(theirs, &["rev-parse", "HEAD"])?;
-    if git(here, &["merge-base", "--is-ancestor", &other, &ours]).is_ok() {
-        return Ok(Brought::Nothing);
-    }
-    let out = command(here, &["merge-tree", "--write-tree", "--name-only", "--no-messages", &ours, &other]).output()
-        .map_err(|e| format!("git could not be started: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let mut lines = text.lines();
-    let tree = lines.next().unwrap_or_default().to_string();
-    match out.status.code() {
-        Some(0) => {}
-        Some(1) => {
-            let files: Vec<String> = lines.take_while(|l| !l.is_empty()).map(String::from).collect();
-            let mut shown = String::new();
-            for file in &files {
-                let merged = git(here, &["cat-file", "-p", &format!("{tree}:{file}")]).unwrap_or_default();
-                // Named by their branches, which a person knows them by.
-                let name = |dir: &Path, sha: &str| git(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_else(|_| sha[..7].to_string());
-                let merged = merged.replace(&format!("<<<<<<< {ours}"), &format!("<<<<<<< {}", name(here, &ours)))
-                    .replace(&format!(">>>>>>> {other}"), &format!(">>>>>>> {}", name(theirs, &other)));
-                let marked: Vec<&str> = conflicted_lines(&merged);
-                shown.push_str(&format!("{file}\n{}\n\n", marked.join("\n")));
-            }
-            if shown.len() > SHOWN {
-                let mut cut = SHOWN;
-                while !shown.is_char_boundary(cut) {
-                    cut -= 1;
-                }
-                shown.truncate(cut);
-                shown.push_str("\n…");
-            }
-            return Ok(Brought::Conflict { files, shown: shown.trim_end().to_string() });
-        }
-        _ => return Err(crate::gh::redact(String::from_utf8_lossy(&out.stderr).trim())),
-    }
-    let files = git(here, &["diff", "--name-only", &ours, &tree])?.lines().map(String::from).collect();
-    let mut commit_tree = command(here, &["commit-tree", &tree, "-p", &ours, "-p", &other, "-m", message]);
-    // Whoever git says the person is. If it knows nobody, the one whose work it is.
-    if git(here, &["var", "GIT_COMMITTER_IDENT"]).is_err() {
-        let who = git(here, &["log", "-1", "--format=%an%n%ae", &other])?;
-        let (name, email) = who.split_once('\n').unwrap_or((&who, ""));
-        for role in ["AUTHOR", "COMMITTER"] {
-            commit_tree.env(format!("GIT_{role}_NAME"), name).env(format!("GIT_{role}_EMAIL"), email);
-        }
-    }
-    let out = commit_tree.output().map_err(|e| format!("git could not be started: {e}"))?;
-    if !out.status.success() {
-        return Err(crate::gh::redact(String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    let commit = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    // Forward only: if its agent committed meanwhile, or has changes in these files,
-    // this waits for the next time.
-    match git(here, &["merge", "--ff-only", "--quiet", &commit]) {
-        Ok(_) => Ok(Brought::Merged { commit, files }),
-        Err(why) => Ok(Brought::Later(why)),
-    }
-}
-
-/// The conflicted parts of a file git merged, with a line around each.
-fn conflicted_lines(merged: &str) -> Vec<&str> {
-    let lines: Vec<&str> = merged.lines().collect();
-    let mut keep = vec![false; lines.len()];
-    let mut inside = false;
-    for (i, line) in lines.iter().enumerate() {
-        if line.starts_with("<<<<<<<") {
-            inside = true;
-            if i > 0 {
-                keep[i - 1] = true;
-            }
-        }
-        if inside {
-            keep[i] = true;
-        }
-        if line.starts_with(">>>>>>>") {
-            inside = false;
-            if i + 1 < lines.len() {
-                keep[i + 1] = true;
-            }
-        }
-    }
-    lines.into_iter().zip(keep).filter(|(_, k)| *k).map(|(l, _)| l).collect()
-}
-
-/// What `commit` changed in `files`, to show how a conflict was settled.
-pub fn settled(main: &Copy, commit: &str, files: &[String]) -> String {
-    let mut args = vec!["diff", "--no-color", "--unified=1"];
-    let range = format!("{commit}^1");
-    args.extend([range.as_str(), commit, "--"]);
-    args.extend(files.iter().map(String::as_str));
-    let diff = git(Path::new(&main.path), &args).unwrap_or_default();
-    if diff.len() <= SHOWN {
-        return diff;
-    }
-    let mut cut = SHOWN;
-    while !diff.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    format!("{}\n…", &diff[..cut])
 }
 
 /// Delete a branch if everything on it is in `into` as well.
@@ -399,7 +242,7 @@ pub mod tests {
         commit(&dir.path().join("server"), "second");
         std::fs::write(shop.join("mine.txt"), "m").unwrap();
 
-        let mut copy = plan(&shop.join("api"), None, "Fix the cart!", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop.join("api"), "Fix the cart!", "01ABCDEF", &[]).unwrap();
         assert!(copy.path.ends_with("shop-tasks/fix-the-cart") && copy.inside == "api/", "{copy:?}");
         let said = make(&mut copy, &[]).unwrap().unwrap();
         assert!(said.contains("from trunk") && said.contains("not committed") && !said.contains("did not answer"), "{said}");
@@ -413,34 +256,32 @@ pub mod tests {
     fn names_do_not_collide_and_are_plain() {
         let (_dir, shop) = project();
         run(&shop, &["branch", "same"]);
-        let second = plan(&shop, None, "Same", "01ABCDEF", &[]).unwrap();
+        let second = plan(&shop, "Same", "01ABCDEF", &[]).unwrap();
         assert_eq!(second.branch, "same-2");
-        assert_eq!(plan(&shop, None, "same", "01ABCDEF", &[second.path]).unwrap().branch, "same-3");
-        assert_eq!(plan(&shop, None, "Корзина", "01ABCDEF", &[]).unwrap().branch, "task-abcdef");
-        assert_eq!(plan(&shop, Some("SHOP-7"), "Fix the cart!", "01ABCDEF", &[]).unwrap().branch, "SHOP-7-fix-the-cart");
-        assert_eq!(plan(&shop, Some("SHOP-7"), "Корзина", "01ABCDEF", &[]).unwrap().branch, "SHOP-7");
+        assert_eq!(plan(&shop, "same", "01ABCDEF", &[second.path]).unwrap().branch, "same-3");
+        assert_eq!(plan(&shop, "Корзина", "01ABCDEF", &[]).unwrap().branch, "task-abcdef");
     }
 
     #[test]
     fn work_begins_without_the_server() {
         let (dir, shop) = project();
         std::fs::rename(dir.path().join("server"), dir.path().join("gone")).unwrap();
-        let mut copy = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, "x", "01ABCDEF", &[]).unwrap();
         assert!(make(&mut copy, &[]).unwrap().unwrap().contains("origin did not answer"));
     }
 
     #[test]
     fn what_cannot_have_a_task_says_so() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(plan(dir.path(), None, "x", "01ABCDEF", &[]).unwrap_err().contains("not a git repository"));
+        assert!(plan(dir.path(), "x", "01ABCDEF", &[]).unwrap_err().contains("not a git repository"));
         run(dir.path(), &["init", "-q"]);
-        assert!(plan(dir.path(), None, "x", "01ABCDEF", &[]).unwrap_err().contains("no commits"));
+        assert!(plan(dir.path(), "x", "01ABCDEF", &[]).unwrap_err().contains("no commits"));
     }
 
     #[test]
     fn a_copy_comes_back_as_it_was_committed() {
         let (_dir, shop) = project();
-        let mut copy = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, "x", "01ABCDEF", &[]).unwrap();
         make(&mut copy, &[]).unwrap();
         let path = PathBuf::from(&copy.path);
         run(&path, &["branch", "-m", "better"]);
@@ -470,69 +311,11 @@ pub mod tests {
     }
 
     #[test]
-    fn another_agents_work_is_brought_in_by_git_and_a_conflict_shows_both_sides() {
-        let (_dir, shop) = project();
-        let mut main = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
-        make(&mut main, &[]).unwrap();
-        let mut helper = plan_beside(&main, 2, &[]);
-        assert!(helper.path.ends_with("shop-tasks/x-agent-2") && helper.branch == "x-agent-2", "{helper:?}");
-        assert!(make_beside(&mut helper, &main).unwrap().unwrap().contains("x-agent-2"));
-        let (m, h) = (PathBuf::from(&main.path), PathBuf::from(&helper.path));
-        assert_eq!(bring_in(&main, &helper, "in").unwrap(), Brought::Nothing);
-
-        // Different files: one branch, and no model.
-        std::fs::write(m.join("api/a.txt"), "a\nmine\n").unwrap();
-        commit(&m, "main");
-        std::fs::write(h.join("theirs.txt"), "t\n").unwrap();
-        commit(&h, "helper");
-        let Brought::Merged { commit: merged, files } = bring_in(&main, &helper, "Bring in agent 2").unwrap() else { panic!() };
-        assert_eq!(files, ["theirs.txt"]);
-        assert!(m.join("theirs.txt").exists());
-        assert_eq!(run(&m, &["rev-parse", "HEAD"]), merged);
-        assert_eq!(run(&m, &["log", "-1", "--format=%p"]).split(" ").count(), 2, "a merge, with both parents");
-        assert_eq!(bring_in(&main, &helper, "in").unwrap(), Brought::Nothing);
-
-        // The same lines.
-        std::fs::write(m.join("api/a.txt"), "a\nours\n").unwrap();
-        commit(&m, "ours");
-        std::fs::write(h.join("api/a.txt"), "a\ntheirs\n").unwrap();
-        commit(&h, "theirs");
-        let before = run(&m, &["rev-parse", "HEAD"]);
-        let Brought::Conflict { files, shown } = bring_in(&main, &helper, "in").unwrap() else { panic!() };
-        assert_eq!(files, ["api/a.txt"]);
-        assert!(shown.contains("<<<<<<< x\nours\n=======\ntheirs\n>>>>>>> x-agent-2"), "{shown}");
-        assert_eq!(run(&m, &["rev-parse", "HEAD"]), before, "nothing changed");
-
-        // Settled by the helper, then brought in, and how is said.
-        let _ = git(&h, &["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", &before]);
-        std::fs::write(h.join("api/a.txt"), "a\nours and theirs\n").unwrap();
-        commit(&h, "settled");
-        let brought = bring_in(&main, &helper, "in").unwrap();
-        let Brought::Merged { commit: merged, .. } = brought else { panic!("{brought:?}") };
-        assert!(settled(&main, &merged, &files).contains("+ours and theirs"));
-
-        // A change of the same file in the task's copy that is not committed waits.
-        std::fs::write(h.join("api/a.txt"), "a\nlater\n").unwrap();
-        commit(&h, "later");
-        std::fs::write(m.join("api/a.txt"), "a\nbusy\n").unwrap();
-        assert!(matches!(bring_in(&main, &helper, "in").unwrap(), Brought::Later(_)));
-        assert_eq!(std::fs::read_to_string(m.join("api/a.txt")).unwrap(), "a\nbusy\n");
-
-        drop_merged(&helper, "HEAD").unwrap();
-        assert!(known(&shop, "refs/heads/x-agent-2"), "not all of it is in");
-        run(&m, &["checkout", "-q", "--", "."]);
-        assert!(matches!(bring_in(&main, &helper, "in").unwrap(), Brought::Merged { .. }));
-        remove(&helper).unwrap();
-        drop_merged(&helper, &main.branch).unwrap();
-        assert!(!known(&shop, "refs/heads/x-agent-2"));
-    }
-
-    #[test]
     fn a_project_without_a_server_starts_from_where_it_is() {
         let (_dir, shop) = project();
         run(&shop, &["remote", "remove", "origin"]);
         run(&shop, &["switch", "-q", "-c", "here"]);
-        let mut copy = plan(&shop, None, "x", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, "x", "01ABCDEF", &[]).unwrap();
         assert!(make(&mut copy, &[]).unwrap().unwrap().contains("from here"));
     }
 }

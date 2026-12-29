@@ -146,9 +146,9 @@ describe("the Work page", () => {
 
   it("begins the work of an issue in the project that is a copy of its repository", async () => {
     await start("github");
-    await click(button("Start work: acme/relay#219"));
+    await click(button("To a session: acme/relay#219"));
     expect(page.textContent).toContain("A broken link in the footer");
-    expect(page.textContent).not.toContain("Which project has the code");
+    expect(page.querySelector<HTMLSelectElement>('.give [aria-label="Project"]')!.value).toBe("relay");
   });
 
   it("goes from one tracker to another, and keeps what is pinned at the top", async () => {

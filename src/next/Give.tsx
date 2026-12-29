@@ -8,7 +8,7 @@ import { messageOf } from "./host";
 import type { Session, Workspace } from "./model";
 import { Moves } from "./Moves";
 import { Button, Mark } from "./parts";
-import { CodePick, useCode, type Several } from "./StartSeveral";
+import { CodePick, useCode, type Several } from "./CodePick";
 
 /** As many as the core reads together. */
 const MOST = 20;

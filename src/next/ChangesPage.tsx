@@ -1,11 +1,10 @@
 /** What a task has changed, file by file, with a place at each line to say something
  *  about it to the agent. */
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { adrift, commentOn, hunksOf, lineName, lineOf, messageFor, notesFrom, placeOf, unsent, type Changed, type Changes, type Comment, type Line, type Note, type Patch } from "./changes";
+import { adrift, commentOn, hunksOf, lineName, messageFor, unsent, type Changed, type Changes, type Comment, type Line, type Patch } from "./changes";
 import type { Deck } from "./deck";
 import { unsaved } from "./code";
 import { messageOf } from "./host";
-import type { Pass } from "./model";
 import { Button, Icon } from "./parts";
 
 /** How often to look again while the agent is at work. */
@@ -65,25 +64,6 @@ const Said = ({ comment, change }: { comment: Comment; change: () => void }) => 
   <button type="button" className="said" title="Change it" onClick={change}>{comment.text}</button>
 );
 
-/** What a review left on a line. To ask for it makes it a comment of the person's own,
- *  which they can still change before it is sent. */
-const Left = ({ note: { by, finding }, line, notes }: { note: Note; line: Line; notes: Notes }) => (
-  <div className="noted">
-    <span className="whose">{by}</span>
-    <p>{finding.text}</p>
-    <div className="go">
-      <Button look="edged" onClick={() => notes.ask(finding.path, line, finding)}>Ask the agent for it</Button>
-      <Button onClick={() => notes.dismiss(finding.id)}>Dismiss</Button>
-    </div>
-  </div>
-);
-
-interface Notes {
-  all: Note[];
-  ask: (path: string, line: Line, finding: Note["finding"]) => void;
-  dismiss: (id: string) => void;
-}
-
 /** Up and down go from line to line, so that the lines are one stop for the tab key. */
 function walk(e: KeyboardEvent<HTMLElement>) {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -98,9 +78,8 @@ function walk(e: KeyboardEvent<HTMLElement>) {
 
 type Keep = (line: Line, text: string) => void;
 
-function Lines({ file, patch, comments, notes, keep }: { file: Changed; patch: Patch; comments: Comment[]; notes: Notes; keep: Keep }) {
+function Lines({ file, patch, comments, keep }: { file: Changed; patch: Patch; comments: Comment[]; keep: Keep }) {
   const hunks = useMemo(() => hunksOf(patch.text), [patch]);
-  const placed = notes.all.filter((n) => n.finding.path === file.path).map((note) => ({ note, line: placeOf(note.finding, hunks) }));
   const [writing, write] = useState<Line | null>(null);
   const [lost, setLost] = useState<Comment | null>(null);
   const done = (line: Line) => (text: string) => { keep(line, text); write(null); setLost(null); };
@@ -111,12 +90,6 @@ function Lines({ file, patch, comments, notes, keep }: { file: Changed; patch: P
         <div key={i} className="adrift">
           <p className="dim">On {lineName(c.line)}, which has changed since: <span className="mono">{c.line.text.trim()}</span></p>
           {lost === c ? <Write line={c.line} text={c.text} keep={done(c.line)} leave={() => setLost(null)} /> : <Said comment={c} change={() => setLost(c)} />}
-        </div>
-      ))}
-      {placed.filter((p) => !p.line).map(({ note }) => (
-        <div key={note.finding.id} className="adrift">
-          <p className="dim">{note.finding.line === null ? "On the file" : <>On {lineName(lineOf(note.finding))}: <span className="mono">{note.finding.code.trim()}</span></>}</p>
-          <Left note={note} line={lineOf(note.finding)} notes={notes} />
         </div>
       ))}
       {hunks.length === 0 && <p className="dim none">{file.how === "renamed" ? "Only its name has changed." : "There are no lines to show."}</p>}
@@ -135,7 +108,6 @@ function Lines({ file, patch, comments, notes, keep }: { file: Changed; patch: P
                     aria-label={`${l.kind === "same" ? "" : `${l.kind}, `}${lineName(l)}: ${l.text}`}>{l.after}</button>
                   <span className="code">{l.text}</span>
                 </div>
-                {placed.filter((p) => p.line === l).map(({ note }) => <Left key={note.finding.id} note={note} line={l} notes={notes} />)}
                 {writing === l ? <Write line={l} text={comment?.text ?? ""} keep={done(l)} leave={() => write(null)} />
                   : comment && <Said comment={comment} change={() => write(l)} />}
               </div>
@@ -150,7 +122,7 @@ function Lines({ file, patch, comments, notes, keep }: { file: Changed; patch: P
 
 const HOW: Record<Changed["how"], string> = { added: "new", changed: "", deleted: "deleted", renamed: "renamed" };
 
-function File({ deck, task, base, file, begin, comments, notes, keep, edit }: {
+function File({ deck, task, base, file, begin, comments, keep, edit }: {
   deck: Deck;
   task: string;
   base: string;
@@ -158,7 +130,6 @@ function File({ deck, task, base, file, begin, comments, notes, keep, edit }: {
   /** Open to begin with. */
   begin: boolean;
   comments: Comment[];
-  notes: Notes;
   keep: Keep;
   /** Not where there is nothing to edit. */
   edit?: () => void;
@@ -177,7 +148,6 @@ function File({ deck, task, base, file, begin, comments, notes, keep, edit }: {
     return () => { left = true; };
   }, [deck, task, base, path, was, stamp, added, removed, binary, open]);
   const mine = comments.filter((c) => c.path === path).length;
-  const left = notes.all.filter((n) => n.finding.path === path).length;
   const slash = path.lastIndexOf("/") + 1;
   return (
     <li className="sheet file">
@@ -185,7 +155,6 @@ function File({ deck, task, base, file, begin, comments, notes, keep, edit }: {
         <button type="button" className="line" aria-expanded={open} onClick={() => setOpen(!open)}>
           <Icon name="chevron" />
           <span className="name cut" title={was ? `${was} → ${path}` : path}><span className="dim">{path.slice(0, slash)}</span>{path.slice(slash)}</span>
-          {left > 0 && <span className="mine">{left === 1 ? "1 note" : `${left} notes`}</span>}
           {mine > 0 && <span className="mine">{mine} to send</span>}
           {HOW[file.how] && <span className="dim">{HOW[file.how]}</span>}
           {binary ? <span className="dim">not text</span> : <span className="size"><span className="plus">+{added}</span> <span className="minus">−{removed}</span></span>}
@@ -194,16 +163,14 @@ function File({ deck, task, base, file, begin, comments, notes, keep, edit }: {
       </div>
       {open && (problem ? <p className="bad none" role="alert">{problem}</p>
         : binary ? <p className="dim none">It is not text, so there are no lines to show.</p>
-        : patch && <Lines file={file} patch={patch} comments={comments} notes={notes} keep={keep} />)}
+        : patch && <Lines file={file} patch={patch} comments={comments} keep={keep} />)}
     </li>
   );
 }
 
-export function ChangesPage({ deck, task, passes, session, working, uncommitted, here, edit, send }: {
+export function ChangesPage({ deck, task, session, working, uncommitted, here, edit, send }: {
   deck: Deck;
   task: string;
-  /** Its reviews, for what they left on the lines. */
-  passes: Pass[];
   session: string;
   working: boolean;
   /** How many files hold what is not committed. */
@@ -225,16 +192,6 @@ export function ChangesPage({ deck, task, passes, session, working, uncommitted,
     const now = text.trim() ? { path, line, text: text.trim() } : null;
     hold(was ? comments.flatMap((c) => (c !== was ? [c] : now ? [now] : [])) : now ? [...comments, now] : comments);
   };
-  const drop = (id: string) => void deck.dismissFinding(task, id).catch((why) => setRefused(messageOf(why)));
-  const notes: Notes = {
-    all: notesFrom(passes),
-    ask: (path, line, finding) => {
-      const said = commentOn(comments, path, line)?.text;
-      keep(path)(line, said ? `${said}\n\n${finding.text}` : finding.text);
-      drop(finding.id);
-    },
-    dismiss: drop,
-  };
   const submit = async () => {
     setSending(true);
     setRefused(null);
@@ -250,7 +207,6 @@ export function ChangesPage({ deck, task, passes, session, working, uncommitted,
   const total = files.length + (changes?.more ?? 0);
   // A file that is back as it was has nowhere to show what was said about it.
   const gone = changes ? comments.filter((c) => !files.some((f) => f.path === c.path)) : [];
-  const elsewhere = changes ? notes.all.filter((n) => !files.some((f) => f.path === n.finding.path)) : [];
   const left = here ? unsaved({ task }) : [];
   return (
     <div className="page scroll changes">
@@ -271,21 +227,11 @@ export function ChangesPage({ deck, task, passes, session, working, uncommitted,
         )}
         <ul className="files" aria-label="Changed files">
           {files.map((f, i) => (
-            <File key={f.path} deck={deck} task={task} base={changes!.base} file={f} begin={notes.all.some((n) => n.finding.path === f.path) || i < OPEN && f.added + f.removed <= SHORT && f.how !== "deleted"}
-              comments={comments} notes={notes} keep={keep(f.path)}
+            <File key={f.path} deck={deck} task={task} base={changes!.base} file={f} begin={i < OPEN && f.added + f.removed <= SHORT && f.how !== "deleted"}
+              comments={comments} keep={keep(f.path)}
               edit={here && f.how !== "deleted" && !f.binary ? () => edit(f.path) : undefined} />
           ))}
         </ul>
-        {elsewhere.length > 0 && (
-          <section className="sheet file" aria-label="Notes on other files">
-            {elsewhere.map((n) => (
-              <div key={n.finding.id} className="adrift">
-                <p className="dim">{n.finding.path ? `On ${n.finding.path}${n.finding.line === null ? "" : `, line ${n.finding.line}`}, which is not changed` : "On the changes as a whole"}</p>
-                <Left note={n} line={lineOf(n.finding)} notes={notes} />
-              </div>
-            ))}
-          </section>
-        )}
         {here && <p><Button look="edged" onClick={() => edit()}>All its files</Button></p>}
         {gone.length > 0 && (
           <section className="sheet file" aria-label="On files that are not changed any more">
