@@ -47,7 +47,7 @@ impl Default for Table {
 }
 
 impl Table {
-    fn of(&self, role: Role) -> &str {
+    pub fn of(&self, role: Role) -> &str {
         match role {
             Role::Lead => &self.lead,
             Role::Review => &self.review,
@@ -57,8 +57,13 @@ impl Table {
         }
     }
 
-    /// The profile an agent in this role is started with.
-    pub fn apply(&self, role: Role, runtime: &str, profile: Option<Profile>) -> Option<Profile> {
+    /// The profile an agent in this role is started with. What the person `chose` for it
+    /// comes before the table and before the model its project has.
+    pub fn apply(&self, role: Option<Role>, chosen: Option<&str>, runtime: &str, profile: Option<Profile>) -> Option<Profile> {
+        if let Some(model) = chosen.filter(|_| choosable(runtime, profile.as_ref())) {
+            return Some(Profile { model: Some(model.to_string()).filter(|m| !m.is_empty()), ..profile.unwrap_or_default() });
+        }
+        let Some(role) = role else { return profile };
         let model = self.of(role);
         let own = profile.as_ref().is_some_and(|p| p.model.is_some() || !p.sends_to().is_empty());
         if runtime != "claude" || own || model.is_empty() {
@@ -66,6 +71,20 @@ impl Table {
         }
         Some(Profile { model: Some(model.into()), ..profile.unwrap_or_default() })
     }
+}
+
+/// Whether an agent there can be given another of the models the person knows by name.
+/// Another server than the provider's own has names of its own.
+pub fn choosable(runtime: &str, profile: Option<&Profile>) -> bool {
+    runtime == "claude" && profile.is_none_or(|p| p.sends_to().is_empty())
+}
+
+/// The name of a model as a person gave it. It is an argument of a command, and is not
+/// to be read as another one.
+pub fn named(model: &str) -> Result<String, String> {
+    let model = model.trim().to_string();
+    let good = model.chars().all(|c| c.is_ascii_alphanumeric() || "-._[]".contains(c)) && !model.starts_with('-');
+    if good { Ok(model) } else { Err(format!("“{model}” is not the name of a model.")) }
 }
 
 pub struct Roles {
@@ -84,13 +103,7 @@ impl Roles {
     }
 
     pub fn save(&self, table: Table) -> Result<Table, String> {
-        let clean = |model: String| {
-            let model = model.trim().to_string();
-            // It is an argument of a command, and is not to be read as another one.
-            let good = model.chars().all(|c| c.is_ascii_alphanumeric() || "-._[]".contains(c)) && !model.starts_with('-');
-            if good { Ok(model) } else { Err(format!("“{model}” is not the name of a model.")) }
-        };
-        let table = Table { lead: clean(table.lead)?, review: clean(table.review)?, hard: clean(table.hard)?, code: clean(table.code)?, gather: clean(table.gather)? };
+        let table = Table { lead: named(&table.lead)?, review: named(&table.review)?, hard: named(&table.hard)?, code: named(&table.code)?, gather: named(&table.gather)? };
         let body = serde_json::to_string_pretty(&table).map_err(|e| e.to_string())?;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -175,13 +188,20 @@ mod tests {
     #[test]
     fn a_role_has_its_model_unless_the_project_has_one() {
         let table = Table::default();
-        let model = |role, runtime, profile| table.apply(role, runtime, profile).and_then(|p| p.model);
+        let model = |role, runtime, profile| table.apply(Some(role), None, runtime, profile).and_then(|p| p.model);
         assert_eq!(model(Role::Lead, "claude", None).as_deref(), Some("opus"));
         assert_eq!(model(Role::Code, "claude", Some(Profile::default())).as_deref(), Some("sonnet"));
         assert_eq!(model(Role::Gather, "claude", Some(Profile { model: Some("mine".into()), ..Profile::default() })).as_deref(), Some("mine"));
         assert_eq!(model(Role::Code, "claude", Some(Profile { endpoint: Some("https://else.where".into()), ..Profile::default() })), None);
         assert_eq!(model(Role::Code, "codex", None), None);
-        assert_eq!(Table { code: String::new(), ..table.clone() }.apply(Role::Code, "claude", None), None);
+        assert_eq!(Table { code: String::new(), ..table.clone() }.apply(Some(Role::Code), None, "claude", None), None);
+        // And what was chosen for the one session comes before both.
+        let mine = Profile { model: Some("mine".into()), ..Profile::default() };
+        let chose = |model, runtime, profile| table.apply(Some(Role::Lead), Some(model), runtime, profile).and_then(|p| p.model);
+        assert_eq!(chose("sonnet", "claude", Some(mine.clone())).as_deref(), Some("sonnet"));
+        assert_eq!(chose("", "claude", Some(mine)), None);
+        assert_eq!(chose("sonnet", "codex", None), None);
+        assert_eq!(chose("sonnet", "claude", Some(Profile { endpoint: Some("https://else.where".into()), ..Profile::default() })), None);
     }
 
     #[test]

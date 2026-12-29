@@ -274,13 +274,19 @@ judged before it runs, by the rules in
 ### Sessions and their pools
 
 What a person starts is a session ([ADR-0035](adr/0035-a-session-is-an-orchestrator-with-a-pool.md)):
-`begin_session{workspaceId, text, files}`. Its agent works in the project's own folder, makes small changes there, and
+`begin_session{workspaceId, text, files, model?}`. Its agent works in the project's own folder, makes small changes there, and
 puts everything longer into its **pool** as tasks. The daemon keeps the pool in `pools/`, starts each task when
 there is room for it and nothing it waits for is left, and gives it a session of its own with a copy of the project.
 
 `list_pools` gives them all: the tasks, each with its stage and its report, and the questions. `answer_question{session,
 n, answer?}` closes a question, and without an answer agrees with what the agent chose meanwhile. `accept_task{session,
 n}` takes a finished task off the list of what is to be looked at. A session does not end by itself.
+
+A session is led by the model that Settings has for leading, or its project's profile, unless another was chosen
+for it: with `model` when it begins, or with `choose_model{session, model}` at any time. The agent's process stays
+and goes on with the new one from its next step; an empty name is what Claude Code is set to. `read_leader{workspaceId}`
+says what one begun there would be led by, and `null` where there is no choosing: with Codex, and with a profile that
+sends elsewhere than Anthropic. The tasks keep the models that Settings has for them.
 
 ## A shell beside a session
 

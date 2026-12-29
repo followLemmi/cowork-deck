@@ -84,6 +84,21 @@ fn interrupt(id: &str) -> Value {
     request(id, json!({ "subtype": "interrupt" }))
 }
 
+/// It holds from its next step, and for the process alone.
+fn set_model(id: &str, model: &str) -> Value {
+    let mut asked = json!({ "subtype": "set_model" });
+    if !model.is_empty() {
+        asked["model"] = model.into();
+    }
+    request(id, asked)
+}
+
+/// What it prints of that names the model in full behind the name it was given.
+fn led_by(printed: &str) -> String {
+    let full = printed.rsplit_once('(').and_then(|(_, rest)| rest.split_once(')')).map(|(full, _)| full);
+    full.map_or_else(|| cut(printed), |full| format!("From here on it is led by {full}."))
+}
+
 /// Under a name of ours, which comes back with the end of the turn it began.
 fn message(name: &str, text: &str) -> Value {
     json!({ "type": "user", "uuid": name, "message": { "role": "user", "content": text }, "parent_tool_use_id": null })
@@ -266,6 +281,7 @@ impl Link for Reader {
             Said::Start { id } => initialize(id),
             Said::Message { name, text } => message(name, text),
             Said::Interrupt { id } => interrupt(id),
+            Said::Model { id, model } => set_model(id, model),
             Said::Reply { ask, reply: r } => reply(ask, r),
             Said::Gate { id, verdict: v } => verdict(id, v),
             Said::Changed { id, allowed, why, input } => changed(id, allowed, why, input),
@@ -473,9 +489,14 @@ impl Reader {
                         log.push(parent, Body::Person { text: cut(said), files: Vec::new(), from: None });
                     } else if let Some(printed) = said.strip_prefix("<local-command-stdout>") {
                         let printed = printed.trim_end().trim_end_matches("</local-command-stdout>").trim();
-                        // That it was shortened is noted already.
-                        if !printed.is_empty() && m["local_command_run"]["command"] != "compact" {
-                            log.push(None, Body::Note { text: cut(printed) });
+                        let printed = match m["local_command_run"]["command"].as_str() {
+                            // That it was shortened is noted already.
+                            Some("compact") => String::new(),
+                            Some("model") => led_by(printed),
+                            _ => cut(printed),
+                        };
+                        if !printed.is_empty() {
+                            log.push(None, Body::Note { text: printed });
                         }
                     }
                     // Everything else is said to the agent on the person's behalf, by
@@ -608,6 +629,14 @@ mod tests {
         let mut items: Vec<_> = items.into_iter().cloned().collect();
         items.sort_by_key(|i| i.id);
         (items.iter().map(|i| i.body.clone()).collect(), items.iter().map(|i| i.parent).collect(), heard)
+    }
+
+    #[test]
+    fn another_model_is_said_by_its_full_name() {
+        assert_eq!(led_by("Set model to `sonnet (claude-sonnet-5-6)`"), "From here on it is led by claude-sonnet-5-6.");
+        assert_eq!(led_by("Set model to the default"), "Set model to the default");
+        assert_eq!(set_model("m", "haiku")["request"], json!({ "subtype": "set_model", "model": "haiku" }));
+        assert_eq!(set_model("m", "")["request"], json!({ "subtype": "set_model" }));
     }
 
     #[test]

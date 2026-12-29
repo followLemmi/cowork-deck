@@ -195,3 +195,22 @@ it("begins a session, and asks once how far a project's agents are trusted", asy
   await click("New session in relay");
   expect(page.textContent).not.toContain("How should agents work in relay?");
 });
+
+it("lets the person say which model leads the session, before it begins and in the middle", async () => {
+  const pick = () => page.querySelector<HTMLSelectElement>('select[aria-label="Model"]');
+  const choose = async (model: string) => { act(() => { pick()!.value = model; pick()!.dispatchEvent(new Event("change", { bubbles: true })); }); await wait(200); };
+  await click("Everything for the shop this week");
+  expect(pick()!.value).toBe("opus");
+  expect(pick()!.title).toBe("claude-opus-5-6");
+  await choose("sonnet");
+  expect(pick()!.value).toBe("sonnet");
+
+  await click("New session");
+  expect(pick()!.closest("label")!.textContent).toContain("led by");
+  expect(pick()!.value).toBe("opus");
+  await choose("haiku");
+  type(page.querySelector<HTMLTextAreaElement>(".composer textarea")!, "Look into the slow page");
+  await click("Send");
+  expect(page.querySelector(".dock .how")!.textContent).toContain("Claude Code");
+  expect(pick()!.value).toBe("haiku");
+});

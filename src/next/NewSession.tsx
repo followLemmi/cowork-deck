@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Composer } from "./Composer";
 import type { Deck } from "./deck";
+import { ModelPick } from "./models";
 import type { ReadRules, Workspace } from "./model";
 import { Choice, Icon } from "./parts";
 
@@ -28,6 +29,20 @@ function useTrust(deck: Deck, workspace: string) {
   return { asked, own, choose, keep: async () => { if (asked) await deck.saveRules(workspace, { ...rules.rules, trusted: own }); } };
 }
 
+/** What leads the session: as Settings has it, unless another is chosen for this one. */
+function useLeader(deck: Deck, workspace: string) {
+  const [set, read] = useState<{ of: string; model: string | null } | null>(null);
+  const [chosen, choose] = useState<string | null>(null);
+  useEffect(() => {
+    let left = false;
+    // An older background service does not say, and has no choosing either.
+    deck.readLeader(workspace || null).then((model) => { if (!left) read({ of: workspace, model }); }, () => {});
+    return () => { left = true; };
+  }, [deck, workspace]);
+  const model = set?.of === workspace ? set.model : null;
+  return { model: model === null ? null : (chosen ?? model), choose, own: model === null ? undefined : (chosen ?? undefined) };
+}
+
 export function NewSession({ deck, workspaces, workspace, started, machines, add }: {
   deck: Deck;
   workspaces: Workspace[];
@@ -44,11 +59,12 @@ export function NewSession({ deck, workspaces, workspace, started, machines, add
   const id = here.some((w) => w.id === chosen) ? chosen : "";
   const at = here.find((w) => w.id === id);
   const trust = useTrust(deck, id);
+  const leader = useLeader(deck, id);
   return (
     <div className="blank new">
       <h2>What do you want done?</h2>
       <p>One thing or several, related or not. You can add more at any time. It splits the work, gives it to agents of its own, and keeps what it has to ask in one list.</p>
-      <Composer id="new" commands={{ workspace: id || null }} placeholder="Write it as it comes to mind" send={async (text, files) => { await trust.keep(); started(await deck.beginSession(id || null, text, files)); }}>
+      <Composer id="new" commands={{ workspace: id || null }} placeholder="Write it as it comes to mind" send={async (text, files) => { await trust.keep(); started(await deck.beginSession(id || null, text, files, leader.own)); }}>
         <div className="about">
           <label>
             in
@@ -72,6 +88,7 @@ export function NewSession({ deck, workspaces, workspace, started, machines, add
               <Icon name="chevron" />
             </span>
           </label>
+          {leader.model !== null && <label>led by <ModelPick label="Model" value={leader.model} onChange={leader.choose} /></label>}
         </div>
       </Composer>
       {trust.asked && (

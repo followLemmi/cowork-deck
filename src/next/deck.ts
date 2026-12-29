@@ -114,11 +114,14 @@ export class Deck {
     this.begun(await this.host.call<Listed>("go_on", { session, text, files }));
 
   /** Begin a session, which hands out what it is given to agents of its own. */
-  readonly beginSession = async (workspaceId: string | null, text: string, files: string[] = []): Promise<string> => {
-    const chat = await this.host.call<Listed>("begin_session", { workspaceId, text, files });
+  readonly beginSession = async (workspaceId: string | null, text: string, files: string[] = [], model?: string): Promise<string> => {
+    const chat = await this.host.call<Listed>("begin_session", { workspaceId, text, files, model });
     await this.refresh();
     return this.begun(chat);
   };
+
+  /** The model a session begun there would be led by, as `Head.ledBy` has it. */
+  readonly readLeader = (workspaceId: string | null) => this.host.call<string | null>("read_leader", { workspaceId });
 
   /** Without an answer the person agrees with what was chosen. */
   readonly answerQuestion = (session: string, n: number, answer?: string) => this.after("answer_question", { session, n, answer });

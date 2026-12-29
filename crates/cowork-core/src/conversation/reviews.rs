@@ -24,7 +24,7 @@ impl Conversations {
         let base = self.shared.tasks.changes(&task.id).map_err(failed)?.base;
         let about = task.issue.as_ref().map(|i| format!(", the work of the issue “{}”", i.title)).unwrap_or_default();
         let listed = self.begin(Beginning {
-            pool: false, after: None,
+            pool: false, after: None, chosen: None,
             title,
             workspace_id: Some(task.workspace_id.clone()),
             cwd: task.copy.folder(),
