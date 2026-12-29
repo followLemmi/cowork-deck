@@ -57,6 +57,8 @@ fill by hand from any board.
 - **Automations:** scenarios you start by hand or on a schedule, and a journal of what ran.
 - **Memory:** notes, facts and lessons as Markdown on your disk, written by a cheap model when a session
   ends, searched on your machine, and given to every agent.
+- **Dictating:** say a message instead of typing it, in Russian or English, with the terms and the
+  branches spelled right. It is recognised on your computer, and on Linux only so far.
 - **Other machines:** pair one once, by code or over SSH, and work on it from here with no ports opened.
 - **Your phone:** point its camera at the code on the Machines page. It shows the same sessions, answers
   what an agent asks, and is told of a question while the page is closed. How it is built:
@@ -64,7 +66,8 @@ fill by hand from any board.
 - **A project's own rules:** its GitHub account, checks, and what agents may do in it.
 
 <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>K</kbd> goes to anything by name, and <kbd>Ctrl</kbd>/<kbd>⌘</kbd>
-<kbd>Shift</kbd> <kbd>]</kbd> to the next session that needs you.
+<kbd>Shift</kbd> <kbd>]</kbd> to the next session that needs you. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>D</kbd> begins and ends
+dictating.
 
 ## What leaves your machine
 

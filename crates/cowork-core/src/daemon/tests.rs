@@ -470,6 +470,11 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
         let said = there.call(method, Value::Null).await.unwrap_err();
         assert!(said.message.contains("at the machine itself"), "{method}: {said:?}");
     }
+    for method in ["read_dictation", "start_dictation", "end_dictation"] {
+        let said = there.call(method, Value::Null).await.unwrap_err();
+        assert!(said.message.contains("for who sits at it"), "{method}: {said:?}");
+        assert!(!here.call(method, Value::Null).await.is_err_and(|e| e.message.contains("for who sits at it")));
+    }
     let listed = here.call("list_devices", Value::Null).await.unwrap();
     let id = laptop.id().to_string();
     assert_eq!((listed[0]["id"].as_str(), listed[0]["name"].as_str()), (Some(id.as_str()), Some("Laptop")));

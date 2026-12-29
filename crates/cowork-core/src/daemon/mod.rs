@@ -126,6 +126,7 @@ pub struct Daemon {
     ear: Arc<Ear>,
     conversations: Arc<Conversations>,
     browsers: Arc<Browsers>,
+    hearing: Arc<crate::hearing::Hearing>,
     /// How many clients there have been, which is what the next one is named after.
     clients: AtomicU64,
     /// Whether the app started it, and may therefore put a newer one in its place.
@@ -171,6 +172,7 @@ impl Daemon {
     /// Over a core that reports to this `ear`.
     pub fn new(core: Arc<Core>, ear: Arc<Ear>, for_app: bool) -> Arc<Daemon> {
         let (hub, tabs) = (ear.clone(), ear.clone());
+        let hearing = crate::hearing::Hearing::new(&core.store().dir);
         let browsers = Browsers::open(core.store().dir.join("browser"), move |workspace| tabs.hub.browser_changed(workspace));
         Arc::new_cyclic(|me: &std::sync::Weak<Daemon>| {
             let me = me.clone();
@@ -181,7 +183,8 @@ impl Daemon {
                 }
             });
             let phones = push::Phones::open(&core.store().dir);
-            Daemon { core, ear, conversations, browsers, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(), present: Default::default(), phones }
+            Daemon { core, ear, conversations, browsers,
+            hearing, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(), present: Default::default(), phones }
         })
     }
 

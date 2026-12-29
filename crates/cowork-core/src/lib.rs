@@ -21,6 +21,7 @@ pub mod daemon;
 pub mod events;
 pub mod gh;
 pub mod gh_pr;
+pub mod hearing;
 pub mod helpers;
 pub mod hooks;
 pub mod hub;
