@@ -134,13 +134,20 @@ struct Remote {
     agent: far::Agent,
 }
 
-struct Local {
+pub(super) struct Local {
     wanted: Wanted,
     project: Option<Workspace>,
     runtime: Arc<dyn Runtime>,
     /// Only one that was asked for by name is kept with the session.
     chosen: bool,
     profile: Option<Profile>,
+}
+
+impl Wanted {
+    /// A task in the project of whoever starts it.
+    pub(super) fn task(title: &str, prompt: String) -> Wanted {
+        Wanted { title: title.into(), prompt, kind: Kind::Task, project: None, agent: None, machine: None }
+    }
 }
 
 fn wanted(input: &Value) -> Result<Vec<Wanted>, String> {
@@ -187,7 +194,7 @@ fn state_word(state: SessionState) -> &'static str {
 }
 
 impl Shared {
-    fn all(&self) -> Result<Arc<Conversations>, WireError> {
+    pub(super) fn all(&self) -> Result<Arc<Conversations>, WireError> {
         self.all.get().and_then(|a| a.upgrade()).ok_or_else(|| failed("this cowork-deckd is stopping"))
     }
 
@@ -239,7 +246,7 @@ impl Shared {
     }
 
     /// One for this machine, for a session in the workspace `own`.
-    fn drafted_here(&self, own: Option<&str>, w: Wanted) -> Result<Local, String> {
+    pub(super) fn drafted_here(&self, own: Option<&str>, w: Wanted) -> Result<Local, String> {
         let projects = self.core.workspaces()?;
         let profiles = self.profiles.book().profiles;
         {
@@ -337,7 +344,8 @@ impl Conversation {
     pub(super) fn starts_others(&self) -> bool {
         let st = lock(&self.state);
         let depth = st.meta.origin.as_ref().map_or(0, |o| o.depth);
-        self.shared.rules(st.meta.workspace_id.as_deref()).sessions && depth < self.shared.limits.get().tree_depth
+        // One with a pool has its tasks started for it.
+        !self.shared.pooled(&st) && self.shared.rules(st.meta.workspace_id.as_deref()).sessions && depth < self.shared.limits.get().tree_depth
     }
 
     /// Whether there are others it may talk to: those of the tree it is in.
@@ -351,19 +359,23 @@ impl Conversation {
     pub(super) fn told_of_tools(&self) -> Option<String> {
         let sessions = if self.starts_others() { Some(TOLD) } else { self.has_others().then_some(TALKS) };
         let told: Vec<String> = sessions.map(String::from).into_iter().chain(self.tracker().map(|t| tracker::told(&t)))
+            .chain(self.told_of_pool().map(String::from))
             .chain(self.has_own().then(|| tracker::TOLD_OWN.to_string()))
             .chain(self.browses().then(|| crate::browser::TOLD_AGENT.to_string())).collect();
         (!told.is_empty()).then(|| told.join("\n\n"))
     }
 
     fn tools(&self) -> Vec<Value> {
-        let (starts, others) = (self.starts_others(), self.has_others());
-        let talking = |t: &Value| ["list_sessions", "send_message"].contains(&t["name"].as_str().unwrap_or_default());
+        // One with a pool may stop what was started for it, and is told how that ends.
+        let pool = self.has_pool();
+        let (starts, others) = (self.starts_others(), self.has_others() || pool);
+        let talking = |t: &Value| ["list_sessions", "send_message"].contains(&t["name"].as_str().unwrap_or_default()) || (pool && t["name"] == "stop_session");
         let mut all = tools();
         all.retain(|t| starts || (others && talking(t)));
         if self.tracker().is_some() {
             all.extend(tracker::tools().as_array().cloned().unwrap_or_default());
         }
+        all.extend(self.pool_tools());
         if self.has_own() {
             all.extend(tracker::own_tools().as_array().cloned().unwrap_or_default());
         }
@@ -452,7 +464,8 @@ impl Conversation {
                 self.browse(params["name"].as_str().unwrap_or_default(), &params["arguments"]),
             "tools/call" => {
                 let input = &params["arguments"];
-                let did = match params["name"].as_str().unwrap_or_default() {
+                let name = params["name"].as_str().unwrap_or_default();
+                let did = self.use_pool(name, input).unwrap_or_else(|| match name {
                     "list_projects" => self.projects(input),
                     "start_sessions" => self.start_others(input),
                     "list_sessions" => self.list_others(),
@@ -466,7 +479,7 @@ impl Conversation {
                     "comment_on_issue" => self.comment_on_issue(input),
                     "add_part" => self.add_part(input),
                     name => Err(format!("There is no tool {name}.")),
-                };
+                });
                 let bad = did.is_err();
                 let text = did.map_or_else(|why| why, |v| v.to_string());
                 json!({ "content": [{ "type": "text", "text": text }], "isError": bad })
@@ -627,7 +640,7 @@ impl Conversation {
             return Err(format!("There is no session {id} for you to write to. `list_sessions` names them."));
         }
         // Others may have written since this was looked at.
-        if !self.shared.trees.writes(&root, &self.shared.limits.get()) {
+        if !self.shared.pools.has(&root) && !self.shared.trees.writes(&root, &self.shared.limits.get()) {
             return Err(format!("{MESSAGES} This was not sent. Send it once more, and the person is asked."));
         }
         let message = ulid::Ulid::generate().to_string();
@@ -867,7 +880,7 @@ impl Conversations {
         self.start_for(Some(session), draft, origin, sender).map(|_| ())
     }
 
-    fn start_for(&self, session: Option<String>, draft: Local, origin: Origin, sender: Sender) -> Result<String, WireError> {
+    pub(super) fn start_for(&self, session: Option<String>, draft: Local, origin: Origin, sender: Sender) -> Result<String, WireError> {
         let Local { wanted, project, runtime, chosen, profile } = draft;
         let workspace_id = project.as_ref().map(|p| p.id.clone());
         let cwd = match &project {
@@ -881,7 +894,7 @@ impl Conversations {
         };
         let task = work.as_ref().map(|t| t.id.clone());
         let begun = self.begin(Beginning {
-            after: None,
+            pool: false, after: None,
             note: None,
             told: told(&sender, wanted.kind),
             title,

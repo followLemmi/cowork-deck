@@ -15,6 +15,7 @@ pub mod copy;
 pub mod files;
 pub mod goals;
 pub mod look;
+pub mod pool;
 pub mod profiles;
 pub mod queues;
 pub mod recipe;
