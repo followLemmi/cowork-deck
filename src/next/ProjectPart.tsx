@@ -1,5 +1,5 @@
 /** What a project is called, its colour, and the account it goes to GitHub as. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Deck } from "./deck";
 import { NO_REACH, type Reach } from "./github";
 import { messageOf } from "./host";
@@ -44,6 +44,9 @@ export function ProjectPart({ deck, workspace: w }: { deck: Deck; workspace: Wor
       (why) => say({ text: messageOf(why), bad: true }),
     );
   };
+  const order = useSyncExternalStore(deck.watch, deck.read).known?.workspaces ?? [];
+  const at = order.findIndex((o) => o.id === w.id);
+  const put = (before: string | null) => void deck.placeProject(w.id, before).catch((why) => say({ text: messageOf(why), bad: true }));
   return (
     <section className="project-part" aria-label="Project">
       <form className="profile-form" onSubmit={(e) => { e.preventDefault(); save(); }}>
@@ -80,6 +83,15 @@ export function ProjectPart({ deck, workspace: w }: { deck: Deck; workspace: Wor
             <input type="email" value={draft.gitEmail} placeholder="As git is set up" spellCheck={false} onChange={(e) => change({ gitEmail: e.target.value })} />
           </label>
         </>}
+        {order.length > 1 && at >= 0 && (
+          <div className="entry"><span className="name">Place</span>
+            <span className="acts">
+              <Button look="edged" disabled={at === 0} aria-label={`Move ${w.name} up`} onClick={() => put(order[at - 1].id)}>Up</Button>
+              <Button look="edged" disabled={at === order.length - 1} aria-label={`Move ${w.name} down`} onClick={() => put(order[at + 2]?.id ?? null)}>Down</Button>
+              <span className="dim">{at + 1} of {order.length}</span>
+            </span>
+          </div>
+        )}
         <div className="actions">
           <Button look="filled" type="submit" disabled={!changed || !draft.name.trim()}>Save</Button>
           {said && <span className={said.bad ? "bad" : "dim"} role={said.bad ? "alert" : "status"}>{said.text}</span>}

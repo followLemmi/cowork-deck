@@ -194,6 +194,11 @@ export class Deck {
     return made;
   };
   /** Take a project off the list. Nothing on disk is touched. */
+  /** Put it before another, or last. */
+  readonly placeProject = async (workspaceId: string, before: string | null): Promise<void> => {
+    await this.host.call("place_project", { workspaceId, before });
+    await this.refresh();
+  };
   readonly removeProject = async (workspaceId: string): Promise<void> => {
     await this.host.call("remove_project", { workspaceId });
     await this.refresh();
