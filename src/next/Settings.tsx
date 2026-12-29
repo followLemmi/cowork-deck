@@ -11,6 +11,7 @@ import { messageOf, type Host, type PhoneSide } from "./host";
 import type { Workspace } from "./model";
 import { NoticesIn } from "./notices";
 import { Button, Choice, Icon } from "./parts";
+import type { Roles } from "./pool";
 import { OnPhone } from "./Phone";
 import { wants } from "./sync";
 import { TrackerAccounts } from "./Trackers";
@@ -72,6 +73,7 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
       <h2 className="title">Settings</h2>
       <Looks />
       <Told />
+      <Models deck={deck} />
       <Remembers deck={deck} />
       <Journal deck={deck} />
       <section className="group trackers"><TrackerAccounts deck={deck} reach={reach} look={lookAgain} changed={changed} /></section>
@@ -113,6 +115,48 @@ function Looks() {
           <Choice label="Size" hidden value={String(now.size)} onChange={(to) => look({ size: Number(to) })} options={SIZES.map((s) => [String(s), `${Math.round(s * 100)}%`] as const)} />
         </Row>
       </div>
+    </section>
+  );
+}
+
+const DOES: [keyof Roles, string, string][] = [
+  ["lead", "Leads a session", "Talks with you, splits the work, sees it through"],
+  ["code", "Writes code", "Most tasks"],
+  ["hard", "Hard tasks", "And those that failed twice"],
+  ["review", "Reviews", "Money, sign-in, stored data and large changes"],
+  ["gather", "Runs tests and looks things up", "Changes nothing that stays"],
+];
+const MODELS = [["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"], ["", "As Claude Code is set"]] as const;
+
+function Models({ deck }: { deck: Deck }) {
+  const [roles, set] = useState<Roles | null>(null);
+  const [problem, say] = useState<string | null>(null);
+  // An older background service has none.
+  useEffect(() => { deck.readRoles().then(set, () => {}); }, [deck]);
+  if (!roles) return null;
+  const choose = (role: keyof Roles, model: string) => {
+    say(null);
+    set({ ...roles, [role]: model });
+    deck.saveRoles({ ...roles, [role]: model }).then(set, (why) => { set(roles); say(messageOf(why)); });
+  };
+  return (
+    <section className="group" aria-label="Models">
+      <h3>Models</h3>
+      <p className="dim settings-lead">Who does what in a session. A stronger model uses more of your limits. A project whose profile names a model keeps to that one.</p>
+      <div className="sheet">
+        {DOES.map(([role, name, about]) => (
+          <Row key={role} name={name} about={about}>
+            <span className="pick">
+              <select aria-label={name} value={roles[role]} onChange={(e) => choose(role, e.target.value)}>
+                {!MODELS.some(([m]) => m === roles[role]) && <option value={roles[role]}>{roles[role]}</option>}
+                {MODELS.map(([m, called]) => <option key={m} value={m}>{called}</option>)}
+              </select>
+              <Icon name="chevron" />
+            </span>
+          </Row>
+        ))}
+      </div>
+      {problem && <p className="bad" role="alert">{problem}</p>}
     </section>
   );
 }

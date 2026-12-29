@@ -403,7 +403,7 @@ impl Conversations {
         let from = From { session: talk.session.clone(), last_ms: talk.last_ms };
         let started = self.begin(Beginning {
             pool: false,
-            title: talk.title, workspace_id: project, cwd, work: None, words, told, origin: None, session: None, runs: None, review: false, automation: None,
+            title: talk.title, workspace_id: project, cwd, work: None, words, told, origin: None, session: None, runs: None, review: false, automation: None, role: None,
             after: Some((items, from)),
             note: Some(format!("From here on it is on this computer. Before, it was on {}{}", talk.machine, if talk.task {
                 ", and the changes it made are there. It goes on as a chat, which reads and changes nothing: make a task of it for that."

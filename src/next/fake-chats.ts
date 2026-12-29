@@ -366,6 +366,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
+  const roles = { lead: "opus", review: "opus", hard: "opus", code: "sonnet", gather: "haiku" };
   const rules = new Map<string, Rules>();
   const reviews = new Map<string, Review[]>(empty ? [] : [["relay", [
     { name: "Correctness", aim: "Behaviour that is wrong: a case that is not handled, a race, an error that is swallowed." },
@@ -945,6 +946,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       if (recipe) recipes.set(String(workspaceId), recipe as Recipe);
       else recipes.delete(String(workspaceId));
     },
+    read_roles: () => ({ ...roles }),
+    save_roles: ({ roles: to }) => Object.assign(roles, to),
     read_rules({ workspaceId }) {
       const saved = rules.get(String(workspaceId));
       const strict: Rules = { trusted: false, mergingReleases: false, push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", sessions: false, browser: false, runtimes: ["claude"], endpoints: [] };

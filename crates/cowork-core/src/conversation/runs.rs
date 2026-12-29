@@ -38,6 +38,7 @@ impl Conversations {
             runs: None,
             review: false,
             automation: Some(sk.id.clone()),
+            role: None,
         });
         if let (Err(_), Some(task)) = (&begun, &task) {
             let _ = self.shared.tasks.remove(&task.id, false, || Ok(()));

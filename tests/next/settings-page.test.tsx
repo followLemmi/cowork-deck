@@ -104,3 +104,21 @@ it("shows who is signed in with the trackers", async () => {
   expect(group("GitHub").textContent).toContain("Signed in with gh");
   expect(group("Jira").querySelectorAll("li").length).toBeGreaterThan(0);
 });
+
+it("says which model does what in a session, and puts it back if that cannot be kept", async () => {
+  await open();
+  await act(async () => { page.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click(); });
+  await wait(100);
+  const code = () => page.querySelector<HTMLSelectElement>('select[aria-label="Writes code"]')!;
+  const choose = async (to: string) => {
+    act(() => { code().value = to; code().dispatchEvent(new Event("change", { bubbles: true })); });
+    await wait(50);
+  };
+  expect(code().value).toBe("sonnet");
+  await choose("opus");
+  expect(called.find(([m]) => m === "save_roles")?.[1]).toEqual({ roles: { lead: "opus", review: "opus", hard: "opus", code: "opus", gather: "haiku" } });
+  refuse = "save_roles";
+  await choose("haiku");
+  expect(code().value).toBe("opus");
+  expect(page.querySelector('[aria-label="Models"] [role="alert"]')?.textContent).toBe("the disk is full");
+});
