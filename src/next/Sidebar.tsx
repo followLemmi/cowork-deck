@@ -255,6 +255,12 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], goals
             {working > 0 && <span className="count at-work">{working} working</span>}
           </button>
         )}
+        {canChat && (
+          <button type="button" className="row" aria-current={place.at === "resources" || undefined} onClick={() => go({ at: "resources" })}>
+            <Icon name="machine" />
+            <span className="cut">Resources</span>
+          </button>
+        )}
         <button type="button" className="row" aria-current={place.at === "work" || undefined} onClick={() => go({ at: "work" })}>
           <Icon name="board" />
           <span className="cut">Work</span>

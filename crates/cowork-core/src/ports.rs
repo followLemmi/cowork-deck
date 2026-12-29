@@ -26,7 +26,7 @@ pub fn listening() -> Vec<Listening> {
 pub fn listening_under(root: u32) -> Vec<Listening> {
     let parents = parents();
     let mine: HashSet<u32> = parents.keys().copied().filter(|&pid| descends(pid, root, &parents)).collect();
-    let mut found: Vec<Listening> = sockets(&mine);
+    let mut found: Vec<Listening> = sockets(&mine).into_iter().map(|(_, l)| l).collect();
     found.sort_by_key(|l| l.port);
     found.dedup_by_key(|l| l.port);
     found
@@ -64,8 +64,9 @@ fn parent_in_stat(stat: &str) -> Option<u32> {
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// What each of these processes listens on.
 #[cfg(target_os = "linux")]
-fn sockets(pids: &HashSet<u32>) -> Vec<Listening> {
+pub fn sockets(pids: &HashSet<u32>) -> Vec<(u32, Listening)> {
     let mut ports: HashMap<u64, u16> = HashMap::new();
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
         if let Ok(text) = std::fs::read_to_string(table) {
@@ -83,11 +84,11 @@ fn sockets(pids: &HashSet<u32>) -> Vec<Listening> {
                 .and_then(|i| i.parse::<u64>().ok()) else { continue };
             if let Some(&port) = ports.get(&inode) {
                 if seen.insert(port) {
-                    found.push(Listening {
+                    found.push((pid, Listening {
                         port,
                         program: std::fs::read_to_string(base.join("comm")).unwrap_or_default().trim().to_string(),
                         dir: std::fs::read_link(base.join("cwd")).ok().map(|d| d.to_string_lossy().into_owned()),
-                    });
+                    }));
                 }
             }
         }
@@ -121,7 +122,7 @@ fn parents() -> HashMap<u32, u32> {
 }
 
 #[cfg(target_os = "macos")]
-fn sockets(pids: &HashSet<u32>) -> Vec<Listening> {
+pub fn sockets(pids: &HashSet<u32>) -> Vec<(u32, Listening)> {
     if pids.is_empty() {
         return Vec::new();
     }
@@ -156,7 +157,7 @@ fn sockets(pids: &HashSet<u32>) -> Vec<Listening> {
     }
     found.into_iter().map(|(pid, mut l)| {
         l.dir = dirs.get(&pid).cloned();
-        l
+        (pid, l)
     }).collect()
 }
 

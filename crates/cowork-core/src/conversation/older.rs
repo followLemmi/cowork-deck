@@ -78,6 +78,7 @@ impl Conversations {
             pool: false,
             named: false,
             until: None,
+            composed: Vec::new(),
             session: ulid::Ulid::generate().to_string(),
             title: title(&e, &file),
             workspace_id: e.workspace_id.clone(),

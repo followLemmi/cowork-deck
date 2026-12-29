@@ -152,7 +152,7 @@ impl Conversation {
         // In the agents' slice, where there is one. Not in a test, which runs its own.
         let sliced = cfg!(not(test)) && super::machine::ceiling();
         let mut command = super::machine::command(&program, sliced);
-        command.args(args).envs(env).current_dir(&launch.cwd);
+        command.args(args).envs(env).env(crate::procs::SESSION, &session).current_dir(&launch.cwd);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for name in runtime.unset(&mut std::env::vars_os().filter_map(|(k, _)| k.into_string().ok())) {
             command.env_remove(name);
