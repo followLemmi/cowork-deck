@@ -7,6 +7,8 @@ deciders:
 
 # ADR-0029 — A discussion is planned into tasks, and a goal runs them one at a time
 
+> Superseded in part by ADR-0035: a breakdown is not approved first.
+
 ## Context
 
 ADR-0027 gives a person a chat, a task and a goal, and lets a chat become one task.
