@@ -1575,3 +1575,10 @@ button.block:focus-visible { outline-offset: -2px; }
 .trust p { max-width: none; }
 .trust .choice { flex: none; }
 @media (max-width: 760px) { .trust { flex-direction: column; align-items: stretch; } }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 10px; align-items: start; }
+.card-from { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--mid); font-size: 12.5px; }
+.card-from i { flex: none; width: 8px; height: 8px; border-radius: 3px; }
+.card-from .icon { flex: none; width: 13px; color: var(--dim); }
+.card-from:hover { color: var(--fg); }
+.asks-here { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.asks-here > .card-from { padding-left: 2px; }

@@ -77,6 +77,15 @@ impl Ear {
         let (due, to_launch) = mpsc::channel();
         (Arc::new(Ear { hub: Hub::default(), sessions: Sessions::default(), due: Mutex::new(due), alone: OnceLock::new(), phones: OnceLock::new(), step: OnceLock::new() }), to_launch)
     }
+
+    /// Only passed on here: the conversation that says so is held meanwhile.
+    fn tell(&self, e: &StatePayload) {
+        for teller in [&self.alone, &self.phones] {
+            if let Some(teller) = teller.get() {
+                let _ = teller.send((Instant::now(), e.clone()));
+            }
+        }
+    }
 }
 
 impl EventSink for Ear {
@@ -84,12 +93,7 @@ impl EventSink for Ear {
     // change never reads the state from before it.
     fn session_state(&self, e: StatePayload) {
         self.sessions.note_state(&e);
-        // Only passed on here: the conversation that says so is held meanwhile.
-        for teller in [&self.alone, &self.phones] {
-            if let Some(teller) = teller.get() {
-                let _ = teller.send((Instant::now(), e.clone()));
-            }
-        }
+        self.tell(&e);
         // What was said is on the person's other machines by the time they get there.
         if !matches!(e.state, crate::model::SessionState::Working) {
             if let Some(step) = self.step.get() {
@@ -97,6 +101,10 @@ impl EventSink for Ear {
             }
         }
         self.hub.session_state(e);
+    }
+    fn person_asked(&self, session: &str) {
+        // The windows see it in the pool.
+        self.tell(&StatePayload { session: session.into(), state: crate::model::SessionState::WaitingInput });
     }
     fn session_exit(&self, e: ExitPayload) {
         self.sessions.note_exit(&e);
@@ -227,9 +235,16 @@ impl Daemon {
         // One that a session here started on another machine wants whoever is here.
         if let Some(c) = self.conversations.far_child(session).filter(|c| c.now.state == state) {
             let heard = state == crate::model::SessionState::Done && waits(&c.origin.parent);
-            return (!heard).then_some((c.title, Some(c.machine.name)));
+            return (!heard).then_some(notices::About { title: c.title, place: Some(c.machine.name), what: None });
         }
-        let c = all.iter().find(|c| c.session == session && c.state == state)?.clone();
+        // One that hands out work is as its tasks are, whatever it did last itself.
+        let news = self.conversations.news_of_pool(session, state);
+        let what = match news {
+            Some(None) => return None,
+            Some(what) => what,
+            None => None,
+        };
+        let c = all.iter().find(|c| c.session == session && (c.state == state || what.is_some()))?.clone();
         // What a review comes to is told of its task, and the round goes on after a fix.
         let round = |t: &String| self.conversations.tasks().iter().any(|x| x.id == *t && x.round.as_ref().is_some_and(|r| r.going()));
         if state == crate::model::SessionState::Done && (c.review || c.task.as_ref().is_some_and(round)) {
@@ -244,7 +259,7 @@ impl Daemon {
             return None;
         }
         let project = self.core.workspaces().ok()?.into_iter().find(|w| Some(&w.id) == c.workspace_id.as_ref());
-        Some((c.title, project.map(|w| w.name)))
+        Some(notices::About { title: c.title, place: project.map(|w| w.name), what })
     }
 
     /// Tell the phones that asked for it of a session that wants a person, while the
@@ -262,9 +277,10 @@ impl Daemon {
                 none: &|| daemon.phones.none(),
                 find: &|session, state| daemon.worth_telling(session, state),
             };
-            push::tell(heard, notices::PAUSE, push::PATIENCE, ask, |session, what, (title, project)| {
+            push::tell(heard, notices::PAUSE, push::PATIENCE, ask, |session, what, notices::About { title, place, what: own }| {
                 let on = crate::peer::machine_name();
-                let place = project.map_or_else(|| on.clone(), |p| format!("{p} on {on}"));
+                let what = own.unwrap_or_else(|| what.to_string());
+                let place = place.map_or_else(|| on.clone(), |p| format!("{p} on {on}"));
                 daemon.phones.send(&push::Said {
                     title, body: format!("{what} · {place}"),
                     machine: daemon.peers().ok().map(|p| p.id().to_string()), session: Some(session.into()),

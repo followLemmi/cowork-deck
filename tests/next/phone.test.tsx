@@ -227,3 +227,19 @@ it("reaches the end of the screen where iOS says that it is shorter, and not und
     delete (navigator as { standalone?: boolean }).standalone;
   }
 });
+
+it("has the questions of sessions in the pile, and their work in place of the conversation", async () => {
+  await open("pool");
+  const waiting = () => Number(page.querySelector(".p-tabs em")!.textContent);
+  const before = waiting();
+  for (let i = 0; i < 12 && !among(".wants h4", "How long is an address remembered?"); i++) await click(among(".wants .later", "Later"));
+  await click(among(".wants button", "For ever"));
+  expect(waiting()).toBe(before - 1);
+  await line("Everything for the shop this week");
+  await click(page.querySelector(".pool-line"));
+  expect(page.querySelector(".whole-work .team")).not.toBeNull();
+  expect(page.querySelector(".p-over .feed")).toBeNull();
+  await back();
+  expect(page.querySelector(".p-over .feed")).not.toBeNull();
+  expect(away()).toBe(false);
+});
