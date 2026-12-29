@@ -157,6 +157,10 @@ pub trait Link: Send {
     fn commands(&self, _m: &Value) -> Option<Vec<super::commands::Command>> {
         None
     }
+    /// And of the models a person may choose from.
+    fn models(&self, _m: &Value) -> Option<Vec<super::models::Model>> {
+        None
+    }
     /// And of its limits.
     fn limits(&self, _m: &Value) -> Option<super::budget::Said> {
         None
@@ -193,6 +197,10 @@ pub trait Runtime: Send + Sync {
     fn unset(&self, inherited: &mut dyn Iterator<Item = String>) -> Vec<String>;
     /// A new name for a message.
     fn name_message(&self) -> String;
+    /// The models a person may choose from, asked of it by itself. Takes seconds.
+    fn models(&self) -> Option<Vec<super::models::Model>> {
+        None
+    }
     /// Whether it failed because it no longer has the conversation it was to resume.
     fn forgotten(&self, complaint: &str) -> bool;
 }

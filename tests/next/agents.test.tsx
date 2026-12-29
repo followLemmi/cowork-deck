@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { flat, runsOf, span, stepOf, treesOf, type Agent, type Subagent } from "../../src/next/agents";
+import { modelName, flat, runsOf, span, stepOf, treesOf, type Agent, type Subagent } from "../../src/next/agents";
 import { fakeHost } from "../../src/next/fake-host";
 import { App } from "../../src/next/App";
 import { Deck } from "../../src/next/deck";
@@ -186,4 +186,8 @@ it("an earlier background service is said to be one", async () => {
   await wait();
   await page();
   expect(at.textContent).toContain("of an earlier version");
+});
+
+it("names a model as a person does", () => {
+  expect(["claude-sonnet-5-6", "claude-haiku-4-5-20251001", "claude-opus-5", "gpt-5.2-codex"].map(modelName)).toEqual(["Sonnet 5.6", "Haiku 4.5", "Opus 5", "gpt-5.2-codex"]);
 });
