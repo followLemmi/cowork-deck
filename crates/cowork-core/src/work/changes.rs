@@ -211,7 +211,7 @@ mod tests {
         std::fs::write(server.join("long.txt"), (0..40).map(|n| format!("line {n}\n")).collect::<String>()).unwrap();
         std::fs::write(server.join("old.txt"), "going\n").unwrap();
         commit(&server, "more");
-        let mut copy = plan(&shop, None, "Fix the cart", "01ABCDEF", &[]).unwrap();
+        let mut copy = plan(&shop, "Fix the cart", "01ABCDEF", &[]).unwrap();
         make(&mut copy, &[]).unwrap();
         let at = PathBuf::from(&copy.path);
         (dir, copy, at)

@@ -126,12 +126,6 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .sidebar h2.empty { padding-block: 6px 2px; color: var(--dim); }
 .sidebar section:has(> h2.empty) + section > h2.empty { padding-top: 3px; }
 .sidebar .plans + section > h2.empty { padding-top: 14px; }
-.goal-name { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 10px; padding: 5px 8px 5px 9px; border-radius: 8px; color: var(--fg); font-size: 12.5px; font-weight: 550; }
-.goal-name:hover { background: var(--hover); }
-.goal-name[aria-current] { background: var(--on); }
-.goal-name .icon { flex: none; width: 14px; color: var(--mid); }
-.goal-name .cut { flex: 1; text-align: left; }
-.goal-name .tally { color: var(--mid); font-weight: 400; font-variant-numeric: tabular-nums; }
 .swatch { width: 8px; height: 8px; border-radius: 3px; flex: none; }
 .swatch.none { box-shadow: inset 0 0 0 1.5px var(--dim); }
 .row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 8px; border-radius: 9px; }
@@ -245,7 +239,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .md li.task input { margin-right: 0.5em; }
 .md code { font: 0.88em "Geist Mono", ui-monospace, monospace; padding: 0.12em 0.38em; border-radius: 5px; background: var(--hover); }
 .md pre code { font: inherit; padding: 0; background: none; }
-.md a, .merge.line a, .jira-connect a { color: var(--accent); text-underline-offset: 2px; }
+.md a, .tracked a, .jira-connect a { color: var(--accent); text-underline-offset: 2px; }
 .md blockquote { padding-left: 12px; border-left: 2px solid var(--line-2); color: var(--mid); }
 .md hr { border: 0; border-top: 1px solid var(--line-2); }
 .md summary { cursor: pointer; color: var(--mid); width: fit-content; }
@@ -342,11 +336,6 @@ input, textarea, select { font: inherit; color: inherit; border: 0; background: 
 .write textarea { width: 100%; resize: vertical; outline: 0; line-height: 1.5; }
 .said { display: block; padding: 8px 12px; border-radius: 10px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .said:hover { box-shadow: inset 0 0 0 1px var(--line-2); }
-.noted { display: grid; gap: 6px; padding: 10px 12px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
-.lines .noted { position: sticky; left: 0; width: min(640px, calc(100% - 28px)); margin: 6px 14px; }
-.lines .adrift .noted { position: static; width: 100%; margin: 6px 0 0; }
-.noted .whose { font-size: 12px; font-weight: 500; color: var(--mid); }
-.noted p { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.5; user-select: text; -webkit-user-select: text; }
 .adrift .said { position: static; width: 100%; margin: 6px 0 0; }
 .adrift .dim { overflow-wrap: anywhere; font-size: 12.5px; }
 section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 11px 14px; }
@@ -430,29 +419,6 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
   .usage li { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* --- a task's checks --- */
-
-.checks { border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); padding: 10px 14px; font-size: 13.5px; }
-.checks h3 { display: flex; align-items: center; gap: 10px; font-weight: 500; }
-.checks ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin-top: 8px; }
-.checks summary { padding: 3px 0; }
-.checks summary .mono { flex: 0 1 auto; }
-.checks summary .dim { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.feed .checks pre { max-height: 320px; margin: 6px 0 8px 22px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.checks details > p { margin: 2px 0 6px 22px; }
-.round h3 > .cut { flex: 1; }
-.round h3 .button { height: 28px; }
-.round .why, .round > .bad { margin: 4px 0 2px 24px; color: var(--mid); }
-.round > .bad { color: var(--err); }
-.round ol { display: grid; gap: 2px; margin: 8px 0 0; padding: 0; }
-.round li { display: flex; align-items: center; gap: 10px; min-height: 28px; }
-.round li > .cut { flex: 0 1 auto; }
-.round li > .to { color: var(--fg); border-radius: 5px; }
-.round li > .to:hover { text-decoration: underline; text-underline-offset: 3px; }
-.round li > .dim { margin-left: auto; white-space: nowrap; }
-.round li > .button { height: 24px; padding: 0 8px; font-size: 12.5px; }
-.round .see { margin: 10px 0 2px 24px; }
-
 /* --- adding a project --- */
 
 .add-project .lead { margin-top: 6px; color: var(--mid); }
@@ -497,15 +463,7 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .recipe .runtimes .name { font-weight: 600; padding: 0; }
 .recipe .check { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .recipe .check input { accent-color: var(--accent); width: 15px; height: 15px; }
-.recipe .agent-part, .recipe .remove-part, .recipe .tracker-part, .recipe .reviews-part { margin-top: 44px; }
-.recipe .reviews-part form { gap: 14px; margin-top: 18px; }
-.reviews-part ol { margin: 0; padding: 0; }
-.reviews-part li { display: grid; gap: 6px; padding: 8px 8px 12px 14px; }
-.reviews-part .first { display: flex; align-items: center; gap: 4px; }
-.reviews-part .first input { flex: 1; min-width: 0; height: 32px; font-weight: 500; outline: 0; }
-.reviews-part .first select { max-width: 45%; height: 28px; margin-right: 6px; padding: 0 8px; border-radius: 7px; color: var(--mid); background: var(--hover); }
-.recipe .reviews-part textarea { margin: 0 6px 0 0; padding: 8px 10px; background: var(--hover); line-height: 1.5; }
-.add-review { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.recipe .agent-part, .recipe .remove-part, .recipe .tracker-part { margin-top: 44px; }
 .recipe .tracker-part form { gap: 18px; margin-top: 18px; }
 .recipe .tracker-part .part { justify-items: start; gap: 8px; }
 .recipe .tracker-part > [role] { margin-top: 12px; }
@@ -530,6 +488,8 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .recipe .profile .what .dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recipe .profile .name { font-weight: 500; }
 .recipe .agent-part > .actions { margin-top: 14px; }
+.recipe .agent-part > summary { margin-left: -6px; }
+.recipe .agent-part > .lead { margin-top: 8px; }
 .recipe .profile-form { display: grid; gap: 12px; margin-top: 16px; padding: 16px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
 .recipe :is(.profile-form, .tracker-part) .entry { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; column-gap: 14px; row-gap: 4px; }
 .recipe :is(.profile-form, .tracker-part) .entry > .name { font-weight: 500; }
@@ -541,7 +501,7 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .recipe .profile-form input:focus-visible, .recipe .profile-form select:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
 .recipe .profile-form .choice { justify-self: start; }
 .recipe .profile-form .actions { margin-top: 4px; }
-.recipe :is(.profile-form, .tracker-part, .reviews-part) select { appearance: none; -webkit-appearance: none; padding-right: 30px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888c94' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-position: right 9px center; background-size: 14px; background-repeat: no-repeat; }
+.recipe :is(.profile-form, .tracker-part) select { appearance: none; -webkit-appearance: none; padding-right: 30px; text-overflow: ellipsis; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888c94' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-position: right 9px center; background-size: 14px; background-repeat: no-repeat; }
 .recipe .project-part { margin-bottom: 44px; }
 .recipe .colors { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; }
 .recipe .colors label { width: 20px; height: 20px; border-radius: 7px; cursor: pointer; }
@@ -565,16 +525,13 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .memo > .bad { margin-top: 6px; color: var(--err); }
 .memo-text { margin-top: 9px; padding: 10px 0 4px; border-top: 0.75px solid var(--line); }
 
-/* --- several agents on a task --- */
+/* --- one under another --- */
 
 .sidebar li.sub .row { padding-left: 26px; min-height: 28px; font-size: 13px; color: var(--mid); }
 .sidebar li.sub .row[aria-current] { color: var(--fg); }
 .kind.dim { font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.agent { white-space: nowrap; color: var(--mid); }
-.merge.line { display: flex; align-items: center; gap: 9px; min-height: 0; padding: 0; font-size: 13px; color: var(--mid); }
-.merge.line .icon { width: 14px; }
-.merge > summary { gap: 10px; padding: 9px 12px 9px 14px; font-size: 13.5px; }
-.feed .merge pre { max-height: 320px; margin: 0 12px 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tracked { display: flex; align-items: center; gap: 9px; min-height: 0; padding: 0; font-size: 13px; color: var(--mid); }
+.tracked .icon { width: 14px; }
 
 /* --- machines --- */
 
@@ -629,57 +586,10 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .machines .over-ssh .pick .icon { position: absolute; right: 10px; width: 11px; transform: rotate(90deg); pointer-events: none; }
 .button.danger { background: none; color: var(--err); box-shadow: inset 0 0 0 1px var(--err); }
 
-/* --- a plan, and a task that is planned --- */
+/* --- what is left, and what may be used --- */
 
-.plan { display: grid; grid-template-columns: minmax(0, 1fr); font-size: 14px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
-.plan.sheet > :not(:first-child) { border-top: 1px solid var(--line); }
-.plan input:not([type]), .plan textarea { width: 100%; padding: 3px 6px; margin-left: -6px; border-radius: 7px; outline: 0; }
-.plan input:not([type]):focus-visible, .plan textarea:focus-visible { background: var(--hover); box-shadow: inset 0 0 0 1px var(--accent); }
-.plan .goal { display: grid; gap: 2px; padding: 12px 14px 10px; }
-.plan .goal .dim { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; }
-.plan .goal input { font-size: 16px; font-weight: 600; }
-.plan ol, .steps-of ol { display: grid; list-style: none; padding: 0; margin: 0; }
-.plan li { display: flex; align-items: start; gap: 10px; padding: 10px 14px; }
-.plan li + li { border-top: 1px solid var(--line); }
-.plan .n, .steps-of .n { flex: none; width: 20px; height: 20px; margin-top: 3px; display: grid; place-items: center; border-radius: 50%; font-size: 11.5px; font-weight: 600; color: var(--mid); background: var(--hover); font-variant-numeric: tabular-nums; }
-.plan .what { flex: 1; min-width: 0; display: grid; gap: 2px; }
-.plan .what input { font-weight: 550; }
-.plan textarea { resize: none; color: var(--mid); line-height: 1.5; }
-.plan .after { display: flex; align-items: center; gap: 7px; margin-top: 3px; font-size: 12.5px; color: var(--mid); }
-.plan .after input { accent-color: var(--accent); }
-.plan .moves { display: flex; gap: 2px; opacity: 0.35; transition: opacity 0.15s; }
-.plan li:is(:hover, :focus-within) .moves { opacity: 1; }
-.plan footer { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
-.plan footer .dim { flex: 1; font-size: 12.5px; }
-.plan > .bad { padding: 8px 14px; }
-.plan.made { display: flex; align-items: center; gap: 12px; padding: 10px 14px; box-shadow: inset 0 0 0 0.75px var(--line-2); }
-.plan.made h3 { flex: 1; display: flex; align-items: center; gap: 9px; font-weight: 550; min-width: 0; }
-.plan.made > :not(:first-child) { border-top: 0; }
-
-.planned .page { display: flex; flex-direction: column; padding: 76px 24px 8px; }
-.planned .page > * { width: 100%; max-width: 728px; margin-inline: auto; }
-.brief { flex: 1; display: grid; align-content: start; gap: 22px; padding: 12px 0 28px; font-size: 14.5px; line-height: 1.6; }
-.brief h3.dim { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; }
-.steps-of h3 { display: flex; align-items: center; gap: 9px; padding: 11px 14px; font-weight: 600; }
-.steps-of ol > li + li { border-top: 1px solid var(--line); }
-.steps-of .line { min-height: 38px; }
-.steps-of .line .n { margin-top: 0; }
-.steps-of .line:disabled { cursor: default; }
-.steps-of li[aria-current] .line { background: color-mix(in srgb, var(--accent) 9%, transparent); }
-.steps-of li[aria-current] .n { color: var(--fg); background: color-mix(in srgb, var(--accent) 28%, transparent); }
-.steps-of details { padding: 9px 14px 12px; }
-.steps-of summary { display: flex; align-items: center; gap: 8px; color: var(--mid); cursor: default; }
-.steps-of details[open] summary .icon { transform: rotate(90deg); }
-.steps-of details .md { margin-top: 8px; font-size: 13.5px; }
-.start .composer .writing { align-items: center; }
-
-.goals .sheet .line .count { color: var(--mid); font-variant-numeric: tabular-nums; }
 .progress { width: 88px; height: 4px; flex: none; border-radius: 2px; background: var(--hover); overflow: hidden; }
 .progress > span { display: block; height: 100%; border-radius: inherit; background: var(--done); }
-.plan.one .what { display: grid; gap: 2px; padding: 12px 14px 10px; }
-.plan.one .what > .dim { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; }
-.plan.one .what input { font-weight: 550; }
-.steps-of h3 .button { margin: -6px -4px -6px auto; height: 26px; font-weight: 500; }
 .machine-queue .name.mono { font: 12.5px/1.4 "Geist Mono", ui-monospace, monospace; }
 .progress.near > span { background: var(--wait); }
 .progress.out > span { background: var(--err); }
@@ -1148,9 +1058,8 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
   .listed-told { display: none; }
 }
 
-/* --- several issues started together --- */
+/* --- issues that go to a session --- */
 .page.batch { padding-bottom: 0; }
-.batch form { display: flex; flex-direction: column; gap: 14px; min-height: 100%; }
 .batch header { display: grid; gap: 6px; }
 .batch header p { max-width: 74ch; color: var(--mid); text-wrap: pretty; }
 .batch-how .grow { flex: 1; }
@@ -1161,16 +1070,7 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .batch li .key { flex: none; min-width: 64px; }
 .batch li .name { flex: 1; font-weight: 500; }
 .batch li .state { flex: none; max-width: 120px; font-size: 12.5px; }
-.batch li select { width: 150px; }
 .batch li[data-off] .name { color: var(--mid); font-weight: 400; }
-.batch li[data-off] .pick { opacity: 0.45; }
-.batch .dock { margin-top: auto; padding-bottom: 16px; }
-.batch .dock .composer { width: 100%; }
-.steps-of li { display: flex; align-items: center; }
-.steps-of li .line { flex: 1; min-width: 0; }
-.steps-of li > .square { flex: none; margin-right: 8px; }
-.steps-of h3 .choice { margin: -6px 0 -6px auto; font-weight: 400; }
-.steps-of h3 .choice + .button { margin-left: 0; }
 .give-to { display: flex; flex-direction: column; gap: 14px; padding-bottom: 28px; }
 .give-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 14px; }
 .give-new > .button { margin-left: auto; }
@@ -1180,8 +1080,6 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .give-open button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 10px; border-radius: 10px; text-align: left; cursor: pointer; }
 .give-open button:hover:not(:disabled) { background: var(--hover); }
 .give-open button:disabled { opacity: 0.5; cursor: default; }
-.batch .choice, .steps-of h3 .choice { display: flex; align-items: center; gap: 8px; }
-.steps-of h3 .segments button { height: 22px; }
 
 /* --- where issues go by themselves --- */
 p.goes-to { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-size: 13px; }

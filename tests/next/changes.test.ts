@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { adrift, commentOn, hunksOf, lineOf, messageFor, placeOf, type Comment } from "../../src/next/changes";
+import { adrift, commentOn, hunksOf, messageFor, type Comment } from "../../src/next/changes";
 
 const PATCH = "@@ -3,3 +3,4 @@ function pay() {\n a\n-b\n+c\n+d\n e\n@@ -20 +21 @@\n-x\n+y\n\\ No newline at end of file\n";
 
@@ -28,13 +28,4 @@ it("tells the agent the file, the line and what is on it", () => {
   expect(messageFor([c(2, "Name it.")])).toBe("About your changes, in src/a.ts, line 4:\n\n> c\n\nName it.");
   expect(messageFor([c(1, "Keep it."), c(2, "Name it.")]))
     .toBe("About your changes:\n\n**1.** src/a.ts, line 4 before the change:\n\n> b\n\nKeep it.\n\n**2.** src/a.ts, line 4:\n\n> c\n\nName it.");
-});
-it("finds the line a note is about again, and says so where it is gone", () => {
-  const note = (line: number | null, code: string) => ({ id: "n", path: "pay.ts", line, code, text: "Wrong.", serious: false, asked: false });
-  const hunks = hunksOf("@@ -1,2 +1,4 @@\n+x\n a\n+b\n+x\n");
-  expect(placeOf(note(4, "x"), hunks)?.after).toBe(4);
-  expect(placeOf(note(9, "a"), hunks)?.after).toBe(2);
-  expect(placeOf(note(2, "gone"), hunks)).toBeNull();
-  expect(placeOf(note(null, ""), hunks)).toBeNull();
-  expect(messageFor([{ path: "pay.ts", line: lineOf(note(null, "")), text: "Wrong." }])).toBe("About your changes, in pay.ts, the file:\n\nWrong.");
 });

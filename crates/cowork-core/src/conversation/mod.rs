@@ -37,6 +37,7 @@ mod disk;
 mod door;
 pub mod far;
 mod files;
+pub mod given;
 pub mod heavy;
 mod instructions;
 mod notes;
@@ -44,12 +45,10 @@ mod older;
 mod log;
 pub mod machine;
 pub mod model;
-pub mod plan;
 mod pool;
 mod reviews;
 mod runs;
 mod process;
-pub mod queue;
 mod stages;
 pub mod talks;
 pub mod running;
@@ -130,13 +129,9 @@ struct Shared {
     runtimes: Vec<Arc<dyn Runtime>>,
     disk: Disk,
     tasks: Tasks,
-    goals: crate::work::goals::Goals,
     pools: crate::work::pool::Pools,
     /// Which session with a pool changed a project's folder last.
     folders: Mutex<HashMap<String, String>>,
-    queues: crate::work::queues::Queues,
-    /// Held while it is decided which of the queues goes on.
-    advancing: Mutex<()>,
     budget: budget::Budget,
     /// What can be written after a slash.
     commands: commands::Commands,
@@ -144,6 +139,8 @@ struct Shared {
     sizes: running::Sizes,
     /// Which model does what in a session with a pool.
     roles: crate::work::roles::Roles,
+    /// Held while it is decided which tasks of the pools begin.
+    advancing: Mutex<()>,
     /// The same for deleting the working copies of tasks that are over.
     tidying: Mutex<()>,
     /// Held while issues are moved for their tasks.
@@ -161,7 +158,6 @@ struct Shared {
     all: OnceLock<Weak<Conversations>>,
     recipes: crate::work::recipe::Recipes,
     rules: crate::work::rules::AllRules,
-    reviews: crate::work::reviews::AllReviews,
     profiles: crate::work::profiles::Profiles,
     /// Of the projects, for the agents that may use them.
     browsers: Arc<crate::browser::Browsers>,
@@ -183,6 +179,7 @@ pub struct Conversations {
 }
 
 /// A conversation that is to begin.
+#[derive(Default)]
 struct Beginning {
     /// It is a session with a pool. See [`pool`].
     pool: bool,
@@ -329,10 +326,8 @@ impl Conversations {
             runtimes: runtime::all(),
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
-            goals: crate::work::goals::Goals::open(dir.join("goals")),
             pools: crate::work::pool::Pools::open(dir.join("pools")),
             folders: Mutex::default(),
-            queues: crate::work::queues::Queues::open(dir.join("queues.json")),
             advancing: Mutex::new(()),
             tidying: Mutex::new(()),
             moving: Mutex::new(()),
@@ -348,7 +343,6 @@ impl Conversations {
             all: OnceLock::new(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
-            reviews: crate::work::reviews::AllReviews::open(dir.join("reviews")),
             profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
             browsers,
             copies: talks::Copies::default(),
@@ -420,7 +414,6 @@ impl Conversations {
         for c in this.shared.far.children() {
             this.shared.trees.note(&c.session, &c.origin, c.now.spent, c.now.live);
         }
-        this.hold_all_reviews();
         std::thread::spawn(move || tend(weak));
         this
     }
@@ -514,23 +507,6 @@ impl Conversations {
 
     pub fn get(&self, session: &str) -> Result<Arc<Conversation>, WireError> {
         lock(&self.all).get(session).cloned().ok_or_else(gone)
-    }
-
-    /// Begin a chat, in a workspace's folder or about nothing in particular.
-    pub fn start(&self, workspace_id: Option<String>, words: Words) -> Result<Listed, WireError> {
-        let words = self.shared.something(words, None)?;
-        let title = self.shared.title_of(&words);
-        self.start_told(workspace_id, words, title, String::new())
-    }
-
-    /// The same, where the agent is told more than the person said.
-    fn start_told(&self, workspace_id: Option<String>, words: Words, title: String, told: String) -> Result<Listed, WireError> {
-        let cwd = match &workspace_id {
-            None => self.shared.disk.nowhere().to_string_lossy().into_owned(),
-            Some(id) => self.folder(id)?,
-        };
-        self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { pool: false, title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None, role: None, after: None })
     }
 
     /// Where a workspace is on this machine.
@@ -654,20 +630,16 @@ impl Conversations {
         Ok(Shown { kind, size, data: BASE64.encode(data) })
     }
 
-    /// Call a session something else. A task is called what its first agent is, and one
-    /// that is only planned goes by its own id.
+    /// Call a session something else. A task is called what its first agent is.
     pub fn rename(&self, session: &str, title: &str) -> Result<(), WireError> {
         let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(TITLE).collect();
         if title.is_empty() {
             return Err(failed("a session needs a name"));
         }
-        let task = match self.get(session) {
-            Ok(c) => c.with(|st| {
-                (st.meta.title, st.meta.named) = (title.clone(), true);
-                st.meta.work.as_ref().filter(|w| w.agent.is_none() && !st.meta.review).map(|w| w.task.clone())
-            }),
-            Err(why) => Some(self.shared.tasks.get(session).map_err(|_| why)?.id),
-        };
+        let task = self.get(session)?.with(|st| {
+            (st.meta.title, st.meta.named) = (title.clone(), true);
+            st.meta.work.as_ref().filter(|_| !st.meta.review).map(|w| w.task.clone())
+        });
         if let Some(task) = task {
             self.shared.tasks.rename(&task, &title).map_err(failed)?;
         }
@@ -773,20 +745,12 @@ fn tend(all: Weak<Conversations>) {
                 Err(_) => all.shared.places.leave(&session),
             }
         }
-        let mut rested = HashSet::new();
         for c in all.each() {
             c.tend(Instant::now());
             c.note_run();
-            let mut st = lock(&c.state);
-            if std::mem::take(&mut st.rested) {
-                rested.extend(st.meta.work.as_ref().map(|w| w.task.clone()));
-                drop(st);
+            if std::mem::take(&mut lock(&c.state).rested) {
                 all.task_stopped(&c);
             }
-        }
-        for task in rested {
-            let all = all.clone();
-            std::thread::spawn(move || all.bring_in(&task));
         }
         // What waited for the machine or for the limits, now and then.
         beats += 1;
@@ -935,7 +899,6 @@ impl State {
             started_ms: self.meta.started_ms,
             state: self.shown(),
             task: self.meta.work.as_ref().map(|w| w.task.clone()),
-            agent: self.meta.work.as_ref().and_then(|w| w.agent),
             parent: self.meta.origin.as_ref().map(|o| o.parent.clone()),
             parent_on: self.meta.origin.as_ref().and_then(|o| o.machine.clone()),
             spent: self.meta.spent,
@@ -1066,10 +1029,7 @@ impl Conversation {
                 May::No(_) => Verdict::No(browse::NOT),
             };
         }
-        let mut rules = self.rules(st);
-        if rules.pull_request == crate::work::rules::Say::Allow && self.unreviewed(st) {
-            rules.pull_request = crate::work::rules::Say::Ask;
-        }
+        let rules = self.rules(st);
         // A check just as the person wrote it down is no news to them.
         let check = tool == "Bash" && input["command"].as_str().is_some_and(|line| self.checks(st).iter().any(|c| c.trim() == line.trim()));
         match st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check) {
@@ -1079,13 +1039,6 @@ impl Conversation {
             Verdict::Fine if tool == "Read" && input["file_path"].as_str().is_some_and(|p| self.shared.disk.1.sent(&st.meta.session, p)) => Verdict::Yes,
             verdict => verdict,
         }
-    }
-
-    /// Its project has reviews, and they have not been through the task's changes.
-    fn unreviewed(&self, st: &State) -> bool {
-        let Some(task) = st.meta.work.as_ref().and_then(|w| self.shared.tasks.get(&w.task).ok()) else { return false };
-        let ready = task.round.is_some_and(|r| r.phase == crate::work::reviews::Phase::Ready);
-        !ready && task.pull.is_none() && !self.shared.reviews.get(&task.workspace_id).is_empty()
     }
 
     fn session(&self) -> String {
@@ -1359,8 +1312,6 @@ impl Conversation {
             cwd: st.meta.cwd.clone(),
             resume: st.meta.runtime_session.clone(),
             task: st.meta.work.as_ref().map(|w| w.task.clone()),
-            copy: st.meta.work.as_ref().map(|w| w.copy.clone()).unwrap_or_default(),
-            agent: st.meta.work.as_ref().and_then(|w| w.agent),
             profile: st.meta.profile.clone(),
             pool: st.meta.pool,
             role: if st.meta.pool { Some(crate::work::roles::Role::Lead) } else { st.meta.role },

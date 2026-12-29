@@ -438,27 +438,22 @@ impl Core {
         if hub::is_hub(account) { self.hub(account)?.open_issue(key) } else { self.jira.open_issue(account, key) }
     }
 
-    pub fn parts_of(&self, account: &str, key: &str) -> Result<crate::jira::board::Cards, String> {
-        if hub::is_hub(account) { self.hub(account)?.parts(key) } else { self.jira.parts(account, key) }
-    }
-
     pub fn comment(&self, account: &str, key: &str, text: &str) -> Result<(), String> {
         if hub::is_hub(account) { self.hub(account)?.comment(key, text) } else { self.jira.comment(account, key, text) }.map(|_| ())
     }
 
-    /// A new issue in the project of `own`, as a part of `up`, which is that one or what
-    /// it is a part of. What type it is follows from the level it is to be on.
-    pub fn add_part(&self, account: &str, own: &str, up: &str, title: &str, body: &str) -> Result<crate::jira::board::Made, String> {
+    /// A new issue in the project of `own`, as a part of that one. What type it is follows from the level it is to be on.
+    pub fn add_part(&self, account: &str, own: &str, title: &str, body: &str) -> Result<crate::jira::board::Made, String> {
         use crate::jira::fields::{Given, Kind};
         let given = |id: &str, kind, value| Given { id: id.into(), kind, value: serde_json::json!(value) };
-        let all = [given("summary", Kind::Line, title), given("description", Kind::Text, body), given("parent", Kind::Issue, up)];
+        let all = [given("summary", Kind::Line, title), given("description", Kind::Text, body), given("parent", Kind::Issue, own)];
         if hub::is_hub(account) {
             return self.hub(account)?.add_part(own, &all);
         }
         let project = own.rsplit_once('-').map_or("", |(p, _)| p);
         let kind = self.jira.these(account, &[own.to_string()])?.into_values().next().ok_or_else(|| format!("{own} is not there any more."))?.kind;
         let types = self.jira.types(account, project)?;
-        let level = types.iter().find(|t| t.name == kind).map_or(0, |t| t.level) - i64::from(own == up);
+        let level = types.iter().find(|t| t.name == kind).map_or(0, |t| t.level) - 1;
         // A task says the least about what it is, and a bug often has to say more.
         let rank = |name: &str| ["Task", "Story"].iter().position(|n| *n == name).unwrap_or(if name == "Bug" { 9 } else { 5 });
         let of = types.iter().filter(|t| t.level == level).min_by_key(|t| rank(&t.name)).ok_or_else(|| format!("In {project} nothing can be a part of a {kind}."))?;
@@ -493,13 +488,6 @@ impl Core {
         Some((site.to_string(), crate::jira::board::key(key).ok()?))
     }
 
-    /// What the issue at an address is a part of. `None` as well where that cannot be asked.
-    pub fn larger(&self, url: &str) -> Option<crate::work::goals::Item> {
-        let (site, key) = Self::issue_at(url)?;
-        let up = self.card_at(&site, &key)?.parent?;
-        let url = Self::page_of(&site, &up.key);
-        Some(crate::work::goals::Item { site, key: up.key, title: up.title, url })
-    }
 }
 
 /// Split `gh api --include` output into the remaining GraphQL budget and the

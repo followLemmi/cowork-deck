@@ -84,7 +84,7 @@ it("leaves one after every task once it is told to, until it is told to stop", a
 
 it("offers a note before a chat is deleted, and deletes it either way", async () => {
   await click("Why do we retry");
-  await click("Delete this chat");
+  await click("Delete this session");
   await click("Leave a note and delete");
   await wait(100);
   expect(called.filter(([m]) => m === "leave_note" || m === "remove_conversation").map(([m]) => m)).toEqual(["leave_note", "remove_conversation"]);

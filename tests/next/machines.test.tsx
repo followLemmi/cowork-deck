@@ -50,8 +50,8 @@ it("looks at another machine and back, and says which way it is reached", async 
   expect(workspaces()).toContain("relay");
   await wait(2000);
   await pickMachine(SERVER);
-  expect(page.querySelector('.sidebar [aria-label="New in deploy"]')).not.toBeNull();
-  await click("New");
+  expect(page.querySelector('.sidebar [aria-label="New session in deploy"]')).not.toBeNull();
+  await click("New session");
   expect(page.querySelector<HTMLSelectElement>(".new select")!.selectedOptions[0].textContent).toBe("deploy");
   expect(page.querySelector(".machine .route")?.textContent).toBe("direct");
   await pickMachine("");
@@ -226,7 +226,7 @@ it("folds a machine away, and remembers it", async () => {
 
 it("begins on the machine that has the project, with what was written so far", async () => {
   await wait(400);
-  await click("New");
+  await click("New session");
   const text = page.querySelector("textarea")!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(text, "Look at the disk");

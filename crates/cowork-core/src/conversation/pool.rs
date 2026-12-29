@@ -342,13 +342,15 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
+        self.begin_pooled(Beginning { title, workspace_id, cwd, words, ..Beginning::default() })
+    }
+
+    /// Begin one that hands out work, whatever it comes out of.
+    pub(super) fn begin_pooled(&self, beginning: Beginning) -> Result<Listed, WireError> {
         let session = ulid::Ulid::generate().to_string();
         // First: its agent is given its tools by it.
         self.shared.pools.begin(&session).map_err(failed)?;
-        let begun = self.begin(Beginning {
-            pool: true, title, workspace_id, cwd, work: None, note: None, review: false, words, told: String::new(), origin: None,
-            session: Some(session.clone()), runs: None, automation: None, role: None, after: None,
-        });
+        let begun = self.begin(Beginning { pool: true, session: Some(session.clone()), ..beginning });
         if begun.is_err() {
             self.shared.pools.forget(&session);
         }

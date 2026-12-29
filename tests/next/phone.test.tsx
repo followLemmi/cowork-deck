@@ -140,7 +140,7 @@ it("has the actions of a session behind one button", async () => {
   await open();
   await tab("Sessions");
   await line("Why do we retry refunds");
-  expect(among(".bar .button", "Delete this chat")).toBeUndefined();
+  expect(among(".bar .button", "Delete this session")).toBeUndefined();
   await click(page.querySelector(".acts > .button"));
   await click(among(".acts-of .button", "Rename"));
   expect(page.querySelector(".session-name.is-open input")).not.toBeNull();

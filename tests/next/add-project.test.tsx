@@ -51,21 +51,21 @@ const path = () => field('[aria-label="Folder"]').value;
 const said = () => page.querySelector('.add-project [role="status"]')?.textContent;
 const projects = () => [...page.querySelectorAll(".sidebar section h2 .cut")].map((h) => h.textContent);
 
-it("begins with a project where there is none, and goes on to its settings", async () => {
+it("begins with a project where there is none, and goes on to a session in it", async () => {
   await open("empty");
   expect(page.querySelector("main h2")?.textContent).toBe("Begin with a project");
   act(() => page.querySelector<HTMLButtonElement>("main .button.filled")!.click());
   await wait(50);
   expect(path()).toBe("/home/dev");
   await click("work");
-  expect(said()).toBe("work is not a git repository. Chats work in it; tasks need a repository with a commit.");
+  expect(said()).toBe("work is not a git repository. A session can work in it, but its agents need a repository with a commit for copies of their own.");
   await click("ledger");
   await click("web");
   expect(said()).toContain("a part of the repository ledger");
   await click("The folder it is in");
   await click("Add ledger");
   expect(projects()).toEqual(["ledger"]);
-  expect(page.querySelector("main h2")?.textContent).toBe("ledger");
+  expect(page.querySelector(".new select")?.textContent).toContain("ledger");
 });
 
 it("goes where it is told, and says when that is nowhere or is a project already", async () => {
@@ -106,7 +106,7 @@ it("gives a folder to a project that came from another machine", async () => {
   await click("ledger");
   await click("Use ledger");
   expect(projects()).toEqual(before);
-  expect(page.querySelector("main h2")?.textContent).toBe("handbook");
+  expect(page.querySelector<HTMLSelectElement>(".new select")!.selectedOptions[0].textContent).toBe("handbook");
   expect(page.querySelector(".sidebar")?.textContent).not.toContain("Choose its folder");
 });
 

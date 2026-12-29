@@ -1,4 +1,4 @@
-/** Sessions the terminal window left, each of which can go on here as a chat. */
+/** Sessions the terminal window left, each of which can go on here. */
 import { useCallback, useEffect, useState } from "react";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
@@ -52,7 +52,7 @@ export function OlderPart({ deck, older, again, workspaces, now, open }: {
         ))}
       </ul>
       {problem ? <p className="bad older-about" role="alert">{problem}</p>
-        : <p className="dim older-about">Each goes on as a chat, with what was said in it, and leaves the terminal window.</p>}
+        : <p className="dim older-about">Each goes on here, with what was said in it, and leaves the terminal window.</p>}
     </section>
   );
 }

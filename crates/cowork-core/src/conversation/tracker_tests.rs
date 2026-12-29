@@ -149,11 +149,10 @@ async fn an_issue_is_moved_once_it_was_read_and_another_projects_is_not_even_ask
 async fn a_task_begun_from_a_card_leaves_the_card_open() {
     let s = shared();
     let core = &s.deck.all.shared.core;
-    let listed = s.deck.all.start_task(Some("a".into()), None, Some(s.ours.clone()), "go on".into()).unwrap();
+    let listed = s.deck.all.start_task("a", Some((&s.ours, "")), "go on".into()).unwrap();
     let c = s.deck.all.get(&listed.session).unwrap();
     rest(&c).await;
     assert_eq!(core.tasks_read("a", &s.ours).unwrap().resolved, None);
-    assert!(s.deck.all.start_task(Some("a".into()), None, Some(s.theirs.clone()), "go on".into()).is_err());
     // It was told that one, so it need not read it again to move it.
     assert_eq!(c.change_refused(&lock(&c.state), tracker::MOVE, &json!({ "id": s.ours, "state": "done" })), None);
 }
@@ -163,12 +162,11 @@ async fn a_task_begun_from_a_card_leaves_the_card_open() {
 async fn an_agent_proposes_a_comment_and_a_part_for_the_issue_its_task_is_the_work_of() {
     let (deck, _kept) = two();
     let site = Arc::new(crate::jira::tests::FakeJira::start());
-    site.part_of("SHOP-1", "BANK-1", "The vault is open");
     next(&deck, tracker::COMMENT, json!({ "text": "It is the **timer**.", "id": "BANK-1" }));
     let (all, at) = (deck.all.clone(), site.site.clone());
     let begun = tokio::task::spawn_blocking(move || {
-        let account = all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap().id;
-        all.start_task_from(Some("a".into()), None, Some("SHOP-1".into()), Some(account), "touch the board".into()).unwrap()
+        all.shared.core.jira.connect(&at, "ann@acme.dev", &crate::jira::keep::Token::new("ATATT-good-token")).unwrap();
+        all.start_task("a", Some(("SHOP-1", &format!("https://{at}/browse/SHOP-1"))), "touch the board".into()).unwrap()
     }).await.unwrap();
     let c = deck.all.get(&begun.session).unwrap();
     let own = names(&c);
@@ -182,17 +180,15 @@ async fn an_agent_proposes_a_comment_and_a_part_for_the_issue_its_task_is_the_wo
     assert_eq!(rest(&c).await.last().unwrap(), "changed");
     assert_eq!(site.wrote().iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["/rest/api/3/issue/SHOP-1/comment"]);
 
-    // A part of its goal is on its own level, and a part of it a level below.
-    for (under, up, of) in [("goal", "BANK-1", "4"), ("issue", "SHOP-1", "2")] {
-        next(&deck, tracker::PART, json!({ "title": "Tooltips overlap", "body": "On hover.", "under": under }));
-        c.send("touch the board".into(), false).unwrap();
-        let ask = asked(&c).await;
-        assert!(ask.reason.as_deref().unwrap().starts_with(&format!("As a part of {up} “")), "{:?}", ask.reason);
-        c.answer(&ask.id, yes()).unwrap();
-        assert_eq!(rest(&c).await.last().unwrap(), "changed");
-        let made = site.wrote().pop().unwrap().1;
-        assert_eq!((&made["fields"]["parent"]["key"], &made["fields"]["issuetype"]["id"], &made["fields"]["project"]["key"]), (&json!(up), &json!(of), &json!("SHOP")));
-    }
+    // A part is a level below what it is a part of.
+    next(&deck, tracker::PART, json!({ "title": "Tooltips overlap", "body": "On hover." }));
+    c.send("touch the board".into(), false).unwrap();
+    let ask = asked(&c).await;
+    assert!(ask.reason.as_deref().unwrap().starts_with("As a part of SHOP-1 “"), "{:?}", ask.reason);
+    c.answer(&ask.id, yes()).unwrap();
+    assert_eq!(rest(&c).await.last().unwrap(), "changed");
+    let made = site.wrote().pop().unwrap().1;
+    assert_eq!((&made["fields"]["parent"]["key"], &made["fields"]["issuetype"]["id"], &made["fields"]["project"]["key"]), (&json!("SHOP-1"), &json!("2"), &json!("SHOP")));
     let said = tokio::task::spawn_blocking(move || call(&c, "comment_on_issue", json!({ "text": "Again" }))).await.unwrap();
     assert!(!said.0 && said.1.contains("has not allowed this"));
 }

@@ -25,8 +25,8 @@ export function news(before: Status | undefined, s: Session, level: Level, all: 
   if (s.inPool && s.status !== "needsYou") return null;
   const word = WORD[s.status];
   if (word) return word;
-  // A helper's end is its task's business, and a pull request that merges says so itself.
-  const ended = before === "working" && !s.agent && (s.status === "finished" || s.status === "inReview");
+  // A pull request that merges says so itself.
+  const ended = before === "working" && (s.status === "finished" || s.status === "inReview");
   // What a session started for itself is for that one to hear of, while it is at it.
   if (ended && all.some((p) => p.id === s.parent && p.status === "working")) return null;
   return ended && level === "all" ? "Finished" : null;
