@@ -4,6 +4,9 @@ use super::Core;
 use serde::Serialize;
 
 /// The outcome of a fire whose session was launched and did not start.
+/// The outcome of one that was held back because little is left of the model's limits.
+pub const LOW: &str = "low";
+/// The outcome of one whose session did not begin.
 pub const FAILED_TO_START: &str = "failed-to-start";
 
 /// Runtime schedule state for the UI. The backend owns this file; without a
@@ -78,7 +81,11 @@ impl Core {
         // would report the same failed occurrence again on every retry.
         // Nor does one that failed while starting: that run was opened and closed in
         // the journal by the launch itself, with the reason.
-        if outcome != "launched" && outcome != FAILED_TO_START {
+        // And one that runs every few minutes passes over the run before it all the time.
+        let often = |id: &str| self.store().skills().iter().any(|s| s.id == id
+            && s.schedule.as_ref().is_some_and(|s| matches!(s.preset, crate::model::SchedulePreset::Often { .. })));
+        let usual = matches!(outcome.as_str(), "skipped-overlap" | LOW) && often(&skill_id);
+        if outcome != "launched" && outcome != FAILED_TO_START && !usual {
             crate::run_journal::failed_to_launch(
                 &skill_id, workspace_id.as_deref(), &outcome,
                 crate::scheduler::overdue(occurrence_ms, chrono::Utc::now().timestamp_millis()),

@@ -388,3 +388,7 @@ main.blank .machines { text-align: left; }
 .phone .card-from { min-height: 28px; font-size: 13.5px; }
 .phone .wants .p-question { padding: 0 2px; outline: none; background: none; }
 .phone .cards { gap: 12px; }
+/* Five of them do not fit side by side: they wrap, and none is out of sight. */
+.phone .automations .part { min-width: 0; }
+.phone .automations .part .segments { flex-wrap: wrap; }
+.phone .automations .part .segments button { flex: 0 1 auto; }

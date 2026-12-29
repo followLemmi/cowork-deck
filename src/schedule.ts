@@ -12,6 +12,8 @@ const pad = (n: number): string => String(n).padStart(2, "0");
 
 export function describeSchedule(s: Schedule): string {
   const p = s.preset;
+  // Made in the new window, which is where its hours are shown and changed.
+  if (p.kind === "often") return `every ${p.minutes} min`;
   if (p.kind === "hourly") return `hourly at :${pad(p.minute)}`;
   if (p.kind === "daily") return `daily at ${pad(p.hour)}:${pad(p.minute)}`;
   return `weekly on ${WEEKDAYS[p.weekday]} at ${pad(p.hour)}:${pad(p.minute)}`;
@@ -22,6 +24,7 @@ export function describeSchedule(s: Schedule): string {
 export function nextRun(p: SchedulePreset, now: Date): Date {
   const d = new Date(now);
   d.setSeconds(0, 0);
+  if (p.kind === "often") return new Date(d.getTime() + p.minutes * 60_000);
   if (p.kind === "hourly") {
     d.setMinutes(p.minute);
     if (d <= now) d.setHours(d.getHours() + 1);
@@ -150,12 +153,14 @@ export function validateSchedule(
   if (!workspaceId) {
     return { ok: false, error: "A scheduled scenario runs in one workspace: open the workspace it belongs to." };
   }
-  if (!inRange(preset.minute, 0, 59)) return { ok: false, error: "Minutes: 0–59" };
-  if (preset.kind !== "hourly" && !inRange(preset.hour, 0, 23)) {
-    return { ok: false, error: "Hours: 0–23" };
-  }
-  if (preset.kind === "weekly" && !inRange(preset.weekday, 0, 6)) {
-    return { ok: false, error: "Weekday: 0–6" };
+  if (preset.kind !== "often") {
+    if (!inRange(preset.minute, 0, 59)) return { ok: false, error: "Minutes: 0–59" };
+    if (preset.kind !== "hourly" && !inRange(preset.hour, 0, 23)) {
+      return { ok: false, error: "Hours: 0–23" };
+    }
+    if (preset.kind === "weekly" && !inRange(preset.weekday, 0, 6)) {
+      return { ok: false, error: "Weekday: 0–6" };
+    }
   }
   for (const name of parsePlaceholders(prompt)) {
     if (!defaults[name] || !defaults[name].trim()) {

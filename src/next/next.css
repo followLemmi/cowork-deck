@@ -1397,6 +1397,7 @@ div.goes-to .ends .grow { flex: 1; }
 .automations [aria-invalid] { box-shadow: inset 0 0 0 1px var(--err); }
 .automations .part > .field { margin-top: 6px; }
 .automations-at, .automations-value { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.automations-often { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .automations-at .field { width: 84px; font-variant-numeric: tabular-nums; }
 .automations-value > :first-child { width: 128px; flex: none; overflow-wrap: anywhere; }
 .automations-value .field { max-width: 380px; }
