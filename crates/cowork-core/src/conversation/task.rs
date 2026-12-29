@@ -66,8 +66,19 @@ fn free(tool: &str, input: &Value, copy: &Path) -> Verdict {
         },
         _ => match chat::may(tool, input) {
             Verdict::No(_) => Verdict::Ask(UNKNOWN),
+            // What it may write there it may read. A runtime would ask about `/tmp`.
+            Verdict::Fine if read_path(tool, input).is_some_and(|p| ours(Path::new(p), copy)) => Verdict::Yes,
             verdict => verdict,
         },
+    }
+}
+
+/// Where a tool that reads files reads, if it says so.
+pub(super) fn read_path<'a>(tool: &str, input: &'a Value) -> Option<&'a str> {
+    match tool {
+        "Read" | "NotebookRead" => ["file_path", "notebook_path"].iter().find_map(|k| input[k].as_str()),
+        "Glob" | "Grep" | "LS" => input["path"].as_str(),
+        _ => None,
     }
 }
 
@@ -83,7 +94,7 @@ fn ours(path: &Path, copy: &Path) -> bool {
 }
 
 /// Where a path really is, whether or not there is anything there yet.
-fn real(path: &Path) -> PathBuf {
+pub(super) fn real(path: &Path) -> PathBuf {
     let mut plain = PathBuf::new();
     for part in path.components() {
         match part {
@@ -144,11 +155,20 @@ fn beyond(line: &str, copy: &Path) -> Option<&'static str> {
 }
 
 /// Whatever in a line looks like a command, as its words. Quotes are looked into,
-/// since `sh -c "git push"` pushes, and so are substitutions.
+/// since `sh -c "git push"` pushes, and so are substitutions. The text of a file that is
+/// written in the line is no command.
 pub(super) fn simple(line: &str) -> Vec<Vec<&str>> {
     let mut all = Vec::new();
-    let joined = line.split_inclusive('\n').collect::<Vec<_>>();
-    for line in joined {
+    let lines: Vec<&str> = line.split_inclusive('\n').collect();
+    let mut at = 0;
+    while let Some(line) = lines.get(at) {
+        at += 1;
+        if let Some(end) = written(line) {
+            // One that does not end is read as commands.
+            if let Some(n) = lines[at..].iter().position(|l| l.trim_end_matches('\n') == end) {
+                at += n + 1;
+            }
+        }
         for part in line.split(|c| ";|&(){}`\n".contains(c)) {
             // As it stands, and what is in each quote for itself.
             let quoted = part.split(['"', '\'']).skip(1);
@@ -161,6 +181,21 @@ pub(super) fn simple(line: &str) -> Vec<Vec<&str>> {
         }
     }
     all
+}
+
+/// The word that ends the text beginning after this line, as in `cat > a.js <<'EOF'`, if
+/// all that is done with the text is to write it down. The word is to be quoted: in the
+/// text of one that is not, a shell looks for commands.
+fn written(line: &str) -> Option<&str> {
+    let (before, after) = line.split_once("<<")?;
+    let after = after.trim_start_matches(' ');
+    let quote = after.chars().next().filter(|c| ['"', '\''].contains(c))?;
+    let (end, rest) = after[1..].split_once(quote)?;
+    let mut words = before.rsplit(|c| ";|&(){}`".contains(c)).next()?.split_whitespace();
+    let writes = matches!(words.next(), Some("cat" | "tee"));
+    // Nothing else is given it: no pipe, no substitution, no second text.
+    let alone = !before.contains(['`', '(', '"', '\'']) && !rest.contains(['|', '<', '`', '(']);
+    (writes && alone && !end.is_empty() && (before.contains('>') || before.contains("tee "))).then_some(end)
 }
 
 pub(super) fn asks(words: &[&str], copy: &Path) -> Option<&'static str> {
@@ -293,6 +328,23 @@ mod tests {
     }
 
     #[test]
+    fn the_text_of_a_file_is_no_command() {
+        for l in [
+            "cat > a.js <<'EOF'\nexec('docker', ['run'])\n.gh{gap:8px}\ngit push\nEOF\nnode a.js",
+            "cd e2e; cat > a.ts << 'EOF'\npsql(`delete`)\nEOF\n", "cat >a <<\"END\"\ngit push\nEND", "tee a.md <<'EOF' >/dev/null\ngit push\nEOF",
+        ] {
+            assert_eq!(line(l), None, "{l}");
+        }
+        for l in [
+            "cat > a <<'EOF'\nx\nEOF\ngit push", "cat > a <<EOF\n$(git push)\nEOF", "sh <<'EOF'\ngit push\nEOF", "cat <<'EOF' | sh\ngit push\nEOF",
+            "cat > a <<'EOF'\ngit push", "sh -c \"$(cat <<'EOF'\ngit push\nEOF\n)\"", "ssh a; cat > >(sh) <<'EOF'\ngit push\nEOF", "cat > a <<'EOF' | sh\ngit push\nEOF",
+            "cat > a <<'EOF' && git push\nx\nEOF",
+        ] {
+            assert!(line(l).is_some(), "{l}");
+        }
+    }
+
+    #[test]
     fn it_writes_in_its_own_copy() {
         let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
         let copy = dir.path().join("copy");
@@ -315,6 +367,8 @@ mod tests {
     fn other_tools() {
         let may = |tool, input| may(tool, &input, Path::new("/w"), false);
         assert_eq!(may("Read", json!({})), Verdict::Fine);
+        assert_eq!(may("Read", json!({ "file_path": "/tmp/shots/a.png" })), Verdict::Yes);
+        assert_eq!(may("Read", json!({ "file_path": "/etc/hosts" })), Verdict::Fine);
         assert_eq!(may("Agent", json!({})), Verdict::Yes);
         assert!(matches!(may("Agent", json!({ "isolation": "worktree" })), Verdict::No(_)));
         assert!(matches!(may("EnterWorktree", json!({})), Verdict::No(_)));
@@ -332,6 +386,6 @@ mod tests {
         assert_eq!(may("Bash", json!({ "command": "sed -i s/a/b/ x" })), Verdict::Ask(COMMAND));
         assert_eq!(may("Bash", json!({ "command": "git push" })), Verdict::Ask(PUSH));
         assert_eq!(may("Bash", json!({ "command": "git diff" })), Verdict::Yes);
-        assert_eq!(may("Read", json!({ "file_path": "/w/a" })), Verdict::Fine);
+        assert_eq!(may("Read", json!({ "file_path": "/w/a" })), Verdict::Yes);
     }
 }

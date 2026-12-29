@@ -146,6 +146,13 @@ async fn a_session_changes_the_project_and_asks_only_what_its_rules_ask() {
     deck.all.save_rules("a", Rules::default()).unwrap();
     c.send("push".into(), false).unwrap();
     assert_eq!(asked(&c).await.input["command"], "git push");
+
+    // Rules that let it go ahead answer what is asked already.
+    deck.all.save_rules("a", Rules { database: Say::Allow, ..Rules::default() }).unwrap();
+    assert_eq!(lock(&c.state).asks.len(), 1);
+    deck.all.save_rules("a", Rules { trusted: true, ..Rules::default() }).unwrap();
+    assert!(lock(&c.state).asks.is_empty());
+    rest(&c).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
