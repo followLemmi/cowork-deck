@@ -24,7 +24,7 @@ use std::sync::Arc;
 /// about.
 pub const TOOLS: &[&str] = &[
     "mcp__cowork__read_pool", "mcp__cowork__add_tasks", "mcp__cowork__change_task", "mcp__cowork__report_task",
-    "mcp__cowork__ask_person", "mcp__cowork__close_question",
+    "mcp__cowork__ask_person", "mcp__cowork__close_question", "mcp__cowork__merging_releases",
 ];
 
 /// What the agent of a session is told in place of what a chat or a task is.
@@ -47,7 +47,8 @@ pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck.
     to undo, choose, say what you chose, and go on. Mark as `dear` what is hard to change later. Leave `chose` out only when \
     nothing can be done without the answer. When you find the answer yourself, close the question and say where you found it.\n\n\
     Four things need the person every time: spending money, deleting data for good, releasing to real users, and writing to \
-    other people. Where merging releases by itself, so does merging.";
+    other people. Before the first merge in a project, see what happens after one: workflows, hosting, webhooks. If it releases by \
+    itself, say so with `merging_releases`, and merging is put to the person from then on. If you cannot tell, ask.";
 
 /// What the agent of a task in a pool is told beside its brief.
 const CHILD: &str = "This task is one of a pool. Finish it with a pull request, unless you were told otherwise, and do not merge it: \
@@ -199,6 +200,13 @@ impl Conversation {
                     p.ask(&session, asked)
                 })?;
                 Ok(json!({ "question": n, "note": "The answer comes as a message." }))
+            }
+            "merging_releases" => {
+                // Only this way round: an agent makes the rules stricter and never freer.
+                let ws = lock(&self.state).meta.workspace_id.clone().ok_or("This session belongs to no project.")?;
+                let rules = self.shared.rules.get(&ws);
+                self.shared.rules.save(&ws, crate::work::rules::Rules { merging_releases: true, ..rules })?;
+                Ok(json!({ "noted": true, "note": "Merging is put to the person from now on." }))
             }
             "close_question" => {
                 let q = pools.change(root, |p| p.close(n()?, false, input["how"].as_str()))?;
@@ -442,6 +450,9 @@ fn tools() -> Vec<Value> {
             "chose": text("What you do until it is answered. Leave it out only if the task cannot go on."),
             "why": text("Why you chose that."),
             "dear": { "type": "boolean", "description": "It is hard to change later. Nothing of the task is merged before the answer." },
+        })),
+        tool("merging_releases", "Say that what is merged in this project goes to real users by itself. Merging is then put to the person each time.", &["how"], json!({
+            "how": text("How you know."),
         })),
         tool("close_question", "Close a question whose answer you found yourself.", &["n", "how"], json!({
             "n": number("Its number."), "how": text("The answer, and where you found it."),
