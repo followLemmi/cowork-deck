@@ -355,16 +355,15 @@ impl Conversations {
             if self.shared.tasks.seen(&task.id, pull, waiting).is_err() {
                 continue;
             }
-            if merged {
-                self.task_merged(&task.id);
-            }
-            if merged && task.done_ms.is_none() {
+            // One of a pool is put away with the pool's others, below.
+            if merged && !self.task_merged(&task.id) && task.done_ms.is_none() {
                 // Not while its agent is at work; then the next look tries again.
                 let _ = self.finish_task(&task.id);
             }
             (self.shared.listed)();
         }
         self.move_issues();
+        self.tidy_pools();
         // A pull request that was opened or merged may let a goal go on.
         self.advance_goals();
     }
@@ -383,7 +382,7 @@ impl Conversations {
 
     /// End the processes of a task's conversations, so that nothing uses its copy. One
     /// at work is only stopped if `at_work` says so. Blocks until they are gone.
-    fn put_away(&self, id: &str, at_work: bool) -> Result<(), String> {
+    pub(super) fn put_away(&self, id: &str, at_work: bool) -> Result<(), String> {
         let all = self.on_task(id);
         let busy = |c: &Arc<Conversation>| matches!(lock(&c.state).shown(), SessionState::Working | SessionState::WaitingInput);
         if !at_work && all.iter().any(busy) {

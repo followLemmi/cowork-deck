@@ -55,6 +55,9 @@ pub struct Meta {
     /// It reviews the changes of the task its parent works on.
     #[serde(default)]
     pub review: bool,
+    /// The person has named it, so its agent does not.
+    #[serde(default)]
+    pub named: bool,
     /// It is a session with a pool of tasks (ADR-0035). See [`super::pool`].
     #[serde(default)]
     pub pool: bool,
