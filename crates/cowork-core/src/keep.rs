@@ -1,5 +1,6 @@
-//! Where a token is kept: the system's keychain, or, where there is none, a file only
-//! its owner can read (ADR-0001). Which of the two it is, is said and not hidden.
+//! Where a secret is kept, which is a token of an account or a value a project's commands
+//! need: the system's keychain, or, where there is none, a file only its owner can read
+//! (ADR-0001). Which of the two it is, is said and not hidden.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ impl Token {
         self.0.trim().is_empty()
     }
 
-    pub(super) fn reveal(&self) -> &str {
+    pub(crate) fn reveal(&self) -> &str {
         self.0.trim()
     }
 }
@@ -59,7 +60,7 @@ fn aside<T: Send + 'static>(f: impl FnOnce() -> keyring::Result<T> + Send + 'sta
         Ok(result) => result.map_err(|e| match e {
             keyring::Error::NoEntry => "it is not there any more".to_string(),
             // Whatever it is, without what was to be kept.
-            keyring::Error::BadEncoding(_) => "what is there is no token".to_string(),
+            keyring::Error::BadEncoding(_) => "what is there is no text".to_string(),
             e => e.to_string(),
         }),
         Err(_) => Err(format!("it did not answer within {} seconds; it may be locked", PATIENCE.as_secs())),
@@ -90,11 +91,13 @@ pub struct Keep {
     keychain: Box<dyn Keychain>,
     /// The files for where there is no keychain.
     dir: PathBuf,
+    /// What is kept here, to a person.
+    what: &'static str,
 }
 
 impl Keep {
-    pub fn new(keychain: Box<dyn Keychain>, dir: PathBuf) -> Keep {
-        Keep { keychain, dir }
+    pub fn new(keychain: Box<dyn Keychain>, dir: PathBuf, what: &'static str) -> Keep {
+        Keep { keychain, dir, what }
     }
 
     /// Ids are made here, of letters and digits, so one names a file and no path.
@@ -107,7 +110,7 @@ impl Keep {
             let _ = std::fs::remove_file(self.file(id));
             return Ok(Held::Keychain);
         }
-        write_private(&self.dir, &self.file(id), token.reveal()).map_err(|e| format!("The token could not be kept: {e}."))?;
+        write_private(&self.dir, &self.file(id), token.reveal()).map_err(|e| format!("The {} could not be kept: {e}.", self.what))?;
         Ok(Held::File)
     }
 
@@ -116,7 +119,7 @@ impl Keep {
             Held::Keychain => self.keychain.get(id),
             Held::File => std::fs::read_to_string(self.file(id)).map(|t| Token::new(&t)).map_err(|e| e.to_string()),
         }
-        .map_err(|why| format!("The Jira token could not be read from {}: {why}.", held.place()))
+        .map_err(|why| format!("The {} could not be read from {}: {why}.", self.what, held.place()))
     }
 
     pub fn forget(&self, id: &str, held: Held) -> Result<(), String> {
@@ -127,7 +130,7 @@ impl Keep {
                 _ => Ok(()),
             },
         }
-        .map_err(|why| format!("The token could not be removed from {}: {why}.", held.place()))
+        .map_err(|why| format!("The {} could not be removed from {}: {why}.", self.what, held.place()))
     }
 }
 

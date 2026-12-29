@@ -38,6 +38,7 @@ mod door;
 pub mod far;
 mod files;
 pub mod given;
+mod acting;
 pub mod heavy;
 mod instructions;
 mod notes;
@@ -158,6 +159,7 @@ struct Shared {
     all: OnceLock<Weak<Conversations>>,
     recipes: crate::work::recipe::Recipes,
     actions: Arc<crate::work::actions::Actions>,
+    secrets: Arc<crate::work::secrets::Secrets>,
     rules: crate::work::rules::AllRules,
     profiles: crate::work::profiles::Profiles,
     /// Of the projects, for the agents that may use them.
@@ -344,6 +346,7 @@ impl Conversations {
             all: OnceLock::new(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
             actions: Arc::new(crate::work::actions::Actions::open(dir.join("actions"))),
+            secrets: Arc::new(crate::work::secrets::Secrets::open(&dir, crate::core::keychain())),
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
             profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
             browsers,
@@ -1351,15 +1354,18 @@ impl Conversation {
         if let Some(line) = line.filter(|l| task::merges(l)) {
             return self.shared.bars_merging(st, line);
         }
-        let changes = task::EDITS.contains(&tool) || line.is_some_and(|l| !chat::only_reads(l));
+        let changes = tool == acting::RUN || task::EDITS.contains(&tool) || line.is_some_and(|l| !chat::only_reads(l));
         (st.meta.pool && st.meta.workspace_id.is_some() && changes).then(|| self.shared.folder_taken(st)).flatten()
     }
 
     /// The command line, if this is a heavy command that would run now.
     fn heavy(&self, st: &State, tool: &str, input: &Value, runs: bool) -> Option<String> {
-        let line = input["command"].as_str().filter(|_| tool == "Bash" && runs)?;
-        let checks = self.checks(st);
-        heavy::is_heavy(line, &checks).then(|| line.to_string())
+        let line = match tool {
+            "Bash" => input["command"].as_str()?.to_string(),
+            acting::RUN => self.shared.action_named(st, input)?.command,
+            _ => return None,
+        };
+        (runs && heavy::is_heavy(&line, &self.checks(st))).then_some(line)
     }
 
     /// What a command that starts a container becomes: it is run with the task's label

@@ -11,7 +11,6 @@ pub mod around;
 pub mod board;
 pub mod fields;
 mod http;
-pub mod keep;
 mod provider;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -22,7 +21,7 @@ pub use provider::JiraProvider;
 
 use board::moves as moves_of;
 use http::Http;
-use keep::{Held, Keep, Keychain, Token};
+use crate::keep::{Held, Keep, Keychain, Token};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -175,7 +174,7 @@ impl Accounts {
     pub fn open(dir: &std::path::Path, keychain: Box<dyn Keychain>) -> Accounts {
         Accounts {
             path: dir.join("jira-accounts.json"),
-            keep: Keep::new(keychain, dir.join("jira-tokens")),
+            keep: Keep::new(keychain, dir.join("jira-tokens"), "Jira token"),
             changing: Mutex::default(),
             read: Mutex::default(),
             states: Mutex::default(),
