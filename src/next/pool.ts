@@ -1,5 +1,6 @@
 /** The pool of a session (ADR-0035): what `list_pools` says of its tasks and of the
  *  questions to the person, and what is made of it. */
+import type { Attached } from "./attach";
 import { sayWhen } from "./automations";
 import { statusOf, type Pull, type Reported, type Status } from "./model";
 
@@ -8,6 +9,8 @@ import { statusOf, type Pull, type Reported, type Status } from "./model";
 export type Roles = Record<"lead" | "review" | "hard" | "code" | "gather", string>;
 
 export interface Report {
+  /** How it looks, before and after, where it can be seen. */
+  pictures?: { about: string; file: Attached }[];
   changed: string;
   checked: string;
   /** Why nobody reviewed it, if nobody did. */

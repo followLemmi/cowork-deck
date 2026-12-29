@@ -41,6 +41,7 @@ while read -r line; do
           [[ "$line" == *money* ]] && how='"status":"allowed","isUsingOverage":true' || how='"status":"rejected"'
           out '{"type":"rate_limit_event","rate_limit_info":{'"$how"',"resetsAt":'"$(cat "$dir/resets")"',"rateLimitType":"five_hour"}}'
           [[ "$line" == *money* ]] || out '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your limit"}' ;;
+        *"draw it"*) printf GIF > "$dir/look.gif"; say "Here: ![the page]($dir/look.gif)"; over ;;
         *"leave a server"*) (setsid sleep 345 > /dev/null 2>&1 < /dev/null &); say "it runs"; over ;;
         *plan*) [[ "$line" == *wait* ]] && wait=1 || wait=; input=$(cat "$dir/plan"); tool=mcp__cowork__start_sessions; gate p "$tool" "$input" ;;
         *hang*) ;;

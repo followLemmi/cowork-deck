@@ -56,7 +56,7 @@ pub const NOT_SERVED: &[&str] = &[
 pub const OWN: &[&str] = &[
     "make_way", "list_sessions", "attach_session", "detach_session",
     "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
-    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
+    "attach_file", "read_attachment", "read_shown", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
     "list_tasks", "start_task", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
@@ -258,7 +258,7 @@ pub const HERE: &[&str] = &[
     "write_session", "resize_session", "claim_session", "close_session",
     "session_activity", "session_snapshots",
     "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "start_conversation", "send_message", "send_queued_message",
-    "attach_file", "read_attachment", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
+    "attach_file", "read_attachment", "read_shown", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
     "list_tasks", "start_task", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
@@ -542,6 +542,12 @@ impl Attached {
                 struct P { id: String, #[serde(default)] session: Option<String> }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.picture(&p.id, p.session.as_deref()))
+            }
+            "read_shown" => {
+                #[derive(Deserialize)]
+                struct P { session: String, item: u64, path: String, #[serde(default)] at: u64 }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.shown(&p.session, p.item, &p.path, p.at))
             }
             "stop_conversation" => {
                 #[derive(Deserialize)]

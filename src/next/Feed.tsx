@@ -1,6 +1,7 @@
 /** What was said and done in a conversation. */
 import { memo, useContext, type ReactNode } from "react";
 import { Attachments } from "./Attachments";
+import { Saying } from "./attach";
 import { blocksOf, subject, summary, thousands, toolName, whole, type Block, type TrackedOne } from "./blocks";
 import { DOING, type Head, Item, Of, Question } from "./chat";
 import { namesFile, OpenCode } from "./code";
@@ -127,7 +128,7 @@ function Tracked({ issue, state, said }: TrackedOne) {
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
     case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className={item.from ? "me theirs" : "me"}>{item.from && <From from={item.from} />}{item.text}</div>}</>;
-    case "text": return <PlannedText text={item.text} />;
+    case "text": return <Saying value={item.id}><PlannedText text={item.text} /></Saying>;
     case "note": return <p className="aside"><span>{item.text}</span></p>;
     case "failure": return <p className="failure"><Mark status="failed" />{item.text}</p>;
     case "merge": return <Merge item={item} />;

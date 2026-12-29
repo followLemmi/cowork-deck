@@ -6,6 +6,7 @@ import type { Core, Heard, Host } from "./host";
 /** To the daemon of `machine`, by its id, or of this machine. */
 export function tauriHost(machine: string | null): Host {
   return {
+    mockup: "mockup://localhost/",
     attach(heard) {
       const channel = new Channel<Heard>();
       channel.onmessage = heard;

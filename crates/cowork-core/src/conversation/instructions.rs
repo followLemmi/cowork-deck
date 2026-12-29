@@ -26,6 +26,13 @@ const FILE_TASK: &str = "When the person asks you to make a task of something, a
     \"brief\": what to build and how to tell it is done}. The person sees a card and makes the task with one \
     click; nothing starts, and you go on with what you were doing. You cannot make it yourself.";
 
+/// How any of them shows something.
+const SHOW: &str = "When the person asks to see something, or a drawing says it better than words, show it: write it \
+    to a file and put that file in your reply as an image in Markdown, `![what it is](/absolute/path)`. It is shown right there, on a phone \
+    as well. That goes for a picture (PNG, JPEG, WebP, GIF, SVG), a video (MP4, WebM) and a page (HTML), such as a mockup, which has to hold all \
+    it needs in itself, since it reaches neither the network nor other files. Two in one paragraph stand side by side, as before and after. Keep such files out of the repository, in \
+    a temporary folder, unless they belong in it.";
+
 /// What an agent at work on a task is told: [`TASK`], and what the project's recipe
 /// says of its checks and port, and of a setup that failed.
 pub fn task_prompt(recipe: Option<&crate::work::recipe::Recipe>, port: u16, setup: Option<String>, agent: Option<u32>, reviewed: bool) -> String {
@@ -63,13 +70,15 @@ const HELPER: &str = "You are agent {n} on a task that other agents work on too.
     try it.";
 
 /// Everything an agent keeps in mind: what one at work on a task is told, from
-/// [`task_prompt`], or [`CHAT`] for a chat, and [`FILE_TASK`] for either, and last
+/// [`task_prompt`], or [`CHAT`] for a chat, and [`FILE_TASK`] and [`SHOW`] for either, and last
 /// what it is to know of the tools it has from the deck, and of the memory's if it
 /// reaches it.
 pub fn instructions(task: Option<String>, tools: &str, memory: bool) -> String {
     let mut told = task.unwrap_or_else(|| CHAT.to_string());
     told.push_str("\n\n");
     told.push_str(FILE_TASK);
+    told.push_str("\n\n");
+    told.push_str(SHOW);
     for more in [tools, if memory { crate::memory::MEMORY_INSTRUCTION } else { "" }] {
         if !more.is_empty() {
             told.push_str("\n\n");
