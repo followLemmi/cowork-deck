@@ -47,6 +47,30 @@ export async function upload(host: Host, file: File, part: (done: number) => boo
   return there;
 }
 
+/** The words that are being shown, by their number in the conversation. */
+export const Saying = createContext<number | null>(null);
+
+export type Showable = "picture" | "video" | "page";
+const SHOWABLE: Record<string, Showable> = {
+  png: "picture", jpg: "picture", jpeg: "picture", gif: "picture", webp: "picture", svg: "picture",
+  mp4: "video", m4v: "video", webm: "video", mov: "video", html: "page", htm: "page",
+};
+
+/** What a file an agent shows is, by its name. `files::shown` in the core has the same. */
+export const showable = (path: string): Showable | null => (/^([a-z][a-z0-9+.-]+:|\/\/)/i.test(path) ? null : SHOWABLE[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? null);
+
+/** What the words `item` of a session show, piece by piece. */
+export async function shown(host: Host, session: string, item: number, path: string): Promise<Blob> {
+  const pieces: Uint8Array<ArrayBuffer>[] = [];
+  for (let at = 0; ;) {
+    const { kind, size, data } = await host.call<{ kind: string; size: number; data: string }>("read_shown", { session, item, path, at });
+    const piece = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    pieces.push(piece);
+    at += piece.length;
+    if (at >= size || !piece.length) return new Blob(pieces, { type: kind });
+  }
+}
+
 /** Pictures by the id of their file, the last looked at last. */
 const pictures = new Map<string, Promise<string>>();
 const KEPT = 40;
@@ -58,10 +82,24 @@ export function picture(host: Host, id: string, session: string | null): Promise
   return got;
 }
 
+/** The same for what is shown, as an address of this page. */
+export function shownAt(host: Host, session: string, item: number, path: string): Promise<string> {
+  const key = `${session} ${item} ${path}`;
+  const got = pictures.get(key) ?? shown(host, session, item, path).then((b) => URL.createObjectURL(b));
+  remember(key, got);
+  got.catch(() => pictures.delete(key));
+  return got;
+}
+
 export function remember(id: string, url: Promise<string>): void {
   pictures.delete(id);
   pictures.set(id, url);
-  if (pictures.size > KEPT) pictures.delete(pictures.keys().next().value!);
+  if (pictures.size > KEPT) {
+    const [oldest, url] = pictures.entries().next().value!;
+    pictures.delete(oldest);
+    // One that is still in sight stays there: it was loaded.
+    void url.then((u) => { if (u.startsWith("blob:")) URL.revokeObjectURL(u); }, () => {});
+  }
 }
 
 /** What was dropped or pasted, and the names of the folders in it. */

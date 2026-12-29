@@ -14,7 +14,7 @@ use super::tree::Origin;
 use super::{failed, lock, Beginning, Conversation, Conversations, Listed, Shared, State};
 use crate::model::SessionState;
 use crate::wire::message::WireError;
-use crate::work::pool::{Asked, DELETE_COPY, Entry, New, Pool, Question, Report, Stage};
+use crate::work::pool::{Asked, DELETE_COPY, Entry, New, Picture, Pool, Question, Report, Stage};
 use crate::work::roles::{self, Role};
 use crate::work::{copy, watch};
 use serde::Serialize;
@@ -43,7 +43,7 @@ pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck.
     - When the person gives you work, look into the code first, then answer once: how you split it, and what is unclear. Do not \
     ask whether you may begin.\n\
     - You are told when a task's agent stops. Look at what it did, have it put right with `send_message` what is not right, and see \
-    its pull request through its checks and merge, one at a time. Then call `report_task`. The deck \
+    its pull request through its checks and merge, one at a time. Then call `report_task`, with pictures of before and after where the change can be seen. The deck \
     deletes the task's working copy and branch once everything in them is merged.\n\
     - Never make a check pass by weakening or skipping it. When what a task's agent did is not \
     right and its own next try would be a second one, say so with `task_failed`: it counts, gives the task to a stronger model, and in the end sets it aside.\n\
@@ -60,7 +60,8 @@ pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck.
 /// What the agent of a task in a pool is told beside its brief.
 const CHILD: &str = "This task is one of a pool. Finish it with a pull request, unless you were told otherwise, and do not merge it: \
     the session that started you does. What only the person can say you ask with the `ask_person` tool of the `cowork` server, with \
-    what you chose meanwhile, and you go on. If you cannot go on without the answer, stop after asking: it comes as your next message.";
+    what you chose meanwhile, and you go on. If you cannot go on without the answer, stop after asking: it comes as your next message. \
+    If your work can be seen, take a picture before you begin and one after, outside the repository, and end with their paths.";
 
 const TOLD_OWN: &str = "With `list_sessions` of the `cowork` server you see the agents of your tasks, with `send_message` you write to one, \
     and with `stop_session` you stop one.";
@@ -272,7 +273,13 @@ impl Conversation {
                 let (Some(changed), Some(checked)) = (text("changed"), text("checked")) else {
                     return Err("The person needs to know what changed and how it was checked.".into());
                 };
-                let report = Report { changed, checked, unreviewed: text("unreviewed") };
+                let (mut pictures, cwd) = (Vec::new(), lock(&self.state).meta.cwd.clone());
+                for p in input["pictures"].as_array().into_iter().flatten() {
+                    let path = p["path"].as_str().ok_or("A picture needs a `path`.")?;
+                    let file = all.shared.disk.1.copy(root, &std::path::Path::new(&cwd).join(path))?;
+                    pictures.push(Picture { about: p["about"].as_str().unwrap_or_default().trim().to_string(), file });
+                }
+                let report = Report { changed, checked, unreviewed: text("unreviewed"), pictures };
                 let n = pools.change(root, |p| {
                     let task = p.task_mut(n()?)?;
                     // What was read or looked up is for the session, and nothing for the person to accept.
@@ -674,6 +681,8 @@ fn tools() -> Vec<Value> {
             "n": number("Its number."), "changed": text("What is different now, in a sentence the person understands without the code."),
             "checked": text("What was run or looked at, and how it came out. Say what was not checked."),
             "unreviewed": text("Why nobody reviewed it, if nobody did."),
+            "pictures": { "type": "array", "description": "Where the change can be seen, how it looked before and how it looks now, taken the same way.",
+                "items": { "type": "object", "required": ["path", "about"], "properties": { "path": text("The path of a PNG, JPEG, WebP or GIF."), "about": text("`Before`, `After`, or what it shows.") } } },
         })),
         tool("ask_person", "Put a question to the person. It is kept until it is answered, and the answer comes as a message.", &["text"], json!({
             "text": text("The question, which they read without knowing what you are at."),

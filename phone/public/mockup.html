@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- The frame a page an agent made is shown in (src/next/Shown.tsx). The page is written
+     over this one and stays under these rules: it runs, and reaches nothing. What frames
+     it makes it a stranger to everything and lets it go nowhere else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'">
+<script>
+  addEventListener("message", (e) => {
+    if (e.source !== parent || typeof e.data?.html !== "string") return;
+    document.open();
+    document.write(e.data.html);
+    document.close();
+  }, { once: true });
+  parent.postMessage({ ready: true }, "*");
+</script>

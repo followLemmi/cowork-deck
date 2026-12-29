@@ -1605,3 +1605,23 @@ button.block:focus-visible { outline-offset: -2px; }
 .card-from:hover { color: var(--fg); }
 .asks-here { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
 .asks-here > .card-from { padding-left: 2px; }
+
+/* --- what an agent shows --- */
+.shows { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.shows figure { flex: 1 1 240px; min-width: 0; max-width: 100%; margin: 0; display: grid; gap: 6px; justify-items: start; }
+.shows figcaption { font-size: 12px; color: var(--mid); }
+.shown { display: block; max-width: 100%; min-height: 56px; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--hover); box-shadow: inset 0 0 0 0.75px var(--line-2); cursor: zoom-in; }
+button.shown:disabled { width: 100%; cursor: default; }
+.shown img { display: block; max-width: 100%; max-height: 420px; }
+video.shown { width: 100%; max-height: 480px; cursor: default; background: #000; }
+.shown.to-play { display: flex; align-items: center; gap: 8px; width: 100%; padding: 14px; cursor: pointer; text-align: left; }
+.mockup { position: relative; display: block; width: 100%; }
+.mockup iframe, .page-large iframe { display: block; width: 100%; border: 0; border-radius: 12px; background: #fff; color-scheme: light; box-shadow: 0 0 0 0.75px var(--line-2); }
+.mockup > .button { position: absolute; top: 8px; right: 8px; background: var(--solid); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.page-large { width: 94vw; height: 92vh; cursor: default; }
+.page-large iframe { height: 100%; }
+.page-large > .button { position: absolute; top: 10px; right: 10px; background: var(--solid); }
+.drawn { display: grid; gap: 2px; }
+.drawn > .button, .drawn > button { justify-self: end; }
+.p-report .shown img { max-height: 200px; }
+.p-report .shows figure { flex-basis: 120px; }

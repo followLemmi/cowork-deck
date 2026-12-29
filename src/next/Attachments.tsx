@@ -24,7 +24,7 @@ function Picture({ file }: { file: Attached }) {
 
 /** A picture, small until it is clicked. Fetched once it is in sight, because a long
  *  conversation has many. `instead` is for one that cannot be had. */
-export function Thumb({ name, get: fetch, instead }: { name: string; get: () => Promise<string> | null; instead: ReactNode }) {
+export function Thumb({ name, get: fetch, instead, look = "thumb" }: { name: string; get: () => Promise<string> | null; instead: ReactNode; look?: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, fail] = useState(false);
   const [large, enlarge] = useState(false);
@@ -49,7 +49,7 @@ export function Thumb({ name, get: fetch, instead }: { name: string; get: () => 
   if (failed) return <>{instead}</>;
   return (
     <>
-      <button type="button" className="thumb" ref={small} aria-label={`Look at ${name}`} title={name} disabled={!url} onClick={() => enlarge(true)}>
+      <button type="button" className={look} ref={small} aria-label={`Look at ${name}`} title={name} disabled={!url} onClick={() => enlarge(true)}>
         {url && <img src={url} alt="" />}
       </button>
       {large && (

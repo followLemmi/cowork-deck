@@ -96,6 +96,7 @@ export class PhoneHosts implements PhoneSide {
     const line = at && this.net.to(at);
     const host: Host = {
       phone: this,
+      mockup: "./mockup",
       // `Machine` waits itself.
       pause: 0,
       attach: (heard) => line?.attach(heard) ?? Promise.reject({ kind: "notPaired", message: "This phone is not paired with it." }),

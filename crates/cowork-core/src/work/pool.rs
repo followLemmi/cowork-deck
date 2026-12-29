@@ -35,6 +35,17 @@ pub struct Report {
     /// Why nobody reviewed it, if nobody did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreviewed: Option<String>,
+    /// How it looks, before and after, where it can be seen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Picture {
+    pub about: String,
+    /// Kept with the session of the pool.
+    pub file: crate::conversation::model::Attached,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
