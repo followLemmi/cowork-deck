@@ -163,7 +163,7 @@ it("is a client of its own: machines by their names, no browser, and one that is
   let told: "on" | "off" = "off";
   let go: ((machine: string, session: string) => void) | undefined;
   const phone: PhoneSide = {
-    machines: () => machines, watch: () => () => {}, pair: async () => machines[0], forget: async () => {},
+    build: "today", machines: () => machines, watch: () => () => {}, pair: async () => machines[0], forget: async () => {},
     told: async () => told, tell: async (on) => { told = on ? "on" : "off"; }, wanted: (to) => { go = to; return () => {}; },
   };
   const hosts = new Map<string | null, Host>();

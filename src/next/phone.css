@@ -133,7 +133,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 
 /* The pages, which were made for a desk. */
 .phone .page, .phone .blank { padding: calc(var(--safe-top) + 66px) 16px calc(var(--safe-end) + 24px); }
-.phone .page:not(.session *) { -webkit-mask-image: linear-gradient(transparent calc(var(--safe-top) + 16px), #000 calc(var(--safe-top) + 58px)); mask-image: linear-gradient(transparent calc(var(--safe-top) + 16px), #000 calc(var(--safe-top) + 58px)); }
+.phone .page:not(.session *) { -webkit-mask-image: linear-gradient(transparent calc(var(--safe-top) + 24px), #000 calc(var(--safe-top) + 72px)); mask-image: linear-gradient(transparent calc(var(--safe-top) + 24px), #000 calc(var(--safe-top) + 72px)); }
 .phone .page .title { font-size: 28px; font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
 .phone .button:not(.square) { min-height: 38px; padding-inline: 14px; border-radius: 19px; font-size: 15px; }
 .phone .button.square { width: 38px; height: 38px; border-radius: 50%; }
