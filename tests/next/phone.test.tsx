@@ -206,3 +206,24 @@ it("is a client of its own: machines by their names, no browser, and one that is
   await press("Show home");
   expect(page.querySelector(".phone")).not.toBeNull();
 });
+
+it("reaches the end of the screen where iOS says that it is shorter, and not under the keyboard", async () => {
+  const view = Object.assign(new EventTarget(), { height: 873, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", view);
+  vi.stubGlobal("innerWidth", 430);
+  vi.stubGlobal("innerHeight", 873);
+  vi.stubGlobal("screen", { width: 430, height: 932 });
+  const tall = () => document.documentElement.style.getPropertyValue("--view");
+  await open();
+  expect(tall()).toBe("873px");
+  Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+  try {
+    view.dispatchEvent(new Event("resize"));
+    expect(tall()).toBe("932px");
+    view.height = 540;
+    view.dispatchEvent(new Event("resize"));
+    expect(tall()).toBe("540px");
+  } finally {
+    delete (navigator as { standalone?: boolean }).standalone;
+  }
+});
