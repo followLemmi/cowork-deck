@@ -155,7 +155,7 @@ pub const HERE: &[&str] = &[
     "create_jira_issue", "list_jira_relations", "link_jira_issues", "unlink_jira_issues", "detach_jira_file", "rewrite_jira_comment", "remove_jira_comment", "watch_jira_issue", "list_jira_changes", "list_jira_time", "log_jira_time", "attach_jira_file",
     "read_jira_code", "read_jira_states", "save_jira_states", "reach_github", "read_jira_issues", "read_jira_news",
     "read_lists", "make_list", "save_list", "remove_list", "put_in_list", "take_from_list", "place_in_list", "note_in_list", "saw_issues",
-    "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "remove_project",
+    "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "place_project", "remove_project",
     "read_notices", "save_notices", "i_am_here", "save_push", "forget_push",
     "read_vault", "make_vault", "join_vault", "leave_vault", "erase_vault", "sync_vault", "invite_to_vault", "add_to_vault", "renew_vault_key", "remove_from_vault", "share_project", "bring_project", "answer_alike",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
@@ -647,6 +647,13 @@ impl Attached {
                 struct P { workspace_id: String, name: String, color: String, github: Option<crate::core::projects::Account> }
                 let p: P = read(params)?;
                 work(move || daemon.core.describe_project(&p.workspace_id, &p.name, &p.color, p.github).inspect(|_| daemon.ear.workspaces_changed()))
+            }
+            "place_project" => {
+                #[derive(Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct P { workspace_id: String, before: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.core.place_project(&p.workspace_id, p.before.as_deref()).inspect(|()| daemon.ear.workspaces_changed()))
             }
             "remove_project" => {
                 #[derive(Deserialize)]
