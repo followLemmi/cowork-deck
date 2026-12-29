@@ -39,11 +39,11 @@ const button = (text: string) => {
   return found;
 };
 const click = (text: string) => act(() => button(text).click());
-const headings = () => [...page.querySelectorAll("main h3")].map((h) => h.textContent);
+const headings = () => [...page.querySelectorAll("main .group > h3")].map((h) => h.textContent);
 
 it("opens on what needs a person", async () => {
   await open();
-  expect(headings()).toEqual(["Tests and builds1 running, 1 waiting", "Goals1", "Needs you5", "Failed2", "Working5", "In review1", "Finished8", "Idle2", "Planned2", "Done1", "Usage", "This machineTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room"]);
+  expect(headings()).toEqual(["Waits for you3", "Needs you2", "Failed2", "Working5", "Tests and builds1 running, 1 waiting", "Goals1", "In review1", "Finished8", "Idle2", "Planned2", "Done1", "Usage", "This machineTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room"]);
   expect(page.querySelector(".count")?.textContent).toBe("7");
 });
 
@@ -54,7 +54,7 @@ it("goes to a session and back", async () => {
   expect(page.querySelector("main")?.textContent).toContain("Ended with code 101");
   expect(page.querySelectorAll("nav [aria-current]")).toHaveLength(1);
   click("Overview");
-  expect(headings()).toHaveLength(12);
+  expect(headings()).toHaveLength(13);
 });
 
 it("walks the list with the arrows, and stops at its ends", async () => {
@@ -81,7 +81,7 @@ it("keeps everything in sight while a lost connection is made again", async () =
   await open("lose");
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(page.querySelector(".notice")?.textContent).toContain("Connection lost");
-  expect(headings()).toHaveLength(12);
+  expect(headings()).toHaveLength(13);
   await act(() => vi.advanceTimersByTimeAsync(2500));
   expect(page.querySelector(".notice")).toBeNull();
 });

@@ -366,9 +366,9 @@ mod tests {
             s.spawn(move || {
                 let ask = Ask {
                     level: &|| Level::All, here: &|| here.load(Ordering::SeqCst), none: &|| false,
-                    find: &|_, state| (state == now).then(|| ("Fix the cart".into(), None)),
+                    find: &|_, state| (state == now).then(|| About { title: "Fix the cart".into(), place: None, what: None }),
                 };
-                tell(rx, Duration::from_millis(5), Duration::from_millis(400), ask, |session, what, (title, _)| said.lock().unwrap().push(format!("{session} {title}: {what}")));
+                tell(rx, Duration::from_millis(5), Duration::from_millis(400), ask, |session, what, About { title, .. }| said.lock().unwrap().push(format!("{session} {title}: {what}")));
             });
             for &state in states {
                 tx.send((Instant::now(), StatePayload { session: "s".into(), state })).unwrap();

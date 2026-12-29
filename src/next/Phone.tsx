@@ -5,8 +5,7 @@
  *  in the order the lists had when it was opened, so that nothing moves under a finger. */
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
 import type { Place } from "./App";
-import { AskCard } from "./AskCard";
-import { FilesOf } from "./attach";
+import { askedOf, Asks, From, QuestionCard, ReportsOf, endedOf, type Placed } from "./Pool";
 import type { Deck } from "./deck";
 import type { OnMachine } from "./everywhere";
 import { ago, apart, newestRuns, STATUS_WORD, type Session, type Status } from "./model";
@@ -87,27 +86,30 @@ function Line({ one, many, now, open, bare }: { one: One; many: boolean; now: nu
   );
 }
 
-/** What one asks, to be answered where it is seen. */
-function Question({ deck, session: s }: { deck: Deck; session: Session }) {
-  const chat = deck.chat(s.id);
-  const { head, problem } = useSyncExternalStore(chat.watch, chat.read);
-  const ask = head?.asks[0];
-  if (problem) return <p className="bad" role="alert">{problem}</p>;
-  if (!ask) return null;
-  return <FilesOf value={deck.host}><AskCard key={ask.id} ask={ask} cwd={s.cwd} answer={(reply) => chat.answer(ask.id, reply)} /></FilesOf>;
-}
+/** A session as the cards of its pool want it. */
+const placedOf = (rows: One[], many: boolean, open: (one: One) => void): Placed[] =>
+  rows.map((one) => ({ session: one.s, deck: one.on.deck, on: many ? one.on.name : null, go: () => open(one) }));
 
-/** Those that wait for the person, one at a time. The others are behind it. */
-function Pile({ waiting, many, now, open }: { waiting: One[]; many: boolean; now: number; open: (one: One) => void }) {
+/** Those that stand still for the person: what one asks itself, and not what is in its pool. */
+const standing = ({ s }: One) => s.status === "needsYou" && (!s.pool || !!s.asks);
+
+/** What waits for the person, one at a time. The others are behind it. */
+function Pile({ rows, many, now, open }: { rows: One[]; many: boolean; now: number; open: (one: One) => void }) {
   const [later, put] = useState<string[]>([]);
-  const [top, ...rest] = [...waiting].sort((a, b) => later.indexOf(keyOf(a)) - later.indexOf(keyOf(b)));
+  const cards: { key: string; card: ReactNode }[] = [
+    ...rows.filter(standing).map((one) => ({ key: keyOf(one), card: <>
+      <button type="button" className="wants-head" onClick={() => open(one)}><b>{one.s.title}</b><Where one={one} many={many} now={now} /></button>
+      {one.s.kind === "chat" && <Asks deck={one.on.deck} session={one.s} />}
+    </> })),
+    ...askedOf(placedOf(rows, many, open)).map(({ p, q }) => ({ key: `${p.on} ${p.session.id} ${q.n}`, card: <QuestionCard deck={p.deck} pool={p.session.pool!} q={q} of={<From session={p.session} on={p.on} go={p.go} />} /> })),
+  ];
+  const [top, ...rest] = cards.sort((a, b) => later.indexOf(a.key) - later.indexOf(b.key));
   if (!top) return null;
   return (
     <section className="pile" aria-label={STATUS_WORD.needsYou} data-more={Math.min(2, rest.length)}>
-      <div className="wants" key={keyOf(top)}>
-        <button type="button" className="wants-head" onClick={() => open(top)}><b>{top.s.title}</b><Where one={top} many={many} now={now} /></button>
-        {top.s.kind === "chat" && <Question deck={top.on.deck} session={top.s} />}
-        {rest.length > 0 && <button type="button" className="later" onClick={() => put([...later.filter((k) => k !== keyOf(top)), keyOf(top)])}>Later<span className="dim"> · {rest.length} more</span></button>}
+      <div className="wants" key={top.key}>
+        {top.card}
+        {rest.length > 0 && <button type="button" className="later" onClick={() => put([...later.filter((k) => k !== top.key), top.key])}>Later<span className="dim"> · {rest.length} more</span></button>}
       </div>
     </section>
   );
@@ -119,13 +121,16 @@ interface HomeProps { rows: One[]; machines: OnMachine[]; now: number; open: (on
 
 function Now({ rows, machines, now, open }: HomeProps) {
   const many = machines.length > 1;
-  const waiting = rows.filter((r) => r.s.status === "needsYou");
+  const placed = placedOf(rows, many, open);
+  const waiting = rows.some(standing) || askedOf(placed).length > 0;
   return <>
     <h1>Now</h1>
-    <Pile waiting={waiting} many={many} now={now} open={open} />
-    {!waiting.length && <p className="calm">{rows.length ? "Nothing waits for you." : "Nothing is running. Begin with the plus below."}</p>}
+    <Pile rows={rows} many={many} now={now} open={open} />
+    {endedOf(placed).length > 0 && <section aria-label="To look at"><h2>To look at</h2><div className="cards"><ReportsOf all={placed} /></div></section>}
+    {!waiting && <p className="calm">{rows.length ? "Nothing waits for you." : "Nothing is running. Begin with the plus below."}</p>}
     {PARTS.map(([name, of]) => {
-      const some = rows.filter((r) => of.includes(r.s.status));
+      // One that has only a question in its pool goes on with the rest of it.
+      const some = rows.filter((r) => of.includes(r.s.status) || (name === "Working" && r.s.status === "needsYou" && !standing(r)));
       return some.length > 0 && (
         <section key={name} aria-label={name}><h2>{name}</h2><ul className="p-list">{some.map((r) => <Line key={keyOf(r)} one={r} many={many} now={now} open={() => open(r)} />)}</ul></section>
       );
@@ -386,7 +391,7 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
     window.addEventListener("pointercancel", cancel);
   };
 
-  const waiting = rows.filter((r) => r.s.status === "needsYou").length;
+  const waiting = rows.filter(standing).length + askedOf(placedOf(rows, false, open)).length;
   const props = { rows, machines, now, open, go };
   return (
     <OnPhone.Provider value>

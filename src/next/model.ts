@@ -388,6 +388,8 @@ export interface Session {
   automation?: string | null;
   /** Its tasks and its questions, if it is one that hands out work. */
   pool?: Pool;
+  /** Its agent asks something itself and stands still for it, which is not in its pool. */
+  asks?: boolean;
   /** It works on this task of that session's pool, where it is shown. */
   inPool?: { session: string; n: number };
 }
@@ -631,6 +633,7 @@ export function sessionsOf(known: Known): Session[] {
       review: c.review,
       automation: c.automation,
       pool,
+      asks: turn === "needsYou",
       inPool: inPools.get(c.session),
     };
   });

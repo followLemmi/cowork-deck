@@ -153,3 +153,32 @@ async fn two_sessions_do_not_change_one_folder_at_the_same_time() {
     rest(&first).await;
     assert_eq!(barred(&second), None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_person_is_told_of_what_waits_for_them_and_of_the_end_and_not_of_each_agent() {
+    use crate::model::SessionState::*;
+    let (deck, _kept) = two();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    let id = c.session();
+    // With nothing given out it is a conversation like any other.
+    assert_eq!(deck.all.news_of_pool(&id, Done), None);
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "One", "brief": "b" }] })).unwrap();
+    let one = child(&deck, &c, 1);
+    rest(&one).await;
+    told(&c, "Task 1 has stopped").await;
+    assert_eq!(deck.all.news_of_pool(&one.session(), Done), Some(None));
+    assert_eq!(deck.all.news_of_pool(&one.session(), WaitingInput), None, "a command to be allowed is told of");
+    assert_eq!(deck.all.news_of_pool(&id, Done), Some(None), "the task is not done");
+    call(&c, "ask_person", json!({ "text": "Which name?", "chose": "The old one" })).unwrap();
+    assert_eq!(deck.all.news_of_pool(&id, WaitingInput), Some(None), "it goes on meanwhile");
+    call(&one, "ask_person", json!({ "text": "Red or blue?" })).unwrap();
+    assert_eq!(deck.all.news_of_pool(&id, WaitingInput), Some(Some("Red or blue?".into())));
+    deck.all.answer_question(&id, 2, Some("Blue")).unwrap();
+    rest(&one).await;
+    call(&c, "report_task", json!({ "n": 1, "changed": "x", "checked": "y" })).unwrap();
+    rest(&c).await;
+    assert_eq!(deck.all.news_of_pool(&id, Done), Some(Some("Finished, 1 to look at".into())));
+    deck.all.accept_task(&id, 1).unwrap();
+    assert_eq!(deck.all.news_of_pool(&id, Done), None);
+}
