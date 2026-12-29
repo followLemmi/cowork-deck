@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../src/next/App";
 import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
-import { cannot, statusOf, type OpenPull } from "../../src/next/pulls";
+import { cannot, ordered, statusOf, type OpenPull } from "../../src/next/pulls";
 
 let root: Root;
 let page: HTMLElement;
@@ -136,5 +136,8 @@ it("does not call one ready that is not", () => {
   const p = { isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", checks: { kind: "none" }, reviewDecision: null, baseRefName: "dev" } as OpenPull;
   expect([cannot(p), statusOf(p)]).toEqual([null, "finished"]);
   expect(statusOf({ ...p, mergeStateStatus: "BLOCKED" })).toBe("inReview");
+  // #114: a date that cannot be read is an old one, and the order stays an order.
+  const of = (number: number, updatedAt: string) => ({ ...p, number, updatedAt });
+  expect(ordered([of(1, "?"), of(2, "2026-01-01T00:00:00Z"), of(3, "?"), of(4, "2026-02-01T00:00:00Z")]).map((o) => o.number)).toEqual([4, 2, 1, 3]);
   expect(cannot({ ...p, mergeable: "UNKNOWN" })).toContain("still working out");
 });

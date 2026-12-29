@@ -10,7 +10,7 @@ import { Described } from "./Described";
 import { Link } from "./Markdown";
 import { ago, type Session, type Workspace } from "./model";
 import { Button, Choice, Icon, Mark } from "./parts";
-import { askAbout, cannot, linesOf, ordered, stands, statusOf, taskOf, type MergeOptions, type OpenPull, type PullDiff, type PullFile, type PullText, type Way } from "./pulls";
+import { askAbout, cannot, linesOf, MANY, ordered, stands, statusOf, taskOf, type MergeOptions, type OpenPull, type PullDiff, type PullFile, type PullText, type Way } from "./pulls";
 
 interface Props {
   deck: Deck;
@@ -71,6 +71,7 @@ function All({ deck: { pulls }, reach, hosted, sessions, now, go }: Props & { ho
                   ))}
                 </ul>
               )}
+              {of?.pulls && of.pulls.length >= MANY && <p className="dim">These are the {MANY} newest. There may be more.</p>}
             </section>
           );
         })}

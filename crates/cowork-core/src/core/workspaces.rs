@@ -20,7 +20,7 @@ impl Core {
     }
 
     /// Add a workspace, or replace the one with its id. Returns the whole list.
-    pub fn save_workspace(&self, ws: Workspace) -> Result<Vec<Workspace>, String> {
+    pub fn save_workspace(&self, mut ws: Workspace) -> Result<Vec<Workspace>, String> {
         // The binding may have just changed; a stale cached token would keep this
         // workspace talking as the old account. The map holds a handful of entries,
         // so clearing all of it costs nothing and precision buys nothing.
@@ -29,16 +29,10 @@ impl Core {
         // so they would otherwise keep answering for the one this used to be.
         self.gh_repos().clear();
         self.gh_accounts().clear();
-        let store = self.store();
-        // Seeded the same way the tracker reads them, so a version 1 config's
-        // cards are not forgotten by the very save that bumps it to version 2.
-        let old = store
-            .workspaces()
-            .into_iter()
-            .map(crate::core::tracker::seed_previous_location)
-            .find(|w| w.id == ws.id);
-        let ws = crate::core::tracker::with_previous_location(old.as_ref(), ws);
-        store.upsert_workspace(ws).map_err(|e| e.to_string())
+        if let Some(t) = ws.tracker.as_mut() {
+            t.version = crate::model::TRACKER_CONFIG_VERSION;
+        }
+        self.store().upsert_workspace(ws).map_err(|e| e.to_string())
     }
 
     pub fn remove_workspace(&self, id: &str) -> Result<Vec<Workspace>, String> {

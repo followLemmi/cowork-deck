@@ -174,22 +174,6 @@ pub struct WorkspaceRepo {
     pub resolver: u32,
 }
 
-/// Where a workspace's cards were before its effective root last moved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PreviousLocation {
-    /// Where to look for the old cards.
-    pub root: String,
-    /// The project name at that time. When it differs from the current
-    /// `ws.name`, `project:` inside the moved cards has to be rewritten.
-    pub project: String,
-    /// Whether that was the in-project root, which decides whether damaged
-    /// cards come along: from `.cowork/tasks` everything is ours by
-    /// construction, from a shared vault a damaged card may be someone's note
-    /// that merely has an `id:` field.
-    #[serde(rename = "wasProjectRoot")]
-    pub was_project_root: bool,
-}
-
 /// Per-workspace tracker configuration: one tracker or none (ADR-0025). Tokens
 /// never live here — they belong in the system keychain.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -199,13 +183,10 @@ pub struct TrackerConfig {
     /// that so.
     #[serde(rename = "providers", default)]
     pub tracker: Tracked,
-    /// Where this workspace's cards were before its effective root last moved.
-    #[serde(rename = "previousLocation", default, skip_serializing_if = "Option::is_none")]
-    pub previous_location: Option<PreviousLocation>,
     /// Storage format for the layout below a picked path. Version 1 used the
     /// picked folder verbatim; version 2 added a project subfolder; version 3
-    /// puts that subfolder inside a `cowork-deck-tasks` container. Records
-    /// without the field are version 1 and are seeded on read.
+    /// puts that subfolder inside a `cowork-deck-tasks` container. Every save
+    /// writes the last.
     #[serde(rename = "v", default = "tracker_v1")]
     pub version: u8,
 }
@@ -734,7 +715,6 @@ mod tests {
     fn tracker_config_round_trips_both_root_kinds() {
         let in_project = TrackerConfig {
             tracker: Tracked::One(TrackerProvider::Fs { root: TrackerRoot::Project }),
-            previous_location: None,
             version: TRACKER_CONFIG_VERSION,
         };
         let json = serde_json::to_string(&in_project).unwrap();
@@ -745,7 +725,6 @@ mod tests {
             tracker: Tracked::One(TrackerProvider::Fs {
                 root: TrackerRoot::Path { path: "/home/u/vault/Tasks".into() },
             }),
-            previous_location: None,
             version: TRACKER_CONFIG_VERSION,
         };
         let json = serde_json::to_string(&external).unwrap();

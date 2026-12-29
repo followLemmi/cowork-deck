@@ -129,9 +129,11 @@ export const stands = (p: OpenPull): string =>
   [p.isDraft && "draft", p.mergeable === "CONFLICTING" && "conflicts", CHECKS(p.checks), REVIEWS[p.reviewDecision ?? ""]].filter(Boolean).join(", ");
 
 const RANK: Partial<Record<Status, number>> = { failed: 0, needsYou: 0, planned: 2 };
+/** How many the core asks GitHub for: `PR_PAGE_LIMIT`. */
+export const MANY = 200;
 /** What needs something first, drafts last. */
 export const ordered = (all: OpenPull[]): OpenPull[] =>
-  [...all].sort((a, b) => (RANK[statusOf(a)] ?? 1) - (RANK[statusOf(b)] ?? 1) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  [...all].sort((a, b) => (RANK[statusOf(a)] ?? 1) - (RANK[statusOf(b)] ?? 1) || (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
 
 export const taskOf = (p: OpenPull, sessions: Session[]): Session | undefined => sessions.find((s) => s.task?.pull?.url === p.url && !s.review);
 export const linesOf = (f: PullFile): Lines[] => hunksOf(f.hunks.flatMap((h) => [h.header, ...h.lines]).join("\n"));

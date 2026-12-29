@@ -93,7 +93,7 @@ table! { core;
     now save_ui_state(ui: crate::model::UiStatePatch) => core.save_ui_state(&ui);
 
     work list_runs(workspace_id: Option<String>, skill_id: Option<String>) =>
-        ok(core.list_runs(workspace_id, skill_id));
+        core.list_runs(workspace_id, skill_id);
     work delete_skill_history(skill_id: String, workspace_id: Option<String>) =>
         core.delete_skill_history(skill_id, workspace_id);
 
