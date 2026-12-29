@@ -43,6 +43,7 @@ mod log;
 pub mod machine;
 pub mod model;
 pub mod plan;
+mod pool;
 mod reviews;
 mod runs;
 mod process;
@@ -60,6 +61,8 @@ pub mod tree;
 mod tests;
 #[cfg(test)]
 mod spawn_tests;
+#[cfg(test)]
+mod pool_tests;
 #[cfg(test)]
 mod far_tests;
 #[cfg(test)]
@@ -124,6 +127,9 @@ struct Shared {
     disk: Disk,
     tasks: Tasks,
     goals: crate::work::goals::Goals,
+    pools: crate::work::pool::Pools,
+    /// Which session with a pool changed a project's folder last.
+    folders: Mutex<HashMap<String, String>>,
     queues: crate::work::queues::Queues,
     /// Held while it is decided which of the queues goes on.
     advancing: Mutex<()>,
@@ -165,6 +171,8 @@ pub struct Conversations {
 
 /// A conversation that is to begin.
 struct Beginning {
+    /// It is a session with a pool. See [`pool`].
+    pool: bool,
     title: String,
     workspace_id: Option<String>,
     cwd: String,
@@ -303,6 +311,8 @@ impl Conversations {
             disk: Disk::open(dir.join("conversations")),
             tasks: Tasks::open(dir.join("work")),
             goals: crate::work::goals::Goals::open(dir.join("goals")),
+            pools: crate::work::pool::Pools::open(dir.join("pools")),
+            folders: Mutex::default(),
             queues: crate::work::queues::Queues::open(dir.join("queues.json")),
             advancing: Mutex::new(()),
             moving: Mutex::new(()),
@@ -485,7 +495,7 @@ impl Conversations {
             Some(id) => self.folder(id)?,
         };
         self.shared.may_run(workspace_id.as_deref())?;
-        self.begin(Beginning { title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None, after: None })
+        self.begin(Beginning { pool: false, title, workspace_id, cwd, work: None, note: None, review: false, words, told, origin: None, session: None, runs: None, automation: None, after: None })
     }
 
     /// Where a workspace is on this machine.
@@ -499,7 +509,7 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation, after } = new;
+        let Beginning { pool, title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation, after } = new;
         let (runtime, profile) = match runs {
             Some(runs) => runs,
             None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
@@ -529,6 +539,7 @@ impl Conversations {
             worked_ms: 0,
             model: None,
             review,
+            pool,
             automation,
             noted: before.len() as u64,
             last_ms: 0,
@@ -617,6 +628,7 @@ impl Conversations {
         };
         self.shared.places.leave(session);
         self.shared.trees.forget(session);
+        self.shared.pools.forget(session);
         self.shared.far.leave_those_of(session).iter().for_each(|s| self.shared.trees.forget(s));
         // It writes nothing more, whatever it still does.
         self.shared.disk.remove(session).map_err(|e| failed(format!("could not remove it ({e})")))?;
@@ -688,6 +700,8 @@ fn tend(all: Weak<Conversations>) {
             let mut st = lock(&c.state);
             if std::mem::take(&mut st.rested) {
                 rested.extend(st.meta.work.as_ref().map(|w| w.task.clone()));
+                drop(st);
+                all.task_stopped(&c);
             }
         }
         for task in rested {
@@ -852,6 +866,7 @@ impl State {
     /// `asks` is for a task whose every change is asked about.
     fn may(&self, tool: &str, input: &Value, rules: &crate::work::rules::Rules, asks: bool) -> Verdict {
         let verdict = match &self.meta.work {
+            None if self.meta.pool => task::may(tool, input, Path::new(&self.meta.cwd), asks),
             None => chat::may(tool, input),
             Some(work) => task::may(tool, input, Path::new(&work.copy), asks),
         };
@@ -919,7 +934,7 @@ impl Conversation {
     /// How far its agent goes unasked. As its profile has it now, so that it holds from
     /// the agent's next step.
     fn mode(&self, st: &State) -> Mode {
-        if st.meta.work.is_none() {
+        if st.meta.work.is_none() && !st.meta.pool {
             return Mode::Reads;
         }
         let above = st.meta.origin.iter().flat_map(|o| &o.above);
@@ -937,7 +952,7 @@ impl Conversation {
 
     /// Whether the sessions it is one of have used what they may.
     fn spent_all(&self, st: &State) -> bool {
-        st.meta.origin.as_ref().is_some_and(|o| {
+        !self.shared.pooled(st) && st.meta.origin.as_ref().is_some_and(|o| {
             let now = self.shared.trees.standing(&o.root, &self.shared.limits.get());
             now.spent >= now.budget
         })
@@ -966,7 +981,7 @@ impl Conversation {
         let check = tool == "Bash" && input["command"].as_str().is_some_and(|line| self.checks(st).iter().any(|c| c.trim() == line.trim()));
         match st.may(tool, input, &rules, self.mode(st) == Mode::Asks && !check) {
             Verdict::Yes | Verdict::Fine if self.spent_all(st) && !spawn::OTHERS.contains(&tool) && !tracker::READS.contains(&tool) => Verdict::Ask(spawn::BUDGET),
-            Verdict::Yes if tool == spawn::SEND && self.shared.trees.talked_enough(st.root(), &self.shared.limits.get()) => Verdict::Ask(spawn::MESSAGES),
+            Verdict::Yes if tool == spawn::SEND && !self.shared.pooled(st) && self.shared.trees.talked_enough(st.root(), &self.shared.limits.get()) => Verdict::Ask(spawn::MESSAGES),
             // The person gave it these to read, and they are outside of where it works.
             Verdict::Fine if tool == "Read" && input["file_path"].as_str().is_some_and(|p| self.shared.disk.1.sent(&st.meta.session, p)) => Verdict::Yes,
             verdict => verdict,
@@ -1249,6 +1264,7 @@ impl Conversation {
             copy: st.meta.work.as_ref().map(|w| w.copy.clone()).unwrap_or_default(),
             agent: st.meta.work.as_ref().and_then(|w| w.agent),
             profile: st.meta.profile.clone(),
+            pool: st.meta.pool,
         };
         st.child = Some(child);
         let this = self.clone();
@@ -1274,6 +1290,16 @@ impl Conversation {
                 self.over(st, true, None);
             }
         }
+    }
+
+    /// Why something that a pool's rules let it do is not to be done now.
+    fn barred(&self, st: &State, tool: &str, input: &Value) -> Option<String> {
+        let line = input["command"].as_str().filter(|_| tool == "Bash");
+        if let Some(line) = line.filter(|l| task::merges(l)) {
+            return self.shared.bars_merging(st, line);
+        }
+        let changes = task::EDITS.contains(&tool) || line.is_some_and(|l| !chat::only_reads(l));
+        (st.meta.pool && st.meta.workspace_id.is_some() && changes).then(|| self.shared.folder_taken(st)).flatten()
     }
 
     /// The command line, if this is a heavy command that would run now.
@@ -1458,6 +1484,8 @@ impl Conversation {
                 let refused = match &verdict {
                     Verdict::Ask(spawn::PLAN) if tool == spawn::START => self.plan_refused(st, &input),
                     Verdict::Ask(tracker::CHANGE) => self.change_refused(st, &tool, &input),
+                    // Before a rule that lets it merge, too.
+                    Verdict::Yes | Verdict::Ask(_) if self.shared.pooled(st) && self.barred(st, &tool, &input).is_some() => self.barred(st, &tool, &input),
                     Verdict::No(browse::NOT) => self.may_browse(st, &tool, &input).and_then(|may| if let May::No(why) = may { Some(why) } else { None }),
                     _ => None,
                 };

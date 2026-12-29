@@ -93,7 +93,7 @@ impl Conversations {
         };
         let code = workspace_id.clone();
         let begun = self.begin(Beginning {
-            after: None,
+            pool: false, after: None,
             note,
             told: told.join("\n\n"),
             title,
@@ -154,7 +154,7 @@ impl Conversations {
         let helper = self.shared.tasks.add_helper(id).map_err(failed)?;
         let n = helper.agent;
         self.begin(Beginning {
-            after: None,
+            pool: false, after: None,
             note: Some(format!("Agent {n} on “{}”, in a copy of its own.", task.title)),
             told: String::new(),
             title: self.shared.title_of(&words),
@@ -354,6 +354,9 @@ impl Conversations {
             let merged = pull.state == "MERGED";
             if self.shared.tasks.seen(&task.id, pull, waiting).is_err() {
                 continue;
+            }
+            if merged {
+                self.task_merged(&task.id);
             }
             if merged && task.done_ms.is_none() {
                 // Not while its agent is at work; then the next look tries again.

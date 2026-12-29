@@ -402,6 +402,7 @@ impl Conversations {
         let told = told(&talk, &items);
         let from = From { session: talk.session.clone(), last_ms: talk.last_ms };
         let started = self.begin(Beginning {
+            pool: false,
             title: talk.title, workspace_id: project, cwd, work: None, words, told, origin: None, session: None, runs: None, review: false, automation: None,
             after: Some((items, from)),
             note: Some(format!("From here on it is on this computer. Before, it was on {}{}", talk.machine, if talk.task {

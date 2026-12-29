@@ -62,6 +62,8 @@ pub struct Launch {
     pub copy: String,
     pub agent: Option<u32>,
     pub profile: Option<String>,
+    /// It is a session with a pool.
+    pub pool: bool,
 }
 
 impl Conversation {
@@ -108,6 +110,9 @@ impl Conversation {
             let reviewed = ws.is_some_and(|ws| !self.shared.reviews.get(ws).is_empty());
             task = Some(instructions::task_prompt(recipe.as_ref(), taken.port, taken.agent, launch.agent, reviewed));
         }
+        if launch.pool {
+            task = Some(super::pool::SESSION.to_string());
+        }
         if !Path::new(&launch.cwd).is_dir() {
             return Err(format!("There is no folder {}.", launch.cwd));
         }
@@ -128,7 +133,7 @@ impl Conversation {
         let start = Start {
             reporter,
             cwd: &launch.cwd,
-            task: launch.task.is_some(),
+            task: launch.task.is_some() || launch.pool,
             resume,
             instructions: instructions::instructions(task, told.as_deref().unwrap_or_default(), memory.is_some()),
             tools: tools.as_ref().map(|t| t.tools(reporter)),

@@ -56,6 +56,7 @@ fn free(tool: &str, input: &Value, copy: &Path) -> Verdict {
         "Agent" | "Task" if !input["isolation"].is_null() => Verdict::No(NO_COPIES),
         "EnterWorktree" => Verdict::No(NO_COPIES),
         "Agent" | "Task" | "Skill" | "KillShell" | "KillBash" | "TaskStop" => Verdict::Yes,
+        _ if super::pool::TOOLS.contains(&tool) => Verdict::Yes,
         _ if tool.starts_with("mcp__") => match chat::may(tool, input) {
             Verdict::Yes => Verdict::Yes,
             Verdict::Ask(why @ (super::spawn::PLAN | super::tracker::CHANGE)) => Verdict::Ask(why),
@@ -111,6 +112,11 @@ const ADMIN: &str = "This reaches beyond the project, into the machine.";
 const DATABASE: &str = "This may change a database.";
 const PUBLISH: &str = "This publishes something.";
 const DELETES: &str = "This deletes something outside the task's own copy.";
+
+/// Whether a command merges a pull request, as far as it shows.
+pub fn merges(line: &str) -> bool {
+    simple(line).iter().any(|words| asks(words, Path::new("/")) == Some(MERGE))
+}
 
 /// Which of a project's approvals a reason to ask is, if it is one. The project's
 /// rules may let it go ahead.

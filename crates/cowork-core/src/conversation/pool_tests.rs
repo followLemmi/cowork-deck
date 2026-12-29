@@ -1,0 +1,155 @@
+//! Sessions with a pool, with the scripts of [`super::spawn_tests`] in place of agents.
+
+use super::spawn_tests::{asked, read, two};
+use super::tests::{open, rest, until, Deck};
+use super::*;
+use crate::work::pool::Stage;
+use crate::work::rules::{Rules, Say};
+use serde_json::json;
+
+fn session(deck: &Deck, text: &str) -> Arc<Conversation> {
+    let listed = deck.all.start_session(Some("a".into()), text.into()).unwrap();
+    deck.all.get(&listed.session).unwrap()
+}
+
+/// As its agent would call it.
+fn call(c: &Arc<Conversation>, tool: &str, input: Value) -> Result<Value, String> {
+    c.use_pool(tool, &input).expect("it is a tool of the pool")
+}
+
+fn stage(deck: &Deck, c: &Conversation, n: u32) -> Stage {
+    deck.all.shared.pools.get(&c.session()).unwrap().task(n).unwrap().stage
+}
+
+fn child(deck: &Deck, c: &Conversation, n: u32) -> Arc<Conversation> {
+    let pool = deck.all.shared.pools.get(&c.session()).unwrap();
+    deck.all.get(pool.task(n).unwrap().session.as_ref().expect("it was started")).unwrap()
+}
+
+/// Until its last words are about that, with nothing going on.
+async fn told(c: &Conversation, what: &str) {
+    until(c, what, |h, all| !h.busy && all.iter().any(|i| i.starts_with("> ") && i.contains(what))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn clear_tasks_start_by_themselves_and_the_session_hears_how_they_end() {
+    let (deck, _kept) = two();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    let args = read(&deck, "agent.args");
+    assert!(args.contains("You are the orchestrator") && args.contains("tools"), "{args}");
+    let added = call(&c, "add_tasks", json!({ "tasks": [
+        { "title": "One", "brief": "do one" }, { "title": "Two", "brief": "do two", "after": [1] }, { "title": "Mine", "brief": "small", "own": true },
+    ] })).unwrap();
+    assert_eq!(added["added"], json!([1, 2, 3]));
+    assert_eq!((stage(&deck, &c, 1), stage(&deck, &c, 2), stage(&deck, &c, 3)), (Stage::Started, Stage::Ready, Stage::Started));
+    let one = child(&deck, &c, 1);
+    assert!(rest(&one).await[0].contains("Finish it with a pull request"));
+    told(&c, "Task 1 has stopped (finished)").await;
+    assert!(read(&deck, "agent.told").contains("the answer is 42"));
+
+    // The next one waits for the work and not for the agent.
+    assert_eq!(stage(&deck, &c, 2), Stage::Ready);
+    let report = json!({ "n": 1, "changed": "It is there.", "checked": "The tests pass." });
+    call(&c, "report_task", report).unwrap();
+    assert_eq!((stage(&deck, &c, 1), stage(&deck, &c, 2)), (Stage::Done, Stage::Started));
+    deck.all.accept_task(&c.session(), 1).unwrap();
+    assert!(deck.all.accept_task(&c.session(), 2).is_err());
+    let shown = serde_json::to_value(deck.all.pool(&c.session()).unwrap()).unwrap();
+    assert_eq!((&shown["tasks"][0]["accepted"], &shown["tasks"][0]["stage"]), (&json!(true), &json!("done")));
+    assert!(shown["tasks"][0]["copy"].is_string(), "{shown}");
+
+    // It is a record, and there without the agent and the daemon.
+    rest(&child(&deck, &c, 2)).await;
+    let (again, _) = open(deck.dir.path());
+    assert_eq!(again.shared.pools.get(&c.session()).unwrap().tasks.len(), 3);
+    assert!(lock(&again.get(&c.session()).unwrap().state).meta.pool);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_holds_its_task_and_the_answer_goes_to_who_asked() {
+    let (deck, _kept) = two();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    let id = c.session();
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "Mine", "brief": "b", "own": true }, { "title": "One", "brief": "b", "after": [1] }] })).unwrap();
+    call(&c, "ask_person", json!({ "text": "Red or blue?", "task": 2 })).unwrap();
+    call(&c, "report_task", json!({ "n": 1, "changed": "x", "checked": "y" })).unwrap();
+    assert_eq!(stage(&deck, &c, 2), Stage::Ready, "the question holds it");
+    assert!(deck.all.answer_question(&id, 1, None).is_err(), "there is nothing to agree with");
+    deck.all.answer_question(&id, 1, Some("Blue")).unwrap();
+    assert_eq!(stage(&deck, &c, 2), Stage::Started);
+    told(&c, "My answer to question 1, “Red or blue?”: Blue").await;
+
+    // The task's own agent asks about its own task, whatever it says, and has no other tool.
+    let one = child(&deck, &c, 2);
+    rest(&one).await;
+    assert!(call(&one, "add_tasks", json!({ "tasks": [{ "title": "T", "brief": "b" }] })).is_err());
+    call(&one, "ask_person", json!({ "text": "Keep the old name?", "task": 1, "chose": "Keep it", "dear": true })).unwrap();
+    assert_eq!(deck.all.shared.pools.get(&id).unwrap().questions[1].task, Some(2));
+    deck.all.answer_question(&id, 2, None).unwrap();
+    told(&one, "Keep the old name?”: Keep it").await;
+
+    // A yes to what is cheap to change wakes nobody.
+    let before = rest(&one).await.len();
+    call(&one, "ask_person", json!({ "text": "Tabs?", "chose": "Yes" })).unwrap();
+    deck.all.answer_question(&id, 3, None).unwrap();
+    assert_eq!(rest(&one).await.len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_changes_the_project_and_asks_only_what_its_rules_ask() {
+    let (deck, _kept) = two();
+    deck.all.save_rules("a", Rules { push: Say::Allow, merge: Say::Allow, ..Rules::default() }).unwrap();
+    let c = session(&deck, "push");
+    assert_eq!(rest(&c).await.last().unwrap(), "straight");
+    assert_eq!(lock(&c.state).said.as_ref().unwrap().mode, Mode::Edits);
+    let may = |tool: &str, input: Value| { let st = lock(&c.state); c.may(&st, tool, &input) };
+    assert_eq!(may("Write", json!({ "file_path": "a.txt" })), Verdict::Yes);
+    assert_eq!(may("mcp__cowork__ask_person", json!({})), Verdict::Yes);
+    deck.all.save_rules("a", Rules::default()).unwrap();
+    c.send("push".into(), false).unwrap();
+    assert_eq!(asked(&c).await.input["command"], "git push");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_dear_to_change_is_not_merged_before_the_answer() {
+    let (deck, _kept) = two();
+    deck.all.save_rules("a", Rules { merge: Say::Allow, ..Rules::default() }).unwrap();
+    let c = session(&deck, "hello");
+    rest(&c).await;
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "One", "brief": "b" }] })).unwrap();
+    let one = child(&deck, &c, 1);
+    rest(&one).await;
+    let task = lock(&one.state).meta.work.as_ref().unwrap().task.clone();
+    let pull = r#"[{"number":12,"url":"u","state":"OPEN","headRefOid":"h"}]"#;
+    deck.all.watch_pulls(&|t, _| Ok(if t.id == task { pull.into() } else { "[]".into() }));
+    let merge = json!({ "command": "gh pr merge 12 --merge" });
+    let barred = |c: &Conversation, line: &Value| { let st = lock(&c.state); c.barred(&st, "Bash", line) };
+    assert_eq!(barred(&c, &merge), None);
+    call(&c, "ask_person", json!({ "text": "Drop the column?", "task": 1, "chose": "Yes", "dear": true })).unwrap();
+    assert!(barred(&c, &merge).unwrap().contains("Drop the column?"));
+    assert!(barred(&one, &merge).is_some());
+    assert_eq!(barred(&c, &json!({ "command": "gh pr merge 112" })), None, "another one");
+    deck.all.answer_question(&c.session(), 1, None).unwrap();
+    assert_eq!(barred(&c, &merge), None);
+
+    // Merged, by whomever, it is done.
+    rest(&one).await;
+    let merged = pull.replace("OPEN", "MERGED");
+    deck.all.watch_pulls(&|_, _| Ok(merged.clone()));
+    assert_eq!(stage(&deck, &c, 1), Stage::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_sessions_do_not_change_one_folder_at_the_same_time() {
+    let (deck, _kept) = two();
+    let (first, second) = (session(&deck, "hang"), session(&deck, "hang"));
+    let write = json!({ "file_path": "a.txt" });
+    let barred = |c: &Conversation| { let st = lock(&c.state); c.barred(&st, "Write", &write) };
+    assert_eq!(barred(&first), None);
+    assert!(barred(&second).unwrap().contains("add_tasks"));
+    first.stop();
+    rest(&first).await;
+    assert_eq!(barred(&second), None);
+}
