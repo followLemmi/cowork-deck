@@ -270,6 +270,13 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void, co
       tell("workspaces://changed");
       return of;
     },
+    place_project: ({ workspaceId, before }) => {
+      const [w] = workspaces.splice(workspaces.findIndex((w) => w.id === workspaceId), 1);
+      const at = workspaces.findIndex((w) => w.id === before);
+      workspaces.splice(at < 0 ? workspaces.length : at, 0, w);
+      tell("workspaces://changed");
+      return null;
+    },
     remove_project: ({ workspaceId }) => {
       if (workspaceId === "relay") throw failed("3 of its tasks are not done. Finish or delete them first.");
       workspaces.splice(workspaces.findIndex((w) => w.id === workspaceId), 1);
