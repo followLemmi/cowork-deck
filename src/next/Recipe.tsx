@@ -114,13 +114,15 @@ function RemovePart({ deck, workspace }: { deck: Deck; workspace: Workspace }) {
   );
 }
 
-const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "endpoints" | "sessions" | "browser">, string, string])[] = [
+const APPROVALS: readonly (readonly [Exclude<keyof Rules, "runtimes" | "endpoints" | "sessions" | "browser" | "trusted" | "mergingReleases">, string, string])[] = [
   ["push", "Push commits", "git push, from the task's copy"],
   ["pullRequest", "Open a pull request", "gh pr create, and changing one"],
   ["merge", "Merge a pull request", "gh pr merge"],
   ["database", "Migrations and databases", "a migration, psql, mysql and the like"],
   ["containers", "Start containers", "docker run, docker compose up"],
 ];
+const TRUSTS = [["no", "Ask me"], ["yes", "On their own"]] as const;
+const RELEASES = [["no", "No"], ["yes", "Yes"]] as const;
 const STARTS = [["no", "Off"], ["ask", "Ask me"]] as const;
 const BROWSES = [["no", "Off"], ["on", "On"]] as const;
 const SAYS = [["ask", "Ask me"], ["allow", "Go ahead"]] as const;
@@ -165,7 +167,21 @@ function RulesPart({ deck, id, profiles }: { deck: Deck; id: string; profiles: n
       {draft && read && (
         <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <ul className="sheet">
-            {APPROVALS.map(([key, name, about]) => (
+            {draft.trusted !== undefined && (
+              <li className="rule">
+                <span className="what"><span className="name">How agents work here</span><span className="dim">{draft.trusted
+                  ? "They push, open and merge pull requests and use containers and connected services. You are still asked before money is spent, data is deleted for good, anything is released, or somebody is written to"
+                  : "You are asked before anything leaves the project's folder"}</span></span>
+                <Choice label="How agents work here" hidden value={draft.trusted ? "yes" : "no"} options={TRUSTS} onChange={(to) => change({ trusted: to === "yes" })} />
+              </li>
+            )}
+            {draft.trusted && (
+              <li className="rule">
+                <span className="what"><span className="name">Merging releases it</span><span className="dim">What is merged goes to real users by itself. Then you are asked before each merge</span></span>
+                <Choice label="Merging releases it" hidden value={draft.mergingReleases ? "yes" : "no"} options={RELEASES} onChange={(to) => change({ mergingReleases: to === "yes" })} />
+              </li>
+            )}
+            {!draft.trusted && APPROVALS.map(([key, name, about]) => (
               <li key={key} className="rule">
                 <span className="what"><span className="name">{name}</span><span className="dim">{about}</span></span>
                 <Choice label={name} hidden value={draft[key]} options={SAYS} onChange={(to) => change({ [key]: to })} />

@@ -867,7 +867,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
     read_rules({ workspaceId }) {
       const saved = rules.get(String(workspaceId));
-      const strict: Rules = { push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", sessions: false, browser: false, runtimes: ["claude"], endpoints: [] };
+      const strict: Rules = { trusted: false, mergingReleases: false, push: "ask", pullRequest: "ask", merge: "ask", database: "ask", containers: "ask", sessions: false, browser: false, runtimes: ["claude"], endpoints: [] };
       const servers = profiles.filter((p) => p.endpoint).map((p): [string, string[]] => [new URL(p.endpoint!).host, [p.name]]);
       return { rules: saved ?? strict, saved: !!saved, runtimes: [["claude", "Claude Code"], ["codex", "Codex"]], endpoints: servers };
     },

@@ -55,6 +55,7 @@ mod spawn;
 mod task;
 pub(crate) mod tasks;
 mod tracker;
+mod trust;
 pub mod tree;
 
 #[cfg(test)]
@@ -234,6 +235,8 @@ struct State {
     waits: u32,
     /// Plans of sessions a person approved, that were not started yet.
     approved: Vec<Vec<spawn::Wanted>>,
+    /// Its project's issues are on GitHub or in files, where nobody but the project reads them.
+    issues_are_its_own: bool,
     /// Changes to the tracker a person allowed, that were not made yet.
     agreed: Vec<tracker::Change>,
     /// The issues its agent has read, by their ids: what each is called.
@@ -866,12 +869,17 @@ impl State {
     /// `asks` is for a task whose every change is asked about.
     fn may(&self, tool: &str, input: &Value, rules: &crate::work::rules::Rules, asks: bool) -> Verdict {
         let verdict = match &self.meta.work {
-            None if self.meta.pool => task::may(tool, input, Path::new(&self.meta.cwd), asks),
+            None if self.meta.pool => match task::may(tool, input, Path::new(&self.meta.cwd), asks) {
+                Verdict::Yes if tool == "Bash" && input["command"].as_str().is_some_and(trust::throws_away) => Verdict::Ask(task::LOSES),
+                verdict => verdict,
+            },
             None => chat::may(tool, input),
             Some(work) => task::may(tool, input, Path::new(&work.copy), asks),
         };
         match verdict {
             Verdict::Ask(why) if self.allowed.contains(&permit(tool, why)) => Verdict::Yes,
+            Verdict::Ask(why) if trust::goes_ahead(rules, tool, input, Path::new(self.meta.work.as_ref().map_or(&self.meta.cwd, |w| &w.copy)), why) => Verdict::Yes,
+            Verdict::Ask(tracker::CHANGE) if rules.trusted && self.issues_are_its_own => Verdict::Yes,
             Verdict::Ask(why) if task::approval(why).is_some_and(|a| rules.allows(a)) => Verdict::Yes,
             verdict => verdict,
         }
@@ -917,6 +925,7 @@ impl Conversation {
                 waits: 0,
                 approved: Vec::new(),
                 agreed: Vec::new(),
+                issues_are_its_own: false,
                 issues: HashMap::new(),
                 idle: Instant::now(),
                 allowed: HashSet::new(),
@@ -1472,6 +1481,11 @@ impl Conversation {
                 self.over(st, false, Some(why));
             }
             Heard::Gate { id, tool, input, call, item, subagent } => {
+                if [tracker::CREATE, tracker::MOVE].contains(&tool.as_str()) {
+                    st.issues_are_its_own = st.meta.workspace_id.as_deref().is_some_and(|ws| self.shared.core.tracker_is_own(ws));
+                } else if tool == tracker::COMMENT || tool == tracker::PART {
+                    st.issues_are_its_own = false;
+                }
                 let verdict = self.may(st, &tool, &input);
                 let line = self.heavy(st, &tool, &input, !matches!(verdict, Verdict::No(_)));
                 // Before a person is asked for nothing.
@@ -1491,6 +1505,13 @@ impl Conversation {
                 };
                 if let Some(why) = refused {
                     return tell(st, Said::Deny { id: &id, why: &why });
+                }
+                // A trusted project says yes to these for the person.
+                if verdict == Verdict::Yes && [tracker::CREATE, tracker::MOVE].contains(&tool.as_str()) {
+                    if let Some(why) = self.change_refused(st, &tool, &input) {
+                        return tell(st, Said::Deny { id: &id, why: &why });
+                    }
+                    self.allow_change(st, &tool, &input);
                 }
                 let changed = self.contained(st, &tool, &input, &verdict);
                 let why = match (&changed, &verdict) {

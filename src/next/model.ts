@@ -438,6 +438,10 @@ export interface Known {
 
 /** `rules::Rules` in the core: what a task's agents do without asking, and who may see the code. */
 export interface Rules {
+  /** Its agents ask only about what is grave, whatever the approvals below say. An older daemon has no such rule. */
+  trusted?: boolean;
+  /** What is merged goes to real users by itself, so merging is asked about. */
+  mergingReleases?: boolean;
   push: "ask" | "allow";
   pullRequest: "ask" | "allow";
   merge: "ask" | "allow";

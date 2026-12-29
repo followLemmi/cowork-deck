@@ -714,6 +714,11 @@ impl Core {
 
     /// What this workspace's tracker is, in words, if it has one that can be used.
     /// Asks nobody: the workspace's own repository is not named.
+    /// Whether its tracker is on GitHub or in files, and not one a whole company reads.
+    pub fn tracker_is_own(&self, workspace_id: &str) -> bool {
+        workspace(self, workspace_id).ok().and_then(|ws| tracker_kind(&ws)).is_some_and(|k| !matches!(k, TrackerKind::Jira(_)))
+    }
+
     pub fn tracker_name(&self, workspace_id: &str) -> Option<String> {
         let ws = workspace(self, workspace_id).ok()?;
         Some(match tracker_kind(&ws)? {
