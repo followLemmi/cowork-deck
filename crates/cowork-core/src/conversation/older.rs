@@ -77,6 +77,7 @@ impl Conversations {
         let c = Conversation::new(&self.shared, Meta {
             pool: false,
             named: false,
+            until: None,
             session: ulid::Ulid::generate().to_string(),
             title: title(&e, &file),
             workspace_id: e.workspace_id.clone(),

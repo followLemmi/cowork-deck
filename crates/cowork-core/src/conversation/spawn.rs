@@ -675,9 +675,10 @@ impl Conversation {
             let title = st.meta.title.clone();
             // Stopped by a person, or on its way there, it is theirs to let go on.
             let first = st.meta.queue.is_empty();
-            let stopped = if st.turn { st.stopping.is_some() && first } else { st.meta.state == SessionState::Idle };
+            let waits = st.meta.until.is_some();
+            let stopped = if st.turn { st.stopping.is_some() && first } else { st.meta.state == SessionState::Idle && !waits };
             let held = st.meta.held || stopped || self.may_work(st).is_err();
-            if !held && !st.turn {
+            if !held && !st.turn && !waits {
                 self.take_up(st, queued);
                 return Ok((title, "now"));
             }
@@ -762,7 +763,7 @@ impl Conversation {
     /// Whether there is more to come of it.
     pub(super) fn at_work(&self) -> bool {
         let st = lock(&self.state);
-        !st.removed && (matches!(st.shown(), SessionState::Working | SessionState::WaitingInput) || (!st.meta.held && !st.meta.queue.is_empty()))
+        !st.removed && (st.meta.until.is_some() || matches!(st.shown(), SessionState::Working | SessionState::WaitingInput) || (!st.meta.held && !st.meta.queue.is_empty()))
     }
 
     /// How it stands, and its last words since it was last spoken to.

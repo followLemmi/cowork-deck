@@ -28,6 +28,9 @@ it("has a session at work while its agents are, and wanting the person for what 
 it("says why a task has not begun, and what it waits for", () => {
   const all = pool([task(1), task(2, { stage: "done" }), task(3, { stage: "ready", session: undefined, after: [1, 2] }), task(4, { stage: "ready", session: undefined }), task(5, { stage: "aside", trouble: "There is no such branch." })]);
   expect(all.tasks.slice(2).map((t) => standOf(t, all))).toEqual(["Starts after 1", "Starts when there is room", "There is no such branch."]);
+  const until = new Date(2030, 0, 1, 14, 30).getTime();
+  const spent = pool([task(1, { state: "idle", until }), task(2, { stage: "ready", session: undefined, until })]);
+  expect(spent.tasks.map((t) => standOf(t, spent))).toEqual(["Goes on 1 Jan 14:30, when the limits renew", "Starts 1 Jan 14:30, when the limits renew"]);
   expect(sumOf(all)).toEqual({ questions: 0, working: 1, finished: 1, done: 1, all: 5 });
 });
 
@@ -70,9 +73,12 @@ beforeEach(async () => {
   page = document.body.appendChild(document.createElement("div"));
   root = createRoot(page);
   deck = new Deck(fakeHost(new URLSearchParams("pool")));
+  await show();
+});
+const show = async () => {
   act(() => root!.render(<App deck={deck} />));
   await act(async () => { void deck.connect(); await vi.advanceTimersByTimeAsync(400); });
-});
+};
 afterEach(() => { act(() => root?.unmount()); page.remove(); vi.useRealTimers(); });
 
 const button = (text: string, within: ParentNode = page) => {
@@ -142,6 +148,12 @@ it("has what every session asks and has finished on the first page, before what 
   expect(group("To look at")).toBeNull();
   await click("Everything for the shop this week · harbor", group("Questions"));
   expect(page.querySelector(".pool-work")).not.toBeNull();
+});
+
+it("says on the first page that the limits are used up, and until when", async () => {
+  deck = new Deck(fakeHost(new URLSearchParams("pool&spent")));
+  await show();
+  expect(page.querySelector(".on-hold")?.textContent).toMatch(/used up\. Everything goes on by itself (today|tomorrow) \d\d:\d\d\./);
 });
 
 it("begins a session, and asks once how far a project's agents are trusted", async () => {
