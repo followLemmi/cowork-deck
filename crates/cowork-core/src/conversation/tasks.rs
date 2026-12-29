@@ -6,6 +6,7 @@ use super::{failed, lock, process, Conversation, Conversations};
 use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
+use crate::work::actions;
 use crate::work::recipe::Recipe;
 use crate::work::{files, look, watch, Issue, Task};
 use std::path::Path;
@@ -136,6 +137,43 @@ impl Conversations {
     pub fn save_recipe(&self, workspace_id: &str, recipe: Option<Recipe>) -> Result<(), WireError> {
         self.folder(workspace_id)?;
         self.shared.recipes.save(workspace_id, recipe).map_err(failed)
+    }
+
+    /// Every project's actions, with the last time each ran. One that cannot be read is
+    /// told of on its own page.
+    pub fn actions(&self) -> Vec<actions::Of> {
+        let ids: Vec<String> = self.shared.core.store().workspaces().into_iter().map(|w| w.id).collect();
+        ids.into_iter().filter_map(|id| Some(actions::Of { book: self.shared.actions.of(&id).ok()?, workspace_id: id })).collect()
+    }
+
+    /// Where an action of a project runs: its folder and each copy of it.
+    pub fn places(&self, workspace_id: &str) -> Result<Vec<actions::Place>, WireError> {
+        self.shared.actions.of(workspace_id).map_err(failed)?;
+        let folder = self.folder(workspace_id)?;
+        Ok(actions::places(Path::new(&folder), &self.shared.tasks.list()))
+    }
+
+    pub fn save_actions(&self, workspace_id: &str, all: Vec<actions::Action>) -> Result<(), WireError> {
+        self.folder(workspace_id)?;
+        self.shared.actions.save(workspace_id, all).map(drop).map_err(failed)
+    }
+
+    /// Run one everywhere, or in those `folders` of it.
+    pub fn run_action(&self, workspace_id: &str, id: &str, folders: Option<Vec<String>>, tell: impl Fn() + Send + Sync + 'static) -> Result<(), WireError> {
+        let mut places = self.places(workspace_id)?;
+        if let Some(folders) = folders {
+            places.retain(|p| folders.contains(&p.folder));
+        }
+        let (core, ws) = (self.shared.core.clone(), workspace_id.to_string());
+        self.shared.actions.start(workspace_id, id, places, chrono::Utc::now().timestamp_millis(), move || core.agent_env(Some(&ws)), tell).map_err(failed)
+    }
+
+    pub fn forget_actions(&self, workspace_id: &str) {
+        self.shared.actions.forget(workspace_id);
+    }
+
+    pub fn stop_action(&self, workspace_id: &str, id: &str) {
+        self.shared.actions.stop(workspace_id, id);
     }
 
     /// Look at the pull request of each task at work, or with one open, and say in

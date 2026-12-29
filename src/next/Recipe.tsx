@@ -4,6 +4,7 @@
  *  may see the code (ADR-0027). And its tracker, and the agent profile its agents start with. */
 import { useEffect, useState } from "react";
 import type { Deck } from "./deck";
+import { ActionsPart } from "./ActionsPart";
 import { messageOf } from "./host";
 import type { ReadRules, Recipe, Rules, Workspace } from "./model";
 import { Button, Choice } from "./parts";
@@ -56,6 +57,7 @@ export function RecipePage({ deck, workspace }: { deck: Deck; workspace: Workspa
     <div className="page scroll recipe">
       <h2 className="title">{workspace.name}</h2>
       <ProjectPart deck={deck} workspace={workspace} />
+      <ActionsPart deck={deck} workspace={workspace} />
       <h3 className="part-of">Recipe</h3>
       <p className="lead">
         {read && !read.saved
