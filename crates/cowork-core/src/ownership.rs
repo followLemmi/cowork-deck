@@ -26,11 +26,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// The holder a session belongs to when nothing says otherwise: the app's first
-/// window. It is written into saved layouts, and an entry with no owner reads as
-/// this one, so the name is the core's and the shell's window carries it.
-pub const MAIN: &str = "main";
-
 /// Why an operation on a session was refused.
 ///
 /// Two cases and not one, because the frontend must do opposite things with
@@ -46,8 +41,7 @@ pub enum Refusal {
 }
 
 /// The wire form. These strings cross into TypeScript and are matched there, so
-/// they are an interface: `src/ipc.ts` carries the same two literals and
-/// `tests/session-refusal.test.ts` pins them.
+/// they are an interface: `src/next/shell.ts` reads the same two literals.
 pub const NOT_OWNER: &str = "not-owner";
 pub const NO_SESSION: &str = "no-session";
 

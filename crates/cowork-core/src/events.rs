@@ -18,8 +18,7 @@
 
 use crate::memory::ModelDownload;
 use crate::model::SessionState;
-use crate::pty::{Exit, LiveWork};
-use crate::sync::job::SyncState;
+use crate::pty::Exit;
 use serde::Serialize;
 use std::sync::Arc;
 
@@ -37,16 +36,12 @@ pub mod names {
     pub const BROWSER_CHANGED: &str = "browser://changed";
     /// What is shared with the person's other machines, or how that goes. The daemon's too.
     pub const VAULT_CHANGED: &str = "vault://changed";
-    pub const USAGE_CHANGED: &str = "usage://changed";
-    pub const TASKS_CHANGED: &str = "tasks://changed";
     pub const RUNS_CHANGED: &str = "runs://changed";
     pub const SCHEDULE_FIRE: &str = "schedule://fire";
     pub const SCHEDULE_BROKEN: &str = "schedule://broken";
     pub const MEMORY_CHANGED: &str = "memory://changed";
     pub const MEMORY_MODEL: &str = "memory://model";
-    pub const SYNC_STATE: &str = "sync://state";
     pub const WORKSPACES_CHANGED: &str = "workspaces://changed";
-    pub const QUIT_BLOCKED: &str = "app://quit-blocked";
 }
 
 /// How the core holds its sink. Shared rather than borrowed, because a session's
@@ -69,10 +64,6 @@ pub trait EventSink: Send + Sync + 'static {
     fn session_exit(&self, e: ExitPayload);
     /// A session is now held by another window.
     fn session_owner(&self, e: OwnerPayload);
-    /// A session's output said something about a usage limit.
-    fn usage_changed(&self);
-    /// The cards under a workspace's tracker root changed on disk.
-    fn tasks_changed(&self, e: TasksChanged);
     /// A run of this scenario was opened or closed in the journal.
     fn runs_changed(&self, e: RunsChanged);
     /// A scheduled scenario is due. Whoever hears it launches the session and
@@ -85,12 +76,8 @@ pub trait EventSink: Send + Sync + 'static {
     fn memory_changed(&self);
     /// The embedding model is being fetched, is ready, or failed.
     fn memory_model(&self, e: ModelDownload);
-    /// A sync cycle finished, and what it left to show.
-    fn sync_state(&self, e: SyncState);
     /// The set of workspaces is not what it was at boot.
     fn workspaces_changed(&self);
-    /// A quit was refused because this work would have died with it.
-    fn quit_blocked(&self, work: Vec<LiveWork>);
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -135,12 +122,6 @@ pub struct OwnerPayload {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TasksChanged {
-    pub workspace_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RunsChanged {
     pub skill_id: String,
 }
@@ -175,16 +156,12 @@ pub mod recording {
         SessionState(StatePayload),
         SessionExit(ExitPayload),
         SessionOwner(OwnerPayload),
-        UsageChanged,
-        TasksChanged(TasksChanged),
         RunsChanged(RunsChanged),
         ScheduleFire(FirePayload),
         ScheduleBroken(String),
         MemoryChanged,
         MemoryModel(String),
-        SyncState(SyncState),
         WorkspacesChanged,
-        QuitBlocked(usize),
     }
 
     #[derive(Default)]
@@ -203,16 +180,12 @@ pub mod recording {
         fn session_state(&self, e: StatePayload) { self.note(Heard::SessionState(e)) }
         fn session_exit(&self, e: ExitPayload) { self.note(Heard::SessionExit(e)) }
         fn session_owner(&self, e: OwnerPayload) { self.note(Heard::SessionOwner(e)) }
-        fn usage_changed(&self) { self.note(Heard::UsageChanged) }
-        fn tasks_changed(&self, e: TasksChanged) { self.note(Heard::TasksChanged(e)) }
         fn runs_changed(&self, e: RunsChanged) { self.note(Heard::RunsChanged(e)) }
         fn schedule_fire(&self, e: FirePayload) { self.note(Heard::ScheduleFire(e)) }
         fn schedule_broken(&self, why: String) { self.note(Heard::ScheduleBroken(why)) }
         fn memory_changed(&self) { self.note(Heard::MemoryChanged) }
         fn memory_model(&self, e: ModelDownload) { self.note(Heard::MemoryModel(e.phase)) }
-        fn sync_state(&self, e: SyncState) { self.note(Heard::SyncState(e)) }
         fn workspaces_changed(&self) { self.note(Heard::WorkspacesChanged) }
-        fn quit_blocked(&self, work: Vec<LiveWork>) { self.note(Heard::QuitBlocked(work.len())) }
     }
 }
 
@@ -232,10 +205,6 @@ mod tests {
                 skill_id: "s".into(), workspace_id: None, occurrence_ms: 7, catch_up: true,
             })),
             json!({ "skillId": "s", "workspaceId": null, "occurrenceMs": 7, "catchUp": true }),
-        );
-        assert_eq!(
-            json(serde_json::to_value(TasksChanged { workspace_id: "w".into() })),
-            json!({ "workspaceId": "w" }),
         );
         assert_eq!(
             json(serde_json::to_value(RunsChanged { skill_id: "s".into() })),

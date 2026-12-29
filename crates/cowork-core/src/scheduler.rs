@@ -437,11 +437,16 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Schedule, UiStatePatch};
+    use crate::model::Schedule;
     use chrono::NaiveDate;
 
     fn dt(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> NaiveDateTime {
         NaiveDate::from_ymd_opt(y, mo, d).unwrap().and_hms_opt(h, mi, 0).unwrap()
+    }
+
+    /// What the window of 0.6 left on disk when this workspace was the open one.
+    fn was_open(s: &Store, workspace: &str) {
+        std::fs::write(s.dir.join("ui_state.json"), format!(r#"{{"activeWorkspaceId":"{workspace}"}}"#)).unwrap();
     }
 
     fn ws(id: &str) -> Workspace {
@@ -632,7 +637,7 @@ mod tests {
     fn the_migration_stamps_a_scenario_once_and_then_finds_nothing_to_do() {
         let s = Store::new(tmp());
         s.save_workspaces(&[ws("a"), ws("b")]).unwrap();
-        s.save_ui_state(&UiStatePatch { active_workspace_id: Some("a".into()), ..Default::default() }).unwrap();
+        was_open(&s, "a");
         s.save_skills(&[skill("s1", None, true)]).unwrap();
 
         migrate_pins(&s);
@@ -654,7 +659,7 @@ mod tests {
     fn saving_a_migrated_scenario_makes_its_pin_the_persons_own() {
         let s = Store::new(tmp());
         s.save_workspaces(&[ws("a")]).unwrap();
-        s.save_ui_state(&UiStatePatch { active_workspace_id: Some("a".into()), ..Default::default() }).unwrap();
+        was_open(&s, "a");
         s.save_skills(&[skill("s1", None, true)]).unwrap();
         migrate_pins(&s);
         assert!(s.skills()[0].pinned_by_migration);
@@ -670,7 +675,7 @@ mod tests {
     fn the_migration_ignores_a_stored_active_workspace_that_is_gone() {
         let s = Store::new(tmp());
         s.save_workspaces(&[ws("a")]).unwrap();
-        s.save_ui_state(&UiStatePatch { active_workspace_id: Some("deleted".into()), ..Default::default() }).unwrap();
+        was_open(&s, "deleted");
         s.save_skills(&[skill("s1", None, true)]).unwrap();
 
         migrate_pins(&s);

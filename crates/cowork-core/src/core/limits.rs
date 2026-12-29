@@ -26,15 +26,4 @@ impl Core {
         let now = chrono::Utc::now().timestamp_millis();
         self.usage.snapshot(now, force, USAGE_DEADLINE)
     }
-
-    /// Forget the refusals this app watched happen, for one provider.
-    ///
-    /// The escape hatch the observed source needs: a parser can be wrong, and an app
-    /// insisting the budget is spent while sessions are plainly running would be
-    /// worse than one that never said so. Reached from the dialog, and it clears the
-    /// cache too so the next read is not the same stale answer.
-    pub fn usage_clear_observed(&self, provider: String) {
-        crate::usage::observed::clear(&provider);
-        self.usage.invalidate(&provider);
-    }
 }

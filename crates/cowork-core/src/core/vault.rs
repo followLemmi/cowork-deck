@@ -10,7 +10,7 @@
 
 use super::{taken, Core};
 use crate::model::{Skill, Workspace};
-use crate::sync::adopt::normalise_repo;
+use crate::sync::git::normalise_repo;
 use crate::sync::cloud::http::{self, Http};
 use crate::sync::cloud::keys::Door;
 use crate::sync::cloud::wire::{Refusal, Server};

@@ -4,7 +4,7 @@ use super::http::Http;
 use super::{adf, search, Accounts, Refusal, Scope};
 use crate::tasks::board::{KindId, StepId};
 use crate::tasks::model::{Task, TaskDraft, TaskError, TaskOrigin};
-use crate::tasks::provider::{ProviderCapabilities, TaskPatch, TaskProvider};
+use crate::tasks::provider::{TaskPatch, TaskProvider};
 use serde_json::{json, Value};
 
 pub(super) const FIELDS: &[&str] = &["summary", "status", "labels", "created", "resolutiondate", "updated", "issuetype", "project", "description"];
@@ -86,10 +86,6 @@ fn plain_kinds(http: &Http, project: &str) -> Result<Vec<Value>, Refusal> {
 }
 
 impl TaskProvider for JiraProvider<'_> {
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities { can_create: true, can_resolve: false, statuses: self.accounts.known_states(&self.scope).unwrap_or_default() }
-    }
-
     fn list(&self, project: &str) -> Result<Vec<Task>, TaskError> {
         self.list_page(project, None)
     }

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::memory::transcript::{self, Role};
-use crate::activity::model::CliKind;
+use crate::activity::CliKind;
 use crate::model::{NameKind, SessionEntry};
 use std::path::PathBuf;
 
@@ -69,7 +69,7 @@ impl Conversations {
         self.shared.open_for_work()?;
         let runtime = self.shared.runtime(CliKind::Claude.as_str()).ok_or_else(|| failed("Claude Code is not among the runtimes here."))?;
         self.shared.let_in(e.workspace_id.as_deref(), &*runtime, None)?;
-        let mut turns = transcript::turns(CliKind::Claude, session, file.to_str()).map_err(failed)?;
+        let mut turns = transcript::turns(CliKind::Claude, file.to_str()).map_err(failed)?;
         turns.retain(|t| !(t.role == Role::Person && t.text.starts_with(SHORTENED)));
         let more = turns.len().saturating_sub(SHOWN);
         turns.drain(..more);

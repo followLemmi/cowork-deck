@@ -48,7 +48,6 @@ pub struct TaskDraft {
 
 #[derive(Debug)]
 pub enum TaskError {
-    NotConfigured,
     RootMissing(String),
     Io(String),
     /// The remote source refused, or answered with something no parser can read.
@@ -81,7 +80,6 @@ pub enum TaskError {
 impl std::fmt::Display for TaskError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TaskError::NotConfigured => write!(f, "no task tracker is configured for this workspace"),
             TaskError::RootMissing(p) => write!(f, "the task folder is unreachable: {p}"),
             TaskError::Io(e) => write!(f, "filesystem error: {e}"),
             // Names GitHub rather than "the task source": a vaguer sentence helps

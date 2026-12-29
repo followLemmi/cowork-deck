@@ -7,6 +7,9 @@ deciders:
 
 # ADR-0006 — The config directory is the sync repository, and its ignore is written inside out
 
+> Superseded by ADR-0032: the vault replaced the git repository. `sync/projection.rs` still
+> writes the record of a workspace and a scenario, a file each, for the vault to carry.
+
 ## Context
 
 Sync carries the deck's portable configuration and its memory to a second

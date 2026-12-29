@@ -4,7 +4,7 @@
 //! Two rules here are not negotiable, and both were learned elsewhere in this
 //! codebase rather than reasoned out here:
 //!
-//! - **Never on the paint tick.** `src/sessions.ts` polls every five seconds. A
+//! - **Never on the paint tick.** A page asks as often as it is drawn. A
 //!   provider that spawns a process must not ride that, so this holds a TTL cache
 //!   and answers from it — with a forced refresh on demand and on a limit signal.
 //! - **Every probe is bounded**, as in `which.rs`. A provider that hangs must

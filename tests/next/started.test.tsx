@@ -25,7 +25,7 @@ afterEach(() => { act(() => root.unmount()); at.remove(); });
 const button = (name: string) => [...at.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name)!;
 const press = (name: string) => act(async () => { button(name).click(); await new Promise((r) => setTimeout(r, 20)); });
 const session = (id: string, more: Partial<Session> = {}): Session => ({
-  id, kind: "chat", title: id, status: "working", workspace: null, cwd: "/", startedMs: 0, scheduled: false, exit: null, task: null, parent: null, spent: 0, ...more,
+  id, kind: "chat", title: id, status: "working", workspace: null, cwd: "/", startedMs: 0, task: null, parent: null, spent: 0, ...more,
 });
 
 const plan: Ask = {

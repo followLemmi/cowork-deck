@@ -268,13 +268,14 @@ impl Peers {
         self.caller.attach(host, me).await
     }
 
-    /// The relays this machine goes through.
-    pub fn relays(&self) -> &Relays {
-        &self.relays
-    }
-
     pub fn id(&self) -> EndpointId {
         self.key.public()
+    }
+
+    /// Where it can be reached, for a test that connects with no address lookup.
+    #[cfg(test)]
+    pub fn addr(&self) -> Option<EndpointAddr> {
+        self.endpoint.get().map(Endpoint::addr)
     }
 
     /// Whether the endpoint is to be bound at start.
@@ -291,11 +292,6 @@ impl Peers {
             endpoint(self.key.clone(), self.reach, &self.relays, vec![ALPN.to_vec(), PAIR_ALPN.to_vec(), PORT_ALPN.to_vec()]).await
         }).await?;
         Ok((ep.clone(), first))
-    }
-
-    /// Where it can be reached, for a test that connects with no address lookup.
-    pub fn addr(&self) -> Option<EndpointAddr> {
-        self.endpoint.get().map(Endpoint::addr)
     }
 
     /// The relay a device needs the token of to reach this machine.
@@ -662,11 +658,6 @@ impl Caller {
         hosts::ssh_of(&self.hosts, &host.to_string()).ok().flatten()
     }
 
-    /// `host` at an address known without a lookup, as a test has it.
-    pub async fn attach_at(&self, host: EndpointAddr, me: &Hello) -> Result<Reached, Unreached> {
-        attach(self.endpoint(None).await.map_err(Unreached::Unreachable)?, host, me).await
-    }
-
     /// Open `port` of `host`, which must have paired this machine, on this one.
     pub async fn forward(&self, host: EndpointId, port: u16) -> Result<forward::Forward, String> {
         // Inside, what the machine said of the port once it was reached: ssh would
@@ -684,7 +675,8 @@ impl Caller {
         self.either(host, peer, ssh).await?
     }
 
-    /// The same, with the host at an address known without a lookup, as a test has it.
+    /// [`Caller::forward`], with the host at an address known without a lookup.
+    #[cfg(test)]
     pub async fn forward_to(&self, host: EndpointAddr, port: u16) -> Result<forward::Forward, String> {
         forward::Forward::open(port_of(self.endpoint(None).await?, host).await?, port).await
     }

@@ -142,151 +142,6 @@ fn run(
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Whether the working tree has anything to commit.
-pub fn is_dirty(repo: &Path) -> Result<bool, GitError> {
-    let out = run(repo, "status", &["status", "--porcelain"], &Auth::default(), LOCAL_DEADLINE)?;
-    Ok(!out.is_empty())
-}
-
-/// Stage everything and commit. `Ok(false)` when there was nothing to do — an
-/// empty commit per tick would be pure churn in a history someone may read.
-pub fn commit_all(repo: &Path, message: &str) -> Result<bool, GitError> {
-    if !is_dirty(repo)? {
-        return Ok(false);
-    }
-    run(repo, "add", &["add", "-A"], &Auth::default(), LOCAL_DEADLINE)?;
-    run(
-        repo,
-        "commit",
-        &["commit", "-m", message],
-        &Auth::default(),
-        LOCAL_DEADLINE,
-    )?;
-    Ok(true)
-}
-
-/// Whether this branch has an upstream to pull from and push to.
-///
-/// A clone has one from the start; a directory turned into a repository by
-/// `init_with_remote` does not, and that is the first machine's path — the one
-/// where somebody switches sync on for the first time. Without asking, `pull`
-/// and `push` both fail with "there is no tracking information for the current
-/// branch", which reads as a fault and is really a setup step nobody did.
-pub fn has_upstream(repo: &Path) -> bool {
-    run(
-        repo,
-        "upstream",
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-        &Auth::default(),
-        LOCAL_DEADLINE,
-    )
-    .is_ok()
-}
-
-/// Give this branch an upstream when the remote already has one to offer.
-///
-/// This is how the *second* machine adopts an existing repository. It cannot
-/// clone: its config directory is already full of its own workspaces and
-/// memory, so cloning over it would mean moving all of that out of the way
-/// first. What it does instead is fetch, and bind the local branch to the remote
-/// one if there is a remote one.
-///
-/// `Ok(false)` means the remote has nothing on this branch — the first machine's
-/// case, where the first push is what creates it.
-pub fn ensure_upstream(repo: &Path, auth: &Auth) -> Result<bool, GitError> {
-    if has_upstream(repo) {
-        return Ok(true);
-    }
-    run(repo, "fetch", &["fetch", "--quiet", "origin"], auth, NETWORK_DEADLINE)?;
-
-    // `branch --show-current`, not `rev-parse HEAD`: a clone of an empty
-    // repository has an unborn branch, and `rev-parse` calls that an ambiguous
-    // argument. Unborn is exactly the state the first sync is in.
-    let branch = run(
-        repo,
-        "branch",
-        &["branch", "--show-current"],
-        &Auth::default(),
-        LOCAL_DEADLINE,
-    )?;
-    if branch.is_empty() {
-        // Detached head. Nothing to bind, and nothing sensible to guess.
-        return Ok(false);
-    }
-    let remote_ref = format!("origin/{branch}");
-    if run(
-        repo,
-        "branch",
-        &["rev-parse", "--verify", "--quiet", &remote_ref],
-        &Auth::default(),
-        LOCAL_DEADLINE,
-    )
-    .is_err()
-    {
-        return Ok(false);
-    }
-
-    // An unborn branch cannot be given an upstream — git answers "no commit on
-    // branch yet" — and unborn is exactly what a machine joining an existing
-    // repository has. Naming the remote and the branch pulls without needing
-    // one, and leaves a commit for the binding below to attach to.
-    let unborn = run(
-        repo,
-        "head",
-        &["rev-parse", "--verify", "--quiet", "HEAD"],
-        &Auth::default(),
-        LOCAL_DEADLINE,
-    )
-    .is_err();
-    if unborn {
-        run(
-            repo,
-            "pull",
-            &["pull", "--rebase", "--quiet", "origin", &branch],
-            auth,
-            NETWORK_DEADLINE,
-        )?;
-    }
-
-    run(
-        repo,
-        "branch",
-        &["branch", &format!("--set-upstream-to={remote_ref}"), &branch],
-        &Auth::default(),
-        LOCAL_DEADLINE,
-    )?;
-    Ok(true)
-}
-
-/// Rebase onto the remote. Rebase rather than merge, so the history stays a line
-/// a person can read rather than a lattice of merges between two of their own
-/// machines.
-pub fn pull_rebase(repo: &Path, auth: &Auth) -> Result<(), GitError> {
-    run(repo, "pull", &["pull", "--rebase", "--quiet"], auth, NETWORK_DEADLINE)?;
-    Ok(())
-}
-
-/// Push. There is no force anywhere in this module, and that is deliberate: when
-/// a disk dies the remote is the only copy of the memory. A rejected push means
-/// rebase and try again, or surface a conflict (#318) — never overwrite.
-///
-/// The first push from a directory that was never cloned also sets the upstream,
-/// so every push after it is an ordinary one.
-pub fn push(repo: &Path, auth: &Auth) -> Result<(), GitError> {
-    if has_upstream(repo) {
-        run(repo, "push", &["push", "--quiet"], auth, NETWORK_DEADLINE)?;
-    } else {
-        run(
-            repo,
-            "push",
-            &["push", "--quiet", "--set-upstream", "origin", "HEAD"],
-            auth,
-            NETWORK_DEADLINE,
-        )?;
-    }
-    Ok(())
-}
-
 /// A command that is not yet inside a repository: `clone`, and `init` on a
 /// directory that has content but no `.git` yet.
 fn run_outside(
@@ -343,24 +198,6 @@ pub fn clone(url: &str, dest: &Path, auth: &Auth) -> Result<(), GitError> {
     Ok(())
 }
 
-/// Turn a directory that already has content into a repository pointed at
-/// `url`.
-///
-/// This, not `clone`, is what activation on the first machine does: the config
-/// directory is already full of the person's workspaces and memory, and cloning
-/// over it would mean moving all of that somewhere first.
-pub fn init_with_remote(repo: &Path, url: &str) -> Result<(), GitError> {
-    let auth = Auth::default();
-    run_outside(repo, "init", &["init", "--quiet"], &auth, LOCAL_DEADLINE)?;
-    // `set-url` first, then `add`: the second run of this must not fail merely
-    // because the remote is already there, and neither ordering alone is
-    // idempotent on its own.
-    if run(repo, "remote", &["remote", "set-url", "origin", url], &auth, LOCAL_DEADLINE).is_err() {
-        run(repo, "remote", &["remote", "add", "origin", url], &auth, LOCAL_DEADLINE)?;
-    }
-    Ok(())
-}
-
 /// The remote this repository points at, if any.
 ///
 /// `origin` first, `upstream` next, and then the sole remote when there is
@@ -401,10 +238,12 @@ fn remotes(repo: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// True when a rebase stopped on a conflict and is waiting for someone.
-pub fn rebase_in_progress(repo: &Path) -> bool {
-    let git_dir = repo.join(".git");
-    git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists()
+/// Two spellings of one repository, `git@host:o/r.git` and `https://host/o/r`, have to
+/// compare equal, or one project on two machines looks like two.
+pub fn normalise_repo(url: &str) -> String {
+    let s = url.trim().trim_end_matches('/').trim_end_matches(".git");
+    let s = s.strip_prefix("git@").map(|r| r.replacen(':', "/", 1)).unwrap_or_else(|| s.to_string());
+    ["https://", "http://", "ssh://git@"].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(&s).to_lowercase()
 }
 
 #[cfg(test)]
@@ -442,20 +281,6 @@ mod tests {
         fn url(&self) -> String {
             format!("file://{}", self.origin.display())
         }
-
-        /// A working copy with an identity, so commits do not depend on whatever
-        /// the machine running the tests has configured globally.
-        fn checkout(&self, name: &str) -> PathBuf {
-            let dir = self.root.join(name);
-            clone(&self.url(), &dir, &Auth::default()).expect("clone");
-            for (k, v) in [("user.email", "t@example.com"), ("user.name", "T")] {
-                let out = std::process::Command::new("git")
-                    .arg("-C").arg(&dir).args(["config", k, v])
-                    .output().unwrap();
-                assert!(out.status.success());
-            }
-            dir
-        }
     }
 
     impl Drop for Fixture {
@@ -469,53 +294,14 @@ mod tests {
             .expect("git remote add");
     }
 
-    fn write(dir: &Path, rel: &str, body: &str) {
-        let p = dir.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, body).unwrap();
-    }
-
-    #[test]
-    fn commit_and_push_then_pull_it_back_on_the_other_machine() {
-        let f = Fixture::new("roundtrip");
-        let a = f.checkout("a");
-        let b = f.checkout("b");
-
-        write(&a, "ws-1/Facts.md", "- 2026-08-24 [active] a fact\n");
-        assert!(commit_all(&a, "first").unwrap(), "a dirty tree commits");
-        push(&a, &Auth::default()).unwrap();
-
-        pull_rebase(&b, &Auth::default()).unwrap();
-        assert_eq!(
-            fs::read_to_string(b.join("ws-1/Facts.md")).unwrap(),
-            "- 2026-08-24 [active] a fact\n"
-        );
-    }
-
-    #[test]
-    fn an_unchanged_tree_produces_no_commit() {
-        let f = Fixture::new("nochurn");
-        let a = f.checkout("a");
-        write(&a, "ws-1/Facts.md", "x\n");
-        assert!(commit_all(&a, "first").unwrap());
-        assert!(!is_dirty(&a).unwrap());
-        assert!(
-            !commit_all(&a, "second").unwrap(),
-            "an empty commit every tick is churn in a history someone may read"
-        );
-    }
-
     /// The failure this module is built around: a credential in a file that
-    /// lives inside the directory the epic copies between machines.
+    /// lives inside the repository.
     #[test]
     fn the_token_never_reaches_the_repository_on_disk() {
         let f = Fixture::new("notoken");
-        let a = f.checkout("a");
         let auth = Auth { token: Some("ghp_notarealtoken_abcdef123456".into()) };
-
-        write(&a, "ws-1/Facts.md", "x\n");
-        commit_all(&a, "first").unwrap();
-        push(&a, &auth).unwrap();
+        let a = f.root.join("a");
+        clone(&f.url(), &a, &auth).unwrap();
 
         let config = fs::read_to_string(a.join(".git/config")).unwrap();
         assert!(!config.contains("ghp_"), ".git/config holds a credential: {config}");
@@ -539,79 +325,6 @@ mod tests {
         }
         walk(&a.join(".git"), "ghp_notarealtoken", &mut found);
         assert!(found.is_empty(), "the token is on disk in: {found:?}");
-    }
-
-    /// A rejected push is a signal to rebase, never to overwrite: when a disk
-    /// dies the remote is the only copy of the memory.
-    #[test]
-    fn a_diverged_remote_rejects_the_push_rather_than_being_overwritten() {
-        let f = Fixture::new("diverge");
-        let a = f.checkout("a");
-        let b = f.checkout("b");
-
-        write(&a, "seed.md", "seed\n");
-        commit_all(&a, "seed").unwrap();
-        push(&a, &Auth::default()).unwrap();
-        pull_rebase(&b, &Auth::default()).unwrap();
-
-        write(&a, "from-a.md", "a\n");
-        commit_all(&a, "a").unwrap();
-        push(&a, &Auth::default()).unwrap();
-
-        write(&b, "from-b.md", "b\n");
-        commit_all(&b, "b").unwrap();
-        let err = push(&b, &Auth::default()).expect_err("the remote moved");
-        assert!(matches!(err, GitError::Failed { step: "push", .. }), "{err}");
-
-        // And the way out is rebase, not force.
-        pull_rebase(&b, &Auth::default()).unwrap();
-        push(&b, &Auth::default()).unwrap();
-        pull_rebase(&a, &Auth::default()).unwrap();
-        assert!(a.join("from-b.md").exists() && a.join("from-a.md").exists());
-    }
-
-    #[test]
-    fn a_conflicting_rebase_stops_and_says_so() {
-        let f = Fixture::new("conflict");
-        let a = f.checkout("a");
-        let b = f.checkout("b");
-
-        write(&a, "ws-1/Facts.md", "one\n");
-        commit_all(&a, "seed").unwrap();
-        push(&a, &Auth::default()).unwrap();
-        pull_rebase(&b, &Auth::default()).unwrap();
-
-        write(&a, "ws-1/Facts.md", "from a\n");
-        commit_all(&a, "a").unwrap();
-        push(&a, &Auth::default()).unwrap();
-
-        write(&b, "ws-1/Facts.md", "from b\n");
-        commit_all(&b, "b").unwrap();
-
-        assert!(pull_rebase(&b, &Auth::default()).is_err(), "the same line, twice");
-        assert!(
-            rebase_in_progress(&b),
-            "a stopped rebase must be detectable — #318 shows it, and the tick \
-             loop must not carry on as though nothing happened"
-        );
-    }
-
-    /// The first machine does not clone: its config directory is already full of
-    /// the person's workspaces and memory.
-    #[test]
-    fn a_directory_with_content_becomes_a_repository_in_place() {
-        let f = Fixture::new("init");
-        let dir = f.root.join("existing");
-        fs::create_dir_all(&dir).unwrap();
-        write(&dir, "ws-1/Facts.md", "already here\n");
-
-        init_with_remote(&dir, &f.url()).unwrap();
-        assert_eq!(remote_url(&dir).as_deref(), Some(f.url().as_str()));
-        assert!(dir.join("ws-1/Facts.md").exists(), "nothing was moved out of the way");
-
-        // And running it twice is not an error.
-        init_with_remote(&dir, &f.url()).unwrap();
-        assert_eq!(remote_url(&dir).as_deref(), Some(f.url().as_str()));
     }
 
     /// A clone whose remote is not called `origin` is still the same project on
@@ -680,20 +393,5 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         run_outside(&dir, "init", &["init", "--quiet"], &Auth::default(), LOCAL_DEADLINE).unwrap();
         assert!(remote_url(&dir).is_none());
-    }
-
-    /// Asserted by reading the source, because there is no runtime moment at
-    /// which "we did not force" can be observed. The remote is the only copy of
-    /// the memory when a disk dies.
-    #[test]
-    fn no_code_path_forces_a_push() {
-        let src = include_str!("git.rs");
-        let code = src.split("#[cfg(test)]").next().unwrap();
-        for forbidden in ["--force", "-f\"", "+refs/", "--mirror"] {
-            assert!(
-                !code.contains(forbidden),
-                "{forbidden} appears in the non-test source"
-            );
-        }
     }
 }

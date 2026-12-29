@@ -233,7 +233,6 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         Ok((client, core))
     }
 
-
     async fn ask(dir: &Path, command: Command) -> Result<(), String> {
         let call = |client: Client, method: &'static str, params: Value| async move {
             client.call(method, params).await.map_err(|e| e.message)

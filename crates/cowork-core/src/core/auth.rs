@@ -1,10 +1,8 @@
 //! Which account a session acts as, and the environment that makes it so.
 
-use super::launch::which_claude;
 use super::Core;
 use crate::gh;
 use crate::model::WorkspaceGithub;
-use crate::which;
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -95,67 +93,9 @@ impl Core {
         dir
     }
 
-    /// The workspace's identity environment, taken from the cache that
-    /// `prepare_workspace` fills off the main thread.
-    ///
-    /// A miss still resolves here, synchronously, because a session that starts
-    /// with the wrong identity is worse than a session that starts slowly — the
-    /// cache is a de-risking, not a contract. What it costs when it misses is what
-    /// this used to cost every time: up to five seconds on the thread that paints
-    /// the window.
-    ///
-    /// Successful resolutions only. A degraded outcome — a locked keyring, a `gh`
-    /// that timed out — stays out of the cache, so unlocking the keyring does not
-    /// require restarting the app. Same rule as `which_gh`'s discovery cache, for
-    /// the same reason.
-    pub(super) fn session_auth(
-        &self,
-        workspace_id: Option<&str>,
-        github: Option<&WorkspaceGithub>,
-    ) -> AuthOutcome {
-        if let Some(id) = workspace_id {
-            let hit = self.session_envs().get(id).cloned();
-            if let Some(outcome) = hit {
-                return outcome;
-            }
-        }
-        let dir = self.noauth_dir();
-        let outcome =
-            resolve_session_auth(github, &dir.to_string_lossy(), std::time::Duration::from_secs(5));
-        if let (Some(id), None) = (workspace_id, outcome.auth.degraded.as_ref()) {
-            self.session_envs().insert(id.to_string(), outcome.clone());
-        }
-        outcome
-    }
-
-    /// Resolve everything a session launch would otherwise block on, off the thread
-    /// that paints the window, and remember it.
-    ///
-    /// Called when a workspace becomes the active one and before each launch, so
-    /// that `start_session` — which stays synchronous because ordering with
-    /// `write_session` is the feature — finds its environment already resolved
-    /// instead of shelling out to `gh` and to the login shell while the window is
-    /// frozen. Everything that can block is warmed here: the account binding,
-    /// `claude`'s own discovery, which probes install directories and may run the
-    /// login shell, and the login shell's PATH, which the session needs whatever
-    /// that discovery found.
-    ///
-    /// Returns what the binding resolved to, so a caller that wants to show the
-    /// account badge before the session exists can.
-    pub fn prepare_workspace(&self, workspace_id: &str) -> SessionAuth {
-        // Warms `CLAUDE_CACHE`; the result is read again, from the cache, by the
-        // launch itself.
-        let _ = which_claude();
-        // And the session's PATH, which the launch now asks for on every route
-        // rather than only after a login-shell discovery — so without this the
-        // first launch pays up to five seconds for a login shell on a path
-        // somebody is watching.
-        let _ = which::login_path();
-        let github = {
-            let store = self.store();
-            store.workspaces().into_iter().find(|w| w.id == workspace_id).and_then(|w| w.github)
-        };
-        self.session_auth(Some(workspace_id), github.as_ref()).auth
+    /// Who a workspace works as, as an environment for what is started in it.
+    pub(super) fn session_auth(&self, github: Option<&WorkspaceGithub>) -> AuthOutcome {
+        resolve_session_auth(github, &self.noauth_dir().to_string_lossy(), std::time::Duration::from_secs(5))
     }
 }
 

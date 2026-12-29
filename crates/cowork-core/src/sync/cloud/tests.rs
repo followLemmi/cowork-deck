@@ -398,5 +398,4 @@ fn the_keys_are_for_the_person_only() {
     let mode = std::fs::metadata(a.dir.path().join(DIR)).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     assert_eq!(files::kind(".sync/state.json"), None);
-    assert!(!crate::sync::manifest::gitignore().contains(".sync"), "and the git sync does not take them");
 }

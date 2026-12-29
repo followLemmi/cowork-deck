@@ -323,8 +323,6 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
-    use std::process::Command;
 
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
@@ -518,30 +516,10 @@ mod tests {
     #[test]
     fn a_rooms_declaration_travels_beside_the_lessons_it_describes() {
         let root = tmp("travels");
-        let r = Rooms::new(root.clone());
-        r.save("reviewer", "review lessons").unwrap();
-        std::fs::write(root.join("Diaries/reviewer/2026-08.md"), "- a lesson\n").unwrap();
-        std::fs::write(root.join(".gitignore"), crate::sync::manifest::gitignore()).unwrap();
-
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(["-c", "core.quotePath=false"])
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .output()
-                .expect("git");
-            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        };
-        git(&["init", "-q"]);
-        git(&["add", "-A"]);
-        let tracked: BTreeSet<String> = git(&["ls-files"]).lines().map(str::to_string).collect();
-
-        assert!(
-            tracked.contains("Diaries/reviewer/room.json"),
-            "the declaration must travel with the diary: {tracked:?}"
-        );
-        assert!(tracked.contains("Diaries/reviewer/2026-08.md"), "{tracked:?}");
+        Rooms::new(root.clone()).save("reviewer", "review lessons").unwrap();
+        for path in ["Diaries/reviewer/room.json", "Diaries/reviewer/2026-08.md"] {
+            assert!(crate::sync::cloud::files::kind(path).is_some(), "{path} would stay behind");
+        }
+        assert!(root.join("Diaries/reviewer/room.json").is_file());
     }
 }

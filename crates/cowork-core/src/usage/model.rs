@@ -22,10 +22,9 @@ use serde::Serialize;
 /// earn. See `derive(PartialOrd)` below and the note on that function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
-// `Estimated` is never constructed today, and is not dead. ADR-0009 decision 1
-// declares four rungs and the frontend renders all four (`usage.ts`, and the
-// README names them); Claude is the only provider wired so far and it reports or
-// observes. Deleting the rung would narrow the ADR by way of a compiler warning,
+// `Estimated` and `Observed` are never constructed today, and are not dead. ADR-0009
+// decision 1 declares four rungs and the page renders all four; Claude is the only
+// provider wired so far and it reports. Deleting a rung would narrow the ADR by way of a compiler warning,
 // and re-adding it later would be a change to the serialised contract. See #463.
 #[allow(dead_code)]
 pub enum UsageSource {
@@ -46,8 +45,7 @@ pub enum UsageSource {
 /// How full a window is, in the only terms that change what a person does next.
 ///
 /// Separate from `used_fraction` because a source can know it is exhausted
-/// without knowing a share — which is precisely where the observed source lands
-/// when a limit banner goes past on a PTY (#303).
+/// without knowing a share — which is all that a refusal says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LimitState {
