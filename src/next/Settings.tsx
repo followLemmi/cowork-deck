@@ -223,6 +223,7 @@ function Journal({ deck }: { deck: Deck }) {
 
 function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to: Place) => void }) {
   const machine = useMachine();
+  const phone = useContext(FilesOf)?.phone;
   const { link } = useSyncExternalStore(deck.watch, deck.read);
   const sync = useSyncExternalStore(deck.sync.watch, deck.sync.read);
   const [kept, set] = useState<Kept | null>(null);
@@ -246,6 +247,7 @@ function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to:
         )}
         {machines && <Row name="Other machines" about="Work on another machine from here, or on this one from elsewhere"><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
         {link.at === "open" && <Row name="Version" about={link.core.outdated ? "Of an earlier release. It goes on for the sake of its sessions, and is replaced once they end." : undefined}><span className="mono dim">{link.core.version}</span></Row>}
+        {phone && <Row name="This page" about={`Made ${phone.build}. The page is ${window.innerWidth} by ${window.innerHeight}, ${Math.round(window.visualViewport?.height ?? 0)} in sight and ${document.querySelector(".phone")?.clientHeight} drawn, on a screen of ${window.screen.width} by ${window.screen.height}.`}>{null}</Row>}
         {kept && <Row name="Where everything is kept" about={<span className="mono">{kept.dir}</span>}>{file && machine === "this machine" && <Button look="edged" onClick={show}>Show</Button>}</Row>}
       </div>
       {problem && <p className="bad settings-lead" role="alert">{problem}</p>}

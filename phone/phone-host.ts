@@ -19,7 +19,10 @@ export function parse(text: string): { id: string; code: string; relay: string; 
   return { id, code, token, relay };
 }
 
+declare const BUILD: string;
+
 export class PhoneHosts implements PhoneSide {
+  readonly build = typeof BUILD === "undefined" ? "by hand" : BUILD;
   private readonly net: Net;
   private readonly hosts = new Map<string, Host>();
   private readonly watchers = new Set<() => void>();
