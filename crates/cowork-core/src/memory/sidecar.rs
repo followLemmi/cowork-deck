@@ -387,21 +387,13 @@ impl Sidecar {
             buf
         });
 
-        loop {
-            match rx.recv_timeout(idle) {
-                Ok(line) => on_line(line.trim()),
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!(
-                        "the download said nothing for {idle:?} and was stopped; \
-                         what it had already fetched is kept and resumes",
-                    ));
-                }
-                // The writer is gone, which means stdout closed: the child is
-                // finishing. Its exit code is the answer.
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
+        if !hear(&rx, idle, on_line) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "the download said nothing for {idle:?} and was stopped; \
+                 what it had already fetched is kept and resumes",
+            ));
         }
 
         let status = child.wait().map_err(|e| e.to_string())?;
@@ -462,6 +454,19 @@ fn parse_indexed(out: &str) -> Option<Indexed> {
             Some(Indexed { files: *files, chunks: *chunks, changed: *changed })
         }
         _ => None,
+    }
+}
+
+/// Hand over each line until the one who writes them is gone. `false` when nothing was
+/// heard for `idle`.
+fn hear(rx: &std::sync::mpsc::Receiver<String>, idle: Duration, on_line: &mut dyn FnMut(&str)) -> bool {
+    use std::sync::mpsc::RecvTimeoutError;
+    loop {
+        match rx.recv_timeout(idle) {
+            Ok(line) => on_line(line.trim()),
+            Err(RecvTimeoutError::Timeout) => return false,
+            Err(RecvTimeoutError::Disconnected) => return true,
+        }
     }
 }
 
@@ -689,34 +694,22 @@ echo '{"file":"model.onnx","got":10,"total":10}'"#,
     /// A slow download is the common case on 479 MB and must not be reaped. What
     /// is bounded is the gap between lines, not the whole run.
     ///
-    /// The delay is in the **callback**, not in the script, and that is what makes
-    /// this deterministic. `thread::sleep` does not care how busy the machine is,
-    /// whereas a `sleep 0.2` in a shell plus a process spawn under seven hundred
-    /// parallel tests does — that version flaked. And it distinguishes the two
-    /// implementations, which a merely-generous bound would not: the total run
-    /// outlasts the bound, so a deadline on the whole thing would fire here.
+    /// The lines are there before it starts, so no busy machine can make a gap of its
+    /// own (#444), and the bound is shorter than what is done with them.
     #[test]
-    #[cfg(unix)]
     fn a_slow_download_is_not_a_stuck_one() {
-        let (s, _dir) = faked("slow", "for i in 1 2 3 4 5; do echo line-$i; done");
-        // Generous enough that spawning `/bin/sh` under the full suite fits inside
-        // the FIRST gap — which is where the previous version of this test flaked,
-        // because that gap includes the spawn and nothing about it is under this
-        // test's control.
-        let bound = Duration::from_secs(3);
-        let started = std::time::Instant::now();
-        let mut seen = 0;
-        s.run_streaming(&["model", "--download"], bound, &mut |_| {
-            seen += 1;
-            std::thread::sleep(Duration::from_millis(800));
-        })
-        .expect("five lines with 800ms of work between them is slow, not stuck");
-        assert_eq!(seen, 5);
-        assert!(
-            started.elapsed() > bound,
-            "the run has to outlast the bound, or this proves nothing: {:?}",
-            started.elapsed(),
-        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        (1..=5).for_each(|i| tx.send(format!("line-{i} ")).unwrap());
+        drop(tx);
+        let mut seen = Vec::new();
+        assert!(hear(&rx, Duration::from_millis(20), &mut |line| {
+            seen.push(line.to_string());
+            std::thread::sleep(Duration::from_millis(30));
+        }));
+        assert_eq!(seen, ["line-1", "line-2", "line-3", "line-4", "line-5"]);
+
+        let (_quiet, rx) = std::sync::mpsc::channel();
+        assert!(!hear(&rx, Duration::from_millis(20), &mut |_| {}), "and one that says nothing is");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! nothing here runs a process, so every rule has a test with no network.
 use crate::tasks::board::{KindId, StepId};
 use crate::tasks::model::{Task, TaskDraft, TaskError, TaskOrigin};
-use crate::tasks::provider::{ProviderCapabilities, TaskPatch, TaskProvider};
+use crate::tasks::provider::{TaskPatch, TaskProvider};
 
 /// Exactly the fields the board reads, and no others.
 ///
@@ -108,12 +108,6 @@ pub struct RepoFacts {
     pub default_branch: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct IssueTotals {
-    pub open: u64,
-    pub closed: u64,
-}
-
 /// The facts call. No `-R`: this is the call that resolves which repository the
 /// workspace folder *is*, so it runs in that folder and lets `gh` answer.
 pub fn repo_facts_argv() -> Vec<String> {
@@ -136,44 +130,6 @@ pub fn parse_repo_facts(json: &str) -> Result<RepoFacts, String> {
             .unwrap_or("")
             .to_string(),
     })
-}
-
-/// Both totals in one point, and only when the open page came back full — a
-/// page shorter than the cap *is* the total, so "showing 12 of 12" needs no
-/// second call. In a repository with fewer than 50 open issues this never runs.
-const TOTALS_QUERY: &str = "query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    open:   issues(states: OPEN)   { totalCount }
-    closed: issues(states: CLOSED) { totalCount }
-  }
-}";
-
-pub fn issue_totals_argv(repo: &str) -> Vec<String> {
-    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
-    vec![
-        "api".into(),
-        "graphql".into(),
-        "-F".into(),
-        format!("owner={owner}"),
-        "-F".into(),
-        format!("name={name}"),
-        "-f".into(),
-        format!("query={TOTALS_QUERY}"),
-    ]
-}
-
-pub fn parse_issue_totals(json: &str) -> Result<IssueTotals, String> {
-    let v: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| format!("gh returned unreadable JSON: {e}"))?;
-    let repo = v
-        .get("data")
-        .and_then(|d| d.get("repository"))
-        .filter(|r| !r.is_null())
-        .ok_or_else(|| "the totals response named no repository".to_string())?;
-    let count = |k: &str| {
-        repo.get(k).and_then(|x| x.get("totalCount")).and_then(|x| x.as_u64()).unwrap_or(0)
-    };
-    Ok(IssueTotals { open: count("open"), closed: count("closed") })
 }
 
 /// Every `gh issue` argv starts here, and every one of them emits `-R`.
@@ -237,29 +193,6 @@ pub fn issue_create_argv(repo: &str, title: &str) -> Vec<String> {
 pub fn issue_edit_argv(repo: &str, number: u64, title: &str) -> Vec<String> {
     let n = number.to_string();
     issue_argv(repo, &["edit", &n, "--title", title, "--body-file", "-"])
-}
-
-/// `issue-42-<slug(title)>`, so it is unambiguous beside `pr-42` in
-/// `git branch`. One `slug`, shared with the pull request path (Step 1 moved it
-/// here): it is verified to strip path separators and to cap at 40 characters.
-pub fn issue_branch(number: u64, title: &str) -> String {
-    format!("issue-{number}-{}", crate::tasks::slug::slug(title))
-}
-
-/// `<parent>/<workspace-name>-issue/<number>-<slug(title)>` — beside the
-/// workspace, never inside it. Same rule and same reason as
-/// `gh_pr::worktree_path`; a `-issue` sibling rather than sharing `-pr`, so the
-/// two kinds are legible on disk.
-pub fn issue_worktree_path(workspace_path: &str, number: u64, title: &str) -> std::path::PathBuf {
-    let ws = std::path::Path::new(workspace_path);
-    let name = ws
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "workspace".to_string());
-    let parent = ws.parent().unwrap_or_else(|| std::path::Path::new("."));
-    parent
-        .join(format!("{name}-issue"))
-        .join(format!("{number}-{}", crate::tasks::slug::slug(title)))
 }
 
 /// All open issues in one page. Named because the frontend prints "showing N of
@@ -334,16 +267,6 @@ impl<'a> GhIssueProvider<'a> {
 }
 
 impl TaskProvider for GhIssueProvider<'_> {
-    fn capabilities(&self) -> ProviderCapabilities {
-        // `statuses` is still read by nothing (`provider.rs:13`); it is filled
-        // in honestly anyway, because Jira is where it starts to matter.
-        ProviderCapabilities {
-            can_create: true,
-            can_resolve: true,
-            statuses: vec!["open".to_string(), "closed".to_string()],
-        }
-    }
-
     fn list(&self, project: &str) -> Result<Vec<Task>, TaskError> {
         self.list_page(project, None)
     }
@@ -699,38 +622,6 @@ mod tests {
     }
 
     #[test]
-    fn the_totals_query_asks_for_both_states_by_owner_and_name() {
-        let argv = issue_totals_argv("followLemmi/cowork-deck");
-        assert_eq!(&argv[0..2], &["api".to_string(), "graphql".to_string()]);
-        // The owner and the name go in as variables, never interpolated into
-        // the query text: a repository name is not ours to escape.
-        assert!(argv.iter().any(|a| a == "owner=followLemmi"));
-        assert!(argv.iter().any(|a| a == "name=cowork-deck"));
-        let q = argv.iter().find(|a| a.starts_with("query=")).expect("the query");
-        assert!(q.contains("totalCount"), "{q}");
-        assert!(q.contains("states: OPEN") && q.contains("states: CLOSED"), "{q}");
-    }
-
-    /// `gh api graphql` wraps the answer in `data`, and the response is what the
-    /// spec measured returning `{main, 46, 58}`.
-    #[test]
-    fn totals_read_both_counts_out_of_the_graphql_envelope() {
-        let json = r#"{"data":{"repository":{
-            "open":{"totalCount":46},"closed":{"totalCount":58}}}}"#;
-        let t = parse_issue_totals(json).unwrap();
-        assert_eq!((t.open, t.closed), (46, 58));
-    }
-
-    /// A GraphQL error comes back as exit 1 with an `errors` array; the runner
-    /// refuses before this is reached, but a response with no repository must
-    /// still be an error rather than "0 open issues", which would read as a
-    /// repository somebody had emptied.
-    #[test]
-    fn a_response_without_a_repository_is_an_error_not_a_zero() {
-        assert!(parse_issue_totals(r#"{"data":{"repository":null}}"#).is_err());
-    }
-
-    #[test]
     fn the_list_call_names_the_repository_the_state_and_the_cap() {
         let argv = issue_list_argv("o/n", "open", 50);
         assert_eq!(&argv[0..2], &["issue".to_string(), "list".to_string()]);
@@ -809,42 +700,6 @@ mod tests {
         assert_eq!(argv[at + 1], "-");
     }
 
-    /// `issue-` prefixed, so it is unambiguous beside `pr-42` in `git branch`,
-    /// and slugged by the same function the PR path uses.
-    #[test]
-    fn the_branch_names_the_issue_and_is_filesystem_safe() {
-        assert_eq!(issue_branch(42, "Sidebar badge sticks"), "issue-42-sidebar-badge-sticks");
-        assert_eq!(issue_branch(1, "../escape"), "issue-1-escape");
-        assert_eq!(issue_branch(1, ""), "issue-1-branch");
-    }
-
-    /// BUG-026 is the record of what nesting costs: `npm test` from the
-    /// repository root globbed suites out of a nested worktree and ran 880 tests
-    /// instead of 183. A `-issue` sibling rather than sharing `-pr`, so the two
-    /// kinds are legible on disk.
-    #[test]
-    fn an_issue_worktree_lands_beside_the_workspace_never_inside_it() {
-        let ws = "/home/u/projects/cowork-deck";
-        let p = issue_worktree_path(ws, 42, "Sidebar badge sticks");
-        assert!(!p.starts_with(ws), "worktree must not nest inside the workspace: {p:?}");
-        assert_eq!(
-            p,
-            std::path::PathBuf::from(
-                "/home/u/projects/cowork-deck-issue/42-sidebar-badge-sticks"
-            ),
-        );
-        // And never collides with the PR path for the same work.
-        // Not compared against `gh_pr::worktree_path` — that lives in the binary
-        // crate and is unreachable from here (Step 1). The `-issue` infix is what
-        // keeps the two apart, and it is asserted above.
-        assert!(p.to_string_lossy().contains("-issue/"));
-    }
-
-    #[test]
-    fn a_workspace_without_a_parent_still_resolves() {
-        assert!(issue_worktree_path("/", 1, "t").to_string_lossy().contains("1-t"));
-    }
-
     use crate::tasks::provider::{TaskPatch, TaskProvider};
     use std::cell::RefCell;
 
@@ -903,8 +758,7 @@ mod tests {
             Box::new(move || { c.set(c.get() + 1); Ok("o/n".to_string()) }),
             Box::new(|_argv: &[String], _stdin: Option<&str>| Ok(ONE_OPEN.to_string())),
         );
-        assert!(p.capabilities().can_create);
-        assert_eq!(calls.get(), 0, "capabilities must not touch the network");
+        assert_eq!(calls.get(), 0, "nothing is asked before it is needed");
         p.list("deck").unwrap();
         p.list("deck").unwrap();
         assert_eq!(calls.get(), 1, "resolved once, then remembered");
@@ -914,12 +768,11 @@ mod tests {
     /// message intact — which is what the frontend maps onto `no-gh` /
     /// `no-account` / `no-repo`.
     #[test]
-    fn a_repository_that_cannot_be_resolved_fails_the_list_not_the_capabilities() {
+    fn a_repository_that_cannot_be_resolved_fails_the_list() {
         let p = GhIssueProvider::new(
             Box::new(|| Err("gh-not-found".to_string())),
             Box::new(|_argv: &[String], _stdin: Option<&str>| Ok("[]".to_string())),
         );
-        assert!(p.capabilities().can_create, "capabilities are static facts");
         let err = p.list("deck").unwrap_err().to_string();
         assert!(err.contains("gh-not-found"), "{err}");
     }
@@ -985,14 +838,6 @@ mod tests {
     fn a_failing_page_fails_the_list() {
         let (p, _) = provider(vec![Ok(ONE_OPEN.into()), Err("HTTP 502".into())]);
         assert!(p.list("deck").is_err());
-    }
-
-    #[test]
-    fn capabilities_offer_create_and_close_and_the_two_steps() {
-        let (p, _) = provider(vec![]);
-        let c = p.capabilities();
-        assert!(c.can_create && c.can_resolve);
-        assert_eq!(c.statuses, vec!["open".to_string(), "closed".to_string()]);
     }
 
     /// Both halves, and the positive one is the half that hangs. `issue_create_
@@ -1276,7 +1121,7 @@ mod tests {
             Box::new(|_argv: &[String], _stdin: Option<&str>| Ok("[]".to_string())),
         );
         let s = filed(p.list("deck").unwrap_err());
-        // The marker `unavailableFrom` (`src/issues.ts:100`) matches lives *inside*
+        // The marker `messageOf` (`src/next/host.ts`) matches lives *inside*
         // the message rather than in the prefix, and it is matched with `includes`,
         // so a changed prefix leaves the three unavailable screens reachable.
         assert!(s.contains("no-account"), "the marker must survive the prefix: {s}");

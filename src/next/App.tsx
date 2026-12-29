@@ -39,7 +39,6 @@ import { FinishedPlans, ListPage } from "./ListPage";
 import { MemoryPage } from "./MemoryPage";
 import { titleOf } from "./memory";
 import { PullsPage } from "./PullsPage";
-import { SessionPage } from "./SessionPage";
 import { Sidebar } from "./Sidebar";
 import { TabStrip } from "./TabStrip";
 import { Aside, Away, useTabs, type Tab } from "./tabs";
@@ -348,7 +347,6 @@ export function App({ deck, looking, wanted, seen }: {
           : here.at === "machines" && looking ? <MachinesPage looking={looking} />
           : current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={canTask} go={go} />
           : current?.kind === "elsewhere" ? <TalkPage key={current.id} deck={deck} session={current} now={now} go={go} />
-          : current ? <SessionPage key={current.id} deck={deck} session={current} go={go} />
           : narrow ? null : <Overview placed={placed} projects={known.workspaces} sessions={sessions} abroad={abroad} machine={known.machine} deck={deck} canChat={canChat} now={now} go={go} />}
   </>;
   const notice = nobody ? (

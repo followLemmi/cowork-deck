@@ -7,6 +7,9 @@ deciders:
 
 # ADR-0012 — One instance per config directory, claimed with a lock in it
 
+> Superseded in part by ADR-0019: the lock is held by the daemon, and any number of windows
+> are its clients. There is no `instance.json` and no asking the other process for focus.
+
 ## Context
 
 Nothing stopped a second app process. Five were found alive on one machine,

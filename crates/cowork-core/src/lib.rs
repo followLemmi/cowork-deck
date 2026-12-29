@@ -6,8 +6,8 @@
 //! that may have no display. So nothing here may depend on Tauri or on
 //! a window system, and the manifest is what enforces that.
 //!
-//! The two command-line helpers a session is given, `cowork_report` and
-//! `cowork_task`, live here too, because a session needs them wherever it runs.
+//! The helper a session is given, `cowork_report`, lives here too, because a session
+//! needs it wherever it runs.
 
 pub mod activity;
 pub mod boot;
@@ -36,16 +36,12 @@ pub mod peer;
 pub mod ports;
 pub mod procs;
 pub mod pty;
-pub mod reachable;
-pub mod resume_ids;
 pub mod run_journal;
 pub mod runs;
 pub mod scheduler;
-pub mod session_cwd;
 pub mod store;
 pub mod sync;
 pub mod tasks;
-pub mod transcripts;
 #[cfg(unix)]
 mod tty;
 pub mod usage;

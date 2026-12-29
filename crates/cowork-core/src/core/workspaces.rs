@@ -25,17 +25,10 @@ impl Core {
         // workspace talking as the old account. The map holds a handful of entries,
         // so clearing all of it costs nothing and precision buys nothing.
         self.gh_tokens().clear();
-        // The resolved environment is the same binding one step further on: a
-        // workspace that now points at another account would otherwise keep handing
-        // new sessions the old account's token. This is the invalidation point the
-        // fork-time resolution never had.
-        self.session_envs().clear();
-        // A re-pointed folder is a different repository, and a re-sourced tracker is
-        // a different count. Both caches are keyed by workspace, so both would
-        // otherwise keep answering for the workspace this one used to be.
+        // A re-pointed folder is a different repository. These are keyed by workspace,
+        // so they would otherwise keep answering for the one this used to be.
         self.gh_repos().clear();
         self.gh_accounts().clear();
-        self.issue_open_counts().clear();
         let store = self.store();
         // Seeded the same way the tracker reads them, so a version 1 config's
         // cards are not forgotten by the very save that bumps it to version 2.
@@ -49,16 +42,9 @@ impl Core {
     }
 
     pub fn remove_workspace(&self, id: &str) -> Result<Vec<Workspace>, String> {
-        let (left, dir) = {
-            let store = self.store();
-            (store.delete_workspace(id).map_err(|e| e.to_string())?, store.dir.clone())
-        };
-        // Deletion is an event, and this is the moment it happens. Sync cannot work
-        // it out later by comparing the repository against the store: a record that
-        // arrived in a pull and has not been merged yet is indistinguishable from
-        // one deleted here, and guessing wrong deletes another machine's workspace.
-        // Its memory is deliberately left where it is.
-        crate::sync::publish::forget_workspace(&dir, id);
+        let store = self.store();
+        let left = store.delete_workspace(id).map_err(|e| e.to_string())?;
+        crate::sync::projection::forget_workspace(&store.dir, id);
         Ok(left)
     }
 
@@ -72,11 +58,9 @@ impl Core {
     }
 
     pub fn remove_skill(&self, id: &str) -> Result<Vec<Skill>, String> {
-        let (left, dir) = {
-            let store = self.store();
-            (store.delete_skill(id).map_err(|e| e.to_string())?, store.dir.clone())
-        };
-        crate::sync::publish::forget_scenario(&dir, id);
+        let store = self.store();
+        let left = store.delete_skill(id).map_err(|e| e.to_string())?;
+        crate::sync::projection::forget_scenario(&store.dir, id);
         Ok(left)
     }
 
@@ -85,14 +69,6 @@ impl Core {
     }
 
     pub fn save_ui_state(&self, ui: &UiStatePatch) -> Result<(), String> {
-        // Applied to the live flag as well as written to the file, and in that order
-        // of importance: the registry holds this `Arc` and the providers read it on
-        // every fetch, so a person turning the reported source off has it off before
-        // the next poll rather than after the next launch.
-        if let Some(on) = ui.usage_reported {
-            self.usage_reported.store(on, std::sync::atomic::Ordering::Relaxed);
-            self.usage.invalidate("claude");
-        }
         self.store().save_ui_state(ui).map_err(|e| e.to_string())
     }
 }
@@ -100,8 +76,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use crate::core::tests::bare;
-    use crate::model::{UiStatePatch, Workspace};
-    use std::sync::atomic::Ordering;
+    use crate::model::Workspace;
 
     fn ws(id: &str, path: &str) -> Workspace {
         Workspace {
@@ -135,19 +110,7 @@ mod tests {
     fn saving_a_workspace_forgets_what_was_cached_about_it() {
         let (core, _, _dir) = bare();
         core.gh_tokens().insert(("github.com".into(), "me".into()), "t".into());
-        core.issue_open_counts().insert("a".into(), 3);
         core.save_workspace(ws("a", "/tmp/elsewhere")).unwrap();
         assert!(core.gh_tokens().is_empty());
-        assert!(core.issue_open_counts().is_empty());
-    }
-
-    #[test]
-    fn turning_the_reported_usage_off_reaches_the_live_flag() {
-        let (core, _, _dir) = bare();
-        core.save_ui_state(&UiStatePatch { usage_reported: Some(false), ..Default::default() }).unwrap();
-        assert!(!core.usage_reported.load(Ordering::Relaxed));
-        assert!(!core.ui_state().usage_reported);
-        core.save_ui_state(&UiStatePatch { usage_reported: Some(true), ..Default::default() }).unwrap();
-        assert!(core.usage_reported.load(Ordering::Relaxed));
     }
 }

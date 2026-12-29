@@ -1,7 +1,7 @@
-use crate::tasks::board::{self, BoardConfig};
+use crate::tasks::board::BoardConfig;
 use crate::tasks::frontmatter::{one_line, parse_card, render_card, set_step, slugify};
 use crate::tasks::model::{Task, TaskDraft, TaskError};
-use crate::tasks::provider::{ProviderCapabilities, TaskPatch, TaskProvider};
+use crate::tasks::provider::{TaskPatch, TaskProvider};
 use std::path::{Path, PathBuf};
 
 /// How much of a root a provider may bring into existence.
@@ -21,9 +21,6 @@ pub enum RootCreation {
     /// levels. `core::tracker::append_layout` decides the base together with the
     /// root, so the base is always an ancestor of the root it guards.
     InsideExisting { base: PathBuf },
-    /// Create nothing. `cowork_task` is handed an already-resolved
-    /// `COWORK_TASKS_DIR` and must not invent folders from a stale env var.
-    Never,
 }
 
 impl RootCreation {
@@ -47,7 +44,6 @@ impl RootCreation {
             // layout adds. A missing base is a typo, an unmounted volume, a
             // deleted directory.
             RootCreation::InsideExisting { base } => base.is_dir(),
-            RootCreation::Never => false,
         }
     }
 }
@@ -56,36 +52,22 @@ pub struct FsTaskProvider {
     root: PathBuf,
     creation: RootCreation,
     board: BoardConfig,
-    board_error: Option<String>,
 }
 
 impl FsTaskProvider {
-    /// Reads the configuration beside the cards, creating the default when there
-    /// is none. Once, at construction: `list` runs on every board tick and every
-    /// sidebar count, and re-reading the file per call would put a filesystem
-    /// round trip in front of each of them.
-    pub fn new(root: PathBuf, creation: RootCreation) -> Self {
-        // A root that does not exist yet is not a configuration problem: the
-        // provider is constructed before `ensure_root` runs, so loading here
-        // would try to write the default into a missing directory and report a
-        // failure the person can do nothing about. The default applies until the
-        // root exists, and the next construction writes the file.
-        if !root.is_dir() {
-            return Self { root, creation, board: BoardConfig::default_config(), board_error: None };
-        }
-        let loaded = board::load_or_create(&root);
-        Self { root, creation, board: loaded.config, board_error: loaded.error }
-    }
-
     /// For tests and for callers that already hold a configuration. Touches no
     /// file, so a test does not need a `board.json` on disk to describe a
     /// workflow.
     pub fn with_board(root: PathBuf, creation: RootCreation, board: BoardConfig) -> Self {
-        Self { root, creation, board, board_error: None }
+        Self { root, creation, board }
     }
 
-    pub fn board(&self) -> &BoardConfig { &self.board }
-    pub fn board_error(&self) -> Option<&str> { self.board_error.as_deref() }
+    /// With the board that is beside the cards, for a test that has no other.
+    #[cfg(test)]
+    pub fn new(root: PathBuf, creation: RootCreation) -> Self {
+        let board = crate::tasks::board::load_or_create(&root);
+        Self::with_board(root, creation, board)
+    }
 
     fn ensure_root(&self) -> Result<(), TaskError> {
         if self.root.is_dir() {
@@ -168,14 +150,6 @@ impl FsTaskProvider {
 }
 
 impl TaskProvider for FsTaskProvider {
-    fn capabilities(&self) -> ProviderCapabilities {
-        ProviderCapabilities {
-            can_create: true,
-            can_resolve: true,
-            statuses: self.board.step_ids(),
-        }
-    }
-
     fn list(&self, project: &str) -> Result<Vec<Task>, TaskError> {
         let mut cards = self.scan()?;
         // A damaged card is kept whatever its `project` says: it may be damaged
@@ -337,7 +311,7 @@ mod tests {
     }
 
     fn provider(dir: &std::path::Path) -> FsTaskProvider {
-        FsTaskProvider::new(dir.to_path_buf(), RootCreation::Never)
+        FsTaskProvider::new(dir.to_path_buf(), RootCreation::Always)
     }
 
     // The steps `provider()` above ends up with: its tempdir has no board.json,
@@ -491,58 +465,15 @@ mod tests {
     }
 
     #[test]
-    // Does not test atomicity itself: observing the intermediate state (the temp
-    // file exists, the target does not yet) needs injected failure, and there is
-    // none here. What is actually covered is that temp+rename leaves no litter
-    // behind a successful write, and that even a surviving `.tmp` file is never
-    // read as a card. The second one is structural: the scan requires a `.md`
-    // extension, so the watcher cannot see a half-written card in principle —
-    // not thanks to this test.
-    fn write_leaves_no_temp_litter_and_temp_files_are_not_cards() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = provider(dir.path());
-        p.create(draft("Atomic", "deck")).unwrap();
-
-        // `board.json` is expected beside the cards — the provider's constructor
-        // wrote it — so the question this asks is about everything *else*.
-        let names: Vec<String> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| n != board::BOARD_FILE)
-            .collect();
-        assert_eq!(names.len(), 1, "temp file must be gone after rename: {names:?}");
-        assert!(names[0].ends_with(".md"));
-
-        // Even if a temp file survives a crash, it never becomes a card.
-        std::fs::write(dir.path().join(".01TMP.tmp"), "---\nid: 01TMP\n---\n").unwrap();
-        assert_eq!(p.list("deck").unwrap().len(), 1);
-    }
-
-    #[test]
     fn missing_root_reports_the_path_instead_of_creating_it() {
         let dir = tempfile::tempdir().unwrap();
         let absent = dir.path().join("no-such-thing");
-        let p = FsTaskProvider::new(absent.clone(), RootCreation::Never);
+        let p = FsTaskProvider::new(absent.join("deck"), RootCreation::InsideExisting { base: absent.clone() });
         match p.list("deck") {
             Err(TaskError::RootMissing(path)) => assert!(path.contains("no-such-thing")),
             other => panic!("expected RootMissing, got {other:?}"),
         }
         assert!(!absent.exists(), "an arbitrary user path must never be created silently");
-    }
-
-    #[test]
-    fn a_provider_built_on_a_missing_root_reports_no_configuration_error() {
-        // `provider_for` constructs the provider before `ensure_root` runs, so
-        // on a brand-new external root there is nowhere yet to write the
-        // default `board.json`. That absence must not surface as an error the
-        // person can do nothing about — the default configuration applies
-        // until the root exists, and the next construction writes the file.
-        let dir = tempfile::tempdir().unwrap();
-        let absent = dir.path().join("not-here-yet");
-        let p = FsTaskProvider::new(absent, RootCreation::Never);
-        assert_eq!(p.board_error(), None);
-        assert_eq!(p.board().step_ids(), vec!["open", "done"]);
     }
 
     #[test]
@@ -624,17 +555,6 @@ The body, unchanged.\n";
     }
 
     #[test]
-    fn capabilities_report_the_configured_steps_in_board_order() {
-        let dir = tempfile::tempdir().unwrap();
-        let cfg = crate::tasks::board::parse(
-            r#"{"steps":[{"id":"a","label":"A"},{"id":"b","label":"B"},{"id":"z","label":"Z","terminal":true}],
-                "kinds":[{"id":"k","label":"K"}]}"#,
-        ).unwrap();
-        let p = FsTaskProvider::with_board(dir.path().to_path_buf(), RootCreation::Always, cfg);
-        assert_eq!(p.capabilities().statuses, vec!["a", "b", "z"]);
-    }
-
-    #[test]
     fn a_provider_built_without_a_configuration_reads_the_one_beside_the_cards() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -642,17 +562,7 @@ The body, unchanged.\n";
             r#"{"steps":[{"id":"only","label":"Only","terminal":true}],"kinds":[{"id":"k","label":"K"}]}"#,
         ).unwrap();
         let p = FsTaskProvider::new(dir.path().to_path_buf(), RootCreation::Always);
-        assert_eq!(p.board().step_ids(), vec!["only"]);
-        assert_eq!(p.board_error(), None);
-    }
-
-    #[test]
-    fn capabilities_allow_everything_for_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let caps = provider(dir.path()).capabilities();
-        assert!(caps.can_create);
-        assert!(caps.can_resolve);
-        assert_eq!(caps.statuses, BoardConfig::default_config().step_ids());
+        assert_eq!(p.board.step_ids(), vec!["only"]);
     }
 
     fn three_step_provider(dir: &std::path::Path) -> FsTaskProvider {
@@ -895,5 +805,34 @@ The body, unchanged.\n";
         let after = p.update(&card.id, TaskPatch { title: None, kind: None,
             status: Some(StepId("todo".into())), body: None, reason: None }).unwrap();
         assert_eq!(after.status.as_str(), "todo");
+    }
+
+    #[test]
+    // Does not test atomicity itself: observing the intermediate state (the temp
+    // file exists, the target does not yet) needs injected failure, and there is
+    // none here. What is actually covered is that temp+rename leaves no litter
+    // behind a successful write, and that even a surviving `.tmp` file is never
+    // read as a card. The second one is structural: the scan requires a `.md`
+    // extension, so the watcher cannot see a half-written card in principle —
+    // not thanks to this test.
+    fn write_leaves_no_temp_litter_and_temp_files_are_not_cards() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = provider(dir.path());
+        p.create(draft("Atomic", "deck")).unwrap();
+
+        // `board.json` is expected beside the cards — the provider's constructor
+        // wrote it — so the question this asks is about everything *else*.
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n != crate::tasks::board::BOARD_FILE)
+            .collect();
+        assert_eq!(names.len(), 1, "temp file must be gone after rename: {names:?}");
+        assert!(names[0].ends_with(".md"));
+
+        // Even if a temp file survives a crash, it never becomes a card.
+        std::fs::write(dir.path().join(".01TMP.tmp"), "---\nid: 01TMP\n---\n").unwrap();
+        assert_eq!(p.list("deck").unwrap().len(), 1);
     }
 }

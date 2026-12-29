@@ -35,13 +35,13 @@ says so where it is not.
 ### By hand
 
 It is not in the release bundles yet, so it is built from a checkout. It finds its helpers beside
-itself, so the four go in one directory.
+itself, so the three go in one directory.
 
 ```bash
 cargo build --release --manifest-path src-tauri/Cargo.toml -p cowork-core
 cargo build --release --manifest-path crates/cowork-memory/Cargo.toml
 mkdir -p ~/.local/lib/cowork-deck
-install -m 0755 src-tauri/target/release/{cowork-deckd,cowork_report,cowork_task} \
+install -m 0755 src-tauri/target/release/{cowork-deckd,cowork_report} \
   crates/cowork-memory/target/release/cowork_memory ~/.local/lib/cowork-deck/
 ```
 

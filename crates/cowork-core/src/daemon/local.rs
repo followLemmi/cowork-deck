@@ -28,7 +28,7 @@ use tokio::net::UnixStream;
 
 /// What the daemon is called, and what it needs beside it.
 pub const PROGRAM: &str = "cowork-deckd";
-pub const HELPERS: [&str; 3] = ["cowork_report", "cowork_task", "cowork_memory"];
+pub const HELPERS: [&str; 2] = ["cowork_report", "cowork_memory"];
 
 /// How long a daemon may take to answer after it was started.
 const START: Duration = Duration::from_secs(20);
@@ -59,8 +59,6 @@ pub enum Failed {
     InUse,
     /// It could not be put in place or started, or it stopped at once.
     DidNotStart(String),
-    /// Another machine's, which could not be reached.
-    Unreachable(String),
 }
 
 impl std::fmt::Display for Failed {
@@ -69,7 +67,6 @@ impl std::fmt::Display for Failed {
             Failed::Refused(why) => why.fmt(f),
             Failed::InUse => f.write_str("Another cowork-deck is using this configuration. Close it and try again."),
             Failed::DidNotStart(why) => write!(f, "The background service did not start: {why}"),
-            Failed::Unreachable(why) => write!(f, "The machine could not be reached: {why}"),
         }
     }
 }

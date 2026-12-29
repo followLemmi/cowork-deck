@@ -450,10 +450,8 @@ mod tests {
         assert!(!written.contains("sk-"), "{written}");
         assert!(written.contains("secret-tool lookup service llm"));
 
-        let ignore = crate::sync::manifest::gitignore();
-        let travels = ignore.lines().filter_map(|l| l.strip_prefix('!')).any(|p| p.contains("profiles"));
-        assert!(!travels, "the profiles are this machine's own:\n{ignore}");
-        assert!(ignore.lines().any(|l| l == "*"), "and the sync ignores what it does not name");
+        let name = path(dir.path()).file_name().unwrap().to_str().unwrap().to_string();
+        assert_eq!(crate::sync::cloud::files::kind(&name), None, "the profiles are this machine's own");
     }
 
     #[test]

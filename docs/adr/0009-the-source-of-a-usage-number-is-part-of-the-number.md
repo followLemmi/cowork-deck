@@ -9,6 +9,9 @@ deciders:
 
 # ADR-0009 — The source of a usage number is part of the number
 
+> Superseded in part by ADR-0021: with no terminals to watch, nothing is *observed* any more.
+> The rung stays in the type.
+
 > Numbered 0009, not 0003. The issue that commissioned this record (#307) called
 > it ADR-0003; that number was taken by *Memory is a ported indexer in a sidecar*
 > before this epic was written. It was then drafted as 0007, and 0007 and 0008

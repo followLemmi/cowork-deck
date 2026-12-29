@@ -180,13 +180,6 @@ pub fn set_step(text: &str, step: &StepId, resolved_ts: Option<&str>) -> Option<
     set_fields(text, &[("status", step.as_str()), ("resolved", resolved_ts.unwrap_or(""))])
 }
 
-/// Repoint a card at a renamed project. Needed because `list` filters cards by
-/// the workspace name, so cards moved by a rename would arrive at the new root
-/// and still read as another project's.
-pub fn set_project(text: &str, new_project: &str) -> Option<String> {
-    set_fields(text, &[("project", new_project)])
-}
-
 /// Set each `key: value` in an existing frontmatter block, replacing the line
 /// where the key is already present and appending it where it is not. Keys are
 /// appended in the order given. Every other line, and the body, is left
@@ -519,37 +512,6 @@ Repro: three workspaces, Cmd+2.\n";
     #[test]
     fn set_step_returns_none_without_frontmatter() {
         assert!(set_step("just text\n", &done(), Some("ts")).is_none());
-    }
-
-    #[test]
-    fn set_project_replaces_an_existing_line() {
-        let text = "---\nid: 01K1\ntitle: t\nproject: old-name\nstatus: open\n---\nbody\n";
-        let out = set_project(text, "new-name").expect("has frontmatter");
-        assert!(out.contains("project: new-name"), "{out}");
-        assert!(!out.contains("old-name"), "the old value must be gone: {out}");
-        assert!(out.contains("title: t"), "other keys must survive: {out}");
-    }
-
-    #[test]
-    fn set_project_inserts_the_line_when_missing() {
-        let text = "---\nid: 01K1\nstatus: open\n---\nbody\n";
-        let out = set_project(text, "deck").expect("has frontmatter");
-        assert!(out.contains("project: deck"), "{out}");
-        assert!(out.contains("status: open"), "{out}");
-    }
-
-    #[test]
-    fn set_project_preserves_an_unknown_key_and_crlf() {
-        let text = "---\r\nid: 01K1\r\nproject: old\r\ntags: [inbox]\r\n---\r\nbody\r\n";
-        let out = set_project(text, "deck").expect("has frontmatter");
-        assert!(out.contains("tags: [inbox]"), "a vault key must survive: {out}");
-        assert!(out.contains("project: deck\r\n"), "CRLF must be reused: {out}");
-        assert!(!out.contains("project: deck\n\r"), "no mixed endings: {out}");
-    }
-
-    #[test]
-    fn set_project_returns_none_without_frontmatter() {
-        assert!(set_project("just text\n", "deck").is_none());
     }
 
     #[test]

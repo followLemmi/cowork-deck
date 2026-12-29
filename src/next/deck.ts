@@ -19,7 +19,7 @@ import type { Board, Cards, JiraChange, JiraComment, JiraMove, JiraPerson, JiraR
 import type { Chosen, Given, IssueType, JiraField } from "./jira-fields";
 import type { Choice, Saved, Sieve } from "./jira-filter";
 import type { Reach } from "./github";
-import type { Exit, Far, Folder, Github, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Placed, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, TalkOne, Task, Tracker, Usage, Workspace } from "./model";
+import type { Exit, Far, Folder, Github, Heavy, Info, Issue, JiraAccount, JiraProject, Known, Limits, Listed, MachineState, Profile, ReadProfiles, ReadRules, Recipe, Reported, Rules, RuntimeUsage, Standing, TalkOne, Task, Tracker, Usage, Workspace } from "./model";
 
 export type Link =
   | { at: "connecting" }
@@ -413,10 +413,9 @@ export class Deck {
       throw why;
     });
     try {
-      const [workspaces, { sessions }, placed, chats, talks, far, tasks, heavy, machine, pools] = await Promise.all([
+      const [workspaces, { sessions }, chats, talks, far, tasks, heavy, machine, pools] = await Promise.all([
         host.call<Workspace[]>("list_workspaces"),
         host.call<{ sessions: Info[] }>("list_sessions"),
-        host.call<Placed[]>("load_layout"),
         unlessOld<Listed[]>("list_conversations"),
         unlessOld<TalkOne[]>("list_talks"),
         unlessOld<Far>("list_far"),
@@ -426,16 +425,7 @@ export class Deck {
         unlessOld<Pool[]>("list_pools"),
       ]);
       if (round !== this.round) return;
-      this.set({ known: { workspaces, sessions, placed, titles: this.state.known?.titles ?? {}, chats, talks, far, tasks, heavy, machine, pools }, problem: null });
-
-      // After the rest, because this reads a whole transcript for each.
-      const sessionIds = sessions.filter((s) => s.kind === "agent").map((s) => s.session);
-      if (sessionIds.length === 0) return;
-      const read = await host.call<Record<string, { title: string | null }>>("session_snapshots", { sessionIds });
-      const { known } = this.state;
-      if (round !== this.round || !known) return;
-      const titles = Object.fromEntries(Object.entries(read).map(([id, s]) => [id, s.title]));
-      this.set({ known: { ...known, titles } });
+      this.set({ known: { workspaces, sessions, chats, talks, far, tasks, heavy, machine, pools }, problem: null });
     } catch (why) {
       // A connection that closed says so itself, and that is being dealt with.
       if (round === this.round && this.state.link.at === "open") this.set({ problem: messageOf(why) });

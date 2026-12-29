@@ -13,7 +13,7 @@
 //!
 //! Serialising the model directly would be less code and exactly wrong: a field
 //! added to `Workspace` later would travel by default, which is the same failure
-//! the ignore file is written inside out to avoid (`manifest`).
+//! a list of what may travel exists to avoid.
 //!
 //! Every `project_*` below destructures its input exhaustively — no `..` — so a
 //! new field on the model does not compile until somebody decides whether it
@@ -27,40 +27,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- paths
+// ---------------------------------------------------------------- records
 
-/// `{workspace_id}/workspace.json` — beside the memory it describes, not above
-/// it. The sidecar reads the first path segment as a scope, so a `workspaces/`
-/// prefix would collapse every workspace into one (ADR-0004); and the walk
-/// indexes only `.md`, so this file is invisible to it.
-pub fn workspace_path(root: &Path, id: &str) -> PathBuf {
-    root.join(id).join("workspace.json")
+/// Take the record of a deleted workspace away, so that the deletion travels. What
+/// was remembered in the workspace stays.
+pub fn forget_workspace(root: &Path, id: &str) {
+    let _ = std::fs::remove_file(root.join(id).join("workspace.json"));
 }
 
-pub fn scenario_path(root: &Path, id: &str) -> PathBuf {
-    root.join("scenarios").join(format!("{id}.json"))
-}
-
-/// The journal is append-only, so each machine gets its own file. Two machines
-/// appending to one would conflict on every single sync.
-pub fn runs_shard(root: &Path, machine_id: &str) -> PathBuf {
-    root.join("runs").join(machine_id).join("runs.jsonl")
-}
-
-/// The label beside the shard it names.
-///
-/// This is the answer to the question `machine.rs` deliberately left open: with
-/// the label local-only, the repository could not say which shard was the
-/// laptop, and a history screen reduced to "another machine" is no use to
-/// someone with three.
-///
-/// It does mean the host's name reaches the repository. That is a small
-/// disclosure into a private, single-owner store that already holds the person's
-/// session history — and it does *not* undo the reason the id is random. That
-/// reason is stability: a machine gets renamed, and an id derived from the
-/// hostname would split its journal in two at the moment it happened.
-pub fn machine_label_path(root: &Path, machine_id: &str) -> PathBuf {
-    root.join("runs").join(machine_id).join("machine.json")
+/// The same of a scenario.
+pub fn forget_scenario(root: &Path, id: &str) {
+    let _ = std::fs::remove_file(root.join("scenarios").join(format!("{id}.json")));
 }
 
 // ---------------------------------------------------------------- workspaces
@@ -663,31 +640,5 @@ mod tests {
         let back = merge_skill(&elsewhere, Some(&here));
         assert_eq!(back.workspace_id.as_deref(), Some("ws-2"));
         assert!(!back.pinned_by_migration);
-    }
-
-    #[test]
-    fn two_machines_write_different_files() {
-        let root = Path::new("/tmp/root");
-        assert_ne!(runs_shard(root, "m-1"), runs_shard(root, "m-2"));
-        assert_eq!(workspace_path(root, "ws-1"), root.join("ws-1/workspace.json"));
-        assert_eq!(scenario_path(root, "sk-1"), root.join("scenarios/sk-1.json"));
-    }
-
-    #[test]
-    fn the_journal_is_read_across_every_shard() {
-        let root = std::env::temp_dir().join(format!("cd-shards-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        for (m, lines) in [("m-1", "a\nb\n"), ("m-2", "c\n")] {
-            let p = runs_shard(&root, m);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, lines).unwrap();
-        }
-        // A shard directory with no journal yet, and a blank line in one.
-        std::fs::create_dir_all(root.join("runs/m-3")).unwrap();
-
-        assert_eq!(read_run_shards(&root), vec!["a", "b", "c"]);
-        assert!(read_run_shards(Path::new("/nonexistent")).is_empty());
-
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }

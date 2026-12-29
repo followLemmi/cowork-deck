@@ -514,46 +514,6 @@ pub fn in_scope(r: &RunRecord, workspace_id: Option<&str>, skill_id: Option<&str
     ws && skill_id.is_none_or(|want| want == r.skill_id)
 }
 
-/// The final assistant message of a transcript, sanitised for display.
-///
-/// Scanned **backwards**: the last assistant turn is at the end, and a
-/// transcript can run to megabytes. Tolerant of everything a file read while
-/// another process is writing to it contains — non-JSON lines, a truncated last
-/// line, a content block of an unexpected shape.
-///
-/// Text blocks of one message are joined with a blank line, which is how they
-/// were meant to read; a message with no text block at all (a turn that only
-/// called tools) is not the final *message* anyone means, so the walk continues.
-pub fn last_assistant_text(content: &str) -> Option<String> {
-    for line in content.lines().rev() {
-        // Cheap prefilter: most lines of a transcript are not assistant turns,
-        // and parsing every one of them backwards would read the whole file.
-        if !line.contains("\"assistant\"") {
-            continue;
-        }
-        let v: serde_json::Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        if v["message"]["role"] != "assistant" {
-            continue;
-        }
-        let Some(blocks) = v["message"]["content"].as_array() else { continue };
-        let text = blocks
-            .iter()
-            .filter(|b| b["type"] == "text")
-            .filter_map(|b| b["text"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if !text.is_empty() {
-            return Some(text);
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -903,47 +863,5 @@ mod tests {
         let all = fold_events(&journal(&[ev]));
         assert_eq!(scoped(all.clone(), Some("w1"), None).len(), 1);
         assert_eq!(scoped(all, Some("w2"), None).len(), 1);
-    }
-
-    #[test]
-    fn the_last_assistant_message_is_read_off_the_tail() {
-        let content = [
-            r#"{"type":"user","message":{"role":"user","content":"hi"}}"#,
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"first"}]}}"#,
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"last"}]}}"#,
-        ]
-        .join("\n");
-        assert_eq!(last_assistant_text(&content).as_deref(), Some("last"));
-    }
-
-    /// A turn that only called a tool is not the final *message* anybody means,
-    /// so the walk goes past it to the last one that actually said something.
-    #[test]
-    fn a_tool_only_turn_is_not_the_result() {
-        let content = [
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"the answer"}]}}"#,
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash"}]}}"#,
-        ]
-        .join("\n");
-        assert_eq!(last_assistant_text(&content).as_deref(), Some("the answer"));
-    }
-
-    #[test]
-    fn several_text_blocks_of_one_turn_read_as_one_message() {
-        let content = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"a"},{"type":"text","text":"b"}]}}"#;
-        assert_eq!(last_assistant_text(content).as_deref(), Some("a\n\nb"));
-    }
-
-    /// A transcript being appended to while this reads it, and one with nothing
-    /// in it. Neither is an error, and neither may produce `Some("")` — an
-    /// empty result and an unreadable one are different facts.
-    #[test]
-    fn a_damaged_or_silent_transcript_yields_no_result_rather_than_an_empty_one() {
-        assert_eq!(last_assistant_text(""), None);
-        assert_eq!(last_assistant_text("not json at all"), None);
-        let half = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tex"#;
-        assert_eq!(last_assistant_text(half), None);
-        let blank = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"   "}]}}"#;
-        assert_eq!(last_assistant_text(blank), None);
     }
 }

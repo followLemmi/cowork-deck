@@ -4,7 +4,7 @@ import type { Heard, Host } from "../../src/next/host";
 import type { Info } from "../../src/next/model";
 
 const session = (state: Info["state"]): Info => ({
-  session: "s1", kind: "agent", cwd: "/work", workspaceId: null, scheduledSkillId: null, startedMs: 1, state, exit: null,
+  session: "s1", kind: "shell", cwd: "/work", workspaceId: null, startedMs: 1, state, exit: null,
 });
 
 /** A daemon whose answers the test holds back when it wants to. */
@@ -27,7 +27,7 @@ function daemon() {
       it.calls.push(method);
       const answer = {
         list_workspaces: [], list_sessions: { you: "c", sessions: [session(it.state)] },
-        load_layout: [], list_conversations: [], list_tasks: [], session_snapshots: { s1: { title: "A title" } },
+        list_conversations: [], list_tasks: [],
       }[method];
       await it.before[method]?.();
       return answer as T;
@@ -53,7 +53,6 @@ describe("Deck", () => {
     await deck.connect();
     expect(deck.read().link).toEqual({ at: "open", core: { version: "1", outdated: false } });
     expect(state(deck)).toBe("working");
-    expect(deck.read().known?.titles).toEqual({ s1: "A title" });
   });
 
   it("does not end up with an answer that is older than an event", async () => {

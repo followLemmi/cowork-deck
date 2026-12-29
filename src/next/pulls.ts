@@ -76,7 +76,7 @@ export class Pulls {
         now = { pulls: await this.host.call<OpenPull[]>("pr_list", { workspaceId: id }), problem: null };
       } catch (why) {
         // What was there is still the best there is.
-        now = { pulls: this.state[id]?.pulls ?? null, problem: sayWhy(messageOf(why)) };
+        now = { pulls: this.state[id]?.pulls ?? null, problem: messageOf(why) };
       }
       this.state = { ...this.state, [id]: now };
       this.watchers.forEach((tell) => tell());
@@ -107,12 +107,6 @@ export class Pulls {
     this.watchers.forEach((tell) => tell());
     void this.refresh();
   }
-}
-
-function sayWhy(why: string): string {
-  if (why.includes("no-account")) return "gh is not signed in where this project is from. Run gh auth login in a terminal.";
-  if (why.includes("gh-not-found")) return "GitHub is reached with its own tool, gh, which is not on this machine.";
-  return why;
 }
 
 /** Why it cannot be merged as it is, or `null`. */
