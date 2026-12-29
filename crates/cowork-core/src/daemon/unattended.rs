@@ -119,7 +119,7 @@ impl Daemon {
     pub fn automations(&self) -> Vec<Automation> {
         let now = chrono::Local::now().naive_local();
         let mut last: HashMap<String, RunRecord> = HashMap::new();
-        for run in self.core.list_runs(None, None) {
+        for run in self.core.list_runs(None, None).unwrap_or_default() {
             last.entry(run.skill_id.clone()).or_insert(run);
         }
         self.core.skills().into_iter().map(|skill| Automation {

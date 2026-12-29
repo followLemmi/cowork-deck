@@ -70,9 +70,9 @@ impl Core {
         &self,
         workspace_id: Option<String>,
         skill_id: Option<String>,
-    ) -> Vec<crate::runs::RunRecord> {
-        let runs = { self.store().runs() };
-        crate::runs::scoped(runs, workspace_id.as_deref(), skill_id.as_deref())
+    ) -> Result<Vec<crate::runs::RunRecord>, String> {
+        let runs = self.store().try_runs().map_err(|e| format!("the record of runs could not be read: {e}"))?;
+        Ok(crate::runs::scoped(runs, workspace_id.as_deref(), skill_id.as_deref()))
     }
 
     /// Erase one scenario's history, within the workspace scope the screen was

@@ -5,10 +5,9 @@ use crate::gh;
 use crate::hub::{self, Hub};
 use crate::model::WorkspaceGithub;
 
-/// Cap on one page of pull requests. Named rather than inlined because the
-/// frontend prints "showing N of M" against it: a silently truncated list reads
-/// as a complete one.
-pub const PR_PAGE_LIMIT: usize = 50;
+/// How many open pull requests are asked for. `MANY` in `src/next/pulls.ts` is the same,
+/// and a list as long as that is said to be perhaps not all there is.
+pub const PR_PAGE_LIMIT: usize = 200;
 
 /// `-R` rather than letting `gh` resolve the repository from `cwd`: this feature
 /// creates worktrees whose `origin` is related to but not identical with the
