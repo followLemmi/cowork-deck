@@ -9,5 +9,11 @@
 .first .machines section + section { margin-top: 24px; }
 .first .machines .list .button { height: 40px; padding: 0 16px; border-radius: 14px; }
 .first .machines input { height: 50px; border-radius: 16px; }
-/* iOS leaves the status bar's height out of the page's own, at the bottom (`leftOut` in Phone.tsx). */
+/* On the home screen of an iPhone the status bar's height is left out of the page's own, at the
+   bottom (`leftOut` in Phone.tsx). What is drawn there is cut off at the end of the document, so
+   that has to be as long as the screen, and is long only while it is not fixed. */
 body::before { bottom: calc(-1 * env(safe-area-inset-top)); }
+@media (display-mode: standalone) {
+  html, html:has(.phone) { position: static; height: auto; min-height: calc(100% + env(safe-area-inset-top)); }
+  #root { height: 100dvh; }
+}
