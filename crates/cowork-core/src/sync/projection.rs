@@ -103,8 +103,7 @@ pub enum WireTracker {
 ///
 /// `path` is this machine's disk. `ssh_key` is a path to a private key, and a
 /// path to a key on a machine that does not have it is worse than nothing: it
-/// makes `GIT_SSH_COMMAND` name a file that is not there. `previous_location`
-/// records where cards used to be *here*, which is meaningless anywhere else.
+/// makes `GIT_SSH_COMMAND` name a file that is not there.
 ///
 /// `repo` is the one field that is half local and half not: the cached answer
 /// records the folder it was read in, which is this machine's disk, and the URL
@@ -127,7 +126,7 @@ pub fn project_workspace(ws: &Workspace) -> WireWorkspace {
 
     let (mut wire_tracker, mut tracker_repo, mut needs_path) = (Vec::new(), None, false);
     if let Some(t) = tracker {
-        let TrackerConfig { tracker, previous_location: _local_history, version: _local_format } = t;
+        let TrackerConfig { tracker, version: _local_format } = t;
         let all = match tracker {
             Tracked::None => &[][..],
             Tracked::One(t) => std::slice::from_ref(t),
@@ -201,14 +200,12 @@ pub fn merge_workspace(wire: &WireWorkspace, local: Option<&Workspace>) -> Works
         (None, Tracked::None) => None,
         (None, _) => Some(TrackerConfig {
             tracker: arrived,
-            previous_location: None,
             version: crate::model::TRACKER_CONFIG_VERSION,
         }),
-        // Keep this machine's `previous_location` and format version: both
-        // describe cards on this disk, and the arriving record never saw them.
+        // The format version is of the cards on this disk, which the arriving record
+        // never saw.
         (Some(l), _) => Some(TrackerConfig {
             tracker: arrived,
-            previous_location: l.previous_location.clone(),
             version: l.version,
         }),
     };
@@ -368,7 +365,7 @@ pub fn read_run_shards(root: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{PreviousLocation, SchedulePreset};
+    use crate::model::SchedulePreset;
 
     fn ws() -> Workspace {
         Workspace {
@@ -388,11 +385,6 @@ mod tests {
                     TrackerProvider::GitHub { repo: None },
                     TrackerProvider::Fs { root: TrackerRoot::Project },
                 ]),
-                previous_location: Some(PreviousLocation {
-                    root: "/Users/someone/old".into(),
-                    project: "cowork-deck".into(),
-                    was_project_root: true,
-                }),
                 version: 3,
             }),
             repo: Some(crate::model::WorkspaceRepo {
@@ -426,7 +418,6 @@ mod tests {
         for leak in [
             "/Users/someone/code/cowork-deck",
             "/Users/someone/.ssh/id_ed25519",
-            "/Users/someone/old",
         ] {
             assert!(!json.contains(leak), "{leak} reached the wire format: {json}");
         }
@@ -448,7 +439,6 @@ mod tests {
         assert_eq!(a.ssh_key, b.ssh_key, "the local key path is kept, not carried");
         let t = back.tracker.unwrap();
         assert!(matches!(t.tracker, Tracked::Several(ref all) if all.len() == 2));
-        assert!(t.previous_location.is_some(), "local card history survives a pull");
     }
 
     #[test]
@@ -456,7 +446,6 @@ mod tests {
         let arrived = merge_workspace(&project_workspace(&ws()), None);
         assert!(arrived.path.is_empty(), "there is no local path to invent");
         assert!(arrived.github.unwrap().ssh_key.is_none(), "nor a local key");
-        assert!(arrived.tracker.unwrap().previous_location.is_none());
         assert!(arrived.repo.is_none(), "nor an answer about a folder that is not here");
     }
 
