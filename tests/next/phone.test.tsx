@@ -136,6 +136,16 @@ it("comes back from an agent to the session that started it", async () => {
   expect(away()).toBe(true);
 });
 
+it("says of an agent only which model it is, where there is little room", async () => {
+  await open();
+  await tab("More");
+  await line("Agents");
+  const by = [...page.querySelectorAll(".agents .by")].map((e) => e.textContent!);
+  expect(by.some((t) => t.includes("Sonnet"))).toBe(true);
+  expect(by.filter((t) => t.includes("Sonnet") && t.includes("Claude Code"))).toEqual([]);
+  expect([...page.querySelectorAll(".agents .step")].filter((e) => /:\s*$/.test(e.textContent!))).toEqual([]);
+});
+
 it("closes what a page has opened over itself before the page", async () => {
   await open("jira");
   await tab("More");

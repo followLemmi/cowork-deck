@@ -113,7 +113,7 @@ export function stepOf({ status, agent: { step, away, machine }, sub }: Node): s
   if (sub) return sub.now;
   if (!step) return null;
   const what = [step.tool && toolName(step.tool), step.about].filter(Boolean).join(" · ");
-  if (status === "needsYou") return step.tool === "AskUserQuestion" ? "Has a question for you" : `Asks you: ${what}`;
+  if (status === "needsYou") return step.tool === "AskUserQuestion" ? "Has a question for you" : what ? `Asks you: ${what}` : null;
   if (status !== "working") return null;
   if (step.activity === "sessions") return DOING.sessions;
   if (!what && step.activity === "waiting") return "Waiting for room on its machine";
