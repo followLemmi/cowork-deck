@@ -5,8 +5,11 @@ import type { Host } from "./host";
 import { messageOf } from "./host";
 import type { Status } from "./model";
 
+export interface Clock { hour: number; minute: number }
+
 /** `SchedulePreset` in the core. A weekday is 0 for Sunday. */
 export type Rule =
+  | { kind: "often"; minutes: number; from?: Clock; to?: Clock }
   | { kind: "hourly"; minute: number }
   | { kind: "daily"; hour: number; minute: number }
   | { kind: "weekly"; weekday: number; hour: number; minute: number };
@@ -66,6 +69,11 @@ export function timeIn(text: string): { hour: number; minute: number } | null {
 }
 
 export function sayRule(r: Rule): string {
+  if (r.kind === "often") {
+    const [from, to] = [r.from, r.to].map((c) => c && clock(c.hour, c.minute));
+    const hours = from && to ? `, from ${from} to ${to}` : from ? `, from ${from} on` : to ? `, until ${to}` : "";
+    return `${r.minutes === 1 ? "Every minute" : `Every ${r.minutes} minutes`}${hours}`;
+  }
   if (r.kind === "hourly") return r.minute ? `Every hour at ${r.minute} past` : "Every hour, on the hour";
   const at = clock(r.hour, r.minute);
   return r.kind === "daily" ? `Every day at ${at}` : `Every ${DAYS[r.weekday] ?? "week"} at ${at}`;
@@ -97,6 +105,7 @@ export function long(ms: number): string {
 const WHY: Record<string, string> = {
   missed: "the machine was off, and more than twelve hours had passed",
   "skipped-overlap": "the run before it was still going",
+  low: "little was left of the model's limits",
   "no-workspace": "its project is not on the list any more",
   "no-local-path": "its project has no folder on this machine",
   "not-scheduled": "its schedule had just been switched off",
@@ -104,7 +113,7 @@ const WHY: Record<string, string> = {
   "failed-to-start": "its session did not start",
 };
 
-export const skipped = (r: Run) => r.status === "failed-to-launch" && (r.reason === "missed" || r.reason === "skipped-overlap");
+export const skipped = (r: Run) => r.status === "failed-to-launch" && ["missed", "skipped-overlap", "low"].includes(r.reason ?? "");
 
 /** "3 h late", for one that ran but not on time. */
 export const lateBy = (r: Run) => (r.due && r.status !== "failed-to-launch" ? `${long(r.startedAt - r.due)} late` : null);

@@ -58,6 +58,11 @@ impl Conversations {
         self.shared.runtime_for(workspace_id).ok().map(|r| r.id())
     }
 
+    /// Whether too little is left of the model's limits to begin anything unasked.
+    pub fn low(&self) -> bool {
+        self.shared.budget.hold(chrono::Utc::now().timestamp_millis()).is_some()
+    }
+
     /// Whether one of its runs is at work or waits for an answer.
     pub fn at_run(&self, automation: &str) -> bool {
         self.runs_of(automation).iter().any(|c| !c.settled())

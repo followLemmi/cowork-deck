@@ -435,12 +435,28 @@ pub struct Skill {
     pub pinned_by_migration: bool,
 }
 
+/// A time of the day.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Clock {
+    pub hour: u32,
+    pub minute: u32,
+}
+
 /// How often a scheduled scenario fires. Presets only — no cron expressions
 /// (see the design spec). Weekday is 0=Sunday..6=Saturday, matching both
 /// `chrono::Weekday::num_days_from_sunday` and JS `Date.getDay()`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SchedulePreset {
+    /// So many minutes apart, counted from the beginning of the hours it is for: `from` to
+    /// `to` with both ends, over midnight where `to` is the earlier. Without them, all day.
+    Often {
+        minutes: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Clock>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<Clock>,
+    },
     Hourly { minute: u32 },
     Daily { hour: u32, minute: u32 },
     Weekly { weekday: u32, hour: u32, minute: u32 },

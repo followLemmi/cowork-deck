@@ -648,7 +648,7 @@ export function skillForm(
     // saves gets 24 claude runs a day.
     kind.value = "daily";
     const ip = initial?.schedule?.preset;
-    if (ip) {
+    if (ip && ip.kind !== "often") {
       kind.value = ip.kind;
       if (ip.kind === "hourly") minute.value = String(ip.minute);
       else if (ip.kind === "daily") { hour.value = String(ip.hour); minute.value = String(ip.minute); }

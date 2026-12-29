@@ -31,6 +31,7 @@ export interface Workspace {
  *  has none, which is an answer rather than a gap. */
 export interface WorkspaceRepo { url?: string | null; from: string }
 export type SchedulePreset =
+  | { kind: "often"; minutes: number; from?: { hour: number; minute: number } | null; to?: { hour: number; minute: number } | null }
   | { kind: "hourly"; minute: number }
   | { kind: "daily"; hour: number; minute: number }
   | { kind: "weekly"; weekday: number; hour: number; minute: number };
