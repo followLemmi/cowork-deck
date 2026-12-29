@@ -18,6 +18,7 @@ import { going, type Checked, type Issue, type Pull, type Session, type Standing
 import { issueName } from "./New";
 import { below, STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { QuoteThis } from "./Quote";
 import { PoolLine, PoolWork } from "./Pool";
 import { Acts, OnPhone } from "./Phone";
 import { SessionName } from "./SessionName";
@@ -224,6 +225,14 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   // Whoever reads further up is left there.
   useLayoutEffect(() => { if (atEnd.current && page.current) toEnd(); }, [items, head, changes, large]);
 
+  const feed = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  const writeOn = () => {
+    const area = dock.current?.querySelector("textarea");
+    area?.focus();
+    area?.setSelectionRange(area.value.length, area.value.length);
+    area?.scrollTo?.(0, area.scrollHeight);
+  };
   const send = (text: string, files: string[] = []) => {
     atEnd.current = true;
     say(null);
@@ -299,7 +308,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
       ) : large && pool ? (
         <div className="page scroll whole-work">{phone && <Button className="back" onClick={() => enlarge(false)}>Conversation</Button>}<PoolWork deck={deck} session={s} pool={pool} /></div>
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
-        <div className="feed" role="log" aria-busy={head?.busy}>
+        <div className="feed" ref={feed} role="log" aria-busy={head?.busy}>
           <Within value={s.id}><OpenCode value={canTask ? openNamed : null}><Blocks items={items} cwd={s.cwd} /></OpenCode></Within>
           {head && <Doing head={head} />}
           {task?.checked && task.round?.phase !== "checking" && <Checks checked={task.checked} />}
@@ -316,10 +325,11 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           {task?.doneMs && !s.agent && !working && <NoteLine deck={deck} session={s.id} now={task.doneMs} />}
           {problem && <p className="failure" role="alert"><Mark status="failed" label={false} />{problem}</p>}
         </div>
-        <div className="dock">
+        <QuoteThis feed={feed} id={chat.session} write={writeOn} />
+        <div className="dock" ref={dock}>
           {behind && <Button look="edged" className="latest" onClick={toEnd}>To the latest</Button>}
           {pool && !showing && <PoolLine pool={pool} open={() => (room ? setBeside(true) : enlarge(true))} />}
-          <Composer key={draft} id={chat.session} send={send} stop={(working && !head.stopping) || others.length > 0 ? stop : undefined}
+          <Composer key={draft} id={chat.session} commands={{ session: chat.session }} send={send} stop={(working && !head.stopping) || others.length > 0 ? stop : undefined}
             placeholder={!head?.busy ? "Reply" : phone ? "Next message" : "Write the next message. It waits for the agent"}>
             {stopping && others.length > 0 && <StopWhich others={others} stop={chat.stop} close={() => askStop(false)} />}
             {head && <Waiting chat={chat} head={head} edit={(text, files) => { addToDraft(chat.session, text, false, files); setDraft((n) => n + 1); }} />}
