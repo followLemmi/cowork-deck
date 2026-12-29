@@ -179,6 +179,9 @@ it("says how many agents are at work on the machine, and changes what they may t
   expect(section().querySelector("h3")?.textContent).toBe("This machineTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room");
   expect(section().textContent).toContain("at most 75% of memory");
   await click("Change the limits");
+  // How many tasks is the machine's to say, until the person does.
+  expect(section().textContent).not.toContain("Tasks at work at once");
+  await act(async () => section().querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
   const tasks = section().querySelector<HTMLInputElement>('input[type="number"]')!;
   type(tasks, "5");
   await click("Save");

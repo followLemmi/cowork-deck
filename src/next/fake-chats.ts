@@ -362,7 +362,7 @@ const said = (): Letter[] => ([
   ["t1", "Take euros on the build server", BUSY, "Take payments in euros everywhere", "The endpoint is up. The load test starts once the certificate is renewed, which needs a person."],
 ] as const).map(([from, fromTitle, to, toTitle, text], i) => ({ id: `s${i}`, root: BUSY, from, fromTitle, to, toTitle, text, atMs: Date.now() - (20 - i * 7) * MIN }));
 
-export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false, elsewhere = false, pooled = false) {
+export function fakeChats(tell: (event: string, data: unknown) => void, empty: boolean, server = false, busy = false, left = false, elsewhere = false, pooled = false, spent = false) {
   const all = new Map<string, Fake>();
   const tasks = new Map<string, Task & { standing: Standing }>();
   const recipes = new Map<string, Recipe>();
@@ -387,9 +387,10 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
   const goals = new Map<string, Goal>();
   const GB = 1024 ** 3;
   const machine: MachineState = {
-    limits: { changing: 3, reading: 4, memory: 75, containerMemory: 4, containerCpus: 2, treeDepth: 2, treeAgents: 4, treeTokens: 2, treeMessages: 20 },
+    limits: { byMachine: true, changing: 3, reading: 4, memory: 75, containerMemory: 4, containerCpus: 2, treeDepth: 2, treeAgents: 4, treeTokens: 2, treeMessages: 20 },
     atWork: empty ? { changing: 0, reading: 0, waiting: 0 } : { changing: 3, reading: 1, waiting: 1 },
     ceiling: true, memoryTotal: 32 * GB, memoryLeft: 19 * GB,
+    strained: false, hold: spent ? { out: true, until: Date.now() + 95 * MIN } : null,
   };
   const addGoal = (title: string, workspaceId: string, chat: string | null, ids: string[], summary: string | null = null): Goal => {
     const goal = { id: `goal${goals.size}`, title, workspaceId, chat, createdMs: Date.now(), tasks: ids, summary };
@@ -642,7 +643,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     talked.push({ id: `l${talked.length}`, root: POOL, from, fromTitle: name(from), to, toTitle: name(to), text, atMs: Date.now() });
   };
   if (pooled) letter("p2", POOL, "The address is read in two places. I make it one.");
-  const poolAs = (pool: Pool): Pool => ({ ...pool, tasks: pool.tasks.map((t) => (t.session ? { ...t, state: all.get(t.session)?.head.state } : t)) });
+  const poolAs = (pool: Pool): Pool => ({
+    ...pool,
+    tasks: pool.tasks.map((t) => {
+      const state = t.session ? all.get(t.session)?.head.state : undefined;
+      return { ...t, state, until: machine.hold && (t.stage === "ready" || (t.stage === "started" && state !== "waitingInput")) ? machine.hold.until : undefined };
+    }),
+  });
   const poolMethods: typeof methods = !pooled ? {} : {
     list_pools: () => [...pools.values()].map(poolAs),
     begin_session({ workspaceId, text, files }) {

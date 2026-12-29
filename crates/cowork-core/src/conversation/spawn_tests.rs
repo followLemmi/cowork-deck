@@ -37,6 +37,10 @@ while read -r line; do
       case "$line" in
         *"You review the changes"*) say "nothing is wrong"; over ;;
         *"touch the board"*) tool=$(cat "$dir/tool"); input=$(cat "$dir/input"); gate t "$tool" "$input" ;;
+        *"use it up"*|*"for money"*)
+          [[ "$line" == *money* ]] && how='"status":"allowed","isUsingOverage":true' || how='"status":"rejected"'
+          out '{"type":"rate_limit_event","rate_limit_info":{'"$how"',"resetsAt":'"$(cat "$dir/resets")"',"rateLimitType":"five_hour"}}'
+          [[ "$line" == *money* ]] || out '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your limit"}' ;;
         *plan*) [[ "$line" == *wait* ]] && wait=1 || wait=; input=$(cat "$dir/plan"); tool=mcp__cowork__start_sessions; gate p "$tool" "$input" ;;
         *hang*) ;;
         *tell*) input=$(cat "$dir/message"); tool=mcp__cowork__send_message; gate s "$tool" "$input" ;;

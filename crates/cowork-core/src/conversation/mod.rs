@@ -27,6 +27,7 @@
 
 pub mod agents;
 mod browse;
+mod budget;
 mod chat;
 mod claude;
 mod codex;
@@ -134,6 +135,7 @@ struct Shared {
     queues: crate::work::queues::Queues,
     /// Held while it is decided which of the queues goes on.
     advancing: Mutex<()>,
+    budget: budget::Budget,
     /// Which model does what in a session with a pool.
     roles: crate::work::roles::Roles,
     /// The same for deleting the working copies of tasks that are over.
@@ -256,6 +258,8 @@ struct State {
     /// It works on a task, or for a session with a pool, and has stopped since anybody looked: another agent's work
     /// may be brought into the task's branch now.
     rested: bool,
+    /// What it uses from here on would cost money, or it gets nothing: until then.
+    limited: Option<i64>,
     /// As last told to clients and to the disk.
     said: Option<Head>,
     saved: Option<Meta>,
@@ -329,6 +333,7 @@ impl Conversations {
             heavy: heavy::Queue::default(),
             limits: machine::Settings::open(dir.join("limits.json")),
             roles: crate::work::roles::Roles::open(dir.join("roles.json")),
+            budget: budget::Budget::open(dir.join("budget.json")),
             places: machine::Places::default(),
             trees: tree::Trees::open(dir.join("trees.json")),
             far: far::Far::open(dir.join("far.json")),
@@ -423,6 +428,8 @@ impl Conversations {
         let memory = machine::memory();
         machine::Machine {
             at_work: self.shared.places.counted(),
+            strained: machine::strained(),
+            hold: self.shared.budget.hold(chrono::Utc::now().timestamp_millis()),
             ceiling: machine::ceiling(),
             memory_total: memory.map(|m| m.0),
             memory_left: memory.map(|m| m.1),
@@ -544,6 +551,7 @@ impl Conversations {
             session,
             title,
             named: false,
+            until: None,
             role,
             workspace_id,
             cwd,
@@ -689,9 +697,13 @@ impl Conversations {
     }
 }
 
+/// How long after the limits were to renew what waited for them goes on, in milliseconds.
+const RENEWING: i64 = if cfg!(test) { 0 } else { 20_000 };
+
 /// End what does not stop and what is not used, for as long as there is anybody to
 /// do it for.
 fn tend(all: Weak<Conversations>) {
+    let mut beats = 0u64;
     loop {
         std::thread::sleep(Duration::from_secs(1));
         let Some(all) = all.upgrade() else { return };
@@ -709,7 +721,8 @@ fn tend(all: Weak<Conversations>) {
             (all.shared.listed)();
         }
         let limits = all.shared.limits.get();
-        for session in all.shared.places.admit(&limits, machine::short()) {
+        let strained = machine::strained();
+        for session in all.shared.places.admit(&limits, strained) {
             match all.get(&session) {
                 Ok(c) => c.with(|st| c.admitted(st)),
                 Err(_) => all.shared.places.leave(&session),
@@ -729,6 +742,11 @@ fn tend(all: Weak<Conversations>) {
         for task in rested {
             let all = all.clone();
             std::thread::spawn(move || all.bring_in(&task));
+        }
+        // What waited for the machine or for the limits, now and then.
+        beats += 1;
+        if beats.is_multiple_of(5) && !strained {
+            all.advance_pools();
         }
     }
 }
@@ -879,6 +897,7 @@ impl State {
             review: self.meta.review,
             automation: self.meta.automation.clone(),
             unread: self.meta.queue.iter().filter(|q| q.from.is_some()).map(|q| q.id.clone()).collect(),
+            until: self.meta.until,
             gone_on: None,
         }
     }
@@ -950,6 +969,7 @@ impl Conversation {
                 allowed: HashSet::new(),
                 removed: false,
                 rested: false,
+                limited: None,
                 said: None,
             }),
         })
@@ -1166,6 +1186,10 @@ impl Conversation {
     pub fn stop(self: &Arc<Self>) {
         self.with(|st| {
             st.meta.held = !st.meta.queue.is_empty();
+            if st.meta.until.take().is_some() {
+                st.rested = st.meta.work.is_some() || st.meta.role.is_some();
+                self.log(st).push(None, Body::Note { text: "Stopped.".into() });
+            }
             if st.turn {
                 self.interrupt(st);
             } else if st.shown() == SessionState::Working {
@@ -1238,6 +1262,7 @@ impl Conversation {
                 (self.shared.listed)();
             }
         }
+        (st.meta.until, st.limited) = (None, None);
         st.turn = true;
         st.since.get_or_insert_with(Instant::now);
         st.going_on = None;
@@ -1249,7 +1274,7 @@ impl Conversation {
         st.owed = Some(name);
         st.meta.unheard = told;
         let limits = self.shared.limits.get();
-        if !self.shared.places.take(&st.meta.session, st.kind(), &limits, machine::short()) {
+        if !self.shared.places.take(&st.meta.session, st.kind(), &limits, machine::strained()) {
             st.activity = Some(Activity::Waiting);
             st.waiting = Some(message);
             return;
@@ -1403,7 +1428,13 @@ impl Conversation {
         st.activity = None;
         st.asks.clear();
         st.idle = Instant::now();
-        if stopped {
+        let limited = st.limited.take().filter(|_| error.is_some() || stopped);
+        if let Some(until) = limited {
+            self.log(st).cut_off(!stopped);
+            let at = budget::clock(until);
+            self.log(st).push(None, Body::Note { text: format!("The limits of {} are used up until {at}. It goes on by itself then.", self.runtime.name()) });
+            (st.meta.state, st.meta.until, st.rested) = (SessionState::Idle, Some(until), false);
+        } else if stopped {
             // With everything it set off, which is what stopping is asked for.
             if self.log(st).subagent_running() {
                 self.end_child(st);
@@ -1432,7 +1463,7 @@ impl Conversation {
     }
 
     fn next(self: &Arc<Self>, st: &mut State) {
-        if !st.turn && !st.meta.held && !st.meta.queue.is_empty() && self.shared.open_for_work().is_ok() {
+        if !st.turn && !st.meta.held && st.meta.until.is_none() && !st.meta.queue.is_empty() && self.shared.open_for_work().is_ok() {
             let next = st.meta.queue.remove(0);
             self.take_up(st, next);
         }
@@ -1460,6 +1491,16 @@ impl Conversation {
         let passing = link.passing(m);
         if let Some(model) = link.model(m) {
             st.meta.model = Some(model);
+        }
+        if let Some(said) = link.limits(m) {
+            if self.shared.budget.note(&said, chrono::Utc::now().timestamp_millis()) {
+                (self.shared.listed)();
+            }
+            st.limited = said.until;
+            // It would go on for money. Where it gets nothing it says so itself.
+            if said.until.is_some() && m["rate_limit_info"]["status"] != "rejected" && st.turn {
+                return self.interrupt(st);
+            }
         }
         match link.spent() {
             Some(Spent::More(tokens)) => st.meta.spent += tokens,
@@ -1664,6 +1705,12 @@ impl Conversation {
         let late = |since: Instant, limit| now.saturating_duration_since(since) > limit;
         self.go_on();
         let mut st = lock(&self.state);
+        let ms = chrono::Utc::now().timestamp_millis();
+        // A little later, so that they have.
+        if st.meta.until.is_some_and(|until| ms > until + RENEWING) && !st.turn && self.may_work(&st).is_ok() {
+            self.begin(&mut st, "The limits have renewed. Go on with what you were at.".into(), Body::Note { text: "The limits have renewed.".into() });
+            self.settle(&mut st, true);
+        }
         if st.stopping.is_some_and(|since| late(since, STOPPING)) {
             self.end_child(&mut st);
             self.over(&mut st, true, None);

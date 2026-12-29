@@ -107,6 +107,8 @@ export interface Listed {
   review?: boolean;
   /** The automation it is a run of, by its id. */
   automation?: string | null;
+  /** It goes on by itself then, when the model's limits renew. */
+  until?: number;
   /** It went on in another conversation, and nothing was said in it since. */
   goneOn?: { session: string; machine: string | null };
 }
@@ -544,6 +546,9 @@ export interface RuntimeUsage {
 
 /** `machine::Limits` in the core. */
 export interface Limits {
+  /** As many tasks at once as the machine can take, and `changing` says how many that
+   *  is. An older daemon knows only the person's own number. */
+  byMachine?: boolean;
   /** Agents at work at once that change code (tasks), and that only read (chats). */
   changing: number;
   reading: number;
@@ -567,6 +572,10 @@ export interface MachineState {
   atWork: { changing: number; reading: number; waiting: number };
   /** The agents run in a slice that holds them to their share of memory. */
   ceiling: boolean;
+  /** It has so much to do that nothing new begins. An older daemon does not say. */
+  strained?: boolean;
+  /** Little of the model's limits is left, or nothing (`out`), so nothing new begins until then. */
+  hold?: { out: boolean; until: number } | null;
   memoryTotal: number | null;
   memoryLeft: number | null;
 }
@@ -611,7 +620,7 @@ export function sessionsOf(known: Known): Session[] {
     const task = tasks.get(c.task ?? "") ?? null;
     const agent = c.agent ?? null;
     // What its pull request waits for is the first agent's to see to.
-    const turn = statusOf({ state: c.state, exit: null });
+    const turn = c.until ? "planned" : statusOf({ state: c.state, exit: null });
     const pool = pools.get(c.session);
     const status = pool ? sessionStatus(pool, turn) : !agent ? taskStatus(task, turn) : task?.doneMs && turn !== "working" && turn !== "needsYou" ? "done" : turn;
     return {

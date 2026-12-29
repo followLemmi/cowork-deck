@@ -55,6 +55,10 @@ pub struct Meta {
     /// It reviews the changes of the task its parent works on.
     #[serde(default)]
     pub review: bool,
+    /// The model's limits cut it off, and it goes on by itself when they renew, at this
+    /// time in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
     /// What it does in a session with a pool, which its model goes by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<crate::work::roles::Role>,
