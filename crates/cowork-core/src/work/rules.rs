@@ -37,6 +37,11 @@ pub const RUNTIMES: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Co
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Rules {
+    /// Its agents work by themselves, and ask only about what is grave
+    /// (`conversation::trust`). What is below about pushing and the like is then not read.
+    pub trusted: bool,
+    /// What is merged goes to real users by itself, so merging is asked about.
+    pub merging_releases: bool,
     pub push: Say,
     pub pull_request: Say,
     pub merge: Say,
@@ -59,6 +64,8 @@ pub struct Rules {
 impl Default for Rules {
     fn default() -> Rules {
         Rules {
+            trusted: false,
+            merging_releases: false,
             push: Say::Ask,
             pull_request: Say::Ask,
             merge: Say::Ask,
@@ -106,6 +113,8 @@ impl Rules {
         stricter(&mut self.database, other.database);
         stricter(&mut self.containers, other.containers);
         self.browser &= other.browser;
+        self.trusted &= other.trusted;
+        self.merging_releases |= other.merging_releases;
         self
     }
 
