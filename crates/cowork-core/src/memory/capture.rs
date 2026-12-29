@@ -62,28 +62,43 @@
 //!   measured at **11 894 input tokens** for a two-turn transcript, against
 //!   **756** with this flag. Deterministic, and the same 756 twice.
 //!
-//! What that did *not* settle is the total. Three live calls against
-//! `claude-haiku-4-5-20251001`, one prompt:
-//!
-//! | tools | in | out | usd |
-//! |---|---|---|---|
-//! | default | 11 894 | 1 390 | 0.0096 |
-//! | none, `--effort low` | 756 | 4 405 | 0.0242 |
-//! | none | 756 | 4 704 | 0.0257 |
-//!
-//! The output is mostly thinking — the shortest visible note came from the run
-//! with the *fewest* output tokens — and it varies by more than three thousand
-//! tokens between identical requests. So the input figure is evidence and the
-//! total is not: at one sample each, the thinking variance swamps whatever the
-//! flags did. `--tools ""` is kept on the input evidence alone. `--effort` was
-//! tried and dropped, because it showed no effect and a flag nobody can justify
-//! is a flag that should not be there. Sampling this properly is #379.
+//! - `--effort low`, on the numbers in the next section.
 //! - `--no-session-persistence` keeps the call out of `~/.claude/projects`, so
 //!   it never becomes a transcript the deck might later read, count or resume.
 //! - a scratch working directory, because `--restricted` ignores project
 //!   *settings* and a `CLAUDE.md` is loaded by directory. Running in the
 //!   person's repository would put their project instructions into a request
 //!   that has nothing to do with their project.
+//!
+//! # What one costs
+//!
+//! Measured on 29 December 2026 against
+//! `claude-haiku-5-5`, with this module's own prompt, at three sizes of session and
+//! 11 or 12 calls in each row (#379). Every request was made unique, so none was
+//! served from a cache. Lowest, median and highest:
+//!
+//! | session | flags | in | out | US cents |
+//! |---|---|---|---|---|
+//! | two turns | none | 1 303 | 492 / 712 / 873 | 0.07 / 0.08 / 0.10 |
+//! | two turns | `--effort low` | 1 304 | 329 / 387 / 596 | 0.06 / 0.07 / 0.08 |
+//! | 7 000 characters | none | 4 102 | 1 968 / 2 399 / 3 643 | 0.23 / 0.25 / 0.31 |
+//! | 7 000 characters | `--effort low` | 4 103 | 1 147 / 1 768 / 2 316 | 0.19 / 0.22 / 0.25 |
+//! | [`DIGEST_CHARS`], cut | none | 11 738 | 1 879 / 2 734 / 4 156 | 0.45 / 0.49 / 0.56 |
+//! | [`DIGEST_CHARS`], cut | `--effort low` | 11 739 | 1 209 / 1 624 / 2 524 | 0.42 / 0.44 / 0.48 |
+//!
+//! So the longest session there is costs about half a cent, and the budget is what
+//! holds it there. Three things follow:
+//!
+//! - **Thinking is no longer most of the bill.** `MAX_THINKING_TOKENS=0` was measured
+//!   beside the two and could not be told from no flag at all at any size: what is
+//!   paid for now is the note itself. It is not set.
+//! - **`--effort low` is.** It writes a tenth less, a quarter faster, and the notes
+//!   read the same. An earlier model showed no such effect, which is why it had been
+//!   dropped once.
+//! - **`haiku` stays.** There is nothing left to save by choosing another model.
+//!
+//! The sizes are of one project's sessions, in Russian and in English. A language that
+//! takes more tokens for a character costs more.
 
 use super::corpus::{Corpus, DiaryEntry, Note, Section};
 use super::queue::WrapupJob;
@@ -369,8 +384,39 @@ pub fn parse_summary(reply: &str) -> Result<Summary, String> {
     if end <= start {
         return Err("the reply held no JSON object".to_string());
     }
-    serde_json::from_str::<Summary>(&body[start..=end])
+    let body = &body[start..=end];
+    serde_json::from_str::<Summary>(body)
+        .or_else(|e| serde_json::from_str(&unescaped_between(body)).map_err(|_| e))
         .map_err(|e| format!("the reply was not the shape asked for ({e})"))
+}
+
+/// The same JSON with a line break written as `\n` *between* its strings made a real one.
+///
+/// Three replies in a hundred came back so in the measurement of #379: the model escapes
+/// the layout as though it were inside a string, and an otherwise whole summary was paid
+/// for twice. Inside a string nothing is touched.
+fn unescaped_between(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    let mut inside = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                inside = !inside;
+                out.push(c);
+            }
+            '\\' if inside => {
+                out.push(c);
+                out.extend(chars.next());
+            }
+            '\\' if matches!(chars.peek(), Some('n' | 'r' | 't')) => {
+                chars.next();
+                out.push(' ');
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// A summary that is safe to write, or the reason it is not.
@@ -425,7 +471,10 @@ fn args_with(model: &str, system: &str) -> Vec<String> {
         // of that. See the module header for what this did and did not settle.
         "--tools",
         "",
-
+        // A tenth less written and a quarter faster, for notes that read the same.
+        // Measured: see the module header.
+        "--effort",
+        "low",
         // Never lands in ~/.claude/projects, so it cannot become a transcript
         // the deck later reads, counts or resumes.
         "--no-session-persistence",
@@ -691,6 +740,7 @@ mod tests {
         // The empty string is the CLI's own spelling of "no tools", and it is
         // where most of the cost of a capture was.
         assert_eq!(at("--tools").as_deref(), Some(""));
+        assert_eq!(at("--effort").as_deref(), Some("low"));
     }
 
     // ----- the envelope -----
@@ -1090,6 +1140,17 @@ mod tests {
         assert!(body.contains("## TL;DR"), "{body}");
         assert!(body.starts_with("---\n"), "{body}");
         assert!(out.cost.is_some(), "the envelope should have carried a usage figure");
+    }
+
+    #[test]
+    fn a_line_break_escaped_between_the_strings_does_not_cost_a_second_call() {
+        let s = parse_summary(
+            r#"{"topic":"t","tldr":"one\ntwo \"three\"", "facts": [\n"a — b — c",\n  "d"\n]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.facts, ["a — b — c", "d"]);
+        assert_eq!(s.tldr, "one\ntwo \"three\"", "what is inside a string is left alone");
+        assert!(parse_summary(r#"{"tldr": oops}"#).is_err());
     }
 
     #[test]
