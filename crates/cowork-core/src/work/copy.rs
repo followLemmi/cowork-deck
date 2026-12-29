@@ -303,6 +303,14 @@ pub(super) fn main_branch(repo: &Path) -> Option<(String, String)> {
     Some((remote, branch))
 }
 
+/// The branch a copy is on now, read without git, since it is asked for often. `None`
+/// if there is no copy, or it is on none.
+pub fn branch_now(copy: &Copy) -> Option<String> {
+    let link = std::fs::read_to_string(Path::new(&copy.path).join(".git")).ok()?;
+    let head = std::fs::read_to_string(Path::new(link.trim().strip_prefix("gitdir: ")?).join("HEAD")).ok()?;
+    head.trim().strip_prefix("ref: refs/heads/").map(String::from)
+}
+
 /// What a copy holds.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct Standing {

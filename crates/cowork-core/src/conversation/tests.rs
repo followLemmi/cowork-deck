@@ -186,6 +186,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         folders: Mutex::default(),
         queues: crate::work::queues::Queues::open(dir.join("queues.json")),
         advancing: Mutex::new(()),
+        tidying: Mutex::new(()),
         moving: Mutex::new(()),
         heavy: super::heavy::Queue::default(),
         limits: super::machine::Settings::open(dir.join("limits.json")),

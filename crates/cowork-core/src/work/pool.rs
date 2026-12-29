@@ -94,6 +94,9 @@ pub struct Question {
     /// It is dear to change later, so nothing is merged before the answer.
     #[serde(default)]
     pub dear: bool,
+    /// The deck asks this itself: whether the task's working copy may be deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy: bool,
     pub asked_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<Closed>,
@@ -128,6 +131,9 @@ pub struct New {
     #[serde(default)]
     pub own: bool,
 }
+
+/// The answer that has the deck delete a task's working copy.
+pub const DELETE_COPY: &str = "Delete it";
 
 /// A question as an agent puts it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -208,9 +214,25 @@ impl Pool {
         let n = self.questions.last().map_or(1, |q| q.n + 1);
         self.questions.push(Question {
             n, task: asked.task, from: from.into(), text: asked.text, options: asked.options, chose: some(asked.chose),
-            why: some(asked.why), dear: asked.dear, asked_ms: now(), closed: None,
+            why: some(asked.why), dear: asked.dear, copy: false, asked_ms: now(), closed: None,
         });
         Ok(n)
+    }
+
+    /// Ask, once, whether the working copy of a task that is over may be deleted with what
+    /// is saved nowhere else.
+    pub fn ask_of_copy(&mut self, n: u32, from: &str, files: usize) -> Result<bool, String> {
+        if self.questions.iter().any(|q| q.copy && q.task == Some(n)) {
+            return Ok(false);
+        }
+        let over = if self.task(n)?.stage == Stage::Dropped { "is not wanted any more" } else { "is done" };
+        let files = if files == 1 { "a change that is".to_string() } else { format!("{files} changes that are") };
+        let asked = self.ask(from, Asked {
+            task: Some(n), text: format!("This task {over}, and its working copy has {files} saved nowhere else. Delete the copy?"),
+            options: vec![DELETE_COPY.into()], chose: Some("It is kept".into()), why: None, dear: false,
+        })?;
+        self.questions.iter_mut().filter(|q| q.n == asked).for_each(|q| q.copy = true);
+        Ok(true)
     }
 
     /// Close a question, once. `None` for the answer is the person's yes to what the
