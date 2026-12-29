@@ -3,6 +3,7 @@
  *
  *  What is opened are the same pages as on a desk. A session is swiped to the next one
  *  in the order the lists had when it was opened, so that nothing moves under a finger. */
+import { atWork } from "./ChatPage";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
 import type { Place } from "./App";
 import { askedOf, Asks, From, QuestionCard, ReportsOf, endedOf, type Placed } from "./Pool";
@@ -298,25 +299,41 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
 
   // The way back is the way one came, and at last to the lists.
   const trail = useRef<Place[]>([]);
+  const aside = useRef(false);
   const same = (a: Place | undefined, b: Place) => JSON.stringify(a) === JSON.stringify(b);
   useEffect(() => {
     const { current: way } = trail;
-    if (home) trail.current = [];
+    if (home) {
+      trail.current = [];
+      atWork.clear();
+    }
     else if (same(way[way.length - 2], place)) way.pop();
     else if (!same(way[way.length - 1], place)) {
-      // From one session to another is no step deeper, nor is one that was begun just now.
-      if (place.at === "session" && /^(session|new)$/.test(way[way.length - 1]?.at ?? "")) way.pop();
+      // To the session beside it is no step deeper, nor is one that was begun just now.
+      if (place.at === "session" && (aside.current || way[way.length - 1]?.at === "new")) way.pop();
       way.push(place);
     }
+    aside.current = false;
   }, [home, place]);
+  const before = (): Place | null => {
+    const { current: way } = trail;
+    if (way.length > 1) return way[way.length - 2];
+    // One that no list led to, as from a notice, goes back to the session that started it.
+    if (place.at !== "session" || at >= 0) return null;
+    const all = machines.find((m) => m.machine === current)?.sessions ?? [];
+    const parent = all.find((s) => s.id === place.id)?.parent;
+    return all.some((s) => s.id === parent) ? { at: "session", id: parent! } : null;
+  };
   const inside = () => [...over.current!.querySelectorAll<HTMLElement>(".back")].find((b) => !b.closest(".kept[data-away]"));
   const back = () => {
     // What a page has opened over itself is closed before the page is.
     const nearer = inside();
     if (nearer) return nearer.click();
-    const before = trail.current[trail.current.length - 2];
-    if (before) return go(before);
-    leave();
+    const to = before();
+    if (!to) return leave();
+    if (trail.current.length < 2) trail.current = [to];
+    if (to.at === "session") kept.from = -1;
+    go(to);
   };
   const slide = (x: string, then: () => void) => {
     const { style } = over.current!;
@@ -371,10 +388,10 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
       end();
       if (!sure) return;
       const far = Math.abs(by) > clientWidth * 0.3 || (Math.abs(by) > 40 && Math.abs(by) / (u.timeStamp - began) > 0.5);
-      if (far && edge && by > 0) return inside() || trail.current.length > 1 ? (style.transform = "", back()) : leave();
+      if (far && edge && by > 0) return inside() || before() ? (style.transform = "", back()) : leave();
       if (far && next && !edge) {
         const one = next;
-        return slide(by < 0 ? "-100%" : "100%", () => { setPeek(null); kept.from = by < 0 ? 1 : -1; to(one.on.machine, { at: "session", id: one.s.id }); });
+        return slide(by < 0 ? "-100%" : "100%", () => { setPeek(null); kept.from = by < 0 ? 1 : -1; aside.current = true; to(one.on.machine, { at: "session", id: one.s.id }); });
       }
       setPeek(null);
       style.transition = SLIDE;

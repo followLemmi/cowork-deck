@@ -65,6 +65,11 @@ it("draws lists, tables, code, and tasks", () => {
   expect(md.querySelector("pre")?.textContent).toBe("a < b && c");
 });
 
+it("lets only a long cell of a table take several lines", () => {
+  const md = show("| When | What |\n|---|---|\n| after 1 | The address is remembered between orders |");
+  expect([...md.querySelectorAll("td")].map((td) => td.className)).toEqual(["", "long"]);
+});
+
 it("follows a link whose address stands further down", () => {
   expect(show("The [guide][1].\n\n[1]: https://example.com/g").querySelector("a")?.getAttribute("href")).toBe("https://example.com/g");
 });

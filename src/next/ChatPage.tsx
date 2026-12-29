@@ -166,6 +166,9 @@ function Led({ chat, by, model }: { chat: Chat; by: string; model?: string | nul
   </>;
 }
 
+/** The sessions left at what they gave out, which are come back to there. */
+export const atWork = new Set<string>();
+
 export function ChatPage({ deck, session: s, canTask, go }: {
   deck: Deck;
   session: Session;
@@ -184,7 +187,8 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   /** Its changes are looked at, in place of the conversation. */
   const [changes, seeChanges] = useState(false);
   /** What it gave out is, likewise. */
-  const [large, enlarge] = useState(false);
+  const [large, enlarge] = useState(() => atWork.has(s.id));
+  useEffect(() => { if (large) atWork.add(s.id); else atWork.delete(s.id); }, [large, s.id]);
   const { head, items, problem } = useSyncExternalStore(chat.watch, chat.read);
   const page = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);

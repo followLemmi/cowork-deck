@@ -6,7 +6,7 @@
  *  As in `Markdown`, an image is a link. */
 import { marked } from "marked";
 import { createElement, memo, type ReactNode } from "react";
-import { Link, Markdown, Named } from "./Markdown";
+import { Link, long, Markdown, Named } from "./Markdown";
 
 /** Drawn as what they are. Whatever is in one that is not here is drawn without it. */
 const AS_IS = new Set(["p", "ul", "ol", "li", "blockquote", "pre", "strong", "em", "del", "sub", "sup", "kbd", "details", "summary", "table", "thead", "tbody", "tr", "th", "td", "dl", "dt", "dd"]);
@@ -40,6 +40,7 @@ function drawn(at: Node, linked = false): ReactNode[] {
     if (tag === "ol") return <ol key={key} start={Number(node.getAttribute("start")) || 1}>{inside()}</ol>;
     if (tag === "pre") return <pre key={key} tabIndex={0}>{inside()}</pre>;
     if (tag === "li") return <li key={key} className={node.querySelector(":scope > input, :scope > p:first-child > input") ? "task" : undefined}>{inside()}</li>;
+    if (tag === "td" || tag === "th") return createElement(tag, { key, className: long(node.textContent ?? "") }, inside());
     return createElement(AS_IS.has(tag) ? tag : "span", { key }, inside());
   });
 }
