@@ -122,7 +122,7 @@ diary is a month — which is what lets a search ask for a period without the in
 second copy of a fact the corpus already states.
 
 **Sidecar** — a helper binary bundled beside the app: `cowork_report` (what an agent's hooks
-run), `cowork_memory` (the indexer). The
+run), `cowork_memory` (the indexer, and what hears a dictated message). The
 indexer is a sidecar because `ort` links ONNX Runtime — ADR-0003.
 
 ## Between machines

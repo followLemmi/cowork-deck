@@ -2,6 +2,7 @@
  *  anywhere on the window. */
 import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { filesIn, FilesOf, sizeOf } from "./attach";
+import { useDictation } from "./Dictate";
 import { useDrop } from "./drop-files";
 import { arrived, attach, draftOf, sent, takeOut, watchDrafts, write, type DraftFile } from "./drafts";
 import { Elsewhere, outOfReach, pathsIn } from "./elsewhere";
@@ -45,6 +46,7 @@ export function Composer({ id, placeholder, send, stop, commands, children }: {
   const area = useRef<HTMLTextAreaElement>(null);
   const chooser = useRef<HTMLInputElement>(null);
   const slash = useSlash(commands, text, (words) => { write(id, words); area.current?.focus(); });
+  const dictation = useDictation(id, area, commands);
   const nothing = !text.trim() && files.length === 0;
 
   const add = (from: { files: File[]; folders?: string[] }) => {
@@ -76,7 +78,7 @@ export function Composer({ id, placeholder, send, stop, commands, children }: {
   }, [text]);
 
   const submit = async () => {
-    if (sending || nothing) return;
+    if (sending || nothing || dictation.busy) return;
     setSending(true);
     setProblem(null);
     try {
@@ -89,7 +91,7 @@ export function Composer({ id, placeholder, send, stop, commands, children }: {
     }
   };
   const key = (e: KeyboardEvent) => {
-    if (slash.key(e)) return;
+    if (dictation.key(e) || slash.key(e)) return;
     // Enter also ends a word in input methods that compose one.
     if (e.key !== "Enter" || touch() || e.shiftKey || e.nativeEvent.isComposing) return;
     e.preventDefault();
@@ -97,7 +99,7 @@ export function Composer({ id, placeholder, send, stop, commands, children }: {
   };
   return (
     <div className={`composer glass ${over ? "is-over" : ""}`}>
-      {problem && <p className="bad" role="alert">{problem}</p>}
+      {(problem ?? dictation.problem) && <p className="bad" role="alert">{problem ?? dictation.problem}</p>}
       {children}
       {files.length > 0 && (
         <ul className="chips" aria-label="Files to send">
@@ -105,6 +107,7 @@ export function Composer({ id, placeholder, send, stop, commands, children }: {
         </ul>
       )}
       {slash.list}
+      {dictation.line}
       <div className="writing">
         {host && <>
           <input ref={chooser} type="file" multiple hidden aria-label="Files" onChange={(e) => {
@@ -116,8 +119,9 @@ export function Composer({ id, placeholder, send, stop, commands, children }: {
         </>}
         <textarea ref={area} rows={1} autoFocus={!touch()} aria-label="Message" placeholder={placeholder} value={text}
           onChange={(e) => write(id, e.target.value)} onKeyDown={key} onPaste={paste} {...slash.area} />
+        {dictation.button}
         {stop && <Button look="edged" className="square" aria-label="Stop" title="Stop" onClick={() => stop().catch((why) => setProblem(messageOf(why)))}><Icon name="stop" /></Button>}
-        <Button look="filled" className="square" aria-label="Send" title="Send" disabled={sending || nothing} onClick={() => void submit()}><Icon name="send" /></Button>
+        <Button look="filled" className="square" aria-label="Send" title="Send" disabled={sending || nothing || dictation.busy} onClick={() => void submit()}><Icon name="send" /></Button>
       </div>
       {over && <p className="drop" role="status">Drop to attach</p>}
     </div>

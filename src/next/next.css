@@ -366,6 +366,22 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .writing { display: flex; align-items: end; gap: 6px; }
 .writing textarea { flex: 1; color: var(--fg); min-width: 0; max-height: 38vh; padding: 4px 8px; resize: none; outline: 0; font-size: 14.5px; line-height: 1.5; scrollbar-width: thin; }
 .composer:has(textarea:focus-visible)::before { box-shadow: var(--shadow), inset 0 0 0 1px var(--accent); }
+/* What is being said, over what is written. */
+.hearing { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 2px 6px 8px; font-size: 13px; }
+.hearing .button { flex: none; }
+.hearing > :nth-last-child(1 of .button) { margin-left: auto; }
+.hearing.asks { flex-wrap: wrap; padding-bottom: 10px; }
+.hearing.asks > span { flex: 1 1 320px; line-height: 1.45; }
+.hearing.asks > .button { margin-left: 0; }
+.hearing progress { width: 140px; }
+.hearing .time { font-variant-numeric: tabular-nums; }
+.hearing .in-words { color: var(--mid); }
+.voice { display: flex; align-items: center; gap: 2px; height: 22px; }
+.voice i { width: 2px; height: 100%; border-radius: 1px; background: var(--accent); }
+.dictate.hears { position: relative; background: var(--accent-fill); color: var(--on-accent); }
+.button.square.dictate.hears[aria-pressed="true"] { background: var(--accent-fill); color: var(--on-accent); }
+.dictate.hears::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--accent); opacity: .35; transform: scale(calc(1 + var(--level) * .55)); transition: transform .09s linear; }
+@media (prefers-reduced-motion: reduce) { .dictate.hears::before { display: none; } }
 .chips, .attached { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips { padding: 2px 2px 8px; }
 .chip { display: flex; align-items: center; gap: 7px; max-width: 260px; height: 32px; padding: 0 10px 0 8px; border-radius: 9px; background: var(--hover); font-size: 13px; }

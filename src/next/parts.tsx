@@ -7,6 +7,7 @@ const ICONS = {
   search: <><circle cx="7" cy="7" r="4.200" /><path d="m10.200 10.200 3.300 3.300" /></>,
   overview: <><path d="M2.5 4h11M2.5 8h11M2.5 12h6.5" /></>,
   plus: <path d="M8 3.500v9M3.500 8h9" />,
+  mic: <><rect x="6" y="2.200" width="4" height="7.300" rx="2" /><path d="M3.700 7.700a4.300 4.300 0 0 0 8.600 0M8 12v2" /></>,
   send: <path d="M8 13V3.500M4 7.500l4-4 4 4" />,
   play: <path d="M5.500 3.700v8.600l7-4.300z" />,
   stop: <rect x="4.500" y="4.500" width="7" height="7" rx="1.500" fill="currentColor" />,

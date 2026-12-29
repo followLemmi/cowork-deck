@@ -618,6 +618,17 @@ impl Conversations {
         Ok(self.shared.commands.of(c.runtime.id(), workspace.as_deref()))
     }
 
+    /// Where a session works, or a project is, if there is such a one.
+    pub fn folder_of(&self, session: Option<&str>, workspace: Option<&str>) -> Result<Option<std::path::PathBuf>, WireError> {
+        if let Some(session) = session {
+            let c = self.get(session)?;
+            let cwd = lock(&c.state).meta.cwd.clone();
+            return Ok(Some(cwd.into()));
+        }
+        let workspaces = self.shared.core.workspaces().map_err(failed)?;
+        Ok(workspaces.into_iter().find(|w| Some(w.id.as_str()) == workspace).map(|w| w.path.into()))
+    }
+
     /// A piece of what the words `item` of a session show, from `at` on. Only what they
     /// name is given out.
     pub fn shown(&self, session: &str, item: u64, path: &str, at: u64) -> Result<Shown, WireError> {
