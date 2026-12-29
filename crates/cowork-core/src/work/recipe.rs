@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -160,10 +161,15 @@ fn bring(project: &Path, copy: &Path, name: &str) -> bool {
 /// Run one command with the shell, in a process session of its own so that what it
 /// starts ends with it. Never fails: how it went is in what it says.
 pub fn run(command: &str, folder: &Path, env: &[(String, String)]) -> Ran {
-    run_for(command, folder, env, LIMIT)
+    run_for(command, folder, env, LIMIT, &AtomicBool::new(false))
 }
 
-fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Duration) -> Ran {
+/// The same, for as long as `stop` is not set.
+pub fn run_until(command: &str, folder: &Path, env: &[(String, String)], stop: &AtomicBool) -> Ran {
+    run_for(command, folder, env, LIMIT, stop)
+}
+
+fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Duration, stop: &AtomicBool) -> Ran {
     let started = Instant::now();
     let ran = |ok: bool, tail: String| Ran { command: command.into(), ok, ms: started.elapsed().as_millis() as u64, tail };
 
@@ -204,7 +210,7 @@ fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Durati
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() >= limit => break None,
+            Ok(None) if started.elapsed() >= limit || stop.load(Ordering::SeqCst) => break None,
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
             Err(_) => break None,
         }
@@ -225,6 +231,7 @@ fn run_for(command: &str, folder: &Path, env: &[(String, String)], limit: Durati
             Some(code) => format!("{tail}\n(It ended with {code}.)").trim_start().to_string(),
             None => format!("{tail}\n(It was stopped.)").trim_start().to_string(),
         }),
+        None if stop.load(Ordering::SeqCst) => ran(false, format!("{tail}\n(It was stopped.)").trim_start().to_string()),
         None => ran(false, format!("{tail}\n(It took longer than {} minutes and was stopped.)", limit.as_secs() / 60).trim_start().to_string()),
     }
 }
@@ -374,7 +381,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let started = Instant::now();
         // The child keeps the pipe open after the shell is gone.
-        let ran = run_for("sleep 30 & echo begun; wait", dir.path(), &[], Duration::from_millis(500));
+        let ran = run_for("sleep 30 & echo begun; wait", dir.path(), &[], Duration::from_millis(500), &AtomicBool::new(false));
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(!ran.ok && ran.tail.starts_with("begun") && ran.tail.contains("longer than"), "{ran:?}");
     }

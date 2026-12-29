@@ -80,6 +80,10 @@ Its agent works in a copy of the project of its own.
 **Recipe** — how a project's working copy is prepared and checked: setup commands, local files
 to copy, services it needs, and the commands that decide whether it works.
 
+**Action** — a command of a project that a person runs with one click, in the project's folder
+and in every working copy of it at once. What a schedule starts is an **automation**, and what
+decides whether a task works is the **recipe**.
+
 **Review** — a pass over a task's changes by an agent that did not make them, before they are
 merged. The session asks for one where a mistake would cost, and its report says so where there was none.
 
