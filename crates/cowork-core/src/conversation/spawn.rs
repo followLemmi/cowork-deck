@@ -881,6 +881,10 @@ impl Conversations {
     }
 
     pub(super) fn start_for(&self, session: Option<String>, draft: Local, origin: Origin, sender: Sender) -> Result<String, WireError> {
+        self.start_as(session, draft, origin, sender, None)
+    }
+
+    pub(super) fn start_as(&self, session: Option<String>, draft: Local, origin: Origin, sender: Sender, role: Option<crate::work::roles::Role>) -> Result<String, WireError> {
         let Local { wanted, project, runtime, chosen, profile } = draft;
         let workspace_id = project.as_ref().map(|p| p.id.clone());
         let cwd = match &project {
@@ -906,7 +910,7 @@ impl Conversations {
             session,
             runs: Some((runtime, profile.filter(|_| chosen).map(|p| p.id))),
             review: false,
-            automation: None,
+            automation: None, role,
         });
         if let (Err(_), Some(task)) = (&begun, task) {
             // Nothing was made yet but the note that it is to be.

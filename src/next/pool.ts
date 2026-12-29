@@ -2,6 +2,10 @@
  *  questions to the person, and what is made of it. */
 import { statusOf, type Pull, type Reported, type Status } from "./model";
 
+/** `Table` in the core: the model of each role, by the name Claude Code takes. An empty
+ *  one is whatever it is set to. */
+export type Roles = Record<"lead" | "review" | "hard" | "code" | "gather", string>;
+
 export interface Report {
   changed: string;
   checked: string;
@@ -19,6 +23,13 @@ export interface PoolTask {
   /** The session does it itself, in the project's folder. */
   own?: boolean;
   stage: "ready" | "started" | "aside" | "done" | "dropped";
+  role?: keyof Roles;
+  /** The task whose changes it reviews. */
+  of?: number;
+  /** What was tried and did not work out, each time. */
+  tried?: string[];
+  /** Why it is to be reviewed before it is merged. */
+  risk?: string;
   /** The one that works on it. */
   session?: string;
   task?: string;
@@ -89,7 +100,7 @@ export function standOf(t: PoolTask, pool: Pool): string {
   switch (t.stage) {
     case "done": return t.pull?.state === "MERGED" ? "Merged" : "Done";
     case "dropped": return "Not wanted any more";
-    case "aside": return t.trouble ?? "Set aside";
+    case "aside": return t.trouble ?? (t.tried?.length ? `Set aside: ${t.tried.length} tries did not work out` : "Set aside");
     case "ready": {
       const before = (t.after ?? []).filter((n) => pool.tasks.some((o) => o.n === n && o.stage !== "done" && o.stage !== "dropped"));
       return before.length ? `Starts after ${before.join(" and ")}` : asked ? "Waits for your answer" : "Starts when there is room";
@@ -98,6 +109,9 @@ export function standOf(t: PoolTask, pool: Pool): string {
   if (t.own) return "Done by the session itself";
   if (asked) return "Waits for your answer";
   if (t.pull?.state === "OPEN") return `Pull request #${t.pull.number}${{ none: "", running: ", checks running", passed: ", checks passed", failed: ", checks failed" }[t.pull.checks.kind]}`;
+  const review = pool.tasks.find((o) => o.of === t.n && o.stage !== "dropped");
+  if (review && review.stage !== "done") return "Is being reviewed";
+  if (t.risk && !review) return `To be reviewed: ${t.risk}`;
   return "The session looks at what it did";
 }
 

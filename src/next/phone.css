@@ -212,7 +212,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .blank.new .writing > :last-child { margin-left: auto; }
 [data-keys="up"] .phone .blank.new { padding-bottom: 8px; }
 .phone .about { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 8px; }
-.phone .about select { height: 38px; border-radius: 19px; padding-left: 14px; }
+.phone :is(.about, .settings-row) select { height: 38px; border-radius: 19px; padding-left: 14px; }
 .phone .segments button { min-height: 34px; padding-inline: 14px; }
 
 /* A list of choices comes from the bottom, over the width of the screen. */

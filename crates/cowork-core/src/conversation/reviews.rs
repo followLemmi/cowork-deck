@@ -21,11 +21,14 @@ use std::time::Duration;
 
 const LOOK: Duration = Duration::from_millis(300);
 
-const READS: &str = "You review the changes of a task before its pull request. They are in this folder, on a branch of its \
+pub(super) const READS: &str = "You review the changes of a task before its pull request. They are in this folder, on a branch of its \
     own, and may not all be committed. See them with `git diff {base}`, and files git does not know yet with `git status \
     --short`. Read as much of the code around them as you need. The project's checks were run already, so do not run them.\n\n\
-    You look for one thing only; other reviews look for the rest. Report what the changes cause and not what was there \
-    before, and only what you have confirmed in the code. Few and right is better than many. Do not start other sessions.\n\n\
+    Report what the changes cause and not what was there \
+    before, and only what you have confirmed in the code. Few and right is better than many. Do not start other sessions.";
+
+const FINDINGS: &str = " You look for one \
+    thing only; other reviews look for the rest.\n\n\
     End with what you found in a fenced code block whose language is `findings`, holding a JSON array of {\"path\": \
     from the root of the repository, \"line\": its number in the file as it is now, \"serious\": true if it would be wrong \
     to merge with it, \"text\": what is wrong, when it shows, and what to do instead}, or [] if there is nothing. \
@@ -179,7 +182,6 @@ impl Conversations {
     /// Have one review begin, in the task's copy.
     fn begin_review(self: &Arc<Self>, task: &Task, review: &Review) -> Result<Arc<Conversation>, WireError> {
         let main = self.main_of(&task.id).ok_or_else(super::gone)?;
-        let base = self.shared.tasks.changes(&task.id).map_err(failed)?.base;
         let (origin, sender) = {
             let st = lock(&main.state);
             let meta = &st.meta;
@@ -201,21 +203,31 @@ impl Conversations {
             None => self.shared.runtime_for(Some(&task.workspace_id))?,
         };
         self.shared.let_in(Some(&task.workspace_id), &*runtime, runs.as_ref().and_then(|(_, p)| p.as_deref()))?;
+        self.read_by_another(task, format!("Review: {}", review.name), &format!("{READS}{FINDINGS}"), &review.aim, (origin, sender), runs, None)
+    }
+
+    /// Have another agent read what a task changed, in its copy. It changes nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn read_by_another(
+        &self, task: &Task, title: String, how: &str, aim: &str, origin: (Origin, super::Sender), runs: Option<(Arc<dyn super::Runtime>, Option<String>)>,
+        role: Option<crate::work::roles::Role>,
+    ) -> Result<Arc<Conversation>, WireError> {
+        let base = self.shared.tasks.changes(&task.id).map_err(failed)?.base;
         let about = task.issue.as_ref().map(|i| format!(", the work of the issue “{}”", i.title)).unwrap_or_default();
         let listed = self.begin(Beginning {
             pool: false, after: None,
-            title: format!("Review: {}", review.name),
+            title,
             workspace_id: Some(task.workspace_id.clone()),
             cwd: task.copy.folder(),
             work: None,
             note: None,
-            told: format!("{}\n\nThe task is “{}”{about}. What you look for:", READS.replace("{base}", &base), task.title),
-            words: review.aim.clone().into(),
-            origin: Some((origin, sender)),
+            told: format!("{}\n\nThe task is “{}”{about}. What you look for:", how.replace("{base}", &base), task.title),
+            words: aim.to_string().into(),
+            origin: Some(origin),
             session: None,
             runs,
             review: true,
-            automation: None,
+            automation: None, role,
         })?;
         self.get(&listed.session)
     }

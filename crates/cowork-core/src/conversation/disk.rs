@@ -55,6 +55,9 @@ pub struct Meta {
     /// It reviews the changes of the task its parent works on.
     #[serde(default)]
     pub review: bool,
+    /// What it does in a session with a pool, which its model goes by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::work::roles::Role>,
     /// The person has named it, so its agent does not.
     #[serde(default)]
     pub named: bool,

@@ -20,6 +20,7 @@ pub mod profiles;
 pub mod queues;
 pub mod recipe;
 pub mod reviews;
+pub mod roles;
 pub mod rules;
 pub mod watch;
 
