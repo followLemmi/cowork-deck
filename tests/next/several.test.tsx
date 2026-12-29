@@ -116,3 +116,34 @@ it("moves issues by themselves only once it was said where to", async () => {
   expect(last("save_jira_states")).toEqual({ account: "jira0", project: "SHOP", ways: { started: "In Progress", review: null, done: "Done" } });
   expect(page.querySelector(".goes-to")!.textContent).toContain("go to In Progress, Done by themselves");
 });
+
+it("gives issues to a session as files, a new one or one that is open", async () => {
+  act(() => root.unmount());
+  root = createRoot(page);
+  const host = fakeHost(new URLSearchParams("jira&lists&pool"));
+  const call = host.call.bind(host);
+  host.call = ((method: string, params: Record<string, unknown>) => { calls.push([method, params]); return call(method, params); }) as typeof host.call;
+  deck = new Deck(host);
+  void deck.connect();
+  await wait(500);
+  act(() => root.render(<App deck={deck} />));
+  await wait(500);
+  await click([...page.querySelectorAll(".sidebar .row")].find((r) => r.textContent!.startsWith("Work"))!);
+  await wait(500);
+  await click(page.querySelector('[data-issue="SHOP-1"]')!);
+  await wait(500);
+  await click([...page.querySelectorAll("button")].filter((b) => b.textContent === "To a session").pop()!);
+  await wait(200);
+  const give = page.querySelector(".give")!;
+  expect(give.querySelector("h2")!.textContent).toBe("Give work on Pay by card to a session");
+  expect(button("New session", give).disabled).toBe(true);
+  await click(give.querySelector("input")!);
+  const open = give.querySelector<HTMLButtonElement>(".give-open button")!;
+  const name = open.querySelector(".name")!.textContent!;
+  await click(open);
+  await wait(200);
+  expect((last("attach_issues")!.issues as unknown[]).length).toBe(1);
+  expect(page.querySelector(".session-name")!.textContent).toContain(name);
+  expect(page.querySelectorAll(".composer .chip")).toHaveLength(1);
+  expect(page.querySelector<HTMLTextAreaElement>(".composer textarea")!.value).toBe("Do what the attached issue asks.");
+});

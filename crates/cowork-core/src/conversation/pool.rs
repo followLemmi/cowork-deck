@@ -47,6 +47,11 @@ pub const SESSION: &str = "You are the orchestrator of a session in cowork-deck.
     deletes the task's working copy and branch once everything in them is merged.\n\
     - Never make a check pass by weakening or skipping it. When what a task's agent did is not \
     right and its own next try would be a second one, say so with `task_failed`: it counts, gives the task to a stronger model, and in the end sets it aside.\n\
+    - Every task that will have a pull request has an issue, which says what and why to whoever looks later. The person may give you \
+    issues, as attached files that begin with their address. For the rest make one on GitHub before you add the task, the way the project \
+    writes them: with `create_issue` if you have that tool, or else with `gh issue create`. Give its address as `issue`. The deck \
+    closes it once the pull request is merged. Where the repository has no issues, or the project keeps them somewhere else than on GitHub, \
+    go without, and make none there unless the person says so.\n\
     - `role` says who a task is for: `code` for most, `hard` for what needs a strong model from the start, `gather` for running tests, \
     measuring and looking things up, which changes nothing that stays. A `review` reads what the task `of` changed. Have what touches money, \
     stored data or sign-in reviewed, and what is large; the deck lets none of that be merged without it. For the rest say in the report why nobody reviewed it.\n\n\
@@ -520,10 +525,25 @@ impl Conversations {
             let reader = self.read_by_another(&task, entry.title.clone(), &how, &entry.brief, (origin, sender), None, Some(Role::Review))?;
             return Ok((reader.session(), None));
         }
-        let wanted = Wanted::task(&entry.title, format!("{}\n\n{CHILD}", entry.brief));
+        let issue = entry.issue.as_deref().and_then(|url| Some((url, crate::core::Core::issue_at(url)?.1)));
+        let mut brief = vec![entry.brief.clone()];
+        if let Some((url, key)) = &issue {
+            brief.push(format!("It is the work of the issue {url}."));
+            match self.told_of_state(url) {
+                Some(state) => brief.push(state),
+                None => brief.push(format!("Write `Closes {key}` in the description of the pull request.")),
+            }
+        }
+        brief.push(CHILD.into());
+        let wanted = Wanted::task(&entry.title, brief.join("\n\n"));
         let draft = self.shared.drafted_here(workspace.as_deref(), wanted).map_err(failed)?;
         let child = self.start_as(None, draft, origin, sender, Some(entry.role))?;
         let work = self.get(&child).ok().and_then(|c| lock(&c.state).meta.work.as_ref().map(|w| w.task.clone()));
+        if let (Some((url, key)), Some(work)) = (issue, &work) {
+            let id = key.rsplit_once('#').map_or(key.clone(), |(_, n)| n.into());
+            let _ = self.shared.tasks.link_issue(work, crate::work::Issue { id, title: entry.title.clone(), url: Some(url.into()) });
+            self.move_issues_soon();
+        }
         Ok((child, work))
     }
 
@@ -668,6 +688,7 @@ fn tools() -> Vec<Value> {
                 "title": text("A few words, for the person."),
                 "brief": text("Everything its agent needs to know: it sees nothing of this conversation. What to build, where, and how to tell it is done."),
                 "after": { "type": "array", "items": { "type": "integer" }, "description": "The numbers of the tasks that are to be done first. Those of one call are numbered on from the last in the pool." },
+                "issue": text("The address of the issue it is the work of, as https://github.com/owner/name/issues/12."),
                 "role": { "type": "string", "enum": ["code", "hard", "review", "gather"], "description": "Who it is for. `code` if left out." },
                 "of": { "type": "integer", "description": "For a review: the number of the task whose changes it reads." },
                 "own": { "type": "boolean", "description": "You do it yourself, in this folder. For what is worth a report but not an agent." },

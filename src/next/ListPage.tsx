@@ -60,7 +60,7 @@ export function ListPage({ deck, id, accounts, sessions, now, go, work, several,
       <header>
         {favourites ? <h2 className="title">{list.name}</h2> : <Name key={id} list={list} fresh={fresh} save={(name) => void all.save(list, { name })} />}
         <span className="grow" />
-        {begins && <Button look="edged" onClick={begins}>Start several</Button>}
+        {begins && <Button look="edged" onClick={begins.go}>{begins.word}</Button>}
         {list.items.length > 0 && !favourites && (
           <Button onClick={() => void navigator.clipboard?.writeText(text()).then(() => { copy(true); setTimeout(() => copy(false), 2000); }, () => {})}>{copied ? "Copied" : "Copy as text"}</Button>
         )}

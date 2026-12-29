@@ -1171,6 +1171,15 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .steps-of li > .square { flex: none; margin-right: 8px; }
 .steps-of h3 .choice { margin: -6px 0 -6px auto; font-weight: 400; }
 .steps-of h3 .choice + .button { margin-left: 0; }
+.give-to { display: flex; flex-direction: column; gap: 14px; padding-bottom: 28px; }
+.give-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 12px 14px; }
+.give-new > .button { margin-left: auto; }
+.give-to h3 { margin: 4px 2px 8px; font-size: 13px; font-weight: 600; color: var(--mid); }
+.give-open { margin: 0; padding: 4px; list-style: none; }
+.give-open li { display: block; min-height: 0; padding: 0; }
+.give-open button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 10px; border-radius: 10px; text-align: left; cursor: pointer; }
+.give-open button:hover:not(:disabled) { background: var(--hover); }
+.give-open button:disabled { opacity: 0.5; cursor: default; }
 .batch .choice, .steps-of h3 .choice { display: flex; align-items: center; gap: 8px; }
 .steps-of h3 .segments button { height: 22px; }
 
@@ -1391,10 +1400,10 @@ div.goes-to .ends .grow { flex: 1; }
 .automations-at .field { width: 84px; font-variant-numeric: tabular-nums; }
 .automations-value > :first-child { width: 128px; flex: none; overflow-wrap: anywhere; }
 .automations-value .field { max-width: 380px; }
-.automations .pick { position: relative; display: flex; align-items: center; }
-.automations .pick .icon { position: absolute; right: 9px; width: 12px; transform: rotate(90deg); pointer-events: none; }
-.automations .pick select { appearance: none; -webkit-appearance: none; height: 32px; max-width: 380px; padding: 0 29px 0 11px; border-radius: 9px; color: var(--fg); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
-.automations .pick option { background: var(--raised); }
+.automations .pick, .give-new .pick { position: relative; display: flex; align-items: center; }
+.automations .pick .icon, .give-new .pick .icon { position: absolute; right: 9px; width: 12px; transform: rotate(90deg); pointer-events: none; }
+.automations .pick select, .give-new .pick select { appearance: none; -webkit-appearance: none; height: 32px; max-width: 380px; padding: 0 29px 0 11px; border-radius: 9px; color: var(--fg); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-2); }
+.automations .pick option, .give-new .pick option { background: var(--raised); }
 .recipe .automations-start { gap: 0; margin-top: 18px; padding: 8px 16px 16px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
 .automations-start .actions { margin-top: 14px; }
 @media (max-width: 760px) {

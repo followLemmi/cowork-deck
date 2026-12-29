@@ -1,5 +1,6 @@
 /** What this window knows of the daemon, kept up to date, and the connection it
  *  comes by. React reads it through `useDeck`; nothing here needs React. */
+import type { Attached } from "./attach";
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached, Way } from "./host";
 import { codeOf, messageOf } from "./host";
@@ -165,6 +166,9 @@ export class Deck {
     await this.host.call("hold_goal", { goal, held });
     await this.refresh();
   };
+
+  /** What issues say, as files for a message. In `workspaceId` is the code of their projects. */
+  readonly attachIssues = (issues: { account: string; issue: string }[], workspaceId: string | null) => this.host.call<Attached[]>("attach_issues", { issues, workspaceId });
 
   /** Start the work of several issues, so many at once. The rest begin one after another. */
   readonly startParts = async (parts: { account: string; issue: string; workspaceId: string }[], atOnce: number, text?: string): Promise<{ queue: string; tasks: Task[] }> => {

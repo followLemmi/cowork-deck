@@ -1072,6 +1072,11 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       attached.set(it.file.id, it);
       return it.file;
     },
+    attach_issues: ({ issues }) => (issues as { issue: string }[]).map(({ issue }) => {
+      const file = { id: `f${attached.size}`, name: `${issue.replace(/^.*#/, "#")} From the tracker.md`, path: `/home/dev/.config/cowork-deck/${issue}.md`, size: 900, image: false };
+      attached.set(file.id, { file, data: "" });
+      return file;
+    }),
     list_commands: () => [
       { name: "compact", about: "Free up context by summarizing the conversation so far", takes: "<optional custom summarization instructions>" },
       { name: "context", about: "Show what fills the context now" },

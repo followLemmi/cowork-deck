@@ -275,7 +275,7 @@ function keptOf(at: string): Query {
 /** What is in a project, or in all of them, whether there is a board or not. */
 function ListView({ deck, account, project, show, turn, work, several }: {
   deck: Deck; account: JiraAccount; project: string; show: (key: string) => void; turn: number; work?: (card: JiraCard) => { word: string; go: () => void };
-  several?: (cards: JiraCard[]) => (() => void) | null;
+  several?: (cards: JiraCard[]) => { word: string; go: () => void } | null;
 }) {
   const away = useContext(Away);
   const at = `${account.id} ${project}`;
@@ -339,12 +339,12 @@ function ListView({ deck, account, project, show, turn, work, several }: {
       </div>
       {lists && chosen.size > 0 && (
         <div className="listed-bar glass" role="group" aria-label="What is chosen" onKeyDown={(e) => { if (e.key === "Escape") drop(); }}>
-          <strong>{chosen.size} chosen</strong>
+          <strong>{chosen.size}<span className="in-words"> chosen</span></strong>
           <Button onClick={drop}>Clear</Button>
           <span className="grow" />
-          <Button look="edged" onClick={() => { void lists.all.put("favourites", account.site, [...chosen.values()]); drop(); }}><Icon name="star" />Add to Favourites</Button>
+          <Button look="edged" aria-label="Add to Favourites" onClick={() => { void lists.all.put("favourites", account.site, [...chosen.values()]); drop(); }}><Icon name="star" /><span className="in-words">Add to Favourites</span></Button>
           <ToPlan site={account.site} cards={[...chosen.values()]} after={drop} />
-          {begins && <Button look="filled" onClick={() => { begins(); drop(); }}>Start work</Button>}
+          {begins && <Button look="filled" onClick={() => { begins.go(); drop(); }}>{begins.word}</Button>}
         </div>
       )}
     </section>
