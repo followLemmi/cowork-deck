@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-glass="on">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cowork deck, interface direction</title>
+<style>
+/* A mockup, not app code. All names and numbers in it are invented.
+   Glass is blur, tint and one lit edge. It is used for things that float over
+   content: the sidebar, the session header, the composer, menus. */
+@font-face{font-family:Geist;font-weight:100 900;src:url(fonts/Geist-Variable.ttf)}
+@font-face{font-family:"Geist Mono";font-weight:100 900;src:url(fonts/GeistMono-Variable.ttf)}
+:root{
+  --bg:#131416;--glow-a:rgba(74,104,158,.50);--glow-b:rgba(126,92,74,.26);--glow-c:rgba(60,110,112,.22);
+  --surface:rgba(23,24,27,.90);--raised:#212327;--sunk:#17181b;--line:rgba(255,255,255,.085);--line-2:rgba(255,255,255,.15);
+  --fg:#f1f2f4;--mid:#b3b7be;--dim:#8f949d;
+  --tint:rgba(44,47,54,.50);--lit:rgba(255,255,255,.22);--solid:#1d1f23;
+  --hover:rgba(255,255,255,.06);--on:rgba(255,255,255,.11);
+  --accent:#6ea0ff;--accent-fill:#3b76ee;--on-accent:#fff;
+  --work:#6ea0ff;--wait:#f0b04a;--err:#f47c70;--done:#62c490;--idle:#858b95;
+  --add:rgba(70,180,120,.15);--del:rgba(240,100,90,.15);
+  --shadow:0 12px 32px rgba(0,0,0,.34),0 1px 3px rgba(0,0,0,.3);
+  color-scheme:dark;
+}
+[data-theme=light]{
+  --bg:#e9ebef;--glow-a:rgba(142,176,236,.62);--glow-b:rgba(244,206,176,.50);--glow-c:rgba(160,212,208,.42);
+  --surface:rgba(255,255,255,.90);--raised:#fff;--sunk:#f3f4f6;--line:rgba(18,22,30,.10);--line-2:rgba(18,22,30,.18);
+  --fg:#17191d;--mid:#4a4f58;--dim:#636974;
+  --tint:rgba(252,253,255,.56);--lit:rgba(255,255,255,.95);--solid:#f6f7f9;
+  --hover:rgba(18,22,30,.05);--on:rgba(255,255,255,.78);
+  --accent:#1f5bd6;--accent-fill:#2a66e2;
+  --work:#1f5bd6;--wait:#8f5800;--err:#b93227;--done:#1b7a48;--idle:#6b717b;
+  --add:rgba(40,160,95,.13);--del:rgba(220,70,60,.11);
+  --shadow:0 12px 32px rgba(24,34,56,.14),0 1px 3px rgba(24,34,56,.10);
+  color-scheme:light;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{font:400 13.5px/1.45 Geist,system-ui,sans-serif;color:var(--fg);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(52% 58% at 4% 0,var(--glow-a),transparent 72%),radial-gradient(44% 52% at 0 100%,var(--glow-b),transparent 72%),radial-gradient(50% 60% at 100% 100%,var(--glow-c),transparent 72%)}
+button,input,textarea,select{font:inherit;color:inherit;border:0;background:none;padding:0}
+button{cursor:pointer;text-align:left}
+h1,h2,h3{font-size:inherit;font-weight:550}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mono{font-family:"Geist Mono",ui-monospace,monospace;font-size:.92em}
+.trunc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.dim{color:var(--dim)}.mid{color:var(--mid)}.sm{font-size:12.5px}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+.glass{position:relative;isolation:isolate}
+.glass::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;background:var(--tint);-webkit-backdrop-filter:blur(28px) saturate(170%);backdrop-filter:blur(28px) saturate(170%);box-shadow:var(--shadow),inset 0 0 0 .75px var(--line-2),inset 0 1px 0 var(--lit)}
+[data-glass=off] .glass::before{background:var(--solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+
+#app{display:grid;grid-template-columns:272px minmax(0,1fr);gap:8px;padding:8px;height:100%}
+#side{border-radius:16px;display:flex;flex-direction:column;min-height:0;padding:8px}
+#main{position:relative;border-radius:16px;background:var(--surface);box-shadow:inset 0 0 0 .75px var(--line),var(--shadow);overflow:hidden;min-width:0}
+[data-glass=off] #main{background:var(--sunk)}
+
+.btn{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;border-radius:8px;font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn.line{box-shadow:inset 0 0 0 1px var(--line-2)}
+.btn.fill{background:var(--accent-fill);color:var(--on-accent)}.btn.fill:hover{filter:brightness(1.1)}
+.btn.icon{width:30px;padding:0;justify-content:center;color:var(--mid)}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:var(--hover)}
+.seg button{height:26px;padding:0 11px;border-radius:7px;font-weight:500;color:var(--mid);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.seg button:hover{color:var(--fg)}
+.seg [aria-selected=true],.seg [aria-pressed=true]{background:var(--on);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+
+/* State: a shape as well as a colour */
+.st{width:14px;height:14px;flex:none;color:var(--c)}
+.st svg{width:14px;height:14px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.work{--c:var(--work)}.wait{--c:var(--wait)}.err{--c:var(--err)}.done{--c:var(--done)}.idle{--c:var(--idle)}
+.word{color:var(--c);font-weight:500;white-space:nowrap}
+@media(prefers-reduced-motion:no-preference){.st.work svg{animation:r 1.1s linear infinite}@keyframes r{to{transform:rotate(1turn)}}
+ .btn,.row,.seg button,.node{transition:background .12s,box-shadow .12s}}
+
+/* Sidebar */
+#side .brand{display:flex;align-items:center;gap:2px;padding:2px 2px 8px 8px}#side .brand h1{flex:1;font-weight:600;font-size:14px}
+.row{display:flex;align-items:center;gap:9px;width:100%;min-height:32px;padding:5px 8px;border-radius:9px}
+.row:hover{background:var(--hover)}.row[aria-current=true]{background:var(--on);box-shadow:0 1px 2px rgba(0,0,0,.10)}
+.row .trunc{flex:1}
+#tree{flex:1;min-height:0;padding-top:6px;margin:0 -2px;padding-inline:2px}
+#tree h2{display:flex;justify-content:space-between;gap:8px;padding:13px 8px 4px;font-size:12.5px;color:var(--mid);font-weight:500}
+#tree h2 span{color:var(--mid);font-weight:400}
+.kids{margin-left:14px;padding-left:7px;border-left:1px solid var(--line-2)}
+.kids .row{min-height:29px;padding-block:4px}
+.foot{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.foot .row{color:var(--mid);min-height:28px}
+
+/* Session */
+#sess{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) 348px}
+#sess.wide{grid-template-columns:minmax(0,1fr)}#sess.wide #panel{display:none}
+#conv{position:relative;min-width:0}
+#top{position:absolute;z-index:3;top:8px;left:8px;right:8px;border-radius:12px;display:flex;align-items:center;gap:10px;padding:7px 7px 7px 14px}
+#top .ttl{flex:1;min-width:0}#top h2{font-weight:600}
+#feed{position:absolute;inset:0;padding:84px 0 178px}
+#feed .col{max-width:712px;margin:0 auto;padding:0 24px;display:grid;gap:16px;font-size:14.5px;line-height:1.6}
+.me{justify-self:end;max-width:82%;background:var(--raised);box-shadow:inset 0 0 0 .75px var(--line-2);padding:9px 14px;border-radius:14px}
+details.acts>summary{list-style:none;display:flex;align-items:center;gap:8px;color:var(--mid);font-size:13px;cursor:pointer;width:fit-content;border-radius:6px}
+details.acts>summary::-webkit-details-marker{display:none}
+details.acts>summary:hover{color:var(--fg)}
+details.acts[open]>summary .chev{transform:rotate(90deg)}
+details.acts ul{list-style:none;padding:8px 0 0 24px;display:grid;gap:5px;font-size:13px;color:var(--mid)}
+details.acts li{display:flex;gap:8px;min-width:0}details.acts li .mono{color:var(--fg)}
+.box{border-radius:12px;background:var(--raised);box-shadow:inset 0 0 0 .75px var(--line-2);overflow:hidden;font-size:13.5px}
+.box>.h{display:flex;align-items:center;gap:8px;padding:10px 13px;font-weight:550}.box>.h .r{margin-left:auto;font-weight:400}
+.agent{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:1px 10px;align-items:center;width:100%;padding:9px 13px;border-top:1px solid var(--line)}
+.agent:hover{background:var(--hover)}.agent .b{grid-column:2/-1;color:var(--mid);font-size:12.5px}
+.agent .n{font-weight:500}
+.mail{border-left:2px solid var(--accent);padding:1px 0 1px 14px;font-size:14px}
+.mail .who{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--mid);margin-bottom:2px}
+.mail .who button{color:var(--fg);font-weight:500}.mail .who button:hover{text-decoration:underline}
+.diff{font:12.5px/1.7 "Geist Mono",monospace;border-top:1px solid var(--line);padding:6px 0;overflow:auto}
+.diff div{padding:0 13px;white-space:pre}.a{background:var(--add)}.d{background:var(--del)}
+.ask{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wait) 62%,transparent)}
+.ask pre{margin:0 13px 12px;padding:9px 12px;border-radius:8px;background:var(--sunk);font:12.5px/1.5 "Geist Mono",monospace;white-space:pre-wrap}
+.ask .go{display:flex;flex-wrap:wrap;gap:6px;padding:0 13px 13px}
+.live{display:flex;align-items:center;gap:9px;color:var(--mid);font-size:13.5px}
+#dock{position:absolute;z-index:3;bottom:14px;left:50%;transform:translateX(-50%);width:min(712px,calc(100% - 24px));border-radius:16px;padding:12px 10px 9px 14px}
+#dock textarea{width:100%;height:44px;resize:none;outline:0;font-size:14.5px;line-height:1.5;display:block}
+#dock textarea::placeholder{color:var(--mid);opacity:1}
+#dock .bar{display:flex;align-items:center;gap:2px;margin-left:-6px}
+#dock .bar .btn{height:28px;padding:0 8px;color:var(--mid);font-size:13px}
+#dock .bar .fill{margin-left:auto;color:var(--on-accent);width:32px;height:30px;padding:0;justify-content:center;border-radius:9px}
+.to{display:flex;align-items:center;gap:6px;color:var(--mid);font-size:13px;padding-bottom:6px}
+.to select{background:var(--raised);color:var(--fg);border-radius:7px;padding:3px 6px;max-width:330px;box-shadow:inset 0 0 0 .75px var(--line-2)}
+
+/* Side panel */
+#panel{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;min-width:0}
+#panel .tabs{padding:11px 12px 9px}#panel .tabs .seg{display:flex}#panel .tabs button{flex:1;justify-content:center;padding:0 4px}
+#panel .in{flex:1;min-height:0;padding:4px 12px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-content:start}
+#panel h3{font-size:13px;color:var(--mid);font-weight:500;margin-bottom:6px}
+.tr{position:relative}
+.tr .kids{margin-left:15px;padding-left:9px}
+.node{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:1px 9px;align-items:center;width:100%;padding:8px 9px;border-radius:10px}
+.node:hover{background:var(--hover)}.node[aria-current=true]{background:var(--hover);box-shadow:inset 0 0 0 1px var(--line-2)}
+.node .n{font-weight:500}.node .b{grid-column:2/-1;color:var(--mid);font-size:12.5px}
+.msg{padding:9px 0;border-top:1px solid var(--line)}.msg:first-of-type{border-top:0;padding-top:0}
+.msg .f{display:flex;gap:6px;font-size:12.5px;color:var(--mid);margin-bottom:1px}.msg .f b{font-weight:500;color:var(--fg)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:5px 14px}.kv dt{color:var(--mid)}.kv dd{margin:0;text-align:right}
+.web{background:#fff;color:#1c1c1f;border-radius:10px;padding:16px;box-shadow:0 0 0 1px var(--line)}
+.web div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #ececef}.web h4{font-size:16px}
+.addr{display:flex;justify-content:space-between;gap:8px;background:var(--hover);border-radius:8px;padding:6px 11px;margin-bottom:8px}
+
+/* Agents: the whole run on one surface */
+#map{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) 348px}
+#stage{position:relative;overflow:auto;background-image:radial-gradient(var(--line-2) 1px,transparent 1px);background-size:22px 22px}
+#wires{position:absolute;inset:0;pointer-events:none}
+#wires path{fill:none;stroke:var(--line-2);stroke-width:1.5}#wires .m{stroke:var(--accent);stroke-dasharray:4 5}
+.ag{position:absolute;width:226px;grid-template-columns:minmax(0,1fr);background:var(--raised);border-radius:13px;box-shadow:inset 0 0 0 .75px var(--line-2),0 4px 14px rgba(0,0,0,.14);padding:11px 13px;display:grid;gap:5px}
+.ag:hover{box-shadow:inset 0 0 0 1px var(--mid),0 4px 14px rgba(0,0,0,.14)}.ag[aria-current=true]{box-shadow:inset 0 0 0 2px var(--accent)}
+.ag .t{display:flex;gap:8px;align-items:center;font-weight:550}.ag p{font-size:12.5px;color:var(--mid);line-height:1.4}
+.ag .m{display:flex;justify-content:space-between;gap:8px;white-space:nowrap;font-size:12.5px;color:var(--mid)}
+.lbl{position:absolute;font-size:12px;color:var(--accent);background:var(--sunk);padding:1px 7px;border-radius:6px;box-shadow:inset 0 0 0 .75px var(--line-2)}
+#maptop{position:absolute;z-index:3;top:8px;left:8px;right:356px;border-radius:12px;padding:7px 7px 7px 14px;display:flex;align-items:center;gap:12px}
+#maptop h2{font-weight:600;flex:1}
+[hidden]{display:none!important}
+@media(max-width:1120px){#sess{grid-template-columns:minmax(0,1fr)}#panel:not(.map){display:none}#app{grid-template-columns:236px minmax(0,1fr)}}
+@media(max-width:860px){#map{grid-template-columns:1fr;grid-template-rows:1fr 290px}#maptop{right:8px}#map .panel,#map #panel2{border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:680px){#app{grid-template-columns:minmax(0,1fr);grid-template-rows:190px minmax(0,1fr)}#side .foot{display:none}#top .word,#dock .opt{display:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side" class="glass" aria-label="Sessions"></aside>
+  <main id="main"><section id="sess" aria-label="Session"></section><section id="map" aria-label="Agents" hidden></section></main>
+</div>
+<script>
+const $=s=>document.querySelector(s),root=document.documentElement,esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const I={plus:'<path d="M8 3v10M3 8h10"/>',chev:'<path d="m6 4 4 4-4 4"/>',up:'<path d="M8 13V3M4 7l4-4 4 4"/>',clip:'<path d="m13 7.5-5.2 5.2a3 3 0 0 1-4.3-4.3L9 3a2 2 0 0 1 2.9 2.9L6.600 11.100a1 1 0 0 1-1.400-1.400L9.800 5"/>',panel:'<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/>',fork:'<circle cx="4" cy="3.500" r="1.500"/><circle cx="12" cy="12.500" r="1.500"/><circle cx="12" cy="6.500" r="1.500"/><path d="M4 5v4.500a3 3 0 0 0 3 3h3.500M4 6.500h6.500"/>',chat:'<path d="M3 3.500h10v7.500H7l-3 2.500V11H3z"/>',sun:'<circle cx="8" cy="8" r="2.800"/><path d="M8 1.500v1.300M8 13.200v1.300M1.500 8h1.300M13.200 8h1.300M3.400 3.400l.9.9M11.700 11.700l.9.9M3.400 12.600l.9-.9M11.700 4.300l.9-.9"/>',drop:'<path d="M8 2s4.500 4.700 4.500 7.500a4.500 4.500 0 0 1-9 0C3.500 6.700 8 2 8 2z"/>'};
+const ic=(n,c="")=>`<svg class="i ${c}" viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`;
+const G={work:'<path d="M7 1.500a5.500 5.500 0 1 1-5.500 5.500"/>',wait:'<circle cx="7" cy="7" r="5.500"/><path d="M7 4v3.500M7 9.900v.1"/>',err:'<circle cx="7" cy="7" r="5.500"/><path d="m5 5 4 4M9 5 5 9"/>',done:'<path d="m2.500 7.500 3 3 6-7"/>',idle:'<circle cx="7" cy="7" r="2"/>'};
+const stt=s=>`<span class="st ${s}"><svg viewBox="0 0 14 14" role="img" aria-label="${WORD[s]}">${G[s]}</svg></span>`;
+const WORD={work:"Working",wait:"Needs you",err:"Stopped",done:"Finished",idle:"Waiting"};
+/* k: "session" is independent and can live in another project or machine; "subagent" belongs to its parent. */
+const S=[
+ {id:1,p:0,t:"Stop retrying settled refunds",w:"relay",h:"forge",r:"Claude Code",m:"Opus 5.5",k:"session",s:"work",now:"Waiting for two agents, then merging",time:"18m",cost:"$2.14",x:20,y:262},
+ {id:2,p:1,t:"Map the webhook paths",w:"relay",h:"forge",r:"Claude Code",m:"Haiku 5.5",k:"subagent",s:"done",now:"Found 3 places that retry",time:"2m",cost:"$0.06",x:284,y:92},
+ {id:3,p:1,t:"Change the retry policy",w:"relay",h:"forge",r:"Codex",m:"GPT-5.5",k:"session",s:"work",now:"Editing retry_policy.rs",time:"9m",cost:"$0.71",x:284,y:232},
+ {id:4,p:3,t:"Write property tests",w:"relay",h:"forge",r:"Codex",m:"Qwen on OpenRouter",k:"subagent",s:"work",now:"Running 400 generated cases",time:"4m",cost:"$0.03",x:548,y:170},
+ {id:5,p:1,t:"Show refund status to support",w:"harbor",h:"studio",r:"Claude Code",m:"Sonnet 5.5",k:"session",s:"wait",now:"Wants to run a migration",time:"6m",cost:"$0.38",x:284,y:400},
+ {id:6,p:1,t:"Review both changes",w:"relay",h:"studio",r:"Codex",m:"GPT-5.5",k:"session",s:"idle",now:"Starts when both changes are ready",time:"",cost:"",x:548,y:400},
+ {id:7,p:0,t:"Checkout page jumps on load",w:"harbor",h:"forge",r:"Codex",m:"GPT-5.5",k:"session",s:"work",now:"Comparing 42 pages",time:"3m",cost:"$0.22"},
+ {id:8,p:0,t:"Flaky timer in CI",w:"harbor",h:"forge",r:"Claude Code",m:"Sonnet 5.5",k:"session",s:"err",now:"The linker is missing on forge",time:"1m",cost:"$0.04"},
+ {id:9,p:0,t:"Import the old notes",w:"atlas",h:"studio",r:"Codex",m:"GPT-5.5",k:"session",s:"done",now:"212 of 214 notes imported",time:"7m",cost:"$0.31"}];
+const MAIL=[
+ {f:3,t:5,x:"A settled refund now has settled_at. It is null until the partner confirms.",at:"14:06"},
+ {f:5,t:3,x:"Good. I show “Settled” when it is set, and nothing otherwise.",at:"14:07"},
+ {f:4,t:3,x:"409 and 410 disagree for a repeated refund. Is that intended?",at:"14:09"},
+ {f:3,t:4,x:"Yes. 409 still retries, 410 ends the delivery.",at:"14:09"}];
+const TR={relay:"Jira PAY",harbor:"GitHub",atlas:"Cards"};
+const by=id=>S.find(x=>x.id===+id),kids=id=>S.filter(x=>x.p===id),top_=x=>x.p?top_(by(x.p)):x,fam=x=>{const o=[],w=n=>{o.push(n);kids(n.id).forEach(w)};w(top_(x));return o};
+const link=id=>`<button data-sel="${id}">${esc(by(id).t)}</button>`;
+const C={
+ 1:()=>[`<p class="me">The partner returns 410 when a refund was already processed. Stop retrying those, and let support see that the refund is settled.</p>`,
+  acts("Read the task and 2 notes",[["Jira","PAY-482"],["Memory","refund webhook, 3 December"],["Memory","partner error codes"]]),
+  `<p>This touches two projects, so I am splitting it. One agent changes the retry policy in relay, another adds the status to the support screen in harbor. A third reviews both before anything is merged.</p>`,
+  `<div class="box"><div class="h">${ic("fork")}Agents<span class="r mid sm" data-count></span></div>${kids(1).map(agent).join("")}</div>`,
+  mail(5,"Should support also see who settled it? The partner does not send a name.","14:08"),
+  `<p>Told it to leave the name out. When the policy and the support screen are both ready, I will start the review.</p>`,
+  live("Waiting for two agents")],
+ 3:()=>[`<p class="me">${link(1)} asked: treat 410 as settled, keep retrying other 4xx responses, and tell harbor the name of the new field.</p>`,
+  acts("Read 6 files and ran 2 commands",[["Read","src/webhooks/retry_policy.rs"],["Read","src/webhooks/worker.rs"],["Ran","cargo check"]]),
+  `<p>The policy treats every 4xx as temporary. A 410 now ends the delivery and records when it was settled.</p>`,
+  `<div class="box"><div class="h"><span class="mono">retry_policy.rs</span><span class="r sm mid">+6 −2</span></div><div class="diff">${DIFF}</div></div>`,
+  mail(4,"409 and 410 disagree for a repeated refund. Is that intended?","14:09"),live("Editing retry_policy.rs")],
+ 4:()=>[`<p class="me">${link(3)} asked: write property tests for the retry policy.</p>`,acts("Read 2 files",[["Read","retry_policy.rs"],["Read","tests/common.rs"]]),mail(3,"Yes. 409 still retries, 410 ends the delivery.","14:09"),live("Running 400 generated cases")],
+ 5:()=>[`<p class="me">${link(1)} asked: show support when a refund is settled. Relay is adding the field now.</p>`,
+  mail(3,"A settled refund now has settled_at. It is null until the partner confirms.","14:06"),
+  acts("Edited 3 files",[["Edited","RefundRow.tsx"],["Edited","refunds.sql"],["Edited","RefundRow.test.tsx"]]),
+  `<p>The row shows “Settled” with the date. The screen needs one new column in its read model, so there is a migration to run.</p>`],
+ 8:()=>[`<p class="me">The timer test fails about once in ten runs on CI.</p>`,`<p>I cannot build this worktree because the linker is missing on forge. Nothing was changed. Install clang there, or move this session to studio.</p>`,`<div><button class="btn line">Move to studio</button></div>`]};
+const DIFF=`<div>  match status {</div><div class="d">-   400..=499 =&gt; Retry::Later,</div><div class="a">+   410 =&gt; Retry::Settled,</div><div class="a">+   400..=499 =&gt; Retry::Later,</div><div>    500..=599 =&gt; Retry::Later,</div><div>  }</div>`;
+function acts(t,l){return`<details class="acts"><summary>${ic("chev","chev")}${t}</summary><ul>${l.map(([a,b])=>`<li><span>${a}</span><span class="mono trunc">${esc(b)}</span></li>`).join("")}</ul></details>`}
+function agent(x){return`<button class="agent" data-sel="${x.id}">${stt(x.s)}<span class="n trunc">${esc(x.t)}</span><span class="word ${x.s} sm">${WORD[x.s]}</span><span class="b trunc">${x.r}, ${esc(x.now)}</span></button>`}
+function mail(f,x,at){return`<div class="mail"><div class="who">Message from ${link(f)}<span class="dim">${at}</span></div>${esc(x)}</div>`}
+function live(t){return`<div class="live">${stt("work")}${t}</div>`}
+const st={sel:1,view:"session",tab:"Agents",panel:true,ask:true,said:{}};
+const row=(x,n)=>`<button class="row" data-sel="${x.id}" aria-current="${st.view==="session"&&x.id===st.sel}">${stt(x.s)}<span class="trunc">${esc(x.t)}</span>${n?`<span class="dim sm" title="${n} agents">${n}</span>`:""}</button>`;
+const branch=(x,f)=>f(x)+(kids(x.id).length?`<div class="kids">${kids(x.id).map(k=>branch(k,f)).join("")}</div>`:"");
+function side(){
+ const need=S.filter(x=>x.s==="wait"||x.s==="err");
+ $("#side").innerHTML=`<div class="brand"><h1>Cowork</h1><button class="btn icon" data-flip="glass" title="Reduce transparency" aria-label="Reduce transparency">${ic("drop")}</button><button class="btn icon" data-flip="theme" title="Light or dark" aria-label="Light or dark">${ic("sun")}</button></div>
+ <button class="row">${ic("plus")}<span>New session</span></button>
+ <button class="row" data-view="map" aria-current="${st.view==="map"}">${ic("fork")}<span class="trunc">Agents</span><span class="dim sm">${S.filter(x=>x.s==="work").length} working</span></button>
+ <div id="tree" class="scroll">${need.length?`<h2>Needs you</h2>${need.map(x=>row(x)).join("")}`:""}
+ ${Object.keys(TR).map(w=>`<h2>${w}<span>${TR[w]}</span></h2>${S.filter(x=>!x.p&&x.w===w).map(x=>x.id===top_(by(st.sel)).id&&kids(x.id).length?branch(x,row):row(x,fam(x).length-1)).join("")}`).join("")}</div>
+ <div class="foot"><div class="row"><span class="trunc">studio</span><span class="sm">this machine</span></div><div class="row"><span class="trunc">forge</span><span class="sm">connected</span></div></div>`;
+}
+const askBox=()=>`<div class="box ask"><div class="h">${stt("wait")}Run this migration on studio?</div><pre>npm run migrate -- 0042_refund_settled_at</pre><div class="go"><button class="btn fill" data-ok="1">Run once</button><button class="btn line" data-ok="1">Always allow in harbor</button><button class="btn" data-no="1">Don't run</button></div></div>`;
+function body(x){const a=(C[x.id]||(()=>[`<p class="me">${esc(x.t)}</p>`,`<p>${esc(x.now)}.</p>`].concat(x.s==="work"?[live(x.now)]:[])))();if(x.id===5)a.push(st.ask?askBox():live(x.now));return a.concat((st.said[x.id]||[]).map(m=>m.f?mail(m.f,m.x,"now"):`<p class="me">${esc(m.x)}</p>`)).join("")}
+function thread(x){const ids=fam(x).map(y=>y.id),l=MAIL.filter(m=>(!m.f||ids.includes(m.f))&&ids.includes(m.t));return l.length?l.map(m=>`<div class="msg"><div class="f"><b class="trunc">${m.f?esc(by(m.f).t):"You"}</b><span>to</span><b class="trunc">${esc(by(m.t).t)}</b><span style="margin-left:auto">${m.at}</span></div>${esc(m.x)}</div>`).join(""):`<p class="mid">No messages yet.</p>`}
+const treeNode=x=>`<button class="node" data-sel="${x.id}" aria-current="${x.id===st.sel}">${stt(x.s)}<span class="n trunc">${esc(x.t)}</span><span class="dim sm">${x.time}</span><span class="b trunc">${x.r}, ${x.m}</span></button>`;
+const P={
+ Agents:x=>`<div class="tr">${branch(top_(x),treeNode)}</div><div><h3>Messages between agents</h3>${thread(x)}</div>`,
+ Changes:x=>[1,3].includes(x.id)?`<div class="box"><div class="h"><span class="mono">retry_policy.rs</span><span class="r sm mid">+6 −2</span></div><div class="diff">${DIFF}</div></div><button class="btn line" style="justify-self:start">Open pull request</button>`:`<p class="mid">No changes in this worktree.</p>`,
+ Browser:x=>x.w==="harbor"?`<div><div class="addr"><span class="trunc">localhost:5173/refunds</span><span class="mid">on ${x.h}</span></div><div class="web"><h4>Refunds</h4><div><span>R-20418</span><b>Settled</b></div><div><span>R-20417</span><span>In progress</span></div></div></div><p class="mid sm">The agent sees this same tab.</p>`:`<p class="mid">No page is open.</p><button class="btn line" style="justify-self:start">Open a page on ${x.h}</button>`,
+ Details:x=>`<dl class="kv"><dt>Agent</dt><dd>${x.r}</dd><dt>Model</dt><dd>${x.m}</dd><dt>Machine</dt><dd>${x.h}</dd><dt>Project</dt><dd>${x.w}, ${TR[x.w]}</dd>${x.p?`<dt>Started by</dt><dd>${esc(by(x.p).t)}</dd>`:""}<dt>Time</dt><dd>${x.time||"Not started"}</dd><dt>Cost</dt><dd>${x.cost||"None yet"}</dd></dl>`};
+function sess(keep){
+ const x=by(st.sel),y=keep&&$("#feed")?$("#feed").scrollTop:null,f=fam(x),par=x.p&&by(x.p);
+ $("#sess").className=st.panel?"":"wide";
+ $("#sess").innerHTML=`<div id="conv"><div id="top" class="glass"><div class="ttl"><h2 class="trunc">${esc(x.t)}</h2><div class="sm mid trunc">${par?`${x.k==="subagent"?"Subagent":"Started by"} ${x.k==="subagent"?"of ":""}<button data-sel="${par.id}" style="text-decoration:underline;text-underline-offset:2px">${esc(par.t)}</button>`:`${x.w} on ${x.h}`}</div></div><span class="word ${x.s}">${WORD[x.s]}</span><button class="btn icon" data-panel aria-label="Side panel" aria-pressed="${st.panel}">${ic("panel")}</button></div>
+ <div id="feed" class="scroll"><div class="col">${body(x)}</div></div>
+ <form id="dock" class="glass">${f.length>1?`<label class="to">To <select id="to">${f.map(a=>`<option value="${a.id}" ${a.id===x.id?"selected":""}>${esc(a.t)}</option>`).join("")}</select></label>`:""}<textarea id="say" aria-label="Message" placeholder="Reply, or ask for something new"></textarea><div class="bar"><button type="button" class="btn icon" aria-label="Attach a file">${ic("clip")}</button><button type="button" class="btn">${x.r}</button><button type="button" class="btn">${x.m}</button><button type="button" class="btn opt">Ask before commands</button><button class="btn fill" aria-label="Send">${ic("up")}</button></div></form></div>
+ <aside id="panel"><div class="tabs"><div class="seg" role="tablist">${Object.keys(P).map(t=>`<button role="tab" data-tab="${t}" aria-selected="${t===st.tab}">${t}</button>`).join("")}</div></div><div class="in scroll">${P[st.tab](x)}</div></aside>`;
+ const n=kids(1),c=$("[data-count]");if(c)c.textContent=`${n.filter(k=>k.s==="done").length} of ${n.length} finished`;
+ $("#feed").scrollTop=y??1e6;
+}
+function map(){
+ const r=fam(by(1)),x=by(st.sel);if(!r.includes(x))st.sel=1;
+ const q=by(st.sel),A=n=>[n.x+226,n.y+48],B=n=>[n.x,n.y+48];
+ const wire=(a,b)=>{const[p,s]=A(a),[e,d]=B(b),m=(p+e)/2;return`<path d="M${p} ${s}C${m} ${s} ${m} ${d} ${e} ${d}"/>`};
+ $("#map").innerHTML=`<div id="stage"><svg id="wires" width="780" height="620" aria-hidden="true">${r.filter(n=>n.p&&n.id!==6).map(n=>wire(by(n.p),n)).join("")}${wire(by(3),by(6))}${wire(by(5),by(6))}<path class="m" d="M397 318V400"/></svg><span class="lbl" style="left:407px;top:348px">2 messages</span>${r.map(n=>`<button class="ag" data-pick="${n.id}" aria-current="${n.id===st.sel}" style="left:${n.x}px;top:${n.y}px"><span class="t">${stt(n.s)}<span class="trunc">${esc(n.t)}</span></span><p>${esc(n.now)}</p><span class="m"><span>${n.r}</span><span>${n.w} on ${n.h}</span></span></button>`).join("")}</div>
+ <div id="maptop" class="glass"><h2 class="trunc">${esc(by(1).t)}</h2><span class="mid sm">${r.length} agents, $3.32</span><button class="btn line">Stop all</button></div>
+ <aside id="panel" class="map"><div class="in scroll" style="padding-top:16px"><div><h2 style="font-size:15px;margin-bottom:4px">${esc(q.t)}</h2><p><span class="word ${q.s}">${WORD[q.s]}.</span> <span class="mid">${esc(q.now)}</span></p></div>${q.id===5&&st.ask?askBox():""}${P.Details(q)}<div><button class="btn fill" data-sel="${q.id}">Open session</button></div><div><h3>Messages between agents</h3>${thread(q)}</div></div></aside>`;
+}
+function draw(keep){side();$("#sess").hidden=st.view!=="session";$("#map").hidden=st.view!=="map";if(st.view==="session"){$("#map").innerHTML="";sess(keep)}else{$("#sess").innerHTML="";map()}}
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+ if(d.flip==="theme")root.dataset.theme=root.dataset.theme==="dark"?"light":"dark";
+ else if(d.flip==="glass")root.dataset.glass=root.dataset.glass==="on"?"off":"on";
+ else if(d.sel){st.sel=+d.sel;st.view="session";draw()}
+ else if(d.pick){st.sel=+d.pick;draw()}
+ else if(d.view){st.view=d.view;draw()}
+ else if(d.tab){st.tab=d.tab;draw(true)}
+ else if("panel"in d){st.panel=!st.panel;draw(true)}
+ else if(d.ok||d.no){const x=by(5);st.ask=false;x.s=d.ok?"work":"idle";x.now=d.ok?"Running the migration":"Waiting for your reply";draw()}});
+document.addEventListener("submit",e=>{e.preventDefault();const v=$("#say").value.trim();if(!v)return;const t=$("#to")?+$("#to").value:st.sel;(st.said[t]??=[]).push({x:v});if(t!==st.sel)MAIL.push({f:0,t,x:v,at:"now"});draw()});
+document.addEventListener("keydown",e=>{if(e.target.id==="say"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("#dock").requestSubmit()}});
+new URLSearchParams(location.hash.slice(1)).forEach((v,k)=>{if(k==="theme"||k==="glass")root.dataset[k]=v;else if(k==="sel")st.sel=+v;else if(k in st)st[k]=v});
+draw();
+</script>
+</body>
+</html>
