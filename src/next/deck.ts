@@ -240,8 +240,8 @@ export class Deck {
   /** A session, or a planned task by its own id. */
   readonly renameSession = (session: string, title: string) => this.after("rename_conversation", { session, title });
   /** Fetch a repository into a folder of its own in `within`, and make a project of it. */
-  readonly cloneProject = async (url: string, within: string, workspaceId?: string): Promise<Workspace> => {
-    const made = await this.host.call<Workspace>("clone_project", { url, within, workspaceId });
+  readonly cloneProject = async (url: string, within: string, workspaceId?: string, account?: string): Promise<Workspace> => {
+    const made = await this.host.call<Workspace>("clone_project", { url, within, workspaceId, account });
     await this.refresh();
     return made;
   };

@@ -87,7 +87,7 @@ it("makes a folder, and fetches a repository into the one shown", async () => {
   await click("New folder");
   type(field("#asked"), "clients");
   await submit(field("#asked"));
-  expect(path()).toBe("/home/dev/clients");
+  expect(path()).toBe("/home/dev/work/clients");
   await click("Fetch a repository here");
   type(field("#asked"), "shop");
   await submit(field("#asked"));
@@ -95,7 +95,7 @@ it("makes a folder, and fetches a repository into the one shown", async () => {
   type(field("#asked"), "git@github.com:acme/shop.git");
   await submit(field("#asked"));
   expect(projects()).toContain("shop");
-  expect(page.querySelector<HTMLElement>('.sidebar section[aria-label="shop"] h2')?.title).toBe("/home/dev/clients/shop");
+  expect(page.querySelector<HTMLElement>('.sidebar section[aria-label="shop"] h2')?.title).toBe("/home/dev/work/clients/shop");
 });
 
 it("gives a folder to a project that came from another machine", async () => {
@@ -103,7 +103,6 @@ it("gives a folder to a project that came from another machine", async () => {
   const before = projects();
   await click("Choose its folder here");
   expect(page.querySelector("main h2")?.textContent).toBe("A folder for handbook");
-  await click("work");
   await click("ledger");
   await click("Use ledger");
   expect(projects()).toEqual(before);
@@ -122,4 +121,18 @@ it("takes a project off the list once that is meant, but not one with tasks open
   await click("Remove playground");
   expect(projects()).not.toContain("playground");
   expect(page.querySelector("main h2")?.textContent).toBe("Overview");
+});
+
+it("finds a repository on GitHub, fetches it beside the others and begins a session in it", async () => {
+  await open("github&pool");
+  await click("Add a project");
+  await click("From GitHub");
+  expect(page.querySelector(".add-project")?.textContent).toContain("is fetched into /home/dev/work");
+  type(field('[aria-label="Find a repository"]'), "dot");
+  await wait(400);
+  expect([...page.querySelectorAll(".add-project .folders .name")].map((n) => n.textContent)).toEqual(["dev/dotfiles"]);
+  await click("dev/dotfiles");
+  expect(projects()).toContain("dotfiles");
+  expect(page.querySelector("main h2")?.textContent).toBe("What do you want done?");
+  expect(page.querySelector<HTMLSelectElement>('[aria-label="Project"]')?.selectedOptions[0].textContent).toBe("dotfiles");
 });

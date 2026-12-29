@@ -4,14 +4,74 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Deck } from "./deck";
 import { codeOf, messageOf } from "./host";
-import type { Folder, Workspace } from "./model";
-import { Button, Icon } from "./parts";
+import type { Folder, JiraAccount, JiraProject, Workspace } from "./model";
+import type { Machines } from "./New";
+import { Button, Choice, Icon } from "./parts";
 
 const within = (path: string, name: string) => `${path.replace(/\/$/, "")}/${name}`;
 const last = (path: string) => path.slice(path.lastIndexOf("/") + 1) || path;
 
-export function AddProject({ deck, known, machine, added }: {
+const WAYS = [["folder", "A folder"], ["hub", "From GitHub"]] as const;
+
+/** Where most of the projects are, which is where another one belongs. */
+function amongOthers(near: Workspace[]): string {
+  const count = new Map<string, number>();
+  for (const { path } of near) if (path) { const at = path.slice(0, path.lastIndexOf("/")); count.set(at, (count.get(at) ?? 0) + 1); }
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+}
+
+/** The repositories of the accounts `gh` is signed in as, those last pushed to first. */
+function FromHub({ deck, accounts, into, busy, pick }: { deck: Deck; accounts: JiraAccount[]; into: string; busy: boolean; pick: (account: JiraAccount, repo: string) => void }) {
+  const [typed, type] = useState("");
+  const [found, tell] = useState<Record<string, JiraProject[] | string>>({});
+  const words = typed.trim();
+  useEffect(() => {
+    let left = false;
+    const wait = setTimeout(() => {
+      for (const { id } of accounts) {
+        deck.jiraProjects(id, words).then(
+          (all) => { if (!left) tell((was) => ({ ...was, [id]: all })); },
+          (why) => { if (!left) tell((was) => ({ ...was, [id]: messageOf(why) })); },
+        );
+      }
+    }, words ? 300 : 0);
+    return () => { left = true; clearTimeout(wait); };
+  }, [deck, accounts, words]);
+  return (
+    <>
+      <div className="row-of"><input type="search" className="field" aria-label="Find a repository" placeholder="Find a repository" spellCheck={false} autoComplete="off" value={typed} onChange={(e) => type(e.target.value)} /></div>
+      {accounts.map((a) => {
+        const all = found[a.id];
+        return (
+          <section key={a.id} aria-label={`Repositories of ${a.name}`}>
+            {accounts.length > 1 && <h3 className="dim">{a.name}</h3>}
+            {typeof all === "string" ? <p className="bad" role="alert">{all}</p> : (
+              <ul className="sheet folders" aria-busy={!all}>
+                {all?.map((r) => (
+                  <li key={r.key}>
+                    <button type="button" className="line" disabled={busy} onClick={() => pick(a, r.key)}><Icon name="branch" /><span className="name cut">{r.name}</span></button>
+                  </li>
+                ))}
+                {!all && <li className="note dim">Looking.</li>}
+                {all?.length === 0 && <li className="note dim">No repository like this.</li>}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+      <p className="dim">The one you choose is fetched into <span className="mono">{into}</span> and becomes a project.</p>
+    </>
+  );
+}
+
+export function AddProject({ deck, known, machine, machines, accounts, near, added }: {
   deck: Deck;
+  /** The others it can be on. */
+  machines?: Machines;
+  /** Those of GitHub its machine is signed in as. */
+  accounts: JiraAccount[];
+  /** The projects there are. */
+  near: Workspace[];
   /** One that came from another machine, and has no folder on this one. */
   known?: Workspace;
   /** What the machine is called, where it is not this one. */
@@ -22,10 +82,12 @@ export function AddProject({ deck, known, machine, added }: {
   const [path, setPath] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [way, choose] = useState<"folder" | "hub">("folder");
   const [asking, ask] = useState<"folder" | "repository" | null>(null);
   const [answer, setAnswer] = useState("");
   // Only what was asked for last is shown.
   const round = useRef(0);
+  const first = useRef(near);
 
   const look = useCallback((to: string) => {
     const mine = ++round.current;
@@ -40,7 +102,7 @@ export function AddProject({ deck, known, machine, added }: {
     });
   }, [deck]);
   useEffect(() => {
-    look("");
+    look(amongOthers(first.current));
     return () => { round.current += 1; };
   }, [look]);
 
@@ -63,9 +125,11 @@ export function AddProject({ deck, known, machine, added }: {
     if (asking === "folder") {
       void act("Making it.", async () => { const made = await deck.makeFolder(folder.path, answer); ask(null); look(made); });
     } else {
-      void act("Fetching it. A large repository takes a while.", async () => added(await deck.cloneProject(answer, folder.path, known?.id)));
+      void fetch(answer);
     }
   };
+
+  const fetch = (url: string, account?: string) => act("Fetching it. A large repository takes a while.", async () => added(await deck.cloneProject(url, folder!.path, known?.id, account)));
 
   return (
     <div className="page scroll add-project">
@@ -74,6 +138,18 @@ export function AddProject({ deck, known, machine, added }: {
         {known ? `${known.name} came from another machine. Choose where its code is on ${machine ?? "this one"}.`
           : `A project is a folder with its code${machine ? ` on ${machine}` : ""}. Adding it changes nothing in it.`}
       </p>
+      {machines && (
+        <div className="choice"><span className="dim">On</span><div className="segments" role="group" aria-label="Machine">
+          <button type="button" aria-pressed>{machines.here}</button>
+          {machines.others.map((m) => <button key={m.name} type="button" aria-pressed={false} disabled={!!busy} onClick={m.add}>{m.name}</button>)}
+        </div></div>
+      )}
+      {accounts.length > 0 && <Choice label="Where its code is" hidden value={way} options={WAYS} onChange={(to) => { setProblem(null); choose(to); }} />}
+      {way === "hub" && folder ? <>
+        <FromHub deck={deck} accounts={accounts} into={folder.path} busy={!!busy} pick={(a, repo) => void fetch(`https://${a.site}/${repo}.git`, a.id)} />
+        {problem && <p className="bad" role="alert">{problem}</p>}
+        {busy && <p className="dim" role="status">{busy}</p>}
+      </> : <>
       <form className="row-of" onSubmit={(e) => { e.preventDefault(); go(path); }}>
         <Button className="square" aria-label="The folder it is in" title="The folder it is in" disabled={!folder?.parent || !!busy} onClick={() => go(folder!.parent!)}><Icon name="up" /></Button>
         <input className="field mono" aria-label="Folder" spellCheck={false} autoComplete="off" value={path} onChange={(e) => setPath(e.target.value)} />
@@ -117,6 +193,7 @@ export function AddProject({ deck, known, machine, added }: {
           <p className="dim" role="status">{busy ?? about(folder)}</p>
         </>
       )}
+      </>}
     </div>
   );
 }

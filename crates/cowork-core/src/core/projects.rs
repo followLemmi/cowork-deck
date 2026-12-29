@@ -114,6 +114,9 @@ fn cloned_as(url: &str) -> Result<String, String> {
     name(last.strip_suffix(".git").unwrap_or(last)).map(String::from).map_err(|_| bad())
 }
 
+/// Where git finds the token of the account a repository is fetched as.
+const TOKEN: &str = "COWORK_CLONE_TOKEN";
+
 /// So that two that ask at once do not both add the same folder.
 static ADDING: Mutex<()> = Mutex::new(());
 
@@ -219,8 +222,9 @@ impl Core {
     }
 
     /// Fetch a repository into a folder of its own in `within`, with whatever git on
-    /// this machine signs in by, and make a project of it.
-    pub fn clone_project(&self, url: &str, within: &str, known: Option<&str>) -> Result<Workspace, String> {
+    /// this machine signs in by, and make a project of it. With `account`, one of GitHub's
+    /// accounts here, it is fetched as that one, and the project goes on as it.
+    pub fn clone_project(&self, url: &str, within: &str, known: Option<&str>, account: Option<&str>) -> Result<Workspace, String> {
         let url = url.trim();
         let called = cloned_as(url)?;
         let within = folder(within)?;
@@ -228,13 +232,36 @@ impl Core {
         if to.exists() {
             return Err(format!("There is a {called} in {} already.", within.display()));
         }
-        self.fetch(url, &within, &to)?;
-        self.add_project(&text(&to)?, known)
+        let who = account.map(crate::hub::who).transpose()?;
+        let token = match &who {
+            // It is told to nobody but that host.
+            Some((host, _)) if !url.starts_with(&format!("https://{host}/")) => return Err(format!("This repository is not on {host}.")),
+            Some((host, login)) => Some(crate::gh::token(host, login, Duration::from_secs(10))
+                .map_err(|why| format!("GitHub's command line has no sign-in for {login}. {why}"))?),
+            None => None,
+        };
+        self.fetch(url, &within, &to, token.as_deref())?;
+        let made = self.add_project(&text(&to)?, known)?;
+        match who.filter(|_| made.github.is_none()) {
+            Some((host, login)) => {
+                let made = Workspace { github: Some(WorkspaceGithub { host, login, git_name: None, git_email: None, ssh_key: None }), ..made };
+                self.save_workspace(made.clone())?;
+                Ok(made)
+            }
+            None => Ok(made),
+        }
     }
 
-    fn fetch(&self, url: &str, within: &Path, to: &Path) -> Result<(), String> {
+    fn fetch(&self, url: &str, within: &Path, to: &Path, token: Option<&str>) -> Result<(), String> {
         let to_text = text(to)?;
-        let mut git = crate::work::copy::command(within, &["clone", "--quiet", "--", url, &to_text]);
+        // For this one call, and not in the settings of what is made. The helper reads the
+        // token from its environment, since arguments can be seen by others.
+        let helper = format!("credential.helper=!f() {{ echo username=x-access-token; echo \"password=${TOKEN}\"; }}; f");
+        let signed: &[&str] = if token.is_some() { &["-c", "credential.helper=", "-c", &helper] } else { &[] };
+        let mut git = crate::work::copy::command(within, &[signed, &["clone", "--quiet", "--", url, &to_text]].concat());
+        if let Some(token) = token {
+            git.env(TOKEN, token);
+        }
         git.env("GIT_ALLOW_PROTOCOL", "https:ssh:file");
         let done = crate::which::output_with_deadline(git, CLONING);
         let why = match done {
@@ -353,13 +380,18 @@ mod tests {
         let (_dir, core, code) = core();
         let to = code.join("shop");
         let from = format!("file://{}", code.join("none").display());
-        assert!(core.fetch(&from, &code, &to).unwrap_err().contains("could not be fetched"));
+        assert!(core.fetch(&from, &code, &to, None).unwrap_err().contains("could not be fetched"));
         assert!(!to.exists());
         let (_there, shop) = crate::work::copy::tests::project();
-        core.fetch(&format!("file://{}", shop.display()), &code, &to).unwrap();
+        core.fetch(&format!("file://{}", shop.display()), &code, &to, Some("gho_secret")).unwrap();
         assert!(to.join(".git").exists());
+        let kept = std::fs::read_to_string(to.join(".git/config")).unwrap();
+        assert!(!kept.contains("gho_secret") && !kept.contains("credential"), "{kept}");
+        // A token goes to no other host than the one it is of.
+        let other = core.clone_project("https://host.invalid/new", code.to_str().unwrap(), None, Some("github:me@github.com")).unwrap_err();
+        assert!(other.contains("not on github.com"), "{other}");
         // What is there already is never cloned over, and so never cleared away.
-        let taken = core.clone_project("https://host.invalid/api", code.to_str().unwrap(), None).unwrap_err();
+        let taken = core.clone_project("https://host.invalid/api", code.to_str().unwrap(), None, None).unwrap_err();
         assert!(taken.contains("already") && code.join("api").exists(), "{taken}");
     }
 }
