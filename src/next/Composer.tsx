@@ -7,6 +7,7 @@ import { arrived, attach, draftOf, sent, takeOut, watchDrafts, write, type Draft
 import { Elsewhere, outOfReach, pathsIn } from "./elsewhere";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
+import { useSlash, type CommandsOf } from "./Slash";
 
 /** Where a finger writes, the keyboard comes when it is asked for, and its return key
  *  begins a line. */
@@ -24,13 +25,15 @@ function Chip({ file, out }: { file: DraftFile; out: () => void }) {
   );
 }
 
-export function Composer({ id, placeholder, send, stop, children }: {
+export function Composer({ id, placeholder, send, stop, commands, children }: {
   id: string;
   placeholder: string;
   /** `files` are the ids of what is attached. */
   send: (text: string, files: string[]) => Promise<unknown>;
   /** There is something to stop. */
   stop?: () => Promise<unknown>;
+  /** Whose commands are offered after a slash. */
+  commands?: CommandsOf;
   children?: ReactNode;
 }) {
   const host = useContext(FilesOf);
@@ -41,6 +44,7 @@ export function Composer({ id, placeholder, send, stop, children }: {
   const [problem, setProblem] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const chooser = useRef<HTMLInputElement>(null);
+  const slash = useSlash(commands, text, (words) => { write(id, words); area.current?.focus(); });
   const nothing = !text.trim() && files.length === 0;
 
   const add = (from: { files: File[]; folders?: string[] }) => {
@@ -85,6 +89,7 @@ export function Composer({ id, placeholder, send, stop, children }: {
     }
   };
   const key = (e: KeyboardEvent) => {
+    if (slash.key(e)) return;
     // Enter also ends a word in input methods that compose one.
     if (e.key !== "Enter" || touch() || e.shiftKey || e.nativeEvent.isComposing) return;
     e.preventDefault();
@@ -99,6 +104,7 @@ export function Composer({ id, placeholder, send, stop, children }: {
           {files.map((f) => <Chip key={f.key} file={f} out={() => takeOut(id, f.key)} />)}
         </ul>
       )}
+      {slash.list}
       <div className="writing">
         {host && <>
           <input ref={chooser} type="file" multiple hidden aria-label="Files" onChange={(e) => {
@@ -109,7 +115,7 @@ export function Composer({ id, placeholder, send, stop, children }: {
           <Button className="square" aria-label="Attach files" title="Attach files. They can be dropped or pasted too" onClick={() => chooser.current!.click()}><Icon name="plus" /></Button>
         </>}
         <textarea ref={area} rows={1} autoFocus={!touch()} aria-label="Message" placeholder={placeholder} value={text}
-          onChange={(e) => write(id, e.target.value)} onKeyDown={key} onPaste={paste} />
+          onChange={(e) => write(id, e.target.value)} onKeyDown={key} onPaste={paste} {...slash.area} />
         {stop && <Button look="edged" className="square" aria-label="Stop" title="Stop" onClick={() => stop().catch((why) => setProblem(messageOf(why)))}><Icon name="stop" /></Button>}
         <Button look="filled" className="square" aria-label="Send" title="Send" disabled={sending || nothing} onClick={() => void submit()}><Icon name="send" /></Button>
       </div>

@@ -46,7 +46,7 @@ export function NewSession({ deck, workspaces, workspace, started, machines, add
     <div className="blank new">
       <h2>What do you want done?</h2>
       <p>One thing or several, related or not. You can add more at any time. It splits the work, gives it to agents of its own, and keeps what it has to ask in one list.</p>
-      <Composer id="new" placeholder="Write it as it comes to mind" send={async (text, files) => { await trust.keep(); started(await deck.beginSession(id || null, text, files)); }}>
+      <Composer id="new" commands={{ workspace: id || null }} placeholder="Write it as it comes to mind" send={async (text, files) => { await trust.keep(); started(await deck.beginSession(id || null, text, files)); }}>
         <div className="about">
           <label>
             in

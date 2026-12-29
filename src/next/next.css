@@ -361,6 +361,15 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 /* It stands over what scrolls under it, and grows upwards. */
 .dock { position: sticky; z-index: 1; bottom: 0; display: grid; justify-items: center; gap: 8px; pointer-events: none; }
 .dock > * { pointer-events: auto; }
+.page > .quote-this { position: fixed; width: max-content; margin: 0; z-index: 3; transform: translateX(-50%); }
+.page > .quote-this .button { background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2), var(--shadow); }
+.me blockquote { margin: 0 0 6px; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--mid); }
+.me blockquote:not(:first-child) { margin-top: 6px; }
+.slash { max-height: min(290px, 38vh); margin: 0 0 6px; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; scrollbar-width: thin; }
+.slash li { display: grid; padding: 6px 9px; border-radius: 9px; font-size: 13.5px; line-height: 1.4; cursor: pointer; }
+.slash li[aria-selected="true"] { background: var(--hover); }
+.slash li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slash li > .cut { font-size: 12.5px; }
 .latest { background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2), var(--shadow); }
 .latest:hover { background: var(--raised); color: var(--accent); }
 .composer { width: 100%; border-radius: 16px; padding: 8px; text-align: left; }

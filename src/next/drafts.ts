@@ -63,6 +63,13 @@ export function addToDraft(id: string, text: string, ifEmpty = false, files: Att
   change(id, { text: [text, now.text].filter(Boolean).join("\n\n"), files: [...back, ...now.files] });
 }
 
+/** What somebody said, to be answered under it. */
+export function quote(id: string, text: string): void {
+  const now = draftOf(id).text.trimEnd();
+  const lines = text.split("\n").map((l) => `> ${l}`.trimEnd()).join("\n");
+  change(id, { text: `${now}${now && "\n\n"}${lines}\n\n` });
+}
+
 /** Attach files, and say why some are not, if they are not. */
 export function attach(id: string, host: Host, files: File[], folders: string[] = []): string | null {
   const large = files.filter((f) => f.size > LIMIT);
