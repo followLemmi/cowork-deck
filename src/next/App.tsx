@@ -19,6 +19,7 @@ import { farOf, nextWanting, sessionsOf, talksOf, wentOn, wanting, STATUS_WORD, 
 import type { Placed } from "./Pool";
 import { NewSession } from "./NewSession";
 import { New } from "./New";
+import { Give } from "./Give";
 import { StartSeveral, type Picked, type Several } from "./StartSeveral";
 import { ResourcesPage } from "./Resources";
 import { Overview } from "./Overview";
@@ -102,7 +103,7 @@ export type Place =
   | { at: "settings" };
 
 /** Choose among some issues which to start together. None if there are not two to start. */
-export type SeveralOf = (cards: { account: string; card: JiraCard }[], chosen: boolean, of?: string) => (() => void) | null;
+export type SeveralOf = (cards: { account: string; card: JiraCard }[], chosen: boolean, of?: string) => { word: string; go: () => void } | null;
 
 /** With the editor in it, which nothing else needs. */
 const CodePage = lazy(() => import("./CodePage"));
@@ -258,16 +259,20 @@ export function App({ deck, looking, wanted, seen }: {
     goal: (current.task ? goals.find((g) => g.id === current.task!.goal) : [...goals].reverse().find((g) => g.chat === current.id)) ?? null,
     openTask: goTask,
   } : null;
+  // Where there are sessions with a pool, an issue goes to one of them.
+  const given = !!known.pools;
   const work = canTask ? (account: string, card: JiraCard) => {
     const begun = sessions.find((s) => s.task?.issue?.url === card.url && !s.agent);
     return begun
       ? { word: "Open its task", go: () => go({ at: "session", id: begun.id }) }
+      : given ? { word: "To a session", go: () => go({ at: "new", workspace: null, several: { picks: [{ account, site: jira.find((a) => a.id === account)!.site, card }], chosen: true } }) }
       : { word: "Start work", go: () => go({ at: "new", workspace: null, jira: { account, site: jira.find((a) => a.id === account)!.site, card } }) };
   } : undefined;
   const several: SeveralOf | undefined = canTask && known.queues ? (cards, chosen, of) => {
     const picks = cards.filter(({ card }) => !card.state.done && !sessions.some((s) => s.task?.issue?.url === card.url && s.status !== "done"))
       .map(({ account, card }) => ({ account, card, site: jira.find((a) => a.id === account)!.site }));
-    return picks.length > 1 ? () => go({ at: "new", workspace: null, several: { picks, chosen, of } }) : null;
+    if (picks.length < (given && chosen ? 1 : 2)) return null;
+    return { word: given ? "To a session" : chosen ? "Start work" : "Start several", go: () => go({ at: "new", workspace: null, several: { picks, chosen, of } }) };
   } : undefined;
   const signOf = ({ place: p, seen: now }: Tab): { name: string; sign: ReactNode } => {
     const project = (id?: string | null) => known.workspaces.find((w) => w.id === id)?.name;
@@ -284,7 +289,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "memory": return { name: p.file === "new" ? "Write it down" : p.file === "rooms" ? "Rooms for lessons" : (p.file && titleOf(p.file)) || "Memory", sign: <Icon name="memory" /> };
       case "pulls": return { name: p.number ? `${project(p.workspace) ?? "Pull request"} #${p.number}` : "Pull requests", sign: <Icon name="pull" /> };
       case "finished": return { name: "Finished plans", sign: <Icon name="tick" /> };
-      case "new": return { name: p.several ? "Start several" : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
+      case "new": return { name: p.several ? (given ? "To a session" : "Start several") : p.workspace ? `New in ${project(p.workspace)}` : "New", sign: <Icon name="plus" /> };
       case "recipe": return { name: `Settings of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="recipe" /> };
       case "browser": return { name: `Browser of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="globe" /> };
       case "code": return { name: p.path?.slice(p.path.lastIndexOf("/") + 1) ?? `Code of ${project(p.workspace) ?? "a project"}`, sign: <Icon name="file" /> };
@@ -350,7 +355,10 @@ export function App({ deck, looking, wanted, seen }: {
             </div>
           );
         })}
-        {here.at === "new" && here.several ? (
+        {here.at === "new" && here.several && given ? (
+          <Give key={here.several.picks.map((p) => p.card.url).join(" ")} several={here.several} workspaces={known.workspaces.filter((w) => w.path)} sessions={sessions} deck={deck}
+            fresh={(workspace) => go({ at: "new", workspace })} open={(id) => go({ at: "session", id })} />
+        ) : here.at === "new" && here.several ? (
           <StartSeveral key={here.several.picks.map((p) => p.card.url).join(" ")} several={here.several} workspaces={known.workspaces.filter((w) => w.path)} deck={deck} codeOf={deck.jiraCode}
             started={(task) => { const s = sessionsOf(deck.read().known!).find((s) => s.task?.id === task && !s.agent); go(s ? { at: "session", id: s.id } : OVERVIEW); }}
             talk={async (what, text) => go({ at: "session", id: await deck.start(what, text) })} />

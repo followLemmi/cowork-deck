@@ -66,6 +66,9 @@ pub struct Entry {
     /// The task whose changes it reviews.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<u32>,
+    /// The page of the issue it is the work of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<String>,
     /// What was tried and did not work out, each time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tried: Vec<String>,
@@ -157,6 +160,8 @@ pub struct New {
     pub role: Role,
     #[serde(default)]
     pub of: Option<u32>,
+    #[serde(default)]
+    pub issue: Option<String>,
 }
 
 /// The answer that has the deck delete a task's working copy.
@@ -208,6 +213,9 @@ impl Pool {
             if let Some(bad) = t.after.iter().find(|a| **a >= n || (**a < first && self.task(**a).is_err())) {
                 return Err(format!("“{}” would get number {n} and is to come after {bad}, which is not a task before it.", t.title));
             }
+            if let Some(bad) = t.issue.as_ref().filter(|url| crate::core::Core::issue_at(url).is_none_or(|(_, key)| key.contains("/milestone/"))) {
+                return Err(format!("“{bad}” is not the page of an issue. Give its whole address."));
+            }
             if t.role == Role::Lead {
                 return Err("You lead this session. No task does.".into());
             }
@@ -222,7 +230,7 @@ impl Pool {
             }
             added.push(Entry {
                 n, title: t.title.trim().into(), brief: t.brief, after: t.after, own: t.own && t.of.is_none(),
-                role: t.role, of: t.of, tried: Vec::new(), risk: None,
+                role: t.role, of: t.of, issue: t.issue, tried: Vec::new(), risk: None,
                 stage: if t.own && t.of.is_none() { Stage::Started } else { Stage::Ready },
                 session: None, task: None, trouble: None, report: None, accepted: false,
             });
@@ -401,7 +409,7 @@ mod tests {
     use super::*;
 
     fn new(title: &str, after: &[u32]) -> New {
-        New { title: title.into(), brief: "b".into(), after: after.into(), own: false, role: Role::Code, of: None }
+        New { title: title.into(), brief: "b".into(), after: after.into(), own: false, role: Role::Code, of: None, issue: None }
     }
 
     fn asked(task: u32, chose: Option<&str>, dear: bool) -> Asked {
