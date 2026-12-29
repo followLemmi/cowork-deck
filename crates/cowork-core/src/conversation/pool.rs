@@ -584,15 +584,25 @@ impl Conversations {
     /// One with changes that are saved nowhere stays, and the person is asked about it.
     pub(super) fn tidy_pools(&self) {
         let _one = lock(&self.shared.tidying);
+        let mut quiet = std::collections::HashSet::new();
         for (root, pool) in self.shared.pools.all() {
             let over = pool.tasks.iter().filter(|t| matches!(t.stage, Stage::Done | Stage::Dropped));
             for (entry, id) in over.filter_map(|t| t.task.clone().map(|id| (t, id))) {
+                let read = pool.tasks.iter().any(|t| t.of == Some(entry.n) && t.stage == Stage::Started);
+                let there = self.shared.tasks.get(&id).is_ok_and(|t| std::path::Path::new(&t.copy.path).is_dir());
+                if there && !read && !self.on_task(&id).iter().any(|c| c.at_work()) {
+                    quiet.insert(id.clone());
+                }
                 match self.tidy_copy(&root, entry, &id) {
                     Ok(true) => (self.shared.listed)(),
                     Ok(false) => {}
                     Err(why) => eprintln!("warning: the working copy of the task {id} stays ({why})"),
                 }
             }
+        }
+        // Not in a test, where what runs is not its own to stop.
+        if cfg!(not(test)) {
+            self.quiet_down(&quiet);
         }
     }
 

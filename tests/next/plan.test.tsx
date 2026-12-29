@@ -162,6 +162,7 @@ it("shows what the machine runs for the agents, and who waits for it", async () 
     void deck.connect();
     await vi.advanceTimersByTimeAsync(400);
   });
+  await click("Resources");
   const lines = [...page.querySelectorAll('[aria-label="Tests and builds"] .line')].map((l) => [l.querySelector(".name")?.textContent, l.querySelector(".place")?.textContent]);
   expect(lines).toEqual([["npm test", "Index notes by their headings"], ["npx vitest run tests/import", "Keep the order of imported notes"]]);
   await click("npm test");
@@ -175,8 +176,9 @@ it("says how many agents are at work on the machine, and changes what they may t
     void deck.connect();
     await vi.advanceTimersByTimeAsync(400);
   });
-  const section = () => page.querySelector('[aria-label="This machine"]')!;
-  expect(section().querySelector("h3")?.textContent).toBe("This machineTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room");
+  await click("Resources");
+  const section = () => page.querySelector('[aria-label="How much agents may take"]')!;
+  expect(section().querySelector("h3")?.textContent).toBe("How much agents may takeTasks 3 of 3 · Chats 1 of 4 · 1 waiting for room");
   expect(section().textContent).toContain("at most 75% of memory");
   await click("Change the limits");
   // How many tasks is the machine's to say, until the person does.

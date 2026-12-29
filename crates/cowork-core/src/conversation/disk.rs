@@ -55,6 +55,9 @@ pub struct Meta {
     /// It reviews the changes of the task its parent works on.
     #[serde(default)]
     pub review: bool,
+    /// When it last had Compose start containers, which cannot be marked as its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub composed: Vec<i64>,
     /// The model's limits cut it off, and it goes on by itself when they renew, at this
     /// time in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -60,7 +60,7 @@ pub const OWN: &[&str] = &[
     "list_tasks", "start_task", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
-    "read_machine", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
+    "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
@@ -262,7 +262,7 @@ pub const HERE: &[&str] = &[
     "list_tasks", "start_task", "begin_session", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task", "check_task", "add_agent",
     "prepare_pull", "hold_reviews", "skip_review", "dismiss_finding",
     "read_recipe", "save_recipe", "list_issues", "create_plan", "list_goals", "start_planned", "plan_task", "hold_goal", "start_parts", "list_queues", "change_queue", "list_heavy",
-    "read_machine", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
+    "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "read_reviews", "save_reviews", "save_tracker",
     "list_jira_accounts", "connect_jira", "remove_jira_account", "list_jira_projects", "check_jira",
     "list_jira_boards", "open_jira_board", "list_jira_cards", "list_jira_issues", "list_jira_fields", "list_jira_choices", "list_jira_filters", "list_jira_parts", "count_jira_parts", "find_jira_issues", "open_jira_issue", "list_jira_moves", "move_jira_issue",
     "rank_jira_issue", "comment_jira_issue", "read_jira_picture", "read_jira_face", "list_jira_people", "assign_jira_issue", "find_jira_people", "list_jira_types", "list_jira_sprints", "read_jira_form", "read_jira_fields", "edit_jira_issue",
@@ -748,6 +748,17 @@ impl Attached {
             "read_machine" => {
                 read::<Nothing>(params)?;
                 work(move || Ok::<_, WireError>(daemon.conversations.machine()))
+            }
+            // What every session runs here, and what it takes.
+            "read_running" => {
+                read::<Nothing>(params)?;
+                work(move || daemon.conversations.running())
+            }
+            "stop_running" => {
+                #[derive(Deserialize)]
+                struct P { session: String, #[serde(default)] item: Option<String> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.stop_running(&p.session, p.item.as_deref()))
             }
             "read_roles" => now(ok(daemon.conversations.roles())),
             "save_roles" => {

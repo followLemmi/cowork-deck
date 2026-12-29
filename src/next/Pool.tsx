@@ -9,6 +9,7 @@ import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import { Link } from "./Markdown";
 import type { Session } from "./model";
+import { bytes, RunsHere, useRunning } from "./Resources";
 import { finishedOf, holds, openOf, sumOf, type Pool, type PoolQuestion, type PoolTask } from "./pool";
 import { Button, Icon, Mark } from "./parts";
 import { Others } from "./Started";
@@ -96,12 +97,14 @@ function Folded({ name, count, children }: { name: string; count: number; childr
 
 export function PoolWork({ deck, session: s, pool, enlarge }: { deck: Deck; session: Session; pool: Pool; /** Give it the whole page. */ enlarge?: () => void }) {
   const { all, problem } = useWorking(deck);
+  const running = useRunning(deck);
   const { sessions, open } = useContext(Others);
   const root = (all && treesOf(all.agents, sessions).find((r) => flat([r]).some((x) => x.node.id === s.id))) ?? null;
   const letters = all && all.messages.filter((m) => m.root === s.id);
   const asked = openOf(pool);
   const finished = finishedOf(pool);
   const copies = pool.tasks.filter((t) => t.copy);
+  const sizeOf = (session?: string) => { const n = running.all?.sessions.find((r) => r.session === session)?.folder?.bytes; return n ? bytes(n) : null; };
   const settled = pool.questions.filter((q) => q.closed).reverse();
   const accepted = pool.tasks.filter((t) => t.stage === "done" && t.accepted).reverse();
   return (
@@ -124,11 +127,12 @@ export function PoolWork({ deck, session: s, pool, enlarge }: { deck: Deck; sess
           {finished.map((t) => <ReportCard key={t.n} deck={deck} pool={pool} t={t} />)}
         </section>
       )}
+      <RunsHere deck={deck} session={s} all={running.all} again={running.again} />
       {copies.length > 0 && (
         <section aria-label="Working copies">
           <h3>Working copies<span className="dim">{copies.length}</span></h3>
           <ul className="sheet copies">
-            {copies.map((t) => <li key={t.n} title={t.copy}><Icon name="branch" /><span className="mono cut">{t.branch}</span><span className="dim cut">{t.title}</span></li>)}
+            {copies.map((t) => <li key={t.n} title={t.copy}><Icon name="branch" /><span className="mono cut">{t.branch}</span><span className="dim cut">{t.title}</span>{sizeOf(t.session) && <span className="dim">{sizeOf(t.session)}</span>}</li>)}
           </ul>
         </section>
       )}

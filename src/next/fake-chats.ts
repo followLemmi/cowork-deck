@@ -8,6 +8,7 @@ import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { NoteOf } from "./notes";
 import type { Pool, PoolTask } from "./pool";
+import type { RunsOfSession } from "./Resources";
 import type { Changed } from "./changes";
 import type { FarOne, Goal, Issue, Limits, Listed, MachineState, Plan, Planned, Profile, Pull, Queue, Recipe, Review, Rules, Standing, TalkOne, Task } from "./model";
 
@@ -392,6 +393,17 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     ceiling: true, memoryTotal: 32 * GB, memoryLeft: 19 * GB,
     strained: false, hold: spent ? { out: true, until: Date.now() + 95 * MIN } : null,
   };
+  const runs: RunsOfSession[] = !pooled ? [] : [
+    { session: POOL, items: [{ id: "4100", what: "agent", name: "claude", memory: 0.5 * GB, cpu: 0, ports: [], sinceMs: Date.now() - 51 * MIN }] },
+    { session: "p2", folder: { path: "/home/dev/work/harbor-tasks/remember-address", bytes: 1.3 * GB }, items: [
+      { id: "4210", what: "agent", name: "claude", memory: 0.6 * GB, cpu: 24, ports: [], sinceMs: Date.now() - 29 * MIN },
+      { id: "4260", what: "command", name: "npm run dev", memory: 0.4 * GB, cpu: 35, ports: [5174], sinceMs: Date.now() - 12 * MIN },
+      { id: "c41", what: "container", name: "remember-address-db-1", image: "postgres:17", memory: 0.1 * GB, cpu: 2, ports: [5433], sinceMs: Date.now() - 25 * MIN },
+    ] },
+    { session: "p3", folder: { path: "/home/dev/work/harbor-tasks/send-again", bytes: 1.2 * GB }, items: [{ id: "4310", what: "agent", name: "claude", memory: 0.5 * GB, cpu: 0, ports: [], sinceMs: Date.now() - 20 * MIN }] },
+    { session: "p4", folder: { path: "/home/dev/work/harbor-tasks/comma-prices", bytes: null }, items: [{ id: "4410", what: "command", name: "npm test -- --watch", memory: 0.7 * GB, cpu: 180, ports: [], sinceMs: Date.now() - 4 * MIN }] },
+    { session: "gone", items: [{ id: "3900", what: "command", name: "python3 -m http.server 8000", memory: 0.02 * GB, cpu: 0, ports: [8000], sinceMs: Date.now() - 300 * MIN }] },
+  ];
   const addGoal = (title: string, workspaceId: string, chat: string | null, ids: string[], summary: string | null = null): Goal => {
     const goal = { id: `goal${goals.size}`, title, workspaceId, chat, createdMs: Date.now(), tasks: ids, summary };
     goals.set(goal.id, goal);
@@ -740,6 +752,21 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       ];
     },
     read_machine: () => ({ ...machine, limits: { ...machine.limits } }),
+    read_running: () => ({
+      cores: 16, cpu: 31, disks: [{ path: "/home/dev", total: 960 * GB, left: 212 * GB }],
+      sessions: runs.map((r) => ({ ...r, items: [...r.items] })),
+      others: [
+        { name: "firefox", container: false, count: 14, memory: 3.4 * GB, cpu: 40 },
+        { name: "analytics-db", container: true, count: 1, memory: 1.1 * GB, cpu: 3 },
+        { name: "gnome-shell", container: false, count: 1, memory: 0.4 * GB, cpu: 9 },
+      ],
+    }),
+    stop_running({ session, item }) {
+      const run = runs.find((r) => r.session === session);
+      if (!run) return null;
+      run.items = item ? run.items.filter((i) => i.id !== item) : [];
+      return null;
+    },
     save_limits({ limits }) {
       machine.limits = { ...(limits as Limits) };
       return machine;
