@@ -18,6 +18,7 @@ import { going, type Checked, type Issue, type Pull, type Session, type Standing
 import { issueName } from "./New";
 import { below, STATUS_WORD } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { PoolLine, PoolWork } from "./Pool";
 import { Acts, OnPhone } from "./Phone";
 import { SessionName } from "./SessionName";
 import { RoundCard } from "./Round";
@@ -66,7 +67,7 @@ function NoteFirst({ deck, session, remove, fail }: { deck: Deck; session: strin
 function Remove({ deck, session, what, standing, remove }: {
   deck: Deck;
   session: string;
-  what: "chat" | "task";
+  what: "chat" | "task" | "session";
   standing: Standing | null;
   remove: (meant: boolean) => Promise<unknown>;
 }) {
@@ -163,6 +164,19 @@ const MODES: Record<Mode, readonly [string, string]> = {
   edits: ["Works freely in its copy", "It edits and runs what it needs in the task's own copy. What reaches beyond it goes by the project's rules."],
 };
 
+const IN_FOLDER: readonly [string, string] = ["Works in the project's folder", "It makes small changes there itself, and gives everything longer to agents with copies of their own. What reaches beyond goes by the project's rules."];
+
+/** Room for two beside each other. */
+const ROOM = "(min-width: 1081px)";
+const useRoom = (): boolean => useSyncExternalStore(
+  (tell) => {
+    const query = window.matchMedia?.(ROOM);
+    query?.addEventListener("change", tell);
+    return () => query?.removeEventListener("change", tell);
+  },
+  () => window.matchMedia?.(ROOM).matches ?? true,
+);
+
 /** `does` by one identity, so that what was drawn with it need not be drawn again. */
 function useStable<A extends unknown[]>(does: ((...a: A) => void) | null) {
   const now = useRef(does);
@@ -179,7 +193,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
 }) {
   const chat = deck.chat(s.id);
   const phone = useContext(OnPhone);
-  const { task } = s;
+  const { task, pool } = s;
   const standing = useStanding(deck, task, s.status);
   const [said, say] = useState<string | null>(null);
   const finish = (id: string) => deck.finishTask(id).then(
@@ -188,6 +202,8 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   );
   /** Its changes are looked at, in place of the conversation. */
   const [changes, seeChanges] = useState(false);
+  /** What it gave out is, likewise. */
+  const [large, enlarge] = useState(false);
   const prepare = (id: string) => {
     say(null);
     deck.preparePull(id).then(() => { seeChanges(false); requestAnimationFrame(() => page.current && toEnd()); }, (why) => { seeChanges(false); say(messageOf(why)); });
@@ -206,7 +222,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
     setBehind(!atEnd.current);
   };
   // Whoever reads further up is left there.
-  useLayoutEffect(() => { if (atEnd.current && page.current) toEnd(); }, [items, head, changes]);
+  useLayoutEffect(() => { if (atEnd.current && page.current) toEnd(); }, [items, head, changes, large]);
 
   const send = (text: string, files: string[] = []) => {
     atEnd.current = true;
@@ -226,17 +242,19 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   // Whoever is one of several can have them all beside it.
   const several = !!s.parent || below(own, s.id).length > 0 || items.some((i) => i.kind === "subagent")
     || !!task && sessions.some((o) => o.task?.id === task.id && o.id !== s.id);
-  const [beside, setBeside] = useBeside();
-  const showing = several && beside && !changes;
+  const [beside, setBeside] = useBeside(!!pool);
+  const room = useRoom() && !phone;
+  const showing = (pool ? room && !large : several) && beside && !changes;
   /** The files it works on: of its task's copy while that is there, and of its project otherwise. */
   const inCopy = task && standing?.here ? task : null;
   const root = inCopy ? inCopy.copy.path : s.workspace?.path;
   const openCode = (path?: string, line?: number) => { if (s.workspace) go({ at: "code", workspace: s.workspace.id, ...(inCopy ? { task: inCopy.id } : {}), path, line }); };
   // An agent beside the first has a copy of its own, which is not looked through.
   const openNamed = useStable(root && !s.agent ? (path: string, line?: number) => { const at = pathIn(root, s.cwd, path); if (at) openCode(at, line); } : null);
+  const modeOf = (mode: Mode) => (pool && mode === "edits" ? IN_FOLDER : MODES[mode]);
   const working = head && (head.busy || head.state === "working");
   return (
-    <div className={`session chat ${showing ? "has-beside" : ""}`}>
+    <div className={`session chat ${showing ? "has-beside" : ""} ${pool ? "has-pool" : ""}`}>
       <header className="bar glass">
         <SessionName key={s.id} deck={deck} session={s} />
         <span className="place cut" title={s.cwd}>{s.workspace?.name}</span>
@@ -251,7 +269,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
           {task?.pull && <PullChip pull={task.pull} />}
         </>}
         <span className={`word is-${s.status}`} title={STATUS_WORD[s.status]}><Mark status={s.status} label={false} /><span className="in-words">{STATUS_WORD[s.status]}</span></span>
-        <Acts rename={!s.on} stays={!s.agent && <Remove deck={deck} session={s.id} what={task ? "task" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}>
+        <Acts rename={!s.on} stays={!s.agent && <Remove deck={deck} session={s.id} what={task ? "task" : pool ? "session" : "chat"} standing={standing} remove={(meant) => (task ? deck.removeTask(task.id, meant) : chat.remove())} />}>
         {task && !s.agent && <>
           {(standing || changes) && (
             <Button look="edged" onClick={() => seeChanges(!changes)}>{changes ? "Conversation" : "Changes"}</Button>
@@ -264,17 +282,22 @@ export function ChatPage({ deck, session: s, canTask, go }: {
             <Button className="square" aria-label="Add an agent" title="Add an agent, in a copy of its own" onClick={() => go({ at: "new", workspace: null, joining: s })}><Icon name="plus" /></Button>
           )}
         </>}
-        {several && !changes && (
+        {pool && (large || !room
+          ? <Button look="edged" onClick={() => enlarge(!large)}>{large ? "Conversation" : "Its work"}</Button>
+          : <Button className="square" aria-label="Its work" title="What it gave out, and what it asks" aria-pressed={beside} onClick={() => setBeside(!beside)}><Icon name="tree" /></Button>)}
+        {!pool && several && !changes && (
           <Button className="square" aria-label="Agents of this run" title="Agents of this run" aria-pressed={beside} onClick={() => setBeside(!beside)}><Icon name="tree" /></Button>
         )}
         {s.workspace && !s.agent && <ToBrowser of={s.workspace} from={s.id} go={go} />}
         {root && !s.agent && canTask && <Button className="square" aria-label="Code" title={inCopy ? "Files of its copy" : `Files of ${s.workspace!.name}`} onClick={() => openCode()}><Icon name="file" /></Button>}
         {inShell && <ShellToggle deck={deck} beside={inShell} />}
-        {!task && !s.review && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
+        {!task && !pool && !s.review && canTask && s.workspace && <Button look="edged" onClick={() => go({ at: "new", workspace: null, chat: s })}>Make a task</Button>}
         </Acts>
       </header>
       {changes && task ? (
         <ChangesPage deck={deck} task={task.id} passes={task.round?.passes ?? []} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} edit={(path) => openCode(path)} send={(text) => send(text).then(() => seeChanges(false))} />
+      ) : large && pool ? (
+        <div className="page scroll whole-work">{phone && <Button className="back" onClick={() => enlarge(false)}>Conversation</Button>}<PoolWork deck={deck} session={s} pool={pool} /></div>
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" role="log" aria-busy={head?.busy}>
           <Within value={s.id}><OpenCode value={canTask ? openNamed : null}><Blocks items={items} cwd={s.cwd} /></OpenCode></Within>
@@ -295,15 +318,16 @@ export function ChatPage({ deck, session: s, canTask, go }: {
         </div>
         <div className="dock">
           {behind && <Button look="edged" className="latest" onClick={toEnd}>To the latest</Button>}
+          {pool && !showing && <PoolLine pool={pool} open={() => (room ? setBeside(true) : enlarge(true))} />}
           <Composer key={draft} id={chat.session} send={send} stop={(working && !head.stopping) || others.length > 0 ? stop : undefined}
             placeholder={!head?.busy ? "Reply" : phone ? "Next message" : "Write the next message. It waits for the agent"}>
             {stopping && others.length > 0 && <StopWhich others={others} stop={chat.stop} close={() => askStop(false)} />}
             {head && <Waiting chat={chat} head={head} edit={(text, files) => { addToDraft(chat.session, text, false, files); setDraft((n) => n + 1); }} />}
           </Composer>
-          {head && <p className="how dim" title={MODES[head.mode][1]}>{head.runtime} · {MODES[head.mode][0]}</p>}
+          {head && <p className="how dim" title={modeOf(head.mode)[1]}>{head.runtime} · {modeOf(head.mode)[0]}</p>}
         </div>
       </div>}
-      {showing && <Beside deck={deck} session={s.id} />}
+      {showing && (pool ? <aside className="beside scroll" aria-label="Its work"><PoolWork deck={deck} session={s} pool={pool} enlarge={() => enlarge(true)} /></aside> : <Beside deck={deck} session={s.id} />)}
       {inShell && <ShellPanel deck={deck} beside={inShell} />}
     </div>
   );

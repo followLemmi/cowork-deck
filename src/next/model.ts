@@ -1,5 +1,6 @@
 /** What the daemon tells about sessions, and what is made of it. Nothing here
  *  knows of a screen or of a connection. */
+import { sessionStatus, type Pool } from "./pool";
 
 export interface Workspace {
   id: string;
@@ -385,6 +386,10 @@ export interface Session {
   review?: boolean;
   /** The automation it is a run of, by its id. */
   automation?: string | null;
+  /** Its tasks and its questions, if it is one that hands out work. */
+  pool?: Pool;
+  /** It works on this task of that session's pool, where it is shown. */
+  inPool?: { session: string; n: number };
 }
 
 /** How a process ended outranks what it was doing: the last word of an agent that
@@ -428,6 +433,8 @@ export interface Known {
   tasks: Task[] | null;
   /** `null` likewise. */
   goals: Goal[] | null;
+  /** What each session has to do. An older daemon has none. */
+  pools?: Pool[] | null;
   /** What was started together and is not all begun. An older daemon has none. */
   queues?: Queue[] | null;
   /** Tests, builds and containers that run on the machine, then those that wait. An older daemon has none. */
@@ -594,6 +601,8 @@ export function sessionsOf(known: Known): Session[] {
       spent: 0,
     }));
   const tasks = new Map(known.tasks?.map((t) => [t.id, t]));
+  const pools = new Map(known.pools?.map((p) => [p.session, p]));
+  const inPools = new Map(known.pools?.flatMap((p) => p.tasks.filter((t) => t.session).map((t) => [t.session!, { session: p.session, n: t.n }] as const)));
   // One that went on somewhere is there, with all that was said in it. A task stays: its
   // changes are here.
   const chats = (known.chats ?? []).filter((c) => !c.goneOn || c.task || c.state === "working" || c.state === "waitingInput").map((c): Session => {
@@ -601,7 +610,8 @@ export function sessionsOf(known: Known): Session[] {
     const agent = c.agent ?? null;
     // What its pull request waits for is the first agent's to see to.
     const turn = statusOf({ state: c.state, exit: null });
-    const status = !agent ? taskStatus(task, turn) : task?.doneMs && turn !== "working" && turn !== "needsYou" ? "done" : turn;
+    const pool = pools.get(c.session);
+    const status = pool ? sessionStatus(pool, turn) : !agent ? taskStatus(task, turn) : task?.doneMs && turn !== "working" && turn !== "needsYou" ? "done" : turn;
     return {
       id: c.session,
       kind: "chat",
@@ -620,6 +630,8 @@ export function sessionsOf(known: Known): Session[] {
       unread: c.unread,
       review: c.review,
       automation: c.automation,
+      pool,
+      inPool: inPools.get(c.session),
     };
   });
   const planned = (known.tasks ?? []).filter((t) => t.planned).map((t): Session => ({
@@ -738,9 +750,13 @@ export function newestRuns(sessions: Session[]): Session[] {
   return sessions.filter((s) => !s.automation || !!s.task || s.status === "needsYou" || s.status === "working" || s.startedMs === newest.get(s.automation));
 }
 
+/** Without those that work on a task of a session, which are shown with it, unless they ask
+ *  something themselves. */
+export const apart = (sessions: Session[]): Session[] => sessions.filter((s) => !s.inPool || s.status === "needsYou");
+
 /** Those that wait for a person. A review that failed is its task's to tell of. */
 export function wanting(sessions: Session[]): Session[] {
-  return newestRuns(sessions).filter((s) => s.status === "needsYou" || (s.status === "failed" && !s.review));
+  return newestRuns(sessions).filter((s) => s.status === "needsYou" || (s.status === "failed" && !s.review && !s.inPool));
 }
 
 /** The one to look at next, going round from the one on the screen. */
