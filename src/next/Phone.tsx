@@ -213,6 +213,16 @@ const kept = {
 /** For tests, which open one phone after another. */
 export const forget = () => Object.assign(kept, { tab: "now", order: [], from: 0 });
 
+/** How much of the screen iOS leaves out of what it says there is, for a page that was put
+ *  on the home screen: the height of the status bar, though the page is drawn there. */
+function leftOut(): number {
+  if (!(navigator as { standalone?: boolean }).standalone) return 0;
+  const { innerWidth, innerHeight, screen } = window;
+  // Its screen is measured upright however it is held.
+  const out = (innerWidth > innerHeight ? screen.width : screen.height) - innerHeight;
+  return out > 0 && out < 100 ? out : 0;
+}
+
 /** iOS lays the keyboard over the page, and moves the page up behind it. */
 function useFit(): void {
   useLayoutEffect(() => {
@@ -220,9 +230,10 @@ function useFit(): void {
     if (!view) return;
     const { style, dataset } = document.documentElement;
     const fit = () => {
-      style.setProperty("--view", `${view.height}px`);
+      const keys = window.innerHeight - view.height > 120;
+      style.setProperty("--view", `${view.height + (keys ? 0 : leftOut())}px`);
       style.setProperty("--view-top", `${view.offsetTop}px`);
-      dataset.keys = window.innerHeight - view.height > 120 ? "up" : "down";
+      dataset.keys = keys ? "up" : "down";
     };
     fit();
     view.addEventListener("resize", fit);
