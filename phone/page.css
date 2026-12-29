@@ -9,3 +9,5 @@
 .first .machines section + section { margin-top: 24px; }
 .first .machines .list .button { height: 40px; padding: 0 16px; border-radius: 14px; }
 .first .machines input { height: 50px; border-radius: 16px; }
+/* iOS leaves the status bar's height out of the page's own, at the bottom (`leftOut` in Phone.tsx). */
+body::before { bottom: calc(-1 * env(safe-area-inset-top)); }
