@@ -1,6 +1,6 @@
 /** What a session has given out and what it wants to know (ADR-0035): beside its
  *  conversation, in place of it where there is no room, and in parts on the first page. */
-import { useContext, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { AskCard } from "./AskCard";
 import { FilesOf, picture } from "./attach";
 import { Thumb } from "./Attachments";
@@ -103,6 +103,18 @@ function Folded({ name, count, children }: { name: string; count: number; childr
   return <details className="folded"><summary><Icon name="chevron" />{name}<span className="dim">{count}</span></summary>{children}</details>;
 }
 
+/** The way to a working copy, for a terminal or an editor of the person's own. */
+function CopyPath({ path, of }: { path: string; of: string }) {
+  const [copied, say] = useState(false);
+  useEffect(() => { const t = copied && setTimeout(() => say(false), 2000); return () => { if (t) clearTimeout(t); }; }, [copied]);
+  return (
+    <>
+      <Button aria-label={`Copy the path of ${of}`} title={path} onClick={() => void navigator.clipboard?.writeText(path).then(() => say(true), () => {})}>{copied ? "Copied" : "Copy path"}</Button>
+      <span className="unseen" role="status">{copied ? "The path is copied" : ""}</span>
+    </>
+  );
+}
+
 export function PoolWork({ deck, session: s, pool, enlarge }: { deck: Deck; session: Session; pool: Pool; /** Give it the whole page. */ enlarge?: () => void }) {
   const { all, problem } = useWorking(deck);
   const running = useRunning(deck);
@@ -140,7 +152,11 @@ export function PoolWork({ deck, session: s, pool, enlarge }: { deck: Deck; sess
         <section aria-label="Working copies">
           <h3>Working copies<span className="dim">{copies.length}</span></h3>
           <ul className="sheet copies">
-            {copies.map((t) => <li key={t.n} title={t.copy}><Icon name="branch" /><span className="mono cut">{t.branch}</span><span className="dim cut">{t.title}</span>{sizeOf(t.session) && <span className="dim">{sizeOf(t.session)}</span>}</li>)}
+            {copies.map((t) => (
+              <li key={t.n} title={t.copy}><Icon name="branch" /><span className="mono cut">{t.branch}</span><span className="dim cut">{t.title}</span>{sizeOf(t.session) && <span className="dim">{sizeOf(t.session)}</span>}
+                <CopyPath path={t.copy!} of={t.branch ?? t.title} />
+              </li>
+            ))}
           </ul>
         </section>
       )}

@@ -439,6 +439,16 @@ impl Store {
         Ok(items)
     }
 
+    /// Put one before another, or last. One that is not there changes nothing.
+    pub fn place_workspace(&self, id: &str, before: Option<&str>) -> std::io::Result<()> {
+        let mut items: Vec<Workspace> = Self::try_read_vec(&self.ws_path())?;
+        let Some(at) = items.iter().position(|x| x.id == id) else { return Ok(()) };
+        let moved = items.remove(at);
+        let to = before.and_then(|b| items.iter().position(|x| x.id == b)).unwrap_or(items.len());
+        items.insert(to, moved);
+        self.save_workspaces(&items)
+    }
+
     pub fn delete_workspace(&self, id: &str) -> std::io::Result<Vec<Workspace>> {
         let mut items: Vec<Workspace> = Self::try_read_vec(&self.ws_path())?;
         items.retain(|x| x.id != id);

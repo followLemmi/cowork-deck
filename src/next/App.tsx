@@ -388,7 +388,7 @@ export function App({ deck, looking, wanted, seen }: {
     ) : (
     <div className="shell">
       {jira.length > 0 && <PasteIssue open={({ key, site }) => { if (!site || jira.some((a) => a.site === site)) go({ at: "work", issue: key, site }); }} />}
-      <Sidebar workspaces={known.workspaces} sessions={sessions} talks={copies} all={machines} current={looking?.current} visit={looking?.visit} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={current && here.at === "session" ? { at: "session", id: current.id } : here} go={go} find={() => find(true)}
+      <Sidebar workspaces={known.workspaces} sessions={sessions} talks={copies} all={machines} current={looking?.current} visit={looking?.visit} far={others.far} canChat={canChat} canTask={canTask} synced={wants(synced)} listed={jira.length > 0} hosted={!!reach?.code.length} place={current && here.at === "session" ? { at: "session", id: current.id } : here} go={go} find={() => find(true)} move={(id, before) => void deck.placeProject(id, before).catch(() => {})}
         machine={looking && <>
           <MachineLine looking={looking} way={state.way} go={() => go({ at: "machines" })} />
           {looking.current && <Ports host={deck.host} />}

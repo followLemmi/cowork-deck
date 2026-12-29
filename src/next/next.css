@@ -1272,6 +1272,17 @@ div.goes-to .ends .grow { flex: 1; }
 .steps .step-file .icon { width: 13px; transform: none !important; }
 .steps summary:hover .step-file, .steps .step-file:focus-visible { opacity: 1; }
 
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* --- the order of projects --- */
+.sidebar section[data-project] { position: relative; }
+.sidebar section[data-project] > h2 { cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.sidebar section[data-held] { opacity: 0.55; }
+.sidebar section[data-held] > h2 { cursor: grabbing; }
+.sidebar section:is([data-before], [data-after])::after { content: ""; position: absolute; z-index: 2; inset: -2px 6px auto; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }
+.sidebar section[data-after]::after { inset: auto 6px -2px; }
+.profile-form .acts { display: flex; align-items: center; gap: 8px; }
+
 /* --- actions of a project --- */
 .recipe .actions-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; container-type: inline-size; margin-top: 44px; }
 .recipe .actions-part .part-of, .recipe .actions-part .lead { margin: 0; }
@@ -1469,6 +1480,7 @@ div.goes-to .ends .grow { flex: 1; }
 .copies li { display: flex; align-items: center; gap: 8px; padding: 7px 12px; }
 .copies .icon { width: 14px; color: var(--mid); }
 .copies .mono { flex: 0 1 auto; }
+.copies .button { flex: none; height: 26px; padding: 0 8px; }
 .copies .dim { flex: 1 1 0; text-align: right; }
 .copies .dim + .dim { flex: none; font-variant-numeric: tabular-nums; }
 

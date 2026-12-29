@@ -7,12 +7,10 @@ import type { JiraCard } from "./jira-board";
 import { issueIn, shortKey } from "./github";
 import { daysTo, FAVOURITES, idOf, isDue, lies, sayDay, useLists, whereOf, type Item, type List } from "./lists";
 import type { JiraAccount, Session } from "./model";
+import { carry } from "./carry";
 import { STATUS_WORD } from "./model";
 import { Outline } from "./Outline";
 import { Button, Icon, Mark } from "./parts";
-
-/** How far a press has to go before it is a drag. */
-const SLIP = 4;
 
 type Work = (account: string, card: JiraCard) => { word: string; go: () => void };
 
@@ -146,33 +144,13 @@ function Row({ item, list, movable, deck, accounts, sessions, now, go, work, not
     if (to < 0 || to >= order.length) return;
     all.place(list.id, item, by < 0 ? order[to] : order[to + 1] ?? null);
   };
-  /** Carry it by the grip. It is put before the first row whose middle is below. */
+  /** Carry it by the grip. */
   const press = (e: Pressed<HTMLElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const from = e.clientY;
     const sheet = e.currentTarget.closest(".listed-rows")!;
-    let to: string | null | undefined;
-    const rows = () => [...sheet.querySelectorAll<HTMLElement>(":scope > li[data-item]")];
-    const mark = (on: string | null | undefined) => rows().forEach((r, n, a) => {
-      r.toggleAttribute("data-before", r.dataset.item === on);
-      r.toggleAttribute("data-after", on === null && n === a.length - 1);
+    carry(e, {
+      id, hold, rows: () => [...sheet.querySelectorAll<HTMLElement>(":scope > li[data-item]")], nameOf: (r) => r.dataset.item,
+      place: (before) => all.place(list.id, item, order.find((i) => idOf(i) === before) ?? null),
     });
-    const move = (e: PointerEvent) => {
-      if (to === undefined && Math.abs(e.clientY - from) < SLIP) return;
-      hold(true);
-      const next = rows().find((r) => { const box = r.getBoundingClientRect(); return r.dataset.item !== id && e.clientY < box.top + box.height / 2; });
-      to = next?.dataset.item ?? null;
-      mark(to);
-    };
-    const over = () => {
-      for (const [type, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", over], ["keydown", key]] as const) window.removeEventListener(type, f as EventListener, true);
-      mark(undefined);
-      hold(false);
-    };
-    const up = () => { const was = to; over(); if (was !== undefined) all.place(list.id, item, order.find((i) => idOf(i) === was) ?? null); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); over(); } };
-    for (const [type, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", over], ["keydown", key]] as const) window.addEventListener(type, f as EventListener, true);
   };
   const runs = all.runs(item, sessions);
   const waits = favourites && !card.state.done ? (item.remind ? sayDay(item.remind, now) : lies(item, now)) : null;

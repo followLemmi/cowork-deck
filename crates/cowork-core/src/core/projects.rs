@@ -184,6 +184,12 @@ impl Core {
         Ok(ws)
     }
 
+    /// Put a project before another in the list, or last. The order is this machine's own.
+    pub fn place_project(&self, id: &str, before: Option<&str>) -> Result<(), String> {
+        let _one = super::taken(&ADDING);
+        self.store().place_workspace(id, before).map_err(|e| e.to_string())
+    }
+
     /// Make a project of a folder. With `known`, one that came from another machine
     /// without a folder is given this one.
     pub fn add_project(&self, said: &str, known: Option<&str>) -> Result<Workspace, String> {
@@ -318,6 +324,19 @@ mod tests {
         assert_eq!(core.workspaces().unwrap().len(), 2);
         assert!(core.add_project("/", None).is_err());
         assert!(core.add_project("~", None).is_err());
+    }
+
+    #[test]
+    fn a_project_is_put_where_one_says() {
+        let (_dir, core, code) = core();
+        let ids: Vec<String> = ["api", "Zebra", "api/web"].iter().map(|f| core.add_project(code.join(f).to_str().unwrap(), None).unwrap().id).collect();
+        let order = || core.workspaces().unwrap().iter().map(|w| ids.iter().position(|i| *i == w.id).unwrap()).collect::<Vec<_>>();
+        for (id, before, is) in [(2, Some(0), [2, 0, 1]), (2, None, [0, 1, 2]), (0, Some(2), [1, 0, 2]), (0, Some(0), [1, 2, 0])] {
+            core.place_project(&ids[id], before.map(|b: usize| ids[b].as_str())).unwrap();
+            assert_eq!(order(), is);
+        }
+        core.place_project("gone", None).unwrap();
+        assert_eq!(order(), [1, 2, 0]);
     }
 
     #[test]

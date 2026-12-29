@@ -1,7 +1,8 @@
 /** Where everything is: each project with its sessions. A row keeps its
  *  place whatever happens to the session; what needs a person is `Overview`'s. */
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
 import type { Place } from "./App";
+import { carry } from "./carry";
 import type { OnMachine } from "./everywhere";
 import { WAYS } from "./Machines";
 import { sumOf, type Pool } from "./pool";
@@ -28,6 +29,8 @@ interface Props {
   synced?: string | null;
   place: Place;
   go: (to: Place) => void;
+  /** Put a project of this list before another, or last. */
+  move?: (id: string, before: string | null) => void;
   /** Open the way to anything by its name. */
   find?: () => void;
   /** Which machine this is, under the header. */
@@ -62,7 +65,7 @@ function tally(pool: Pool): ReactNode {
 }
 
 /** The projects of one machine, each with its sessions. */
-function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, place, go, add }: Pick<Props, "workspaces" | "sessions" | "talks" | "canChat" | "canTask" | "place" | "go"> & { /** Between those of a project and those of none. */ add?: ReactNode }) {
+function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, place, go, add, move }: Pick<Props, "workspaces" | "sessions" | "talks" | "canChat" | "canTask" | "place" | "go"> & { /** Put a project before another, or last. */ move?: (id: string, before: string | null) => void; /** Between those of a project and those of none. */ add?: ReactNode }) {
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   // What works on a session's task is with that session, until it asks something itself.
@@ -72,6 +75,15 @@ function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, pla
   // One held on another computer is where its project is, after those of this one.
   const free = [...sessions, ...newestRuns(talks).filter((s) => s.status !== "done" || (place.at === "session" && place.id === s.id))];
   const elsewhere = free.filter((s) => !s.workspace);
+  const [held, hold] = useState<string | null>(null);
+  const press = (id: string) => (e: Pressed<HTMLElement>) => {
+    if (!move || (e.target as Element).closest("button")) return;
+    const among = e.currentTarget.closest("nav")!;
+    carry(e, {
+      id, hold: (on) => hold(on ? id : null), rows: () => [...among.querySelectorAll<HTMLElement>("section[data-project]")], nameOf: (r) => r.dataset.project,
+      place: (before) => move(id, before),
+    });
+  };
   const row = (s: Session, depth: number, apart?: boolean) => (
     <li key={s.id} className={depth > 0 ? "sub" : undefined} style={depth > 1 ? { paddingLeft: 12 * (depth - 1) } : undefined}>
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
@@ -98,8 +110,8 @@ function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, pla
         {workspaces.map((w) => {
           const here = free.filter((s) => s.workspace?.id === w.id);
           return (
-            <section key={w.id} aria-label={w.name}>
-              <h2 title={w.path} className={here.length ? "" : "empty"}>
+            <section key={w.id} aria-label={w.name} data-project={move && workspaces.length > 1 ? w.id : undefined} data-held={held === w.id || undefined}>
+              <h2 title={w.path} className={here.length ? "" : "empty"} onPointerDown={press(w.id)}>
                 <span className="swatch" style={{ background: w.color }} />
                 <span className="cut">{w.name}</span>
                 {canChat && w.path && (
@@ -170,7 +182,7 @@ function foldedOnes(): string[] {
   try { return JSON.parse(localStorage.getItem(FOLDED) ?? "[]") as string[]; } catch { return []; }
 }
 
-export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canChat, canTask, synced, listed, hosted, place, go, find, machine, all: machines = [], current = null, visit }: Props) {
+export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canChat, canTask, synced, listed, hosted, place, go, find, move, machine, all: machines = [], current = null, visit }: Props) {
   const lists = useLists();
   const together = machines.length > 1 && !!visit;
   const waiting = together ? machines.reduce((n, m) => n + wanting(m.sessions).length, 0) : wanting(all).length;
@@ -190,7 +202,7 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canCh
     if (kept.within) list.querySelector<HTMLElement>("[aria-current]")?.focus({ preventScroll: true });
     return () => { kept.within = list.contains(document.activeElement); };
   }, []);
-  const own = <Projects workspaces={workspaces} sessions={all} talks={talks} canChat={canChat} canTask={canTask} place={place} go={go} add={together ? undefined : (
+  const own = <Projects workspaces={workspaces} sessions={all} talks={talks} canChat={canChat} canTask={canTask} place={place} go={go} move={move} add={together ? undefined : (
         <button type="button" className="row dim add-one" aria-current={(place.at === "add" && !place.workspace) || undefined} onClick={() => go({ at: "add" })}>
           <Icon name="folder" />
           <span className="cut">Add a project</span>
