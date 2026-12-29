@@ -156,6 +156,31 @@ it("says on the first page that the limits are used up, and until when", async (
   expect(page.querySelector(".on-hold")?.textContent).toMatch(/used up\. Everything goes on by itself (today|tomorrow) \d\d:\d\d\./);
 });
 
+it("lists what every session runs, and stops one thing, or all of a session", async () => {
+  await click("Resources");
+  const group = (name: string) => page.querySelector<HTMLElement>(`.resources .group[aria-label="${name}"]`);
+  const lines = (name: string) => [...group(name)!.querySelectorAll(".run")].map((r) => r.querySelector(".what")!.textContent);
+  const shop = "Everything for the shop this week";
+  expect(lines(shop)).toContain("npm run devRemember the address between orders · port 5174");
+  expect(lines(shop)).toContain("remember-address-db-1postgres:17 · Remember the address between orders · port 5433");
+  expect(group("Not started here")!.querySelector("button")).toBeNull();
+  await click("Stop npm run dev");
+  expect(lines(shop).join()).not.toContain("npm run dev");
+  await click("Stop python3 -m http.server 8000");
+  expect(group("Left by sessions that are gone")).toBeNull();
+  await click("Stop all", group(shop)!);
+  // The copies are no process, and stay.
+  expect(lines(shop).every((l) => l!.startsWith("Working copy"))).toBe(true);
+});
+
+it("shows beside a session what it runs besides its agents", async () => {
+  await click("Everything for the shop this week");
+  const runs = page.querySelector('.pool-work [aria-label="Runs on this machine"]')!;
+  expect(runs.querySelectorAll(".run")).toHaveLength(3);
+  expect(runs.querySelector("h3")!.textContent).toBe("Runs now2.8 GB with its agents");
+  expect(page.querySelector(".copies")!.textContent).toContain("1.3 GB");
+});
+
 it("begins a session, and asks once how far a project's agents are trusted", async () => {
   await click("New in relay");
   expect(page.querySelector(".new h2")!.textContent).toBe("What do you want done?");

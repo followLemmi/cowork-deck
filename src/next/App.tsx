@@ -20,6 +20,7 @@ import type { Placed } from "./Pool";
 import { NewSession } from "./NewSession";
 import { New } from "./New";
 import { StartSeveral, type Picked, type Several } from "./StartSeveral";
+import { ResourcesPage } from "./Resources";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { SettingsPage, useAppearance } from "./Settings";
@@ -75,6 +76,7 @@ function Notice({ state, retry }: { state: DeckState; retry: () => void }) {
 export type Place =
   | { at: "overview" }
   | { at: "agents" }
+  | { at: "resources" }
   /** `id`: one of them, or `new`. `run`: it is about to be run. */
   | { at: "automations"; id?: string; run?: boolean }
   /** `file`: one of them, `new` or `rooms`. */
@@ -277,6 +279,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "work": return { name: now?.name ?? p.source?.name ?? "Work", sign: <Icon name={now?.issue ? "issue" : "board"} /> };
       case "list": return { name: gathered.lists?.find((l) => l.id === p.id)?.name ?? "Overview", sign: <Icon name={p.id === FAVOURITES ? "star" : "checks"} /> };
       case "agents": return { name: "Agents", sign: <Icon name="tree" /> };
+      case "resources": return { name: "Resources", sign: <Icon name="machine" /> };
       case "automations": return { name: "Automations", sign: <Icon name="clock" /> };
       case "memory": return { name: p.file === "new" ? "Write it down" : p.file === "rooms" ? "Rooms for lessons" : (p.file && titleOf(p.file)) || "Memory", sign: <Icon name="memory" /> };
       case "pulls": return { name: p.number ? `${project(p.workspace) ?? "Pull request"} #${p.number}` : "Pull requests", sign: <Icon name="pull" /> };
@@ -315,7 +318,7 @@ export function App({ deck, looking, wanted, seen }: {
         id: `s ${s.id}`, name: s.title, about: [`On ${s.held!.machine}`, s.workspace?.name].filter(Boolean).join(" · "), words: STATUS_WORD[s.status], sign: <Mark status={s.status} />, go: () => show(s.id),
       })),
       ...others.far.filter((s) => !abroad.some((a) => a.s.id === s.id)).flatMap((s): Found[] => { const to = others.open(s.id, s.on); return to ? [{ id: `f ${s.on?.id} ${s.id}`, name: s.title, about: s.on?.name, sign: <Mark status={s.status} />, go: to }] : []; }),
-      page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat session"), page({ at: "agents" })] : []), page({ at: "work" }, "board issues jira github"),
+      page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat session"), page({ at: "agents" }), page({ at: "resources" }, "memory processes containers ports limits stop")] : []), page({ at: "work" }, "board issues jira github"),
       ...(canChat ? [page({ at: "automations" }, "scenarios schedule"), page({ at: "memory" }, "notes facts lessons")] : []),
       ...(reach?.code.length ? [page({ at: "pulls" }, "github pr")] : []),
       ...(jira.length ? [FAVOURITES, ...(gathered.lists ?? []).map((l) => l.id).filter((id) => id !== FAVOURITES)].filter((id) => gathered.lists?.some((l) => l.id === id)).map((id): Found => ({ ...page({ at: "list", id }, "plan", false), about: "Plan" })) : []),
@@ -378,6 +381,7 @@ export function App({ deck, looking, wanted, seen }: {
               added={(w) => go(known.pools ? { at: "new", workspace: w.id } : canTask ? { at: "recipe", workspace: w.id } : { at: "new", workspace: w.id })} />
           )
           : here.at === "agents" ? <AgentsPage deck={deck} sessions={sessions} />
+          : here.at === "resources" ? <ResourcesPage deck={deck} sessions={sessions} heavy={known.heavy ?? []} machine={known.machine} now={now} go={go} />
           : here.at === "automations" ? <AutomationsPage deck={deck} id={here.id} run={here.run} workspaces={known.workspaces} sessions={sessions} now={now} go={go} />
           : here.at === "memory" ? <MemoryPage key={`${tabOn} ${here.file ?? ""}`} deck={deck} file={here.file} workspaces={known.workspaces} now={now} go={go} />
           : here.at === "pulls" ? <PullsPage key={`${tabOn} ${here.workspace} ${here.number}`} deck={deck} reach={reach} workspace={here.workspace} number={here.number} workspaces={known.workspaces} sessions={sessions} now={now} go={go} />
@@ -398,7 +402,7 @@ export function App({ deck, looking, wanted, seen }: {
               goal={goals.find((g) => g.id === current.task?.goal) ?? null} queue={known.queues?.find((q) => q.tasks.includes(current.task!.id)) ?? null} goTask={goTask} started={(id) => go({ at: "session", id })} />
           )
           : current ? <SessionPage key={current.id} deck={deck} session={current} go={go} />
-          : narrow ? null : <Overview placed={placed} projects={known.workspaces} sessions={sessions} abroad={abroad} goals={goals} heavy={known.heavy ?? []} machine={known.machine} saveLimits={deck.saveLimits} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
+          : narrow ? null : <Overview placed={placed} projects={known.workspaces} sessions={sessions} abroad={abroad} goals={goals} machine={known.machine} deck={deck} canChat={canChat} now={now} go={go} openGoal={openGoal} />}
   </>;
   const notice = nobody ? (
           <p className="notice glass" role="status">Nobody needs you now.</p>
@@ -412,7 +416,7 @@ export function App({ deck, looking, wanted, seen }: {
   const ways = (): [string, Way[]][] => {
     const way = (to: Place, name?: string): Way => { const of = signOf({ id: 0, place: to }); return { sign: of.sign, name: name ?? of.name, go: () => go(to) }; };
     return [
-      ["", [...(jira.length || canChat ? [way({ at: "work" })] : []), ...(reach?.code.length ? [way({ at: "pulls" })] : []), ...(canChat ? [way({ at: "agents" }), way({ at: "automations" }), way({ at: "memory" })] : [])]],
+      ["", [...(jira.length || canChat ? [way({ at: "work" })] : []), ...(reach?.code.length ? [way({ at: "pulls" })] : []), ...(canChat ? [way({ at: "agents" }), way({ at: "resources" }), way({ at: "automations" }), way({ at: "memory" })] : [])]],
       ["Plans", jira.length ? (gathered.lists ?? []).map((l) => way({ at: "list", id: l.id })) : []],
       ["Goals", goals.map((g) => ({ name: g.title, sign: <Icon name="goal" />, go: () => openGoal(g) }))],
       ["Projects", [...(canTask ? known.workspaces.filter((w) => w.path).map((w) => ({ ...way({ at: "recipe", workspace: w.id }, w.name), sign: <Icon name="folder" /> })) : []), { ...way({ at: "add" }), sign: <Icon name="plus" /> }]],

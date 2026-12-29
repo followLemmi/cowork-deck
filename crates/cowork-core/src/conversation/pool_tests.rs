@@ -347,3 +347,27 @@ async fn what_the_limits_cut_off_goes_on_by_itself_and_nothing_new_starts_before
         assert_eq!(lock(&one.state).meta.until, None);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_session_runs_is_listed_under_it_and_stopped_one_by_one() {
+    use super::running::What;
+    let (deck, _kept) = two();
+    let c = session(&deck, "leave a server");
+    rest(&c).await;
+    let runs = || deck.all.running().unwrap().sessions.into_iter().find(|s| s.session == c.session()).map(|s| s.items).unwrap_or_default();
+    let now = runs();
+    assert_eq!(now.iter().map(|i| i.what).collect::<Vec<_>>(), [What::Agent, What::Command], "{now:?}");
+    assert_eq!(now[1].name, "sleep 345");
+    assert!(now[0].memory > 0);
+    assert!(deck.all.stop_running("nobody", Some(&now[1].id)).is_err(), "it is not theirs");
+    deck.all.stop_running(&c.session(), Some(&now[1].id)).unwrap();
+    assert_eq!(runs().len(), 1);
+    assert!(deck.all.stop_running(&c.session(), Some(&now[1].id)).unwrap_err().message.contains("any more"));
+
+    // All of it, and the session is there to go on.
+    deck.all.stop_running(&c.session(), None).unwrap();
+    assert_eq!(runs(), []);
+    c.send("hello".into(), false).unwrap();
+    rest(&c).await;
+    assert_eq!(runs().len(), 1);
+}

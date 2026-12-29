@@ -1,15 +1,13 @@
 /** Every session by what it needs, the ones that wait for a person first. */
-import { useContext, useState } from "react";
-import { ago, apart, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session, type Status, type Workspace } from "./model";
+import { useState } from "react";
+import { ago, apart, byStatus, newestRuns, STATUS_WORD, type Goal, type MachineState, type Session, type Status, type Workspace } from "./model";
 import { askedOf, Asks, endedOf, From, QuestionsOf, ReportsOf, type Placed } from "./Pool";
-import { Elsewhere } from "./elsewhere";
-import { messageOf } from "./host";
 import type { Place } from "./App";
 import type { Deck } from "./deck";
-import { sayWhen } from "./automations";
 import { Button, Icon, Mark } from "./parts";
 import { FAVOURITES, idOf, isDue, lies, sayDay, useLists, type Item } from "./lists";
 import { OlderPart, useOlder } from "./Older";
+import { Hold } from "./Resources";
 import { UsagePart } from "./Usage";
 
 /** Whether a task is through: its pull request merged, or it marked done. */
@@ -73,128 +71,7 @@ function Goals({ goals, sessions, openGoal }: { goals: Goal[]; sessions: Session
   );
 }
 
-/** What the machine runs for the agents one at a time, and who waits for it (ADR-0028). */
-function Machine({ heavy, sessions, now, go }: { heavy: Heavy[]; sessions: Session[]; now: number; go: (to: Place) => void }) {
-  if (heavy.length === 0) return null;
-  const waiting = heavy.filter((h) => !h.running).length;
-  return (
-    <section className="group machine-queue" aria-label="Tests and builds">
-      <h3><span>Tests and builds</span><span className="dim">{waiting > 0 ? `1 running, ${waiting} waiting` : "1 running"}</span></h3>
-      <ul className="sheet">
-        {heavy.map((h, i) => {
-          const s = sessions.find((x) => x.id === h.session);
-          return (
-            <li key={`${h.session}-${i}`}>
-              <button type="button" className="line" disabled={!s} onClick={() => s && go({ at: "session", id: s.id })}>
-                <Mark status={h.running ? "working" : "idle"} label={false} />
-                <span className="name cut mono" title={h.command}>{h.command}</span>
-                <span className="place cut">{s?.title}</span>
-                <span className="when" title={h.running ? "Running for" : "Waiting for"}>{ago(h.sinceMs, now)}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-const LIMITS: { key: Exclude<keyof Limits, "byMachine">; label: string; unit: string; min: number; max: number }[] = [
-  { key: "changing", label: "Tasks at work at once", unit: "", min: 1, max: 16 },
-  { key: "reading", label: "Chats at work at once", unit: "", min: 1, max: 16 },
-  { key: "memory", label: "Memory for all agents", unit: "%", min: 25, max: 95 },
-  { key: "containerMemory", label: "Memory for one container", unit: "GB", min: 1, max: 256 },
-  { key: "containerCpus", label: "Processors for one container", unit: "", min: 1, max: 128 },
-  { key: "treeAgents", label: "Sessions one session has at work at once", unit: "", min: 1, max: 16 },
-  { key: "treeDepth", label: "How deep sessions start others", unit: "", min: 1, max: 5 },
-  { key: "treeTokens", label: "Tokens they use before you are asked", unit: "M", min: 1, max: 1000 },
-  { key: "treeMessages", label: "Messages they exchange before you are asked", unit: "", min: 1, max: 1000 },
-];
-
-/** How many agents are at work on the machine and what they may take of it, which
- *  the person can change (ADR-0028). */
-function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits: Limits) => Promise<void> }) {
-  const [draft, setDraft] = useState<Limits | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const { limits, atWork } = machine;
-  const elsewhere = useContext(Elsewhere);
-  const name = elsewhere ?? "This machine";
-  const held = machine.ceiling
-    ? `Together the agents get at most ${limits.memory}% of memory, and the processor serves you first.`
-    : `Nothing on ${elsewhere ?? "this machine"} can hold the agents to a share of memory, so only the number at work and the queue of tests and builds do. Their processes still give way to yours.`;
-  const submit = async (limits: Limits) => {
-    setBusy(true);
-    setProblem(null);
-    try {
-      await save!(limits);
-      setDraft(null);
-    } catch (why) {
-      setProblem(messageOf(why));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="group this-machine" aria-label={name}>
-      <h3>
-        <span>{name}</span>
-        <span className="dim">
-          Tasks {atWork.changing} of {limits.changing} · Chats {atWork.reading} of {limits.reading}
-          {atWork.waiting > 0 && ` · ${atWork.waiting} waiting for room`}
-        </span>
-      </h3>
-      {draft ? (
-        <form className="limits" onSubmit={(e) => { e.preventDefault(); void submit(draft); }}>
-          {draft.byMachine !== undefined && (
-            <label>
-              <span>As many tasks at once as it can take</span>
-              <input type="checkbox" checked={draft.byMachine} onChange={(e) => setDraft({ ...draft, byMachine: e.target.checked })} />
-            </label>
-          )}
-          {LIMITS.filter(({ key }) => draft[key] !== undefined && !(key === "changing" && draft.byMachine)).map(({ key, label, unit, min, max }) => (
-            <label key={key}>
-              <span>{label}</span>
-              <span className="amount">
-                <input className="field" type="number" min={min} max={max} step={1} value={draft[key]}
-                  onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} />
-                <span className="dim" aria-hidden={!unit}>{unit}</span>
-              </span>
-            </label>
-          ))}
-          {problem && <p className="bad" role="alert">{problem}</p>}
-          <div className="actions">
-            <Button look="filled" type="submit" disabled={busy}>Save</Button>
-            <Button look="edged" disabled={busy} onClick={() => { setDraft(null); setProblem(null); }}>Cancel</Button>
-          </div>
-        </form>
-      ) : (
-        <p className="held">
-          {held}{" "}
-          {save && <Button look="plain" onClick={() => setDraft(limits)}>Change the limits</Button>}
-        </p>
-      )}
-    </section>
-  );
-}
-
-/** Why nothing new begins, where that is so. It begins by itself again. */
-function Hold({ machine, now }: { machine?: MachineState | null; now: number }) {
-  const elsewhere = useContext(Elsewhere);
-  const hold = machine?.hold && machine.hold.until > now ? machine.hold : null;
-  if (!hold && !machine?.strained) return null;
-  return (
-    <p className="on-hold" role="status">
-      <Icon name="clock" />
-      <span>
-        {hold ? `${hold.out ? "The model's limits are used up. Everything goes on" : "Little of the model's limits is left. What is at work comes to its end, and new tasks start"} by ${hold.out ? "itself" : "themselves"} ${sayWhen(hold.until, now)}.`
-          : `${elsewhere ?? "This machine"} has its hands full. New tasks start once there is room.`}
-      </span>
-    </p>
-  );
-}
-
-export function Overview({ projects, sessions: all, abroad = [], goals, heavy = [], machine, saveLimits, deck, canChat, now, go, openGoal, placed = [] }: {
+export function Overview({ projects, sessions: all, abroad = [], goals, machine, deck, canChat, now, go, openGoal, placed = [] }: {
   /** All of them again, each with the daemon that has it, for what is answered here. */
   placed?: Placed[];
   projects?: Workspace[];
@@ -202,9 +79,7 @@ export function Overview({ projects, sessions: all, abroad = [], goals, heavy = 
   /** Those on the other machines, with where that is. */
   abroad?: { s: Session; on: string; open: () => void }[];
   goals: Goal[];
-  heavy?: Heavy[];
   machine?: MachineState | null;
-  saveLimits?: (limits: Limits) => Promise<void>;
   deck?: Deck;
   canChat: boolean;
   now: number;
@@ -280,13 +155,11 @@ export function Overview({ projects, sessions: all, abroad = [], goals, heavy = 
       )}
       {ended > 0 && <section className="group" aria-label="To look at"><h3><span className="word is-finished">To look at</span><span className="dim">{ended}</span></h3><div className="cards"><ReportsOf all={placed} /></div></section>}
       {list(rows.filter(first))}
-      <Machine heavy={heavy} sessions={sessions} now={now} go={go} />
       <Favourites items={waiting} now={now} go={go} />
       <Goals goals={goals} sessions={sessions} openGoal={openGoal} />
       {list(rows.filter((r) => !first(r)))}
       {deck && <OlderPart deck={deck} older={older} again={again} workspaces={projects ?? []} now={now} open={(id) => go({ at: "session", id })} />}
       {deck && <UsagePart deck={deck} now={now} />}
-      {machine && <ThisMachine machine={machine} save={saveLimits} />}
     </div>
   );
 }
