@@ -74,7 +74,7 @@ export function treesOf(agents: Agent[], sessions: Session[]): Node[] {
       [sub.id, { id: `${a.session}/${sub.id}`, title: sub.title, status: SUB[sub.progress], agent: a, sub, under: [] }]));
     const under: Node[] = [];
     for (const n of subs.values()) (subs.get(n.sub!.within ?? -1)?.under ?? under).push(n);
-    const turn = statusOf({ state: a.state, exit: null });
+    const turn = statusOf(a.state);
     // The list of sessions is as old as the last thing that changed, and this is new.
     const live = turn === "working" || turn === "needsYou";
     return [a.session, { id: a.session, title: a.title, status: live ? turn : known.get(a.session)?.status ?? turn, agent: a, sub: null, under }];

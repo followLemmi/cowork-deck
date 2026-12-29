@@ -303,7 +303,7 @@ pub struct WrapupJob {
     /// Parsed rather than raw, so no caller has to remember that an
     /// unrecognised name means Claude.
     #[serde(rename = "cliKind")]
-    pub cli: crate::activity::model::CliKind,
+    pub cli: crate::activity::CliKind,
     #[serde(rename = "sessionName")]
     pub session_name: Option<String>,
     /// See [`EnqueueRequest::told`].
@@ -394,7 +394,7 @@ pub fn fold_events(content: &str) -> Vec<WrapupJob> {
                     session_id: e.session_id,
                     workspace_id: e.workspace_id,
                     transcript_path: e.transcript_path,
-                    cli: crate::activity::model::CliKind::parse(
+                    cli: crate::activity::CliKind::parse(
                         e.cli_kind.as_deref().unwrap_or_default(),
                     ),
                     session_name: e.session_name,
@@ -861,7 +861,6 @@ fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
-    use std::process::Command;
 
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
@@ -1357,31 +1356,11 @@ mod tests {
     // ----- the contract with sync -----
 
     /// A queued job names a transcript path on this machine, and a job half-run
-    /// here must not be picked up there. Nothing had to be done to keep the file
-    /// off the wire — this asserts that deny-by-default is in fact what is
-    /// keeping it off.
+    /// here must not be picked up there.
     #[test]
     fn the_queue_does_not_travel() {
-        let dir = tmp("travels");
-        let q = Queue::new(dir.clone());
-        q.enqueue(&req("s-1")).unwrap();
-        assert!(q.path().exists());
-
-        std::fs::write(dir.join(".gitignore"), crate::sync::manifest::gitignore()).unwrap();
-        let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .args(["-c", "core.quotePath=false"])
-                .arg("-C")
-                .arg(&dir)
-                .args(args)
-                .output()
-                .expect("git");
-            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-            String::from_utf8_lossy(&out.stdout).into_owned()
-        };
-        git(&["init", "-q"]);
-        git(&["add", "-A"]);
-        let tracked: Vec<String> = git(&["ls-files"]).lines().map(str::to_string).collect();
-        assert_eq!(tracked, vec![".gitignore".to_string()], "the queue must stay here");
+        let q = Queue::new(tmp("travels"));
+        let name = q.path().file_name().unwrap().to_str().unwrap().to_string();
+        assert_eq!(crate::sync::cloud::files::kind(&name), None);
     }
 }

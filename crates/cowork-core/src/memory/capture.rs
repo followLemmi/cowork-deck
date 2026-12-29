@@ -446,13 +446,6 @@ fn ask(prompt_body: &str) -> Result<(String, Option<CaptureCost>), String> {
     ask_with(SYSTEM_PROMPT, prompt_body)
 }
 
-/// Ask the cheap model that memory uses something else, under `system`: the same
-/// model, flags and deadline, and never a paid one in its place. For the summary of
-/// a plan (ADR-0029).
-pub fn ask_cheaply(system: &str, prompt_body: &str) -> Result<String, String> {
-    ask_with(system, prompt_body).map(|(reply, _)| reply)
-}
-
 fn ask_with(system: &str, prompt_body: &str) -> Result<(String, Option<CaptureCost>), String> {
     let Some(resolution) = crate::core::launch::which_claude() else {
         return Err("claude was not found on this machine".to_string());
@@ -539,7 +532,6 @@ pub fn run_with(
     } else {
         transcript::read(
             job.cli,
-            &job.session_id,
             Some(job.transcript_path.as_str()),
             DIGEST_CHARS,
         )?
@@ -862,7 +854,7 @@ mod tests {
             session_id: "s-1".into(),
             workspace_id: "ws-1".into(),
             transcript_path: transcript.to_string_lossy().into_owned(),
-            cli: crate::activity::model::CliKind::Claude,
+            cli: crate::activity::CliKind::Claude,
             session_name: Some("relay".into()),
             told: false,
             state: super::super::queue::JobState::Running,

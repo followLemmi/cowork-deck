@@ -15,7 +15,7 @@ function daemon(chat: string, machine: string | null, told: [string, string][], 
   const listed = () => ({ session: chat, title: `Chat ${chat}`, workspaceId: "w", cwd: "/w", startedMs: 1, state: it.state, task: null, agent: null });
   const answers: Record<string, () => unknown> = {
     list_workspaces: () => [{ id: "w", name: machine ? "deploy" : "relay", color: "#fff", path: "/w" }],
-    list_sessions: () => ({ you: "c", sessions: [] }), load_layout: () => [], list_conversations: () => [listed()],
+    list_sessions: () => ({ you: "c", sessions: [] }), list_conversations: () => [listed()],
     list_tasks: () => [], list_goals: () => [], list_heavy: () => [], read_machine: () => null,
     this_device: () => ({ id: "d", name: "workstation" }), list_devices: () => [],
     list_hosts: () => [{ id: SERVER, name: "build-server", pairedMs: 1 }],

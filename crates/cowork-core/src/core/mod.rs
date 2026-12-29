@@ -20,12 +20,10 @@ pub mod tracker;
 pub mod transcript;
 pub mod vault;
 mod workspaces;
-pub mod worktrees;
 
 use crate::events::Events;
 use crate::pty::PtyManager;
 use crate::store::Store;
-use auth::AuthOutcome;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -37,16 +35,10 @@ pub struct Core {
     pub pty: PtyManager,
     pub listener_port: u16,
     pub reporter_path: String,
-    /// Absolute path to the `cowork_task` sidecar, handed to sessions via
-    /// COWORK_TASK_BIN.
-    pub task_bin_path: String,
     /// Signalled once by the frontend (`scheduler_ready`) after it attaches its
     /// `schedule://fire` listener, so the scheduler's first (catch-up) tick is
     /// not emitted into the void.
     pub scheduler_ready: std::sync::Arc<tokio::sync::Notify>,
-    /// Live directory watchers for configured tracker roots. Rebuilt via
-    /// `tasks_watch_sync` whenever the workspace set or its config changes.
-    pub watchers: std::sync::Arc<crate::tasks::watch::TaskWatchers>,
     /// In-memory account tokens, keyed by (host, login). See `workspace_token`.
     gh_tokens: Mutex<std::collections::HashMap<(String, String), String>>,
     /// Who the workspaces bound to nobody are reached as, by id. As long-lived as
@@ -58,32 +50,16 @@ pub struct Core {
     /// never persisted" rule as `gh_tokens` beside it — and cleared whenever a
     /// workspace is saved, since its folder may now be a different repository.
     gh_repos: Mutex<std::collections::HashMap<String, crate::tasks::gh_issues::RepoFacts>>,
-    /// Identity environments resolved ahead of a launch, keyed by workspace id.
-    /// Filled by `prepare_workspace` off the main thread and read by
-    /// `start_session`, which must stay synchronous — see `session_auth` and the
-    /// note at the top of `commands.rs`. Same lifetime and the same "in memory only,
-    /// never persisted" rule as `gh_tokens`, whose token these entries carry;
-    /// cleared whenever a workspace is saved, since the binding may have changed.
-    session_envs: Mutex<std::collections::HashMap<String, AuthOutcome>>,
     /// Live shell ids, for the cap in `start_shell_session`. Pruned against the
     /// PTY manager on every open rather than maintained by every close: a set
     /// that had to be kept in step from three call sites is a set that goes
     /// stale, and the manager already knows the truth.
     shells: Mutex<std::collections::HashSet<String>>,
-    /// The open-issue count each GitHub workspace's board last saw, for the
-    /// sidebar badge. Written by `tasks_list`, read by `tasks_open_counts`, never
-    /// a network call. A workspace whose board has not been opened this run is
-    /// absent, and `WorkspacesPanel` already draws nothing for that.
-    issue_open_counts: Mutex<std::collections::HashMap<String, usize>>,
     /// Which window may write to which session. Claimed where a session is
     /// spawned, cleared where one closes and where a window is destroyed, and
     /// checked before every write and resize. See `ownership::SessionOwners`
     /// for why the frontend cannot be the layer that decides this.
     pub session_owners: crate::ownership::SessionOwners,
-    /// Whether the reported source of usage limits may be asked. Shared with the
-    /// Claude provider inside `usage`, so `save_ui_state` can flip it without
-    /// rebuilding the registry. See `UiState::usage_reported`.
-    pub usage_reported: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// What each connected AI has left, with a TTL cache in front of it. An
     /// `Arc` because `usage_snapshot` hands it to a blocking task: the providers
     /// spawn subprocesses, and none of that may happen on the runtime's own
@@ -103,7 +79,6 @@ pub struct Host {
     /// Where the status listener answers, or 0 when it could not bind.
     pub listener_port: u16,
     pub reporter_path: String,
-    pub task_bin_path: String,
 }
 
 impl Core {
@@ -120,36 +95,25 @@ impl Core {
         let jira = crate::jira::Accounts::open(&dir, keychain);
         let lists = crate::lists::Lists::open(&dir);
         let store = Store::new(dir);
-        // One flag, held here and by the Claude provider inside the registry, so
-        // a settings change reaches the provider without rebuilding it.
-        let usage_reported = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
-            store.ui_state().usage_reported,
-        ));
         Core {
             events,
             store: Mutex::new(store),
             pty: PtyManager::new(),
             listener_port: host.listener_port,
             reporter_path: host.reporter_path,
-            task_bin_path: host.task_bin_path,
             scheduler_ready: Default::default(),
-            watchers: std::sync::Arc::new(crate::tasks::watch::TaskWatchers::new()),
             gh_tokens: Default::default(),
             gh_accounts: Default::default(),
             gh_repos: Default::default(),
-            session_envs: Default::default(),
             shells: Default::default(),
-            issue_open_counts: Default::default(),
             session_owners: Default::default(),
-            usage: std::sync::Arc::new(crate::usage::registry(usage_reported.clone())),
-            usage_reported,
+            usage: std::sync::Arc::new(crate::usage::registry()),
             jira,
             lists,
             vault: Default::default(),
         }
     }
 }
-
 
 /// Take one of `Core`'s locks, poisoned or not.
 ///
@@ -181,7 +145,7 @@ fn taken<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// The six locks, each reached by a method that cannot panic. The fields are
 /// private, so outside this module there is no other way in.
 impl Core {
-    /// The store: workspaces, skills, layouts, the journal, `ui_state`.
+    /// The store: workspaces, skills, the journal, `ui_state`.
     pub fn store(&self) -> std::sync::MutexGuard<'_, Store> { taken(&self.store) }
 
     /// Account tokens, in memory only. See `workspace_token`.
@@ -198,19 +162,9 @@ impl Core {
         taken(&self.gh_repos)
     }
 
-    /// Identity environments resolved ahead of a launch. See `session_auth`.
-    pub fn session_envs(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, AuthOutcome>> {
-        taken(&self.session_envs)
-    }
-
     /// Live shell ids, for the cap in `start_shell_session`.
     pub fn shells(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
         taken(&self.shells)
-    }
-
-    /// The open-issue count each GitHub workspace's board last saw.
-    pub fn issue_open_counts(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, usize>> {
-        taken(&self.issue_open_counts)
     }
 }
 
@@ -226,7 +180,7 @@ pub(crate) mod tests {
     pub(crate) fn bare() -> (Core, Arc<Recorder>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let heard = Arc::new(Recorder::default());
-        let host = Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() };
+        let host = Host { listener_port: 0, reporter_path: String::new() };
         (Core::new(dir.path().to_path_buf(), heard.clone(), host), heard, dir)
     }
 

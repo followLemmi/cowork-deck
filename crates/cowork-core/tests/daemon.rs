@@ -145,7 +145,8 @@ fn a_schedule_runs_with_no_client_attached_and_says_what_became_of_it() {
     let missed = &all[1]["last"];
     assert_eq!((&missed["status"], &missed["reason"], &missed["sessionId"]), (&json!("failed-to-launch"), &json!("missed"), &Value::Null), "{missed}");
     assert!(all[1]["nextMs"].as_i64().unwrap() > now.timestamp_millis() && missed["due"].as_i64().unwrap() < now.timestamp_millis() - 12 * hour);
-    let state = deckd.call("load_schedule_state");
+    let state = std::fs::read(deckd.dir.join("schedule_state.json")).unwrap();
+    let state: Value = serde_json::from_slice(&state).unwrap();
     assert_eq!((&state["k"]["lastOutcome"], &state["old"]["lastOutcome"]), (&json!("launched"), &json!("missed")));
 
     unsafe { libc::kill(deckd.child.id() as i32, libc::SIGTERM) };
@@ -187,8 +188,8 @@ impl Place {
         runtime().block_on(local::attach(&self.dir(), from))
     }
     fn pid(&self) -> Option<i32> {
-        let said = std::fs::read_to_string(self.dir().join("instance.json")).ok()?;
-        serde_json::from_str::<Value>(&said).ok()?["pid"].as_i64().map(|p| p as i32)
+        let socket = socket(&self.dir());
+        runtime().block_on(async { tokio::net::UnixStream::connect(socket).await.ok()?.peer_cred().ok()?.pid() })
     }
 }
 
@@ -363,7 +364,7 @@ impl OverSsh {
 
         let _in = runtime().enter();
         let (ear, _due) = Ear::new();
-        let core = Core::new(dir.clone(), ear.clone(), Host { listener_port: 0, reporter_path: String::new(), task_bin_path: String::new() });
+        let core = Core::new(dir.clone(), ear.clone(), Host { listener_port: 0, reporter_path: String::new() });
         let daemon = Daemon::new(std::sync::Arc::new(core), ear, false);
         daemon.open_to(Peers::open(&dir, Reach::Here).unwrap());
         runtime().spawn(daemon.serve(listen(&dir).unwrap()));

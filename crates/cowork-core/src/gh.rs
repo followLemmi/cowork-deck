@@ -230,8 +230,8 @@ pub fn token(host: &str, login: &str, timeout: std::time::Duration) -> Result<St
     // Discovery runs INSIDE the timed thread, not before it: on a cache miss
     // it probes the PATH, installer dirs and the login shell, and its
     // `gh auth status` probes can stall on the same locked keyring this
-    // timeout exists for. This function is reached from `start_session` on
-    // the main thread — the caller's deadline has to cover all of it.
+    // timeout exists for. This function is reached while a
+    // session is starting — the caller's deadline has to cover all of it.
     std::thread::spawn(move || {
         let out = match which_gh() {
             None => Err("gh not found".to_string()),

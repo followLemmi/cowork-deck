@@ -5,7 +5,7 @@
 # tauri.conf.json's bundle.externalBin points.
 #
 #   scripts/stage-sidecar.sh cowork_report
-#   scripts/stage-sidecar.sh cowork_task
+#   scripts/stage-sidecar.sh cowork-deckd
 #   scripts/stage-sidecar.sh --seed-only
 #
 # `--seed-only` writes the placeholders and stops, building nothing. That is

@@ -1,7 +1,6 @@
 //! Where the helper binaries that ship with the app are on this machine.
 //!
-//! One rule for three of them, `cowork_report`, `cowork_task` and
-//! `cowork_memory`, and for every program built on this crate.
+//! One rule for both of them, `cowork_report` and `cowork_memory`, and for every program built on this crate.
 
 use std::path::{Path, PathBuf};
 

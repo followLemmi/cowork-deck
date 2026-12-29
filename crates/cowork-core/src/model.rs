@@ -475,88 +475,6 @@ pub struct Schedule {
     pub enabled: bool,
 }
 
-/// A persisted tab in the terminal drawer.
-///
-/// Deliberately smaller than `SessionEntry`, and the difference is the point: a
-/// claude session is *resumed* on the next launch, carrying its conversation
-/// with it, and a shell cannot be. What comes back is a new shell in the same
-/// directory under the same name — everything else, including the history of
-/// what was typed, belongs to the shell itself and to whatever it writes to
-/// `~/.zsh_history`. So there is nothing here to resume with, and no field
-/// pretending otherwise.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct TerminalEntry {
-    #[serde(rename = "sessionId")]
-    pub session_id: String,
-    pub cwd: String,
-    /// What the tab is labelled. Auto ("zsh · api") unless a person renamed it,
-    /// and the two are not distinguished: a drawer tab has one name, unlike a
-    /// deck tile, whose transcript can propose one.
-    pub name: String,
-    /// The workspace whose directory and account binding this shell was opened
-    /// against. `None` for a shell opened with no workspace active.
-    #[serde(rename = "workspaceId", default, skip_serializing_if = "Option::is_none")]
-    pub workspace_id: Option<String>,
-}
-
-/// The drawer's contents, and it is a drawer **per workspace**.
-///
-/// Switching workspace changes which terminals exist as far as a person is
-/// concerned — the same rule the deck already follows for its tiles, and for the
-/// same reason: a workspace is the unit of "what I am working on", and a shell
-/// standing in another project's directory under another project's account is
-/// not part of it. So the tab in front and whether the drawer is up are both
-/// per workspace, not one answer for the app.
-///
-/// A struct rather than the bare `Vec` the deck layout uses, because neither of
-/// those two has anywhere else to live. They could have gone in `UiState` beside
-/// the drawer's height, but `UiStatePatch` cannot express "set this back to
-/// nothing", and closing a workspace's last tab is exactly that.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct TerminalLayout {
-    #[serde(default)]
-    pub items: Vec<TerminalEntry>,
-    /// The tab in front, per workspace id. A terminal opened with no workspace
-    /// active is keyed by the empty string — one key rather than an
-    /// `Option<String>` key, because JSON object keys are strings and a
-    /// `null` one is not expressible.
-    #[serde(default, deserialize_with = "active_tabs")]
-    pub active: std::collections::BTreeMap<String, String>,
-    /// The workspaces whose drawer is up. Absent means shut, which is what a
-    /// person who has never opened a terminal gets — the deck should not be
-    /// shortened by a strip nobody asked for.
-    #[serde(default)]
-    pub open: Vec<String>,
-}
-
-/// Reads the map, and reads anything else as no map at all.
-///
-/// This field was one session id — the app's single active tab — before the
-/// drawer was scoped per workspace. `#[serde(default)]` does not cover that: a
-/// default fills an *absent* key, and a key of the wrong shape fails the whole
-/// struct, which `Store::terminals` would swallow into an empty drawer. The
-/// consequence would be an upgrade quietly eating every terminal tab a person
-/// had, to save one line here.
-fn active_tabs<'de, D>(d: D) -> Result<std::collections::BTreeMap<String, String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Shape {
-        Current(std::collections::BTreeMap<String, String>),
-        /// Anything else, including the old lone session id. `IgnoredAny`
-        /// rather than a `Value` nobody reads: it accepts any shape and keeps
-        /// none of it, which is exactly the intent and leaves no field for the
-        /// compiler to point out as dead.
-        Older(serde::de::IgnoredAny),
-    }
-    Ok(match Shape::deserialize(d)? {
-        Shape::Current(map) => map,
-        Shape::Older(_) => std::collections::BTreeMap::new(),
-    })
-}
-
 /// A persisted tile in the deck layout — enough to reopen it and resume its
 /// claude conversation on next launch. The PTY itself is not persisted.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -641,7 +559,7 @@ pub struct SessionEntry {
     /// Which agent CLI this session runs.
     ///
     /// **Absent means `Claude`**, which is every layout written before this
-    /// field existed and every session in them: `start_session` resolves
+    /// field existed and every session in them: the window of 0.6 resolved
     /// `claude` and nothing else, so a session with no recorded kind is a Claude
     /// session by construction rather than by assumption.
     ///
@@ -670,12 +588,7 @@ pub struct SessionEntry {
     /// written before it existed — which is exactly what a session still in its
     /// launch conversation means.
     ///
-    /// This is the only copy that survives a restart: `crate::resume_ids` holds
-    /// the same fact in memory for the life of the app run, and auto-restore is
-    /// the path where that map is empty. Read the NOTE on `task_id` before
-    /// touching the rename — without it serde writes `resume_id` while TS reads
-    /// `resumeId`, and a restored tile would silently resume the wrong
-    /// conversation, which is the whole of #199 back again.
+    /// Taking an old session over goes on from here: see `conversation::older`.
     #[serde(rename = "resumeId", default, skip_serializing_if = "Option::is_none")]
     pub resume_id: Option<String>,
 }
@@ -690,132 +603,32 @@ pub enum NameKind {
     Placeholder,
 }
 
-/// A little UI state that survives a restart: the active workspace and the text
-/// size the person chose.
+/// What a person answered or switched, kept on this machine only. The file has more
+/// keys where the window of 0.6 has been: they are ignored, and go with the next save.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UiState {
-    #[serde(rename = "activeWorkspaceId")]
+    /// The workspace that was open in 0.6. Only `scheduler::migrate_pins` asks.
+    #[serde(rename = "activeWorkspaceId", default)]
     pub active_workspace_id: Option<String>,
-    /// Not an `Option`, and `#[serde(default)]` is what makes that safe. Every
-    /// `ui_state.json` written before this field existed has no key for it, and a
-    /// missing field on a non-`Option` fails the *whole* parse — which
-    /// `Store::ui_state` swallows with `unwrap_or_default()`, so the symptom would
-    /// not be an error but the active workspace being silently forgotten on the
-    /// first launch after upgrade.
-    #[serde(rename = "uiScale", default = "default_ui_scale")]
-    pub ui_scale: f32,
-    /// How wide the diff drawer is, in `ch` of the mono face rather than in
-    /// pixels — see `UiState.prDiffCols` in `src/ipc.ts` for why the unit is the
-    /// decision and not an implementation detail.
-    ///
-    /// `#[serde(default)]` for exactly the reason spelled out above, and this is
-    /// the field that proves the note was worth writing: every `ui_state.json`
-    /// on disk predates it.
-    #[serde(rename = "prDiffCols", default = "default_pr_diff_cols")]
-    pub pr_diff_cols: u32,
-    /// Whether the offer to switch memory sync on has been waved away.
-    ///
-    /// Local by nature, and this is the file for it: `ui_state.json` is not on
-    /// the sync allowlist, so the answer stays with the machine that gave it. A
-    /// person who declines on the laptop has said nothing about the desktop.
-    ///
-    /// `#[serde(default)]` for the reason spelled out above `ui_scale` — every
-    /// `ui_state.json` on disk predates this field, and a missing key on a
-    /// non-`Option` fails the whole parse.
-    #[serde(rename = "syncOfferDismissed", default)]
-    pub sync_offer_dismissed: bool,
-    /// Whether scenario runs are journalled at all. **Default on.**
+    /// Whether an automation's runs are journalled at all. **Default on.**
     ///
     /// Off means: write nothing new, delete nothing already written. Reads keep
     /// working, so turning it off does not hide the history already collected.
     ///
-    /// `#[serde(default)]` for the reason spelled out above `ui_scale`, and this
-    /// field is the newest proof it was worth writing: every `ui_state.json` on
-    /// disk predates it, and a missing key on a non-`Option` fails the *whole*
-    /// parse — which `Store::ui_state` swallows, so the symptom would be the
-    /// active workspace silently forgotten rather than an error.
+    /// The default is what a missing key needs: without one the *whole* parse fails,
+    /// and `Store::ui_state` swallows that.
     #[serde(rename = "recordScenarioRuns", default = "default_record_runs")]
     pub record_scenario_runs: bool,
-    /// Whether closing a session writes a note about it — the remembered answer
-    /// to the question #366 asks.
+    /// Whether a note is written when a task is done: the remembered answer to the
+    /// question #366 asks.
     ///
     /// **Three states, and that is the point.** `None` is "never asked", which is
     /// not the same as "no": a default of `false` would silently decide the
     /// question in the app's favour, and a default of `true` would start spending
-    /// the person's money on the first close. Only an answer they gave sets it.
-    ///
-    /// An `Option` rather than the `default`-with-a-value shape every field above
-    /// uses, for the same reason: those have a right answer to fall back on and
-    /// this one has a question.
-    ///
-    /// Local by nature, like `sync_offer_dismissed` and for the same reason:
-    /// `ui_state.json` is not on the sync allowlist, so consenting on the laptop
-    /// says nothing about the desktop. Consent to spend money is exactly the kind
-    /// of answer that should not travel.
+    /// the person's money. Only an answer they gave sets it, and it does not travel
+    /// to their other machines.
     #[serde(rename = "captureOnClose", default, skip_serializing_if = "Option::is_none")]
     pub capture_on_close: Option<bool>,
-    /// How tall the drawer is, **in rows of the terminal's own type** rather
-    /// than in pixels. One value for the app, unlike whether the drawer is up
-    /// (`TerminalLayout::open`): the height is how much of this window a person
-    /// wants given to a terminal, and that does not change with the project — the same decision as `pr_diff_cols`, and here it is
-    /// even harder to argue with: the thing being sized is a grid of characters,
-    /// and a person who sets it to show twenty rows means twenty rows at every
-    /// text size, not however many fit in 260 pixels after the next change.
-    #[serde(rename = "terminalRows", default = "default_terminal_rows")]
-    pub terminal_rows: u32,
-    /// Whether the reported source of usage limits may be asked. **Default on.**
-    ///
-    /// The capability flag #306 asked for. On, because answering spends no quota
-    /// and reads no credential — it asks `claude` the way `gh.rs` asks `gh`. Off
-    /// is a legitimate answer all the same: it means "do not start a `claude`
-    /// process every five minutes on my machine", and the limits block stays on
-    /// screen on the observed source, saying so.
-    ///
-    /// `#[serde(default)]` for the reason spelled out above `ui_scale`.
-    #[serde(rename = "usageReported", default = "default_usage_reported")]
-    pub usage_reported: bool,
-    /// How wide the panel is, in px, and how wide it is when it has taken the
-    /// deck's width. Two numbers because they answer two questions: a column of
-    /// names and a kanban do not want the same width, and a person who sizes one
-    /// has not said anything about the other.
-    ///
-    /// `Option` rather than a default, and this is the one place in this struct
-    /// where that is the right shape: "never dragged" has to be distinguishable
-    /// from a number, because until it is dragged the width belongs to the
-    /// stylesheet — `clamp(17.5rem, 19vw, 24rem)` tracks the window and the text
-    /// size, and baking a pixel default here would freeze both.
-    #[serde(rename = "panelPx", default)]
-    pub panel_px: Option<u32>,
-    /// And how wide the workspace panel is — the board and the pull requests, on
-    /// the other side of the deck. Two numbers, because the diff's width and the
-    /// page's answer different questions: this was `panelWidePx` while the board
-    /// was a page of the LEFT panel, and the rename is the honest record of the
-    /// board having moved. Nothing reads the old key, so a stored one is ignored
-    /// rather than migrated: the loss is one dragged width, once.
-    #[serde(rename = "wspPx", default)]
-    pub wsp_px: Option<u32>,
-    #[serde(rename = "wspWidePx", default)]
-    pub wsp_wide_px: Option<u32>,
-    /// And how wide the tool panel inside a zoomed tile is. Same reasoning; its
-    /// floor is the 80-column rule, which is enforced where the panel is drawn
-    /// rather than here — a stored number cannot know what the terminal is doing.
-    #[serde(rename = "toolPx", default)]
-    pub tool_px: Option<u32>,
-    /// Whether the left panel is collapsed to the rail.
-    ///
-    /// **The person's answer, and nobody else's.** It is stored at all because it
-    /// used not to be: zooming a session collapsed the panel and un-zooming
-    /// brought it back, so the state a restart found was whatever the last zoom
-    /// had made it rather than anything anyone chose (#480). With the automatic
-    /// collapse gone, the only writer is the shut button, the palette entry and
-    /// the hotkey — and a preference with one writer is a preference worth
-    /// keeping.
-    ///
-    /// `#[serde(default)]` for the reason spelled out above `ui_scale`, and the
-    /// default it lands on is the right one: a panel nobody has collapsed is
-    /// open.
-    #[serde(rename = "panelCollapsed", default)]
-    pub panel_collapsed: bool,
 }
 
 /// On. A journal nobody switched on records nothing, and the first thing anyone
@@ -824,115 +637,21 @@ fn default_record_runs() -> bool {
     true
 }
 
-/// On. See `UiState::usage_reported`: the cost of asking is a subprocess that
-/// spends no quota, and the alternative default is a screen that says "unknown"
-/// to somebody who never knew there was a switch.
-fn default_usage_reported() -> bool {
-    true
-}
-
-/// Must agree with the `width` on `.pr-drawer` in `src/styles.css`, which is the
-/// fallback the drawer draws at before JS has written a width to it. 62 columns
-/// holds a 62-character line plus the gutter without the pane taking over the
-/// window on a first run.
-fn default_pr_diff_cols() -> u32 {
-    62
-}
-
-/// Must agree with `DEFAULT_SCALE` in `src/ui-scale.ts` — this is the value a person
-/// who has never opened the size chooser gets, and the two sides both claim to own it:
-/// the frontend when the read fails, this when the file has no key.
-///
-/// 1.15, not 1.0 and not zero. Zero is what a `derive`d `Default` would give, and a
-/// zero scale is an invisible interface. 1.0 is the 13px base in `styles.css`, which
-/// is the size that prompted the typography work in the first place; a file written
-/// before this field existed therefore migrates *up*, which is the intent.
-fn default_ui_scale() -> f32 {
-    1.15
-}
-
-/// Fourteen rows: enough for a build's last output and a prompt under it without
-/// the drawer taking the deck's place. Must agree with `DEFAULT_TERMINAL_ROWS`
-/// in `src/drawer.ts`, which is what the drawer opens at before a stored value
-/// has been read.
-fn default_terminal_rows() -> u32 {
-    14
-}
-
 impl Default for UiState {
     fn default() -> Self {
-        Self {
-            active_workspace_id: None,
-            ui_scale: default_ui_scale(),
-            pr_diff_cols: default_pr_diff_cols(),
-            sync_offer_dismissed: false,
-            record_scenario_runs: default_record_runs(),
-            // Never asked. Not `false`, which would decide the question in the
-            // app's favour, and not `true`, which would start spending somebody's
-            // money on their first close.
-            capture_on_close: None,
-            terminal_rows: default_terminal_rows(),
-            usage_reported: default_usage_reported(),
-            // None, and not a pixel figure: until a person drags one, the width
-            // belongs to the stylesheet, which tracks the window and the text size.
-            panel_px: None,
-            wsp_px: None,
-            wsp_wide_px: None,
-            tool_px: None,
-            // Open. A person who has never pressed the shut button has not asked
-            // for a rail.
-            panel_collapsed: false,
-        }
+        Self { active_workspace_id: None, record_scenario_runs: default_record_runs(), capture_on_close: None }
     }
 }
 
-/// A change to `UiState`, not a replacement for it.
-///
-/// `save_ui_state` used to take a whole `UiState` and write the file from it, and
-/// its only caller passes the active workspace alone — so the moment a second field
-/// existed, every workspace switch would have wiped the text size. `None` here means
-/// "leave it alone".
-///
-/// `active_workspace_id` is `Option<Option<String>>`-shaped in principle, since the
-/// stored value is itself optional; it is not, because nothing in the app ever sets
-/// it back to null — it is only ever pointed at a real workspace.
+/// A change to `UiState`, not a replacement for it: `None` leaves a field alone.
+/// So putting `capture_on_close` back to "never asked" needs a route of its own,
+/// `Store::clear_capture_on_close`.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct UiStatePatch {
-    #[serde(rename = "activeWorkspaceId")]
-    pub active_workspace_id: Option<String>,
-    #[serde(rename = "uiScale")]
-    pub ui_scale: Option<f32>,
-    #[serde(rename = "prDiffCols")]
-    pub pr_diff_cols: Option<u32>,
-    /// `Some(_)` sets the remembered answer; `None` leaves it alone, like every
-    /// other field of a patch. Clearing it back to "never asked" therefore needs
-    /// its own route — see `clear_capture_on_close`.
     #[serde(rename = "captureOnClose")]
     pub capture_on_close: Option<bool>,
-    #[serde(rename = "syncOfferDismissed")]
-    pub sync_offer_dismissed: Option<bool>,
     #[serde(rename = "recordScenarioRuns")]
     pub record_scenario_runs: Option<bool>,
-    #[serde(rename = "terminalRows")]
-    pub terminal_rows: Option<u32>,
-    #[serde(rename = "usageReported")]
-    pub usage_reported: Option<bool>,
-    #[serde(rename = "panelPx")]
-    pub panel_px: Option<u32>,
-    #[serde(rename = "wspPx")]
-    pub wsp_px: Option<u32>,
-    #[serde(rename = "wspWidePx")]
-    pub wsp_wide_px: Option<u32>,
-    #[serde(rename = "toolPx")]
-    pub tool_px: Option<u32>,
-    #[serde(rename = "panelCollapsed")]
-    pub panel_collapsed: Option<bool>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct GitStatus {
-    pub branch: Option<String>,
-    pub dirty: bool,
 }
 
 /// One of the files the app keeps for itself, and whether it is there yet.
@@ -958,68 +677,6 @@ pub struct ConfigPaths {
     pub files: Vec<ConfigFile>,
 }
 
-/// One changed file in a session's own checkout.
-///
-/// `mark` is git's own letter — M, A, D, R, ? for untracked, U for a conflict —
-/// rather than a word of ours. Anyone who has a worktree open has read those
-/// letters; translating them would be a second vocabulary for one fact.
-///
-/// `added` and `removed` are 0 for an untracked file, which is not the same as a
-/// file with no changes: `git diff` has nothing to compare it against, and
-/// counting its whole length as added would be a number git never states.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct GitChange {
-    pub mark: String,
-    pub path: String,
-    pub added: u32,
-    pub removed: u32,
-}
-
-/// What a session's own checkout has changed, file by file.
-///
-/// For the tool panel on a zoomed tile: a session launched on an issue runs in a
-/// worktree of its own, so "what have I changed here" is a per-session question
-/// that the app-level board cannot answer — it does not know which of a dozen
-/// sessions is being asked about.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
-pub struct GitChanges {
-    pub branch: Option<String>,
-    pub files: Vec<GitChange>,
-}
-
-/// A limit this app watched a session be refused by, and when it lifts.
-///
-/// Persisted, and that is the whole reason it is a type rather than a field: a
-/// reset four hours out has to survive a restart. Without that, quitting the app
-/// while the budget is spent loses the one fact the person needs on the way back
-/// in — and the app cannot re-derive it, because the banner it read has scrolled
-/// off a terminal that no longer exists.
-///
-/// Written by `usage::observed`, read on boot, and discarded once `resets_at` has
-/// passed. See ADR-0009.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct UsageExhaustion {
-    /// Which connected AI. `"claude"` today.
-    pub provider: String,
-    /// Which window, where the text said. `None` is a refusal whose window was
-    /// not named — kept as `None` rather than guessed, so the reader can say it
-    /// guessed.
-    #[serde(default)]
-    pub window: Option<String>,
-    /// Epoch ms, when it is known. `None` is a legitimate state: the app was
-    /// refused and was not told when that ends.
-    #[serde(default)]
-    pub resets_at: Option<i64>,
-    /// Epoch ms when this app saw the refusal. What bounds the record's life when
-    /// `resets_at` is `None`.
-    pub at: i64,
-    /// What the terminal actually said, capped. On screen in the dialog, because
-    /// "this is the sentence we read" is the only way a person can check whether
-    /// this app understood it.
-    #[serde(default)]
-    pub text: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub struct TokenUsage {
     pub input: u64,
@@ -1030,136 +687,9 @@ pub struct TokenUsage {
     pub cache_read: u64,
 }
 
-/// What a session has in front of it, and what it has burned getting there.
-///
-/// Two numbers rather than one because they answer different questions and have
-/// different scopes, and conflating them is what made the old badge unreadable.
-/// `context` is what Claude Code prints in the terminal; `spend` is the bill.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
-pub struct SessionTokens {
-    /// Tokens resident in the context window, main transcript only — a subagent
-    /// burns its own window and hands back only its final text, so counting one
-    /// here would describe a window that never existed. `None` while the session
-    /// has yet to make a request.
-    pub context: Option<u64>,
-    /// Everything the session has cost, subagents included, counted once per
-    /// API request.
-    pub spend: TokenUsage,
-    /// How many subagent transcripts fed `spend`. Surfaced because a session
-    /// whose spend is mostly delegated looks otherwise inexplicable.
-    pub subagents: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReporterEvent {
-    pub session: String,
-    pub kind: String,
-    #[serde(rename = "notificationType")]
-    pub notification_type: Option<String>,
-    /// Where Claude Code says this conversation's transcript is *now*. Present
-    /// on every hook payload; absent from a line written by an older reporter,
-    /// hence `default`.
-    #[serde(rename = "transcriptPath", default)]
-    pub transcript_path: Option<String>,
-    /// Which conversation Claude Code says this session is in *now* — its own
-    /// `session_id`, which is the deck's launch id until somebody types
-    /// `/clear` and a different id afterwards. Present on every hook payload;
-    /// absent from a line written by an older reporter, hence `default`.
-    ///
-    /// Recorded, never used as a key: the deck knows a session by the id it
-    /// launched it with, and `ReporterEvent::session` above is that id. See
-    /// `crate::resume_ids`.
-    #[serde(rename = "reportedSession", default)]
-    pub reported_session: Option<String>,
-    /// Which workspace the session was launched in, on the one kind that asks a
-    /// question rather than reporting a fact (`memory`, #388). A dash from the
-    /// reporter — a session launched outside a workspace — reads as absent here,
-    /// so a scope of "everything" is what it means rather than a fallback.
-    #[serde(default, deserialize_with = "dash_is_none")]
-    pub workspace: Option<String>,
-    /// Where Claude Code says this session is working *now* — its own `cwd`,
-    /// which it reports on every hook payload. Present on every hook payload;
-    /// absent from a line written by an older reporter, hence `default`.
-    ///
-    /// The session's own answer to a question the app otherwise answers from
-    /// memory: `workspacePath` on a tile is the directory the launch *asked*
-    /// for, and every per-session display used to read that forever (#508). See
-    /// `crate::session_cwd`, which is also where the measured limit of this
-    /// field is written down.
-    #[serde(default)]
-    pub cwd: Option<String>,
-}
-
-fn dash_is_none<'de, D>(d: D) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let v = Option::<String>::deserialize(d)?;
-    Ok(v.filter(|s| s != "-" && !s.trim().is_empty()))
-}
-
-/// Map a reporter `kind` (+ optional notification type) to a session state.
-/// Returns None for kinds that should not change the visible state.
-pub fn event_kind_to_state(kind: &str, notification_type: Option<&str>) -> Option<SessionState> {
-    match kind {
-        "start" => Some(SessionState::Idle),
-        "working" => Some(SessionState::Working),
-        "waiting" => Some(SessionState::WaitingInput),
-        "done" => Some(SessionState::Done),
-        "ended" => Some(SessionState::Ended),
-        // Only a permission prompt blocks. An idle nudge says nothing new:
-        // after `Stop` the state is already `Done`, and while a permission
-        // prompt is open, downgrading would let the overlap guard through.
-        "notify" => match notification_type {
-            Some(t) if t.contains("permission") => Some(SessionState::WaitingInput),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn maps_kinds_to_states() {
-        assert_eq!(event_kind_to_state("start", None), Some(SessionState::Idle));
-        assert_eq!(event_kind_to_state("working", None), Some(SessionState::Working));
-        assert_eq!(event_kind_to_state("waiting", None), Some(SessionState::WaitingInput));
-        assert_eq!(event_kind_to_state("ended", None), Some(SessionState::Ended));
-        assert_eq!(
-            event_kind_to_state("notify", Some("permission_prompt")),
-            Some(SessionState::WaitingInput)
-        );
-        assert_eq!(event_kind_to_state("notify", Some("other")), None);
-        assert_eq!(event_kind_to_state("garbage", None), None);
-    }
-
-    /// `Stop` means the agent finished its turn and the prompt is free again;
-    /// a permission request means it is blocked until a human decides. The
-    /// overlap guard, the ledger's waiting count and notifications treat these
-    /// differently, so they must not share one state.
-    #[test]
-    fn finished_turn_is_distinct_from_waiting_for_a_decision() {
-        assert_eq!(event_kind_to_state("done", None), Some(SessionState::Done));
-        assert_eq!(
-            event_kind_to_state("waiting", None),
-            Some(SessionState::WaitingInput)
-        );
-        assert_eq!(
-            event_kind_to_state("notify", Some("permission_prompt")),
-            Some(SessionState::WaitingInput)
-        );
-    }
-
-    /// An idle nudge carries no new information: after `Stop` the state is
-    /// already `Done`, and while a permission prompt is open it must not be
-    /// downgraded to something the guard would let through.
-    #[test]
-    fn idle_notification_does_not_change_state() {
-        assert_eq!(event_kind_to_state("notify", Some("idle_prompt")), None);
-    }
 
     #[test]
     fn old_skill_without_schedule_deserializes_to_none() {

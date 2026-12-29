@@ -4,9 +4,9 @@
 //! whoever is over it, and both programs go through it: the app puts windows
 //! over what comes back, the daemon puts a socket.
 
-use crate::core::{sessions::report_state, Core, Host};
+use crate::core::{Core, Host};
 use crate::events::Events;
-use crate::{helpers, instance, listener, memory, run_journal, scheduler, store, usage};
+use crate::{helpers, listener, memory, run_journal, scheduler, store};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -35,13 +35,7 @@ pub async fn start(dir: PathBuf, events: Events) -> Arc<Core> {
     run_journal::init(dir.clone(), events.clone());
     run_journal::sweep_and_compact();
 
-    // Same reasoning one line up, for the same kind of fact: a limit observed
-    // before the last quit has to be back before the first snapshot is asked for,
-    // or the block opens saying "unknown" about something already known. Records
-    // whose reset has passed are dropped on the way in.
-    usage::observed::restore(dir.clone(), chrono::Utc::now().timestamp_millis());
-
-    // And once more for the same reason, about the queue that carries the memory
+    // The same, about the queue that carries the memory
     // of a closed session. `recover_wrapup_queue` puts back whatever a crash left
     // mid-job — sound only here, before anybody can close a session, because
     // nothing has a job in flight at this point and so every `running` job on disk
@@ -57,31 +51,15 @@ pub async fn start(dir: PathBuf, events: Events) -> Arc<Core> {
     memory::spawn_reindex();
 
     // A bind that fails is not fatal, and used to be (#463): a firewall or a
-    // security product that forbids a loopback listener took everything down on a
-    // machine where every terminal would have worked. Port 0 is the "no listener"
-    // value, and it degrades along a path that already exists — the reporter's
-    // `TcpStream::connect` to port 0 fails at once and it exits quietly, so a
-    // session's state stays `idle` while the terminal under it is unaffected. That
-    // is the graceful degradation the README documents, reached by one more route.
-    let heard = events.clone();
-    let port = listener::start_listener(move |session, state| {
-        report_state(&*heard, session, state);
-    })
-    .await
-    .unwrap_or_else(|e| {
+    // security product that forbids a loopback listener took everything down.
+    // Port 0 is the "no listener" value: a session is then not told to ask.
+    let port = listener::start().await.unwrap_or_else(|e| {
         eprintln!(
-            "warning: could not listen on 127.0.0.1 ({e}). Sessions will run, but nothing \
-             will report their state: every one will read `idle`, notifications and the \
-             waiting count will stay empty, and a session will not be handed what memory \
-             has on its prompt.",
+            "warning: could not listen on 127.0.0.1 ({e}). Sessions will run, but none will \
+             be handed what memory has on its prompt.",
         );
         0
     });
-    // And now the guard can say where to knock. Until this line the claim on the
-    // config directory names a pid and nothing else, so a second launch in the
-    // meantime exits without focusing anything — which is a launch that quietly
-    // does nothing, not a second app.
-    instance::publish_port(&dir, port);
 
     let core = Arc::new(Core::new(
         dir.clone(),
@@ -89,7 +67,6 @@ pub async fn start(dir: PathBuf, events: Events) -> Arc<Core> {
         Host {
             listener_port: port,
             reporter_path: helpers::path("cowork_report").to_string_lossy().to_string(),
-            task_bin_path: helpers::path("cowork_task").to_string_lossy().to_string(),
         },
     ));
     tokio::spawn(scheduler::run(events, dir, core.scheduler_ready.clone()));

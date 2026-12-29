@@ -1,31 +1,25 @@
 //! Reading one session's log into the conversation inside it, whichever CLI
 //! wrote it.
 //!
-//! The deck runs sessions on four CLIs (`activity::model::CliKind`), and their
+//! The deck runs sessions on four CLIs (`activity::CliKind`), and their
 //! logs have nothing in common: Claude Code writes one JSONL file of
 //! `message.content[]` blocks, the Copilot CLI writes one JSONL file of
 //! `type`/`data` events, and opencode writes no file at all — a tree of one JSON
 //! document per part. So "read the transcript" is a per-CLI question and this is
-//! where it is asked, deliberately mirroring `activity::reader::ActivityReader`
-//! and `activity::registry`: same `Source`, same `sources`-then-`fold` shape,
-//! same read loop.
+//! where it is asked.
 //!
 //! # The failure this exists to prevent
 //!
 //! A digester that only understood Claude Code's shape would not *fail* on a
 //! Copilot session — it would find no turns, conclude the session was empty, and
 //! report success having written nothing. Silently, permanently, and identically
-//! to a tile somebody opened by accident. That is the same class of fault
-//! `Unavailable::NoReader` exists for in the activity epic, and it is answered
-//! the same way: a CLI with no digester in this build says so, and the job fails
-//! visibly instead of losing the memory.
+//! to a session somebody opened by accident. So a CLI with no digester in this build
+//! says so, and the job fails visibly instead of losing the memory.
 //!
 //! So [`digester_for`] returning `None` is an ordinary answer with a sentence
 //! attached, not an oversight. Filling one in is a task per CLI, gated on
-//! measuring that CLI's log — which is what `activity/copilot.rs` and
-//! `activity/opencode.rs` did for tool calls and what the prose needs in its own
-//! right. Guessing at a field name would rebuild the silent failure inside the
-//! thing meant to remove it.
+//! measuring that CLI's log: guessing at a field name would rebuild the silent
+//! failure inside the thing meant to remove it.
 //!
 //! # This module reads; it does not summarise
 //!
@@ -35,7 +29,7 @@
 //! [`super::capture`], and it is Claude for every session regardless of which
 //! CLI produced the transcript.
 
-use crate::activity::model::{CliKind, Source};
+use crate::activity::CliKind;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,25 +82,11 @@ impl Digest {
 }
 
 /// Reads one CLI's session log into turns.
-///
-/// Shaped after [`crate::activity::reader::ActivityReader`] rather than taking a
-/// single buffer, and for the reason `activity/opencode.rs` records: opencode's
-/// log is a directory tree, so a trait that could only be handed one file would
-/// be the wrong shape and would have to be redrawn at the second
-/// implementation. Better found out here.
 pub trait Digester {
     fn cli(&self) -> CliKind;
 
-    /// Where this session's log is.
-    ///
-    /// `hint` is the path the app already knows, if any: Claude Code reports one
-    /// through the deck's hook (`transcripts::record`), which is what makes a
-    /// `/clear` survivable. A CLI with no hooks ignores it and locates its own
-    /// log from the session id.
-    fn sources(&self, session: &str, hint: Option<&str>) -> Vec<Source>;
-
-    /// Fold one source's bytes into turns, appending in order.
-    fn fold(&self, path: &Path, buf: &str, turns: &mut Vec<Turn>);
+    /// Fold one file's text into turns, appending in order.
+    fn fold(&self, buf: &str, turns: &mut Vec<Turn>);
 }
 
 /// The digester for a CLI, or nothing.
@@ -131,15 +111,14 @@ pub fn digester_for(cli: CliKind) -> Option<Box<dyn Digester>> {
 /// digester that understands the format has had a look.
 pub fn read(
     cli: CliKind,
-    session: &str,
-    hint: Option<&str>,
+    path: Option<&str>,
     budget: usize,
 ) -> Result<Digest, String> {
-    Ok(assemble(&turns(cli, session, hint)?, budget))
+    Ok(assemble(&turns(cli, path)?, budget))
 }
 
 /// The same conversation whole, turn by turn.
-pub fn turns(cli: CliKind, session: &str, hint: Option<&str>) -> Result<Vec<Turn>, String> {
+pub fn turns(cli: CliKind, path: Option<&str>) -> Result<Vec<Turn>, String> {
     let Some(digester) = digester_for(cli) else {
         return Err(format!(
             "this build cannot read a {} session's log yet, so it was not summarised",
@@ -154,47 +133,19 @@ pub fn turns(cli: CliKind, session: &str, hint: Option<&str>) -> Result<Vec<Turn
         cli,
         "digester_for returned a reader for the wrong CLI",
     );
-    let sources = digester.sources(session, hint);
-    if sources.is_empty() {
-        // The path is named when there is one: it is the app's own record of
-        // where the log was, never the person's content, and "not there" about a
-        // named file is a fault somebody can actually chase.
-        return Err(match hint {
-            Some(h) => {
-                format!("no {} log for this session: {h} is not there", cli.as_str())
-            }
-            None => format!("no {} log was recorded for this session", cli.as_str()),
-        });
+    // The path is named when there is one: it is the app's own record of where the
+    // log was, never the person's content, and "not there" about a named file is a
+    // fault somebody can actually chase.
+    let Some(path) = path else { return Err(format!("no {} log was recorded for this session", cli.as_str())) };
+    if !Path::new(path).is_file() {
+        return Err(format!("no {} log for this session: {path} is not there", cli.as_str()));
     }
-
-    let mut turns: Vec<Turn> = Vec::new();
-    let mut read_any = false;
-    for src in &sources {
-        match src {
-            Source::File(path) => {
-                // Lossily, and on purpose. #195 is a real non-UTF-8 transcript
-                // in the wild; a capture that refused one would give up on a
-                // session it could have summarised imperfectly.
-                let Ok(bytes) = std::fs::read(path) else { continue };
-                read_any = true;
-                digester.fold(path, &String::from_utf8_lossy(&bytes), &mut turns);
-            }
-            Source::Tree { dir, ext, cap } => {
-                let (files, _truncated) = crate::activity::registry::walk(dir, ext, *cap);
-                for path in files {
-                    let Ok(bytes) = std::fs::read(&path) else { continue };
-                    read_any = true;
-                    digester.fold(&path, &String::from_utf8_lossy(&bytes), &mut turns);
-                }
-            }
-        }
-    }
-    if !read_any {
-        // Sources were named and not one opened: the log is gone from under the
-        // session. Distinct from "no log", exactly as `Unavailable::Unreadable`
-        // is distinct from `Unavailable::NoLog`.
-        return Err("this session's log could not be opened".to_string());
-    }
+    // Lossily, and on purpose. #195 is a real non-UTF-8 transcript in the wild; a
+    // capture that refused one would give up on a session it could have summarised
+    // imperfectly.
+    let bytes = std::fs::read(path).map_err(|_| "this session's log could not be opened".to_string())?;
+    let mut turns = Vec::new();
+    digester.fold(&String::from_utf8_lossy(&bytes), &mut turns);
     Ok(turns)
 }
 
@@ -312,10 +263,6 @@ pub fn clean(text: &str) -> String {
 
 /// Claude Code's log: `~/.claude/projects/<slug>/<id>.jsonl`, one JSON object
 /// per line, prose in `message.content[]` blocks of `type: "text"`.
-///
-/// The same file `activity::claude` reads for tool calls, and the same
-/// hook-reported path — which is what makes a `/clear` survivable rather than
-/// leaving the summary pointed at a conversation the person has left.
 pub struct ClaudeDigester;
 
 impl Digester for ClaudeDigester {
@@ -323,17 +270,7 @@ impl Digester for ClaudeDigester {
         CliKind::Claude
     }
 
-    fn sources(&self, _session: &str, hint: Option<&str>) -> Vec<Source> {
-        // The hint is what the wrapup job recorded at the close, and it is the
-        // only path worth trusting: by the time a job runs, `transcripts::forget`
-        // has run and the app can no longer answer the question itself.
-        match hint.map(std::path::PathBuf::from).filter(|p| p.is_file()) {
-            Some(p) => vec![Source::File(p)],
-            None => Vec::new(),
-        }
-    }
-
-    fn fold(&self, _path: &Path, buf: &str, turns: &mut Vec<Turn>) {
+    fn fold(&self, buf: &str, turns: &mut Vec<Turn>) {
         for line in buf.lines() {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
             // Injected context, not a turn. `isSidechain` is a subagent's own
@@ -394,7 +331,7 @@ mod tests {
 
     fn claude_turns(content: &str) -> Vec<Turn> {
         let mut turns = Vec::new();
-        ClaudeDigester.fold(Path::new("t.jsonl"), content, &mut turns);
+        ClaudeDigester.fold(content, &mut turns);
         turns
     }
 
@@ -419,7 +356,7 @@ mod tests {
     fn a_cli_with_no_digester_refuses_rather_than_reporting_an_empty_session() {
         for cli in [CliKind::Copilot, CliKind::Opencode, CliKind::Codex] {
             assert!(digester_for(cli).is_none(), "{cli:?} has no prose reader yet");
-            let e = read(cli, "s-1", Some("/some/path.jsonl"), BUDGET)
+            let e = read(cli, Some("/some/path.jsonl"), BUDGET)
                 .expect_err("it must not silently produce an empty digest");
             assert!(e.contains(cli.as_str()), "the reason names the CLI: {e}");
             assert!(!e.contains("empty"), "and never claims the session was empty: {e}");
@@ -437,12 +374,12 @@ mod tests {
     /// activity epic.
     #[test]
     fn a_log_that_is_not_there_is_told_apart_from_a_cli_that_cannot_be_read() {
-        let e = read(CliKind::Claude, "s-1", Some("/no/such/transcript.jsonl"), BUDGET)
+        let e = read(CliKind::Claude, Some("/no/such/transcript.jsonl"), BUDGET)
             .expect_err("a missing log is a failure");
         assert!(e.contains("no claude log"), "{e}");
         assert!(e.contains("/no/such/transcript.jsonl"), "and it names what it looked for: {e}");
 
-        let e = read(CliKind::Claude, "s-1", None, BUDGET)
+        let e = read(CliKind::Claude, None, BUDGET)
             .expect_err("no hint means no source at all");
         assert!(e.contains("no claude log was recorded"), "{e}");
     }
@@ -457,7 +394,7 @@ mod tests {
         )
         .unwrap();
 
-        let d = read(CliKind::Claude, "s-1", path.to_str(), BUDGET).unwrap();
+        let d = read(CliKind::Claude, path.to_str(), BUDGET).unwrap();
         assert!(d.is_substantive());
         assert!(d.text.contains("the ask"));
         assert!(d.text.contains("the answer"));
@@ -474,7 +411,7 @@ mod tests {
         bytes.extend_from_slice(line("assistant", "an answer").as_bytes());
         std::fs::write(&path, &bytes).unwrap();
 
-        let d = read(CliKind::Claude, "s-1", path.to_str(), BUDGET).unwrap();
+        let d = read(CliKind::Claude, path.to_str(), BUDGET).unwrap();
         assert!(d.is_substantive(), "the readable turns were enough");
     }
 

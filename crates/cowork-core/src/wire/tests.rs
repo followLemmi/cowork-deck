@@ -221,14 +221,14 @@ async fn an_event_reaches_every_client_that_is_attached() {
     assert_eq!(gone.served.await.unwrap(), Closed::Ended);
 
     hub.session_state(StatePayload { session: "s".into(), state: SessionState::Working });
-    hub.usage_changed();
+    hub.memory_changed();
     for p in [&mut a, &mut b] {
         assert_eq!(p.arrivals.recv().await, Some(Arrival::Event {
             event: "session://state".into(),
             data: json!({"session": "s", "state": SessionState::Working}),
         }));
         assert_eq!(p.arrivals.recv().await, Some(Arrival::Event {
-            event: "usage://changed".into(), data: Value::Null,
+            event: "memory://changed".into(), data: Value::Null,
         }));
     }
 }
@@ -438,15 +438,17 @@ async fn one_loud_session_does_not_silence_another() {
 #[tokio::test]
 async fn a_client_whose_events_pile_up_is_disconnected() {
     let p = joined(4096).await;
+    let hub = Hub::default();
+    hub.join(p.peer.clone());
     let data = "x".repeat(1000);
     let mut sent = 0;
     while p.peer.is_open() {
-        p.peer.event("tasks://changed", &data);
+        hub.schedule_broken(data.clone());
         sent += 1;
         assert!(sent < 10_000, "nothing limits what is queued for it");
     }
     assert_eq!(p.served.await.unwrap(), Closed::TooSlow);
     // And the peer goes on being safe to hold.
-    p.peer.event("tasks://changed", &data);
+    hub.schedule_broken(data.clone());
     assert!(p.peer.attach("s", p.service.log.clone(), 0));
 }

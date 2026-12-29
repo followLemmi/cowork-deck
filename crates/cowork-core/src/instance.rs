@@ -22,7 +22,7 @@
 //! directory on the host, and for every user account sharing one. Right question,
 //! wrong key.
 //!
-//! # Two files, because a lock is a poor place to leave a message
+//! # A lock, and nothing written in it
 //!
 //! `instance.lock` is held open for the life of the process and carries an
 //! exclusive OS lock. It is empty: what it holds is the lock, not bytes. The
@@ -30,34 +30,13 @@
 //! exits **however it exits** — a stale claim after a crash or a `kill -9` is
 //! not a case that can arise, which is exactly what a pid file could not
 //! promise.
-//!
-//! `instance.json` is where the holder says how to reach it. It is separate
-//! because the Windows form of "exclusive" is a handle opened with no sharing at
-//! all, and a file no other process may open cannot also be a message.
-//!
-//! # What is here, and what the shell does with it
-//!
-//! Taking the claim, leaving the address, and knocking on another holder's door.
-//! What a process does with the answer is its own decision: the app exits before
-//! it has a window (`single_instance.rs`), and a process with no window to bring
-//! forward leaves [`on_focus`] unset.
 
 use std::fs::File;
-use std::io::Write;
 use std::path::Path;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 /// The file whose lock is the claim.
 const LOCK: &str = "instance.lock";
-
-/// Where the holder leaves its pid and the port it listens on.
-const ADDRESS: &str = "instance.json";
-
-/// How long a second launch will wait to deliver "focus your window" before
-/// giving up and exiting anyway. It is about to disappear either way; the point
-/// of the timeout is that it disappears promptly.
-const REACH: Duration = Duration::from_secs(2);
 
 /// What a claim came to.
 pub enum Claim {
@@ -70,24 +49,6 @@ pub enum Claim {
 /// The lock, parked for the life of the process. Dropping the `File` would
 /// release the claim while the app is still running, so it is never dropped.
 static HELD: OnceLock<File> = OnceLock::new();
-
-/// What a focus request runs. Set only by the instance that won the claim, which
-/// is why a request that arrives at a process holding nothing is a no-op rather
-/// than a panic.
-static ON_FOCUS: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-
-/// How to reach the instance that holds the directory.
-///
-/// The port is optional because the claim is made before the listener binds:
-/// between those two moments the holder can say who it is but not how to be
-/// reached, and "no port" is then read as "cannot be asked to focus", which is
-/// the truth rather than a fallback.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Address {
-    pid: u32,
-    #[serde(default)]
-    port: Option<u16>,
-}
 
 /// Take the lock on `dir`, or report that somebody else has it.
 ///
@@ -151,69 +112,11 @@ fn lock(path: &Path) -> std::io::Result<Claim> {
     }
 }
 
-/// Say who holds the directory, and — once the listener has a port — how to
-/// reach it. Overwritten rather than appended: the last writer is the holder.
-fn write_address(dir: &Path, port: Option<u16>) {
-    let addr = Address { pid: std::process::id(), port };
-    if let Ok(text) = serde_json::to_string(&addr) {
-        let _ = std::fs::write(dir.join(ADDRESS), text);
-    }
-}
-
-/// Record the port a second launch should knock on. Called once the listener is
-/// bound, because until then there is nothing to knock on.
-pub fn publish_port(dir: &Path, port: u16) {
-    if HELD.get().is_none() {
-        return;
-    }
-    write_address(dir, Some(port));
-}
-
-/// Ask the instance that holds `dir` to bring its window forward, and report
-/// the pid it says it has.
-///
-/// A best-effort errand on the way out. The address can be missing (the holder
-/// claimed the directory a moment ago and has not bound its listener yet) or
-/// stale (a crashed instance's file, in the sliver between the new holder taking
-/// the lock and overwriting it) — in which case the worst that happens is one
-/// JSON line delivered to whatever now owns that port, and a launch that quietly
-/// does nothing instead of quietly starting a second app.
-pub fn ask_to_focus(dir: &Path) -> Option<u32> {
-    let text = std::fs::read_to_string(dir.join(ADDRESS)).ok()?;
-    let addr: Address = serde_json::from_str(&text).ok()?;
-    if let Some(port) = addr.port {
-        let target = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        if let Ok(mut sock) = std::net::TcpStream::connect_timeout(&target, REACH) {
-            let _ = sock.set_write_timeout(Some(REACH));
-            let line = serde_json::json!({ "session": "-", "kind": "focus" }).to_string();
-            let _ = sock.write_all(line.as_bytes());
-            let _ = sock.write_all(b"\n");
-            let _ = sock.flush();
-        }
-    }
-    Some(addr.pid)
-}
-
-/// Say how this process comes forward when a second launch asks it to. The first
-/// answer stands: there is one holder, and it says this once, at startup.
-pub fn on_focus(f: impl Fn() + Send + Sync + 'static) {
-    let _ = ON_FOCUS.set(Box::new(f));
-}
-
-/// Serve a focus request: what a second launch asked for instead of starting.
-pub fn focus_requested() {
-    if let Some(f) = ON_FOCUS.get() {
-        f();
-    }
-}
-
 /// What asking for the directory came to, for a process about to start on it.
 pub enum Held {
     /// This process has it, until it exits.
     Ours,
-    /// Another process has it. A person starting the app means "show me the one
-    /// that runs", which is [`ask_to_focus`]; a daemon its service manager started
-    /// means nothing of the kind, so asking is left to the caller.
+    /// Another process has it.
     Theirs,
 }
 
@@ -229,10 +132,6 @@ pub fn hold(dir: &Path) -> std::io::Result<Held> {
     match claim(dir)? {
         Claim::Held(file) => {
             let _ = HELD.set(file);
-            // Immediately, and before anything can read it: this overwrites
-            // whatever a crashed instance left behind, so the window in which a
-            // third launch could find a stale port is as short as it can be made.
-            write_address(dir, None);
             Ok(Held::Ours)
         }
         Claim::Taken => Ok(Held::Theirs),
@@ -278,37 +177,6 @@ mod tests {
         assert!(held(&claim(dir.path()).unwrap()));
     }
 
-    /// The address is what a second launch reads to find the first, so what it
-    /// says has to survive the round trip.
-    #[test]
-    fn the_address_round_trips() {
-        let dir = tempfile::tempdir().unwrap();
-        write_address(dir.path(), Some(51234));
-        let text = std::fs::read_to_string(dir.path().join(ADDRESS)).unwrap();
-        let addr: Address = serde_json::from_str(&text).unwrap();
-        assert_eq!(addr.pid, std::process::id());
-        assert_eq!(addr.port, Some(51234));
-    }
-
-    /// The moment between claiming the directory and binding the listener: the
-    /// holder can say who it is, but not yet how to be reached.
-    #[test]
-    fn an_address_without_a_port_is_readable_and_says_nothing_to_knock_on() {
-        let dir = tempfile::tempdir().unwrap();
-        write_address(dir.path(), None);
-        let text = std::fs::read_to_string(dir.path().join(ADDRESS)).unwrap();
-        let addr: Address = serde_json::from_str(&text).unwrap();
-        assert_eq!(addr.port, None);
-    }
-
-    /// A directory nobody has claimed has nobody to ask, and saying so must not
-    /// cost a launch anything — it is on the path of every second launch.
-    #[test]
-    fn asking_an_unclaimed_directory_to_focus_reports_nobody() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(ask_to_focus(dir.path()), None);
-    }
-
     /// A second launch is told that somebody has the directory, and that is
     /// not an error: the caller starts on an `Err` and must not start on this.
     #[test]
@@ -316,36 +184,5 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _first = claim(dir.path()).unwrap();
         assert!(matches!(hold(dir.path()), Ok(Held::Theirs)));
-    }
-
-    /// A process with no window says nothing to `on_focus`, and a second launch
-    /// knocking on it must not take it down.
-    #[test]
-    fn a_focus_request_reaches_whoever_asked_to_hear_it() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static ASKED: AtomicUsize = AtomicUsize::new(0);
-        focus_requested();
-        on_focus(|| { ASKED.fetch_add(1, Ordering::SeqCst); });
-        focus_requested();
-        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
-    }
-
-    /// Nothing published the port, so nothing is knocked on — the pid is still
-    /// worth having, because it is what the message to the person names.
-    #[test]
-    fn a_holder_with_no_port_yet_is_still_named() {
-        let dir = tempfile::tempdir().unwrap();
-        write_address(dir.path(), None);
-        assert_eq!(ask_to_focus(dir.path()), Some(std::process::id()));
-    }
-
-    /// `publish_port` is the holder's to call. A process that lost the claim
-    /// must not overwrite the winner's address on its way out.
-    #[test]
-    fn only_a_holder_publishes_its_port() {
-        let dir = tempfile::tempdir().unwrap();
-        // `HELD` is unset in the test binary: this is the losing instance.
-        publish_port(dir.path(), 1234);
-        assert!(!dir.path().join(ADDRESS).exists());
     }
 }

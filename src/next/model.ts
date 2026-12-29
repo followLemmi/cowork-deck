@@ -71,13 +71,12 @@ export interface Folder {
   more: boolean;
 }
 
-/** One entry of `list_sessions`. */
+/** One entry of `list_sessions`: a shell. */
 export interface Info {
   session: string;
-  kind: "agent" | "command" | "shell";
+  kind: "command" | "shell";
   cwd: string;
   workspaceId: string | null;
-  scheduledSkillId: string | null;
   startedMs: number;
   state: Reported;
   exit: Exit | null;
@@ -212,14 +211,6 @@ export interface Standing {
   uncommitted: number;
 }
 
-/** The part of a saved layout that names a session. */
-export interface Placed {
-  sessionId: string;
-  name: string;
-  userName?: string;
-  nameKind?: string;
-}
-
 /** What a person needs to know of a session, in the order they need it. */
 export const STATUSES = ["needsYou", "failed", "working", "inReview", "finished", "idle", "planned", "ended", "done"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -239,17 +230,14 @@ export const STATUS_WORD: Record<Status, string> = {
 /** A session as it is shown. */
 export interface Session {
   id: string;
-  /** A chat is drawn here. A terminal runs in the old window. One held on another computer is
-   *  read here and goes on in one of this one. */
-  kind: "chat" | "terminal" | "elsewhere";
+  /** One held `elsewhere`, on another computer, is read here and goes on in one of this one. */
+  kind: "chat" | "elsewhere";
   title: string;
   status: Status;
   /** The workspace it is in, when that still exists. */
   workspace: Workspace | null;
   cwd: string;
   startedMs: number;
-  scheduled: boolean;
-  exit: Exit | null;
   /** What it works on, if it was given a task. */
   task: Task | null;
   /** The session that started it, which may be gone. */
@@ -280,11 +268,8 @@ export interface Session {
   inPool?: { session: string; n: number };
 }
 
-/** How a process ended outranks what it was doing: the last word of an agent that
- *  crashed is usually "working". */
-export function statusOf(info: Pick<Info, "state" | "exit">): Status {
-  if (info.exit) return info.exit.ok ? "ended" : "failed";
-  switch (info.state) {
+export function statusOf(state: Reported): Status {
+  switch (state) {
     case "waitingInput": return "needsYou";
     case "error": return "failed";
     case "working": return "working";
@@ -299,18 +284,10 @@ export function folderOf(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }
 
-/** A name a person typed, then the one its launch gave it, then the title of the
- *  conversation. A saved `placeholder` name is what stands in for having none. */
-export function titleOf(info: Info, placed?: Placed, title?: string | null): string {
-  const given = placed?.nameKind === "placeholder" ? "" : placed?.name;
-  return placed?.userName || given || title || `Session in ${folderOf(info.cwd)}`;
-}
-
 export interface Known {
   workspaces: Workspace[];
+  /** The shells that are open. */
   sessions: Info[];
-  placed: Placed[];
-  titles: Record<string, string | null>;
   /** `null` when the daemon is too old to have any. */
   chats: Listed[] | null;
   /** What was started from here on other machines. An older daemon starts none. */
@@ -469,27 +446,10 @@ export interface Heavy {
 }
 
 /** Every session worth showing, oldest first, so that a row keeps its place while
- *  its state changes. A plain shell is not one: it belongs to its workspace. */
+ *  its state changes. */
 export function sessionsOf(known: Known): Session[] {
   const workspaces = new Map(known.workspaces.map((w) => [w.id, w]));
-  const placed = new Map(known.placed.map((p) => [p.sessionId, p]));
   const workspace = (id: string | null) => workspaces.get(id ?? "") ?? null;
-  const terminals = known.sessions
-    .filter((info) => info.kind !== "shell")
-    .map((info): Session => ({
-      id: info.session,
-      kind: "terminal",
-      title: titleOf(info, placed.get(info.session), known.titles[info.session]),
-      status: statusOf(info),
-      workspace: workspace(info.workspaceId),
-      cwd: info.cwd,
-      startedMs: info.startedMs,
-      scheduled: info.scheduledSkillId !== null,
-      exit: info.exit,
-      task: null,
-      parent: null,
-      spent: 0,
-    }));
   const tasks = new Map(known.tasks?.map((t) => [t.id, t]));
   const pools = new Map(known.pools?.map((p) => [p.session, p]));
   const inPools = new Map(known.pools?.flatMap((p) => p.tasks.filter((t) => t.session).map((t) => [t.session!, { session: p.session, n: t.n }] as const)));
@@ -497,7 +457,7 @@ export function sessionsOf(known: Known): Session[] {
   // changes are here.
   const chats = (known.chats ?? []).filter((c) => !c.goneOn || c.task || c.state === "working" || c.state === "waitingInput").map((c): Session => {
     const task = tasks.get(c.task ?? "") ?? null;
-    const turn = c.until ? "planned" : statusOf({ state: c.state, exit: null });
+    const turn = c.until ? "planned" : statusOf(c.state);
     const pool = pools.get(c.session);
     const status = pool ? sessionStatus(pool, turn) : taskStatus(task, turn);
     return {
@@ -508,8 +468,6 @@ export function sessionsOf(known: Known): Session[] {
       workspace: workspace(c.workspaceId),
       cwd: c.cwd,
       startedMs: c.startedMs,
-      scheduled: false,
-      exit: null,
       task,
       parent: c.parent ?? null,
       parentOn: c.parentOn,
@@ -522,7 +480,7 @@ export function sessionsOf(known: Known): Session[] {
       inPool: inPools.get(c.session),
     };
   });
-  return [...terminals, ...chats].sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
+  return chats.sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
 }
 
 /** Those held on the person's other computers. */
@@ -530,12 +488,10 @@ export const talksOf = (known: Known): Session[] => (known.talks ?? []).filter((
   id: t.session,
   kind: "elsewhere",
   title: t.title,
-  status: t.taskDone ? "done" : statusOf({ state: t.state, exit: null }),
+  status: t.taskDone ? "done" : statusOf(t.state),
   workspace: known.workspaces.find((w) => w.id === t.workspaceId) ?? null,
   cwd: "",
   startedMs: t.startedMs,
-  scheduled: false,
-  exit: null,
   task: null,
   parent: t.parent ?? null,
   held: { machine: t.machine, lastMs: t.lastMs, onTask: t.onTask },
@@ -570,12 +526,10 @@ export const farOf = (known: Known): Session[] => (known.far?.sessions ?? []).ma
   id: f.session,
   kind: "chat",
   title: f.title,
-  status: statusOf({ state: f.state, exit: null }),
+  status: statusOf(f.state),
   workspace: null,
   cwd: "",
   startedMs: f.startedMs,
-  scheduled: false,
-  exit: null,
   task: null,
   parent: f.parent,
   on: f.machine,
@@ -640,14 +594,6 @@ export function ago(ms: number, now: number): string {
   if (hours < 24) return `${hours} h`;
   const days = Math.floor(hours / 24);
   return days === 1 ? "1 day" : `${days} days`;
-}
-
-/** How a process ended, in words. */
-export function exitWords(exit: Exit): string {
-  if (exit.unknown) return "Nobody saw how it ended";
-  if (exit.signal) return `Stopped by ${exit.signal}`;
-  if (exit.ok) return "Ended normally";
-  return exit.code === null ? "Ended with an error" : `Ended with code ${exit.code}`;
 }
 
 /** `#12` where an issue has a number, else its id as it is. */

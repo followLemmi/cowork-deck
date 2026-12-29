@@ -19,7 +19,6 @@
     "tauri": "tauri",
     "dev:instance": "bash scripts/dev-instance.sh",
     "stage:reporter": "bash scripts/stage-reporter.sh",
-    "stage:task": "bash scripts/stage-sidecar.sh cowork_task",
     "stage:memory": "bash scripts/stage-memory.sh",
     "stage:daemon": "bash scripts/stage-sidecar.sh cowork-deckd"
   },

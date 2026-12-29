@@ -41,7 +41,7 @@ export function fakeShells(sessions: Info[], tell: (heard: Heard) => void): Reco
     start_shell_session({ session, cwd, workspaceId }) {
       const info: Info = {
         session: String(session), kind: "shell", cwd: String(cwd), workspaceId: workspaceId as string | null,
-        scheduledSkillId: null, startedMs: Date.now(), state: "idle", exit: null,
+        startedMs: Date.now(), state: "idle", exit: null,
       };
       sessions.push(info);
       all.set(info.session, { info, printed: "", line: "", busy: false, sent: true });

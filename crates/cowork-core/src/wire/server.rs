@@ -121,13 +121,6 @@ impl Peer {
         self.out().closed.is_none()
     }
 
-    /// Tell this client that something happened. `event` is one of `events::names`.
-    pub fn event(&self, name: &str, data: &impl Serialize) {
-        if let Some(frame) = event(name, data) {
-            self.unasked(frame);
-        }
-    }
-
     /// Queue something the client did not ask for, and give up on a client that has
     /// let too much of it pile up.
     pub(super) fn unasked(&self, frame: Arc<Vec<u8>>) {

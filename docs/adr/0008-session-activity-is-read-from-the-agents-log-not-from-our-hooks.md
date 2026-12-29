@@ -7,6 +7,9 @@ deciders:
 
 # ADR-0008 — Session activity is read from the agent's own log, not from the hooks the deck installs
 
+> Superseded in part by ADR-0026: the deck draws the conversation itself, so nothing reads an
+> agent's log to say what a session did.
+
 ## Context
 
 A tile says what a session **costs** — `ctx 83.7k`, with the spend behind its
