@@ -972,6 +972,7 @@ impl State {
             Verdict::Ask(why) if self.allowed.contains(&permit(tool, why)) => Verdict::Yes,
             Verdict::Ask(why) if trust::goes_ahead(rules, tool, input, Path::new(self.meta.work.as_ref().map_or(&self.meta.cwd, |w| &w.copy)), why) => Verdict::Yes,
             Verdict::Ask(tracker::CHANGE) if rules.trusted && self.issues_are_its_own => Verdict::Yes,
+            Verdict::Fine if (self.meta.pool || self.meta.work.is_some()) && trust::reads(rules, tool, input) => Verdict::Yes,
             Verdict::Ask(why) if task::approval(why).is_some_and(|a| rules.allows(a)) => Verdict::Yes,
             verdict => verdict,
         }
@@ -1268,6 +1269,12 @@ impl Conversation {
                 st.meta.state = SessionState::Idle;
             }
         })
+    }
+
+    /// What is asked here that the rules, as they are now, let go ahead, or do not.
+    fn asked(&self, free: bool) -> Vec<String> {
+        let st = lock(&self.state);
+        st.asks.iter().filter(|a| (self.may(&st, &a.tool, &a.whole) == Verdict::Yes) == free).map(|a| a.id.clone()).collect()
     }
 
     pub fn answer(&self, ask: &str, reply: Reply) -> Result<(), WireError> {
