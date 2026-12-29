@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
 const OUTSIDE: &str = "This file is outside the task's own copy of the project.";
-const SERVICE: &str = "This uses a connected service.";
+pub(super) const SERVICE: &str = "This uses a connected service.";
 const UNKNOWN: &str = "cowork-deck does not know what this does.";
 const NO_COPIES: &str = "This task has its own copy of the project already, and everybody in it works there. \
     Do this without another worktree.";
@@ -102,15 +102,17 @@ fn real(path: &Path) -> PathBuf {
     }
 }
 
-const PUSH: &str = "This sends commits to a server.";
-const PULL: &str = "This opens or changes a pull request.";
-const MERGE: &str = "This merges a pull request.";
-const SERVER: &str = "This changes something on a server.";
-const SHARED: &str = "This changes the project's repository, not only the task's copy.";
-const CONTAINER: &str = "This works with containers.";
+pub(super) const PUSH: &str = "This sends commits to a server.";
+pub(super) const PULL: &str = "This opens or changes a pull request.";
+pub(super) const MERGE: &str = "This merges a pull request.";
+pub(super) const SERVER: &str = "This changes something on a server.";
+pub(super) const SHARED: &str = "This changes the project's repository, not only the task's copy.";
+pub(super) const CONTAINER: &str = "This works with containers.";
 const ADMIN: &str = "This reaches beyond the project, into the machine.";
-const DATABASE: &str = "This may change a database.";
+pub(super) const DATABASE: &str = "This may change a database.";
 const PUBLISH: &str = "This publishes something.";
+/// In the project's own folder, where a person may have been at work.
+pub(super) const LOSES: &str = "This throws away changes that are saved nowhere else.";
 const DELETES: &str = "This deletes something outside the task's own copy.";
 
 /// Whether a command merges a pull request, as far as it shows.
@@ -141,7 +143,7 @@ fn beyond(line: &str, copy: &Path) -> Option<&'static str> {
 
 /// Whatever in a line looks like a command, as its words. Quotes are looked into,
 /// since `sh -c "git push"` pushes, and so are substitutions.
-fn simple(line: &str) -> Vec<Vec<&str>> {
+pub(super) fn simple(line: &str) -> Vec<Vec<&str>> {
     let mut all = Vec::new();
     let joined = line.split_inclusive('\n').collect::<Vec<_>>();
     for line in joined {
@@ -159,7 +161,7 @@ fn simple(line: &str) -> Vec<Vec<&str>> {
     all
 }
 
-fn asks(words: &[&str], copy: &Path) -> Option<&'static str> {
+pub(super) fn asks(words: &[&str], copy: &Path) -> Option<&'static str> {
     // What only runs another command, and variables set for it.
     const CARRIERS: &[&str] = &["env", "time", "nohup", "exec", "xargs", "nice", "command", "timeout", "then", "do", "else", "!", "if", "while"];
     let mut words = words;

@@ -362,14 +362,27 @@ it("starts a project strict, and lets the person say what its agents do without 
   const rules = () => page.querySelector<HTMLElement>(".rules")!;
   expect(rules().textContent).toContain("so the project is strict");
   const pressed = () => [...rules().querySelectorAll(".rule")].map((r) => r.querySelector("[aria-pressed=true]")!.textContent);
-  expect(pressed()).toEqual(["Ask me", "Ask me", "Ask me", "Ask me", "Ask me", "Off", "Off"]);
+  expect(pressed()).toEqual(["Ask me", "Ask me", "Ask me", "Ask me", "Ask me", "Ask me", "Off", "Off"]);
   const push = rules().querySelector('[aria-label="Push commits"]')!;
   await click("Go ahead", push);
   await click("Save the rules");
   expect(rules().textContent).toContain("Saved. They hold from the agents' next step.");
-  expect(pressed()[0]).toBe("Go ahead");
+  expect(pressed()[1]).toBe("Go ahead");
   expect(rules().textContent).toContain("who may see the code");
   expect(button("Save", rules()).disabled).toBe(true);
+});
+
+it("trusts a project as a whole, and then asks only whether merging releases it", async () => {
+  await click("Settings of relay");
+  const rules = () => page.querySelector<HTMLElement>(".rules")!;
+  expect(rules().querySelector('[aria-label="Merging releases it"]')).toBeNull();
+  await click("On their own", rules().querySelector('[aria-label="How agents work here"]')!);
+  expect(rules().querySelector('[aria-label="Push commits"]')).toBeNull();
+  expect(rules().textContent).toContain("You are still asked before money is spent");
+  await click("Yes", rules().querySelector('[aria-label="Merging releases it"]')!);
+  await click("Save the rules");
+  expect(rules().textContent).toContain("Saved. They hold from the agents' next step.");
+  expect(rules().querySelector('[aria-label="Merging releases it"] [aria-pressed=true]')!.textContent).toBe("Yes");
 });
 
 it("makes an agent profile that keeps no key, and starts a project's agents with it", async () => {
