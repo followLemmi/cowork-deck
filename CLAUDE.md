@@ -34,11 +34,11 @@ non-Latin text IS the thing under test.
 
 Two features rest on it directly, and their comments say so:
 
-- `src/placeholders.ts` and `tests/placeholders.test.ts` — the placeholder regex
+- `src/next/placeholders.ts` and `tests/next/placeholders.test.ts` — the placeholder regex
   uses `\p{L}`, not `\w`, so a name like `{{ветка}}` is recognised. A prompt is
   written in whatever language its author thinks in, which the UI's language
   does not constrain.
-- `src/commands.ts` and `tests/commands.test.ts` — hotkeys match on `e.code`,
+- `src/next/Finder.tsx` and `tests/next/finder.test.tsx` — hotkeys match on `e.code`,
   the physical key, because with a Cyrillic layout active `Cmd+K` arrives as
   `л`. An English interface does not imply a Latin keyboard layout.
 

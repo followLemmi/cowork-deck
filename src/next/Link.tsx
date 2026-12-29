@@ -15,8 +15,8 @@ const ADVICE: Record<NotAttached["kind"], { title: string; what: string }> = {
     what: "Try again. If that does not help, stop cowork-deckd first.",
   },
   inUse: {
-    title: "The old window is still open",
-    what: "It and this window cannot use the same sessions at once. Close it and try again.",
+    title: "A deck of 0.6 is still open",
+    what: "It and this one cannot use the same files at once. Quit it and try again.",
   },
   didNotStart: {
     title: "The background service did not start",

@@ -2559,34 +2559,4 @@ mod tests {
         let w = ws(Some(tracker(TrackerRoot::Path { path: "/nonexistent/xyz".into() })));
         assert_eq!(open_count_at_root(&w), None);
     }
-
-    /// Three page sizes live in both languages, and each is load-bearing on both
-    /// sides: two decide what this crate fetches and what the frontend calls a short
-    /// page, and the third decides where "Show more" stops offering itself and where
-    /// `tasks_list` stops honouring it. That last one is the pairing that would fail
-    /// quietly — past the clamp the button asks for a page it already has, so it
-    /// would sit on screen doing nothing.
-    ///
-    /// Read out of `src/issues.ts` rather than duplicated as a literal: a comment
-    /// saying "mirrors X" is not a check. Checked from here rather than from vitest
-    /// because reading a file there would mean `@types/node` — a dependency for one
-    /// assertion. Matched loosely, on the `export const NAME = <digits>` shape: the
-    /// point is to fail when one side is edited alone, and a rename fails it too,
-    /// which is correct.
-    #[test]
-    fn the_page_sizes_agree_with_the_frontend() {
-        let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/issues.ts"))
-            .expect("src/issues.ts");
-        let ts_const = |name: &str| -> usize {
-            let at = ts
-                .find(&format!("export const {name} = "))
-                .unwrap_or_else(|| panic!("{name} not found in src/issues.ts — was it renamed?"));
-            let rest = &ts[at + format!("export const {name} = ").len()..];
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            digits.parse().unwrap_or_else(|_| panic!("{name} is not a plain number"))
-        };
-        assert_eq!(crate::tasks::gh_issues::OPEN_PAGE_LIMIT, ts_const("OPEN_PAGE_LIMIT"));
-        assert_eq!(crate::tasks::gh_issues::CLOSED_PAGE_LIMIT, ts_const("CLOSED_PAGE_LIMIT"));
-        assert_eq!(MAX_PAGE_LIMIT, ts_const("MAX_PAGE_LIMIT"));
-    }
 }

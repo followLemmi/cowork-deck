@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { parsePlaceholders, fillPlaceholders, resolvePrompt } from "../src/placeholders";
+import { describe, it, expect } from "vitest";
+import { parsePlaceholders, fillPlaceholders } from "../../src/next/placeholders";
 
 describe("parsePlaceholders", () => {
   it("returns [] when none", () => {
@@ -20,27 +20,6 @@ describe("fillPlaceholders", () => {
   });
   it("leaves unknown placeholders untouched", () => {
     expect(fillPlaceholders("{{a}}/{{b}}", { a: "x" })).toBe("x/{{b}}");
-  });
-});
-
-describe("resolvePrompt", () => {
-  it("returns prompt unchanged and does not ask when no placeholders", async () => {
-    const ask = vi.fn();
-    expect(await resolvePrompt("plain", ask)).toEqual({ prompt: "plain", params: {} });
-    expect(ask).not.toHaveBeenCalled();
-  });
-  // Both halves come back, and the second one is the point: the run journal
-  // records what a run was launched with, so it can be offered again later with
-  // those values in front of the person rather than silently reapplied.
-  it("asks and fills when placeholders present, and hands back the values", async () => {
-    const ask = vi.fn().mockResolvedValue({ branch: "feat/x" });
-    expect(await resolvePrompt("on {{branch}}", ask))
-      .toEqual({ prompt: "on feat/x", params: { branch: "feat/x" } });
-    expect(ask).toHaveBeenCalledWith(["branch"]);
-  });
-  it("returns null when the user cancels", async () => {
-    const ask = vi.fn().mockResolvedValue(null);
-    expect(await resolvePrompt("on {{branch}}", ask)).toBeNull();
   });
 });
 

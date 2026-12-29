@@ -156,25 +156,6 @@ async fn to_the_end(arrivals: &mut Arrivals) -> String {
     }
 }
 
-/// Two lists kept by hand would drift apart, and a command added to the app would be
-/// missing here until somebody's window said "unknown method".
-#[test]
-fn every_command_of_the_app_is_served_or_is_said_not_to_be() {
-    let main = include_str!("../../../../src-tauri/src/main.rs");
-    let list = main.split("generate_handler![").nth(1).unwrap().split(']').next().unwrap();
-    let app: Vec<&str> = list.split(',').filter_map(|c| c.trim().rsplit("::").next()).filter(|c| !c.is_empty()).collect();
-    assert!(app.len() > 80, "the list was not read: {app:?}");
-    let served = || methods::TABLE.iter().chain(methods::HERE);
-    for command in &app {
-        let (here, not) = (served().any(|m| m == command), methods::NOT_SERVED.contains(command));
-        assert!(here != not, "`{command}` has to be in exactly one of the two lists");
-    }
-    for name in served().chain(methods::NOT_SERVED) {
-        let own = methods::OWN.contains(name);
-        assert!(own || app.contains(name), "`{name}` is listed and the app has no such command");
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn every_name_listed_is_one_the_daemon_knows() {
     let deck = deck(In::Socket).await;
