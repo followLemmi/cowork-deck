@@ -1,5 +1,6 @@
 /** The pool of a session (ADR-0035): what `list_pools` says of its tasks and of the
  *  questions to the person, and what is made of it. */
+import { sayWhen } from "./automations";
 import { statusOf, type Pull, type Reported, type Status } from "./model";
 
 /** `Table` in the core: the model of each role, by the name Claude Code takes. An empty
@@ -39,6 +40,8 @@ export interface PoolTask {
   accepted?: boolean;
   /** What its agent is at. */
   state?: Reported;
+  /** It starts or goes on then, when the model's limits renew. */
+  until?: number;
   branch?: string;
   /** Its working copy, while there is one. */
   copy?: string;
@@ -90,6 +93,7 @@ export function taskStatus(t: PoolTask): Status {
     case "ready": return "planned";
   }
   if (!t.state) return t.own ? "working" : "idle";
+  if (t.until) return "planned";
   const turn = statusOf({ state: t.state, exit: null });
   return t.pull?.state === "OPEN" && turn !== "working" && turn !== "needsYou" ? "inReview" : turn;
 }
@@ -103,11 +107,12 @@ export function standOf(t: PoolTask, pool: Pool): string {
     case "aside": return t.trouble ?? (t.tried?.length ? `Set aside: ${t.tried.length} tries did not work out` : "Set aside");
     case "ready": {
       const before = (t.after ?? []).filter((n) => pool.tasks.some((o) => o.n === n && o.stage !== "done" && o.stage !== "dropped"));
-      return before.length ? `Starts after ${before.join(" and ")}` : asked ? "Waits for your answer" : "Starts when there is room";
+      return before.length ? `Starts after ${before.join(" and ")}` : asked ? "Waits for your answer" : t.until ? `Starts ${sayWhen(t.until, Date.now())}, when the limits renew` : "Starts when there is room";
     }
   }
   if (t.own) return "Done by the session itself";
   if (asked) return "Waits for your answer";
+  if (t.until) return `Goes on ${sayWhen(t.until, Date.now())}, when the limits renew`;
   if (t.pull?.state === "OPEN") return `Pull request #${t.pull.number}${{ none: "", running: ", checks running", passed: ", checks passed", failed: ", checks failed" }[t.pull.checks.kind]}`;
   const review = pool.tasks.find((o) => o.of === t.n && o.stage !== "dropped");
   if (review && review.stage !== "done") return "Is being reviewed";

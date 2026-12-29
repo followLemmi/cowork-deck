@@ -284,6 +284,10 @@ impl Link for Reader {
         text(&m["model"]).filter(|_| m["type"] == "system" && m["subtype"] == "init")
     }
 
+    fn limits(&self, m: &Value) -> Option<super::budget::Said> {
+        super::budget::read(m)
+    }
+
     fn spent(&mut self) -> Option<Spent> {
         self.spent.take()
     }
@@ -335,7 +339,7 @@ impl Link for Reader {
             }
             "control_cancel_request" => Heard::Withdrawn(text(&m["request_id"]).unwrap_or_default()),
             "control_request" => self.asked(m, log),
-            // Its bookkeeping.
+            // Its bookkeeping. Of its limits, `limits` is asked.
             "command_lifecycle" | "rate_limit_event" | "keep_alive" | "tool_progress" | "tool_use_summary"
             | "auth_status" | "prompt_suggestion" => Heard::Nothing,
             _ => {

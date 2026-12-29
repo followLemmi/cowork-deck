@@ -75,6 +75,9 @@ pub struct TaskView {
     /// What its agent is at. `None` before one was started.
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<SessionState>,
+    /// It starts or goes on then, when the model's limits renew.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     branch: Option<String>,
     /// Its working copy, while there is one.
@@ -272,7 +275,9 @@ impl Conversation {
                 let report = Report { changed, checked, unreviewed: text("unreviewed") };
                 let n = pools.change(root, |p| {
                     let task = p.task_mut(n()?)?;
-                    (task.stage, task.report, task.accepted) = (Stage::Done, Some(report), false);
+                    // What was read or looked up is for the session, and nothing for the person to accept.
+                    let inner = matches!(task.role, Role::Review | Role::Gather);
+                    (task.stage, task.report, task.accepted) = (Stage::Done, Some(report), inner);
                     Ok(task.n)
                 })?;
                 Ok(json!({ "done": n, "note": pools.get(root).and_then(|p| all.unmerged(p.task(n).ok()?)) }))
@@ -348,12 +353,14 @@ impl Conversations {
     }
 
     fn viewed(&self, session: &str, pool: Pool) -> PoolView {
+        let hold = self.shared.budget.hold(chrono::Utc::now().timestamp_millis());
         let tasks = pool.tasks.into_iter().map(|entry| {
             let task = entry.task.as_ref().and_then(|t| self.shared.tasks.get(t).ok());
-            let state = entry.session.as_ref().and_then(|s| self.get(s).ok()).map(|c| lock(&c.state).shown());
+            let (state, waits) = entry.session.as_ref().and_then(|s| self.get(s).ok()).map(|c| { let st = lock(&c.state); (st.shown(), st.meta.until) }).unzip();
             let there = task.as_ref().filter(|t| std::path::Path::new(&t.copy.path).is_dir());
             TaskView {
                 state,
+                until: waits.flatten().or(hold.filter(|_| entry.stage == Stage::Ready).map(|h| h.until)),
                 branch: task.as_ref().map(|t| copy::branch_now(&t.copy).unwrap_or_else(|| t.copy.branch.clone())),
                 copy: there.map(|t| t.copy.path.clone()),
                 pull: task.as_ref().and_then(|t| t.pull.clone()),
@@ -437,15 +444,41 @@ impl Conversations {
         Ok(())
     }
 
+    /// The same for every pool that has something to start.
+    pub(super) fn advance_pools(self: &Arc<Self>) {
+        let some: Vec<String> = self.shared.pools.all().into_iter().filter(|(_, p)| !p.ready().is_empty()).map(|(s, _)| s).collect();
+        if some.is_empty() {
+            return;
+        }
+        let all = self.clone();
+        std::thread::spawn(move || {
+            let started = |p: &PoolView| p.tasks.iter().filter(|t| t.entry.session.is_some()).count();
+            for root in some {
+                let before = all.pool(&root).map(|p| started(&p)).unwrap_or(0);
+                all.advance_pool(&root);
+                if all.pool(&root).is_ok_and(|p| started(&p) != before) {
+                    (all.shared.listed)();
+                }
+            }
+        });
+    }
+
     /// Start whatever of a pool may start, as many as may change code here at once.
     pub(super) fn advance_pool(&self, root: &str) {
         // One at a time, or two would start the same task.
         let _one = lock(&self.shared.advancing);
         let Ok(session) = self.get(root) else { return };
         let Some(pool) = self.shared.pools.get(root) else { return };
+        if self.shared.budget.hold(chrono::Utc::now().timestamp_millis()).is_some() {
+            return;
+        }
         let limits = self.shared.limits.get();
         let at_work = |t: &&Entry| t.session.as_ref().and_then(|s| self.get(s).ok()).is_some_and(|c| c.at_work());
-        let busy = pool.tasks.iter().filter(at_work).count();
+        // Those of every session here count, and one has to be at work for the rest to wait for.
+        let busy = pool.tasks.iter().filter(at_work).count().max(self.shared.places.counted().changing as usize);
+        if busy > 0 && super::machine::strained() {
+            return;
+        }
         let free = (limits.changing as usize).saturating_sub(busy);
         // A review reads what stands still.
         let still = |n: &u32| {

@@ -314,3 +314,36 @@ async fn what_does_not_work_out_goes_to_a_stronger_model_and_then_aside() {
     assert_eq!(stage(&deck, &c, 1), Stage::Aside);
     assert!(call(&c, "task_failed", json!({ "n": 1, "tried": "x" })).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_limits_cut_off_goes_on_by_itself_and_nothing_new_starts_before() {
+    for words in ["use it up", "go on for money"] {
+        let (deck, _kept) = two();
+        let c = session(&deck, "hello");
+        rest(&c).await;
+        let resets = chrono::Utc::now().timestamp() + 5;
+        std::fs::write(deck.dir.path().join("resets"), resets.to_string()).unwrap();
+        call(&c, "add_tasks", json!({ "tasks": [{ "title": "One", "brief": words }] })).unwrap();
+        let one = child(&deck, &c, 1);
+        let all = until(&one, "it waits", |h, all| !h.busy && all.iter().any(|i| i.contains("It goes on by itself then"))).await;
+        assert!(!all.iter().any(|i| i.contains("Stopped.")), "{all:?}");
+        assert_eq!(lock(&one.state).listed().until, Some(resets * 1000));
+
+        // Another one waits as well, and says so, and the session hears of no end.
+        call(&c, "add_tasks", json!({ "tasks": [{ "title": "Two", "brief": "b" }] })).unwrap();
+        assert_eq!(stage(&deck, &c, 2), Stage::Ready);
+        let shown = serde_json::to_value(deck.all.pool(&c.session()).unwrap()).unwrap();
+        assert_eq!((&shown["tasks"][0]["until"], &shown["tasks"][1]["until"]), (&json!(resets * 1000), &json!(resets * 1000)));
+        assert!(deck.all.machine().hold.is_some_and(|h| h.out));
+        assert!(!read(&deck, "agent.told").contains("Task 1 has stopped"));
+
+        until(&one, "it goes on", |h, all| !h.busy && all.iter().any(|i| i.contains("the answer is 42"))).await;
+        told(&c, "Task 1 has stopped (finished)").await;
+        for _ in 0..100 {
+            if stage(&deck, &c, 2) == Stage::Started { break }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        rest(&child(&deck, &c, 2)).await;
+        assert_eq!(lock(&one.state).meta.until, None);
+    }
+}

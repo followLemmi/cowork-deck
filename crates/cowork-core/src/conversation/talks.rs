@@ -240,6 +240,7 @@ impl Copy {
             review: t.review,
             automation: t.automation.clone(),
             unread: Vec::new(),
+            until: None,
             gone_on: None,
         }
     }
