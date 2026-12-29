@@ -119,6 +119,23 @@ it("goes to the next session with a finger, and out from the left edge", async (
   expect(away()).toBe(true);
 });
 
+it("comes back from an agent to the session that started it", async () => {
+  await open("pool");
+  await tab("Sessions");
+  await line("Everything for the shop");
+  await click(page.querySelector(".pool-line"));
+  await click(among(".team button", "Remember the address between orders"));
+  expect(heading()).toContain("Remember the address");
+  // To the agents, where it was opened, and only then to the conversation.
+  await back();
+  expect(heading()).toContain("Everything for the shop");
+  expect(page.querySelector(".whole-work .team")).not.toBeNull();
+  await back();
+  expect(page.querySelector(".p-over .feed")).not.toBeNull();
+  await back();
+  expect(away()).toBe(true);
+});
+
 it("closes what a page has opened over itself before the page", async () => {
   await open("jira");
   await tab("More");
