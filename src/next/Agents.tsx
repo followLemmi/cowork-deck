@@ -44,9 +44,10 @@ export function useWorking(deck: Deck): { all: Working | null; problem: string |
 }
 
 /** What runs one, and where. */
-function by({ agent, sub }: Node): string {
+function by({ agent, sub }: Node, short: boolean): string {
   if (sub) return sub.agentType;
-  return [agent.runtime, agent.model && modelName(agent.model), agent.machine?.name].filter(Boolean).join(" · ");
+  // On a phone there is room for the one that says more.
+  return [(!short || !agent.model) && agent.runtime, agent.model && modelName(agent.model), agent.machine?.name].filter(Boolean).join(" · ");
 }
 
 const focusOn = (within: HTMLElement, id: string) => [...within.querySelectorAll<HTMLElement>("[role=treeitem]")].find((r) => r.dataset.id === id)?.focus();
@@ -99,6 +100,7 @@ function Tree({ roots, label, at, choose, act }: {
     e.preventDefault();
     next[e.key]();
   };
+  const phone = useContext(OnPhone);
   return (
     <div role="tree" aria-label={label} className="agents sheet" ref={tree} onKeyDown={walk}>
       {rows.map(({ node, depth }) => {
@@ -121,7 +123,7 @@ function Tree({ roots, label, at, choose, act }: {
                 {folded
                   ? <span className={`cut ${needs ? "needs" : ""}`}>{below.length} below{needs > 0 && `, ${needs} need${needs === 1 ? "s" : ""} you`}</span>
                   : <span className={`cut step ${node.status === "needsYou" ? "needs" : ""}`}>{stepOf(node) ?? STATUS_WORD[node.status]}</span>}
-                <span className="by cut">{by(node)}</span>
+                <span className="by cut">{by(node, phone)}</span>
                 {spent > 0 && <span className="used">{tokens(spent)}</span>}
               </span>
             </span>

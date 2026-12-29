@@ -34,7 +34,7 @@ export function MemoryPage(props: Props) {
 function Head({ title, go, children }: { title: string; go?: (to: Place) => void; children?: ReactNode }) {
   return (
     <header className="automations-head">
-      {go && <Button className="square" aria-label="All of the memory" title="All of the memory" onClick={() => go({ at: "memory" })}><Icon name="left" /></Button>}
+      {go && <Button className="square to-all" aria-label="All of the memory" title="All of the memory" onClick={() => go({ at: "memory" })}><Icon name="left" /></Button>}
       <h2 className="title cut" title={title}>{title}</h2>
       {children}
     </header>

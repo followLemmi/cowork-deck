@@ -1,6 +1,7 @@
 /** Sessions that one session starts (ADR-0026): the plan a person approves, those
  *  that were started, and whose request a session works on. */
 import { createContext, useContext, useState } from "react";
+import { modelName } from "./agents";
 import type { SentOne, StartedOne } from "./blocks";
 import type { Ask, Reply, Sender } from "./chat";
 import { messageOf } from "./host";
@@ -54,7 +55,7 @@ export function PlanCard({ ask, sending, problem, reply }: { ask: Ask; sending: 
                 <Icon name="chevron" />
                 <span className="what">
                   <span className="name">{s.title}</span>
-                  <span className="dim">{[on(s.project, s.machine), s.profile ?? s.runtime, s.model].filter(Boolean).join(" · ")}</span>
+                  <span className="dim">{[on(s.project, s.machine), s.profile ?? s.runtime, s.model && modelName(s.model)].filter(Boolean).join(" · ")}</span>
                 </span>
                 <span className="kind">{s.task ? "Changes code on its own branch" : "Reads only"}</span>
               </summary>
