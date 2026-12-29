@@ -2,10 +2,12 @@
  *
  *  Elements are made one by one and never out of a string of HTML, so there is
  *  nothing to sanitise: HTML in the source comes out as the characters it is. An
- *  image is a link, because loading one tells whoever it belongs to that it was
- *  read. */
+ *  image on the web is a link, because loading one tells whoever it belongs to that it
+ *  was read. One of the agent's own files is shown. */
 import { lexer, type Token, type Tokens } from "marked";
+import { showable } from "./attach";
 import { namesFile, OpenCode } from "./code";
+import { Code, Shown } from "./Shown";
 import { createContext, memo, useContext, type MouseEvent, type ReactNode } from "react";
 
 /** Opens a page in the person's browser. */
@@ -53,11 +55,14 @@ function inline(tokens: Token[] | undefined, raw: string): ReactNode {
       case "codespan": return <Named key={i} text={t.text} />;
       case "br": return <br key={i} />;
       case "link": return <Link key={i} to={t.href}>{inside()}</Link>;
-      case "image": return <Link key={i} to={t.href}>{t.text || "Image"}</Link>;
+      case "image": return showable(t.href) ? <Shown key={i} path={t.href} about={t.text} /> : <Link key={i} to={t.href}>{t.text || "Image"}</Link>;
       default: return <span key={i}>{inside()}</span>;
     }
   });
 }
+
+/** A block of code that was written to its end. */
+const FENCED = /^ {0,3}(`{3,}|~{3,})[^]*\n {0,3}\1[`~]*\s*$/;
 
 function blocks(tokens: Token[]): ReactNode {
   return tokens.map((token, i) => {
@@ -69,9 +74,10 @@ function blocks(tokens: Token[]): ReactNode {
         const H = `h${Math.min(6, t.depth + 2)}` as "h3";
         return <H key={i}>{inline(t.tokens, t.raw)}</H>;
       }
-      case "paragraph": return <p key={i}>{inline(t.tokens, t.raw)}</p>;
+      // What is shown is no part of a sentence, and a paragraph holds nothing else.
+      case "paragraph": return t.tokens?.some((x) => x.type === "image" && showable(x.href)) ? <div key={i} className="shows">{inline(t.tokens, t.raw)}</div> : <p key={i}>{inline(t.tokens, t.raw)}</p>;
       case "text": return <span key={i}>{inline(t.tokens, t.text)}</span>;
-      case "code": return <pre key={i} tabIndex={0}><code>{t.text}</code></pre>;
+      case "code": return <Code key={i} text={t.text} whole={FENCED.test(t.raw)} />;
       case "blockquote": return <blockquote key={i}>{blocks(t.tokens!)}</blockquote>;
       case "hr": return <hr key={i} />;
       case "list": {

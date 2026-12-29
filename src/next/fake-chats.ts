@@ -286,7 +286,8 @@ const poolOf = (): Pool => {
     session: POOL,
     tasks: [
       one(1, "Say what is wrong with an empty invoice", { stage: "done", session: "p1", pull: pull(311, { state: "MERGED" }), branch: "empty-invoice",
-        report: { changed: "An invoice without lines now says that it is empty, instead of a blank page.", checked: "A new test draws one, and all 214 tests pass. It was looked at in the browser in both themes." } }),
+        report: { changed: "An invoice without lines now says that it is empty, instead of a blank page.", checked: "A new test draws one, and all 214 tests pass. It was looked at in the browser in both themes.",
+          pictures: ["Before", "After"].map((about) => ({ about, file: { id: about, name: `${about}.svg`, path: "", size: 900, image: true } })) } }),
       one(2, "Remember the address between orders", { session: "p2", branch: "remember-address", copy: "/home/dev/work/harbor-tasks/remember-address" }),
       one(3, "Send the receipt again on request", { session: "p3", branch: "send-again", copy: "/home/dev/work/harbor-tasks/send-again" }),
       one(4, "Prices with a comma where that is usual", { session: "p4", branch: "comma-prices", copy: "/home/dev/work/harbor-tasks/comma-prices", pull: pull(312) }),
@@ -317,8 +318,19 @@ function poolRun(pool: Pool, add: (title: string, workspace: string, minutes: nu
   child(1, [], { state: "done" });
   child(2, [{ kind: "subagent", title: "Find where the address is read", agentType: "Explore", progress: "running", now: "Reading src/checkout/Address.tsx", tokens: 12_000 }, at("Edit", { file_path: "src/checkout/address.ts" })], busy);
   child(3, [at("Bash", { command: "npx vitest run tests/receipt" })], busy);
-  child(4, [], { state: "done" });
+  child(4, [{ kind: "text", text: "Prices follow the country now, in the list and at the checkout.\n\n![Before](/tmp/before.svg) ![After](/tmp/after.svg)\n\nThree ways to write a discount. Which one?\n\n![Three ways to write a discount](/tmp/discounts.html)\n\n![How the total counts up](/tmp/total.mp4)" }], { state: "done" });
 }
+
+const drawn = (price: string, note: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#f4f1ea"/><rect x="40" y="40" width="240" height="280" rx="16" fill="#d9cfbd"/><text x="320" y="110" font-family="sans-serif" font-size="30" fill="#2b2620">Linen shirt</text><text x="320" y="180" font-family="sans-serif" font-size="46" font-weight="700" fill="#2b2620">${price}</text><text x="320" y="225" font-family="sans-serif" font-size="18" fill="#7a6f60">${note}</text></svg>`;
+const before = drawn("1,249.00 €", "Shown to everybody"), after = drawn("1.249,00 €", "In Germany");
+/** What the agents show, by its path. The page tries to get out, which it cannot. */
+const SHOWN: Record<string, [kind: string, body: string]> = {
+  "/tmp/before.svg": ["image/svg+xml", before], "/tmp/after.svg": ["image/svg+xml", after],
+  "/tmp/discounts.html": ["text/html", `<!doctype html><title>Discounts</title><style>body{margin:0;padding:24px;font:16px system-ui;display:flex;gap:14px;flex-wrap:wrap}button{flex:1;min-width:150px;padding:18px;border:1px solid #ccc;border-radius:12px;background:#fff;font:inherit;text-align:left}button.on{border-color:#1b4fd0;background:#eef3ff}b{display:block;font-size:22px}s{color:#999}</style>
+<button><b>-20%</b><s>1.249 €</s> 999 €</button><button><b>999 €</b>instead of 1.249 €</button><button><b>250 € off</b>until Sunday</button><p id="net" style="flex-basis:100%;margin:0;color:#777"></p>
+<script>document.querySelectorAll("button").forEach(b=>b.onclick=()=>{document.querySelectorAll("button").forEach(o=>o.className="");b.className="on"});
+const say=t=>net.textContent+=t+" ";fetch("https://example.com").then(()=>say("Reached the network!"),()=>say("No network."));try{say(parent.document.title)}catch{say("No window around it.")}try{localStorage.x=1;say("Storage!")}catch{say("No storage.")}</script>`],
+};
 
 /** With `?busy`: a run of twenty agents on two machines. */
 const BUSY = "busy";
@@ -1060,7 +1072,13 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       attached.set(it.file.id, it);
       return it.file;
     },
-    read_attachment: ({ id }) => `data:image/png;base64,${btoa(attached.get(String(id))!.data)}`,
+    read_shown({ path }) {
+      const [kind, body] = SHOWN[String(path)] ?? [];
+      if (!kind) throw { code: "failed", message: "It is not there any more." };
+      const bytes = new TextEncoder().encode(body);
+      return { kind, size: bytes.length, data: btoa(String.fromCharCode(...bytes)) };
+    },
+    read_attachment: ({ id }) => id === "Before" || id === "After" ? `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(id === "Before" ? before : after)))}` : `data:image/png;base64,${btoa(attached.get(String(id))!.data)}`,
     unqueue_message: ({ session, message }) => take(get(session), message),
     stop_conversation({ session, below }) {
       const f = get(session);

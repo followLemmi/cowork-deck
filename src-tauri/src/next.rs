@@ -293,6 +293,12 @@ pub fn run(mut context: tauri::Context) {
         }
     }
     tauri::Builder::default()
+        // The frame for pages agents made, which has rules of its own: under the
+        // window's nothing in them would run.
+        .register_uri_scheme_protocol("mockup", |_, _| {
+            tauri::http::Response::builder().header("Content-Type", "text/html; charset=utf-8")
+                .body(include_bytes!("../../phone/public/mockup.html").as_slice()).expect("it is made of constants")
+        })
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())

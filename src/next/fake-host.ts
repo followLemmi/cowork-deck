@@ -188,6 +188,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return port;
     },
     async unforward() {},
+    mockup: "/phone/public/mockup.html",
     async editors() {
       return [{ id: "code", name: "VS Code" }, { id: "zed", name: "Zed" }];
     },

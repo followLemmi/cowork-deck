@@ -2,7 +2,8 @@
  *  conversation, in place of it where there is no room, and in parts on the first page. */
 import { useContext, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { AskCard } from "./AskCard";
-import { FilesOf } from "./attach";
+import { FilesOf, picture } from "./attach";
+import { Thumb } from "./Attachments";
 import { flat, treesOf } from "./agents";
 import { Letters, useWorking } from "./Agents";
 import type { Deck } from "./deck";
@@ -70,6 +71,13 @@ export function ReportCard({ deck, pool, t, of }: { deck: Deck; pool: Pool; t: P
       <h4><Mark status="finished" label={false} />{t.title}</h4>
       <p>{report?.changed ?? "Its pull request was merged."}</p>
       {report && <p className="dim">{report.checked}</p>}
+      {!!report?.pictures?.length && (
+        <div className="shows">
+          {report.pictures.map(({ about, file }) => (
+            <figure key={file.id}><Thumb look="shown" name={about || file.name} get={() => picture(deck.host, file.id, pool.session)} instead={<span className="dim">{file.name} is not there any more</span>} />{about && <figcaption>{about}</figcaption>}</figure>
+          ))}
+        </div>
+      )}
       {report?.unreviewed && <p className="dim">Not reviewed: {report.unreviewed}</p>}
       {fixing !== null && (
         <textarea className="field" rows={2} autoFocus aria-label={`What is wrong with ${t.title}`} placeholder="What is wrong?" value={fixing} onChange={(e) => fix(e.target.value)} />
