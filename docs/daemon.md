@@ -6,11 +6,8 @@ goes on when the last client leaves. [ADR-0019](adr/0019-the-core-is-a-daemon-an
 is why it exists.
 
 The app is a client of it: the window starts a daemon when none is running, and closing the window ends
-nothing. The window before this one, `cowork-deck --old`, carries a core of its own. It and the daemon
-take turns on one config directory, and whichever starts second is refused, so with the daemon running
-it exits at once and says so only on the terminal. The daemon listens on this machine only (a socket in
-the config directory). It does not run the sync through a git
-repository, which goes on only while the old window is open; its own is under [Sync](#sync).
+nothing. The daemon listens on this machine only (a socket in the config directory). One core runs on a
+config directory at a time, so quit a deck of 0.6, which carried its own, before this one.
 
 ## Install
 
@@ -287,7 +284,7 @@ n}` takes a finished task off the list of what is to be looked at. A session doe
 
 ## A shell beside a session
 
-A session, a task and a session of the old interface each have a shell of their own: the terminal
+A session and a task each have a shell of their own: the terminal
 button in the bar, or `Ctrl+`` `. It is the person's login shell, on the machine the session is on and in
 the folder it works in, for a task its copy. The agent neither sees it nor is told of it.
 
@@ -794,10 +791,10 @@ written. It is on no other machine: neither it nor the queue is synced.
 ## Automations
 
 An automation is a saved prompt, what starts it, and the record of its runs. It is kept as the scenario
-it was in the old window (`skills.json`, `schedule_state.json` and the run journal), so those that exist
+it was in 0.6 (`skills.json`, `schedule_state.json` and the run journal), so those that exist
 are there without being brought over. `list_automations` answers each with when it runs next and its
 newest run, `run_automation` runs one now, and `save_skill`, `remove_skill`, `list_runs` and
-`delete_skill_history` are the app's.
+`delete_skill_history` are as they were.
 
 - **A run is a session.** It only reads, unless the automation says `works`: then it is a task
   with a copy of its own. A scenario from before there was that choice only reads until a person changes it.

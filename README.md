@@ -72,11 +72,10 @@ What an agent sends to its own provider, what you ask of Jira and GitHub, and wh
 own machines, encrypted between them. The deck has no account and no telemetry. Tokens are kept in the
 system's keychain or by `gh`.
 
-## The window before this one
+## Coming from 0.6
 
-`cowork-deck --old` opens the terminal deck of 0.6 for one release more. It and the background service
-use the same files in turn, so quit one before the other. Its terminal sessions are listed on the
-Overview page of this window, and each can go on there.
+The terminal deck of 0.6 is gone. Its terminal sessions are listed on the Overview page, and each can go
+on there. Quit it before you open this version: both use the same files.
 
 ## Install
 
@@ -149,7 +148,7 @@ the root of the workspace the two share. The core does not depend on Tauri, so `
 
 **And it runs without a window.** `cowork-deckd`, in the same crate, is that core as a daemon, and the
 window is a client of it. [`docs/daemon.md`](docs/daemon.md) is how to install it, keep it running and
-update it. `npm run dev` and `http://localhost:1420/next.html` show the interface in a browser, over
+update it. `npm run dev` and `http://localhost:1420` show the interface in a browser, over
 invented data.
 
 **Two environment variables**, both optional: `COWORK_CLAUDE_PATH` pins a `claude` that is not on

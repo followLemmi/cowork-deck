@@ -10,7 +10,6 @@
     "beforeBuildCommand": "npm run build && npm run stage:reporter && npm run stage:task && npm run stage:memory && npm run stage:daemon"
   },
   "app": {
-    "macOSPrivateApi": true,
     "windows": [
       {
         "title": "cowork-deck",
@@ -18,7 +17,8 @@
         "height": 800,
         "minWidth": 900,
         "minHeight": 600,
-        "resizable": true
+        "resizable": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {
@@ -50,14 +50,6 @@
       "binaries/cowork_task",
       "binaries/cowork_memory",
       "binaries/cowork-deckd"
-    ],
-    "linux": {
-      "deb": {
-        "depends": ["libayatana-appindicator3-1"]
-      },
-      "rpm": {
-        "depends": ["libayatana-appindicator3"]
-      }
-    }
+    ]
   }
 }

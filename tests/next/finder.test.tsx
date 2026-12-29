@@ -77,8 +77,8 @@ it("goes round the sessions that need somebody", () => {
   expect(nextWanting([all[1]], "b")).toBeNull();
 });
 
-it("opens by its key, goes to what is chosen, and leaves on Escape", async () => {
-  expect(press(document.body, "KeyK", { ctrlKey: true })).toBe(true);
+it("opens by its key, whichever layout is on, goes to what is chosen, and leaves on Escape", async () => {
+  expect(press(document.body, "KeyK", { ctrlKey: true, key: "л" })).toBe(true);
   expect(document.activeElement).toBe(input());
   expect(names().length).toBeGreaterThan(5);
   press(input(), "Escape");
