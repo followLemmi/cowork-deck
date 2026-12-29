@@ -6,7 +6,7 @@
 
 use super::Daemon;
 use crate::conversation::model::Listed;
-use crate::core::schedule::FAILED_TO_START;
+use crate::core::schedule::{FAILED_TO_START, LOW};
 use crate::events::FirePayload;
 use crate::model::Skill;
 use crate::run_journal::{self, ScenarioLaunch};
@@ -64,6 +64,9 @@ impl Daemon {
         };
         if self.conversations.at_run(&skill.id) {
             return "skipped-overlap";
+        }
+        if self.conversations.low() {
+            return LOW;
         }
         if ws.path.trim().is_empty() {
             return "no-local-path";

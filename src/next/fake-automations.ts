@@ -33,6 +33,13 @@ export function fakeAutomations(empty: boolean, begin: (a: Saved, workspaceId: s
   ];
   const next = (r: Rule): number => {
     const d = new Date();
+    if (r.kind === "often") {
+      const step = r.minutes * 60_000;
+      const next = Math.floor(Date.now() / step) * step + step;
+      const begin = new Date().setHours(r.from?.hour ?? 0, r.from?.minute ?? 0, 0, 0);
+      const end = new Date().setHours(r.to?.hour ?? 23, r.to?.minute ?? 59, 0, 0);
+      return next < begin ? begin : next > end ? begin + 24 * HOUR : next;
+    }
     if (r.kind === "hourly") { d.setMinutes(r.minute, 0, 0); return d.getTime() > Date.now() ? d.getTime() : d.getTime() + HOUR; }
     d.setHours(r.hour, r.minute, 0, 0);
     while (d.getTime() <= Date.now() || (r.kind === "weekly" && d.getDay() !== r.weekday)) d.setDate(d.getDate() + 1);

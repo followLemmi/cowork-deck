@@ -136,14 +136,14 @@ function Runs({ runs, named, sessions, now, go, head }: { runs: Run[]; named?: b
   );
 }
 
-const STARTS = [["hand", "By hand"], ["hourly", "Every hour"], ["daily", "Every day"], ["weekly", "Every week"]] as const;
+const STARTS = [["hand", "By hand"], ["often", "Every few minutes"], ["hourly", "Every hour"], ["daily", "Every day"], ["weekly", "Every week"]] as const;
 /** From Monday. */
 const WEEK = [1, 2, 3, 4, 5, 6, 0].map((d) => [String(d), DAYS[d].slice(0, 3)] as const);
 
 /** The rule of another kind, at the same time as far as that has one. */
 function turned(rule: Rule | undefined, kind: Rule["kind"]): Rule {
-  const hour = rule && rule.kind !== "hourly" ? rule.hour : 9;
-  const minute = rule?.minute ?? 0;
+  if (kind === "often") return { kind, minutes: 15 };
+  const { hour, minute } = { hour: 9, minute: 0, ...rule };
   return kind === "hourly" ? { kind, minute } : kind === "daily" ? { kind, hour, minute } : { kind, weekday: rule?.kind === "weekly" ? rule.weekday : 1, hour, minute };
 }
 
@@ -229,7 +229,7 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
           <span className="name">When it runs</span>
           <Choice label="When it runs" hidden value={rule?.kind ?? "hand"} options={STARTS} onChange={(to) => (to === "hand" ? change({ schedule: null }) : plan({ preset: turned(rule, to) }))} />
           {rule?.kind === "weekly" && <Choice label="Day" hidden value={String(rule.weekday)} options={WEEK} onChange={(d) => plan({ preset: { ...rule, weekday: Number(d) } })} />}
-          {rule && <At rule={rule} change={(preset) => plan({ preset })} />}
+          {rule?.kind === "often" ? <Often rule={rule} change={(preset) => plan({ preset })} /> : rule && <At rule={rule} change={(preset) => plan({ preset })} />}
           {rule && names.map((n) => (
             <label key={n} className="automations-value">
               <span className="mono">{n}</span>
@@ -239,7 +239,7 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
           {rule && (
             <span className="dim">
               {sayRule(rule)}{machine ? `, by the clock of ${machine}` : ""}{!draft.schedule!.enabled ? ", but it is paused" : saved?.nextMs && !changed ? `. Next ${sayWhen(saved.nextMs, now)}` : ""}.
-              {" "}If the machine is off then, it runs once when it is back, unless twelve hours have passed.
+              {" "}{rule.kind === "often" ? "While a run is still going, the next ones are passed over." : "If the machine is off then, it runs once when it is back, unless twelve hours have passed."}
             </span>
           )}
         </div>
@@ -268,8 +268,36 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
   );
 }
 
+type Often = Extract<Rule, { kind: "often" }>;
+
+/** How many minutes apart, and between which hours of the day. An empty one is no limit. */
+function Often({ rule, change }: { rule: Often; change: (to: Rule) => void }) {
+  const minutes = (text: string) => (/^\s*\d{1,3}\s*$/.test(text) && Number(text) >= 1 && Number(text) <= 720 ? Number(text) : null);
+  return (
+    <div className="automations-often">
+      <Typed label="Minutes apart" shown={String(rule.minutes)} good={(t) => minutes(t) !== null} change={(t) => change({ ...rule, minutes: minutes(t)! })} />
+      {(["from", "to"] as const).map((end) => (
+        <Typed key={end} label={end === "from" ? "Not before" : "Not after"} empty="any time" shown={rule[end] ? clock(rule[end]!.hour, rule[end]!.minute) : ""}
+          good={(t) => !t.trim() || !!timeIn(t)} change={(t) => change({ ...rule, [end]: timeIn(t) ?? undefined })} />
+      ))}
+    </div>
+  );
+}
+
+/** What cannot be read is left as it was when one goes away. */
+function Typed({ label, shown, empty, good, change }: { label: string; shown: string; empty?: string; good: (text: string) => boolean; change: (text: string) => void }) {
+  const [typed, type] = useState<string | null>(null);
+  return (
+    <label className="automations-at">
+      <span className="dim">{label}</span>
+      <input className="field" inputMode="numeric" placeholder={empty} value={typed ?? shown} aria-invalid={(typed !== null && !good(typed)) || undefined}
+        onChange={(e) => { type(e.target.value); if (good(e.target.value)) change(e.target.value); }} onBlur={() => type(null)} />
+    </label>
+  );
+}
+
 /** The time of a rule. What cannot be read as one is left as it was when one goes away. */
-function At({ rule, change }: { rule: Rule; change: (to: Rule) => void }) {
+function At({ rule, change }: { rule: Exclude<Rule, Often>; change: (to: Rule) => void }) {
   const shown = rule.kind === "hourly" ? String(rule.minute) : clock(rule.hour, rule.minute);
   const [typed, type] = useState<string | null>(null);
   const read = (text: string): Rule | null => {
