@@ -53,6 +53,8 @@ export interface PhoneSide {
    *  `refused` one where the person said no. */
   told(): Promise<"on" | "off" | "unable" | "refused">;
   tell(on: boolean): Promise<void>;
+  /** Which page this is, for telling what is wrong with it. */
+  build: string;
   /** Hear which session a notification was pressed for. */
   wanted(go: (machine: string, session: string) => void): () => void;
 }
