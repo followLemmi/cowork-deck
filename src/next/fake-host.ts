@@ -10,6 +10,7 @@ import { fakeSync } from "./fake-sync";
 import { fakeShells } from "./fake-shell";
 import type { Program, WebTab } from "./browser";
 import type { Heard, Host, NotAttached } from "./host";
+import { fakeActions } from "./fake-actions";
 import { fakeAutomations } from "./fake-automations";
 import { fakeMemory } from "./fake-memory";
 import { fakePulls } from "./fake-pulls";
@@ -101,6 +102,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     Object.assign(head, { title: a.name, automation: a.id });
     return head;
   }, (event) => tell({ kind: "event", event, data: null })));
+  Object.assign(machines, fakeActions(ask.has("empty"), "harbor", (event) => tell({ kind: "event", event, data: null })));
   Object.assign(machines, fakeSync(ask.has("sync"), projects, (event) => tell({ kind: "event", event, data: null })));
   const hub = fakeGithub(ask.has("github"));
   machines.reach_github = hub.reach_github;

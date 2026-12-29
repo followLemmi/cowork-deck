@@ -38,6 +38,10 @@ impl Hub {
         self.all(names::BROWSER_CHANGED, serde_json::json!({ "workspaceId": workspace }));
     }
 
+    pub fn actions_changed(&self) {
+        self.all(names::ACTIONS_CHANGED, ());
+    }
+
     pub fn vault_changed(&self) {
         self.all(names::VAULT_CHANGED, ());
     }

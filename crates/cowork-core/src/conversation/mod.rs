@@ -157,6 +157,7 @@ struct Shared {
     /// Whoever holds all of them, for an agent that starts or looks for others.
     all: OnceLock<Weak<Conversations>>,
     recipes: crate::work::recipe::Recipes,
+    actions: Arc<crate::work::actions::Actions>,
     rules: crate::work::rules::AllRules,
     profiles: crate::work::profiles::Profiles,
     /// Of the projects, for the agents that may use them.
@@ -342,6 +343,7 @@ impl Conversations {
             far: far::Far::open(dir.join("far.json")),
             all: OnceLock::new(),
             recipes: crate::work::recipe::Recipes::open(dir.join("recipes")),
+            actions: Arc::new(crate::work::actions::Actions::open(dir.join("actions"))),
             rules: crate::work::rules::AllRules::open(dir.join("rules")),
             profiles: crate::work::profiles::Profiles::open(crate::work::profiles::path(&dir)),
             browsers,
@@ -684,7 +686,7 @@ impl Conversations {
         let all = lock(&self.all);
         // First, so that work begun from here on is refused or is seen below.
         self.shared.closed.store(true, Ordering::SeqCst);
-        let idle = all.values().all(|c| {
+        let idle = !self.shared.actions.busy() && all.values().all(|c| {
             !matches!(lock(&c.state).shown(), SessionState::Working | SessionState::WaitingInput)
         });
         if !idle {
@@ -703,6 +705,7 @@ impl Conversations {
         self.shared.closed.store(true, Ordering::SeqCst);
         let pids = self.each().iter().filter_map(|c| lock(&c.state).child.take()?.pid).collect();
         process::end(pids);
+        self.shared.actions.end();
     }
 }
 

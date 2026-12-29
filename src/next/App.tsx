@@ -178,6 +178,7 @@ export function App({ deck, looking, wanted, seen }: {
 
   const lists = useMemo(() => new Lists(deck), [deck]);
   const gathered = useSyncExternalStore(lists.watch, lists.read);
+  const { all: actions } = useSyncExternalStore(deck.actions.watch, deck.actions.read);
   const synced = useSyncExternalStore(deck.sync.watch, deck.sync.read);
   useEffect(() => { if (connected) void deck.sync.load(); }, [deck, connected]);
   // A plan may have come from another computer.
@@ -288,6 +289,11 @@ export function App({ deck, looking, wanted, seen }: {
       ...known.workspaces.filter((w) => w.path).flatMap((w): Found[] => [
         ...(canChat ? [{ ...page({ at: "new", workspace: w.id }, "task chat project", false), about: "Project" }] : []),
         { ...page({ at: "code", workspace: w.id }, "files project", false), name: `Code of ${w.name}`, about: "Project" },
+        ...(actions?.find((a) => a.workspaceId === w.id)?.actions ?? []).map((a): Found => ({
+          id: `a ${w.id} ${a.id}`, name: `Run ${a.name}`, about: w.name, words: `action command ${a.command}`, sign: <Icon name="play" />,
+          // Refused while it runs already, and that is where it is to be seen.
+          go: () => { void deck.actions.run(w.id, a.id).catch(() => {}); go({ at: "recipe", workspace: w.id }); },
+        })),
         ...(canTask ? [{ ...page({ at: "recipe", workspace: w.id }, "recipe rules project", false), about: "Project" }] : []),
         ...(canChat && !phone ? [{ ...page({ at: "browser", workspace: w.id }, "web project", false), about: "Project" }] : []),
       ]),

@@ -36,6 +36,8 @@ pub mod names {
     pub const BROWSER_CHANGED: &str = "browser://changed";
     /// What is shared with the person's other machines, or how that goes. The daemon's too.
     pub const VAULT_CHANGED: &str = "vault://changed";
+    /// How an action of a project goes. The daemon's too.
+    pub const ACTIONS_CHANGED: &str = "actions://changed";
     pub const RUNS_CHANGED: &str = "runs://changed";
     pub const SCHEDULE_FIRE: &str = "schedule://fire";
     pub const SCHEDULE_BROKEN: &str = "schedule://broken";
