@@ -207,6 +207,8 @@ struct Beginning {
     automation: Option<String>,
     /// What it does for a session with a pool.
     role: Option<crate::work::roles::Role>,
+    /// The model a person chose for it. See [`Meta::chosen`].
+    chosen: Option<String>,
     /// What was said on another machine, which it goes on from. See [`talks`].
     after: Option<(Vec<Item>, talks::From)>,
 }
@@ -237,6 +239,11 @@ struct State {
     going_on: Option<Instant>,
     asks: Vec<Ask>,
     activity: Option<Activity>,
+    /// Its model was chosen while its process was starting, which was started with the
+    /// one before.
+    rechosen: bool,
+    /// What had been chosen before that, for when there is no such model.
+    chosen_before: Option<String>,
     /// What it is to be told once it has a place on the machine.
     waiting: Option<Message>,
     child: Option<Child>,
@@ -287,6 +294,11 @@ pub struct Head {
     /// What the agent runs in, for a person to read, and how far it goes unasked.
     runtime: &'static str,
     mode: Mode,
+    /// The model it was given, by the name a person chooses it by: an empty one is
+    /// whatever its runtime is set to. `None` where there is no choosing.
+    led_by: Option<String>,
+    /// And as its runtime last named it.
+    model: Option<String>,
 }
 
 /// The agent profiles, which workspace uses which, and the runtimes to make one for.
@@ -447,6 +459,12 @@ impl Conversations {
         self.shared.roles.get()
     }
 
+    /// The model a session begun there would be led by, as [`Head::led_by`] has it.
+    pub fn leader(&self, workspace_id: Option<&str>) -> Result<Option<String>, WireError> {
+        let runtime = self.shared.runtime_for(workspace_id)?;
+        Ok(self.shared.led_by(workspace_id, runtime.id(), None, Some(crate::work::roles::Role::Lead), None))
+    }
+
     /// Say which model does what. It holds for whatever is started from here on.
     pub fn save_roles(&self, table: crate::work::roles::Table) -> Result<crate::work::roles::Table, WireError> {
         self.shared.roles.save(table).map_err(failed)
@@ -525,7 +543,7 @@ impl Conversations {
     }
 
     fn begin(&self, new: Beginning) -> Result<Listed, WireError> {
-        let Beginning { pool, title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation, role, after } = new;
+        let Beginning { pool, title, workspace_id, cwd, work, note, words, told, origin, session, runs, review, automation, role, after, chosen } = new;
         let (runtime, profile) = match runs {
             Some(runs) => runs,
             None => (self.shared.runtime_for(workspace_id.as_deref())?, None),
@@ -558,6 +576,7 @@ impl Conversations {
             spent: 0,
             worked_ms: 0,
             model: None,
+            chosen,
             review,
             pool,
             automation,
@@ -948,8 +967,10 @@ impl State {
         }
     }
 
-    fn head(&self, runtime: &'static str, mode: Mode) -> Head {
+    fn head(&self, runtime: &'static str, mode: Mode, led_by: Option<String>) -> Head {
         Head {
+            led_by,
+            model: self.meta.model.clone(),
             runtime,
             mode,
             listed: self.listed(),
@@ -981,6 +1002,8 @@ impl Conversation {
                 going_on: None,
                 asks: Vec::new(),
                 activity: None,
+                rechosen: false,
+                chosen_before: None,
                 waiting: None,
                 child: None,
                 children: 0,
@@ -1001,7 +1024,27 @@ impl Conversation {
     }
 
     fn head(&self, st: &State) -> Head {
-        st.head(self.runtime.name(), self.mode(st))
+        let (meta, role) = (&st.meta, role_of(&st.meta));
+        let led_by = self.shared.led_by(meta.workspace_id.as_deref(), self.runtime.id(), meta.profile.as_deref(), role, meta.chosen.as_deref());
+        st.head(self.runtime.name(), self.mode(st), led_by)
+    }
+
+    /// Have it go on with another model, from its next step. It is this conversation's
+    /// alone: those it hands work to have theirs by what they do.
+    pub fn choose_model(&self, model: &str) -> Result<(), WireError> {
+        let model = crate::work::roles::named(model).map_err(failed)?;
+        self.with(|st| {
+            if self.head(st).led_by.is_none() {
+                return Err(failed(format!("The model of this session is not chosen here: {} has names of its own for them.", self.runtime.name())));
+            }
+            st.chosen_before = st.meta.chosen.replace(model.clone());
+            match &st.child {
+                Some(child) if child.first.is_none() => tell(st, Said::Model { id: process::CHOSEN, model: &model }),
+                Some(_) => st.rechosen = true,
+                None => {}
+            }
+            Ok(())
+        })
     }
 
     /// How far its agent goes unasked. As its profile has it now, so that it holds from
@@ -1322,6 +1365,7 @@ impl Conversation {
         st.link = None;
         st.children += 1;
         st.waits = 0;
+        st.rechosen = false;
         let (child, input) = Child::new(st.children, first);
         let launch = process::Launch {
             number: st.children,
@@ -1331,7 +1375,8 @@ impl Conversation {
             task: st.meta.work.as_ref().map(|w| w.task.clone()),
             profile: st.meta.profile.clone(),
             pool: st.meta.pool,
-            role: if st.meta.pool { Some(crate::work::roles::Role::Lead) } else { st.meta.role },
+            role: role_of(&st.meta),
+            chosen: st.meta.chosen.clone(),
         };
         st.child = Some(child);
         let this = self.clone();
@@ -1570,6 +1615,9 @@ impl Conversation {
             Heard::Session(name) => st.meta.runtime_session = Some(name),
             Heard::Answered { id, error } if id == process::FIRST => match error {
                 None => {
+                    if let Some(model) = st.meta.chosen.clone().filter(|_| std::mem::take(&mut st.rechosen)) {
+                        tell(st, Said::Model { id: process::CHOSEN, model: &model });
+                    }
                     if let Some(first) = st.child.as_mut().and_then(|c| c.first.take()) {
                         tell(st, first.said());
                         st.meta.unheard.clear();
@@ -1582,6 +1630,10 @@ impl Conversation {
                     self.over(st, false, Some(format!("{} did not start: {why}", self.runtime.name())));
                 }
             },
+            Heard::Answered { id, error: Some(why) } if id == process::CHOSEN => {
+                st.meta.chosen = st.chosen_before.take();
+                self.log(st).push(None, Body::Note { text: format!("It keeps the model it had: {why}.") });
+            }
             Heard::Answered { .. } => {}
             Heard::Tell(messages) => pass(st, messages),
             Heard::Unasked(what) => {
@@ -1804,6 +1856,10 @@ fn pass(st: &State, messages: Vec<Value>) {
 fn tell(st: &mut State, said: Said) {
     let messages = say(st, said);
     pass(st, messages);
+}
+
+fn role_of(meta: &Meta) -> Option<crate::work::roles::Role> {
+    if meta.pool { Some(crate::work::roles::Role::Lead) } else { meta.role }
 }
 
 fn take_queued(st: &mut State, id: &str) -> Result<Queued, WireError> {

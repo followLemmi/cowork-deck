@@ -209,6 +209,16 @@ impl Shared {
             .ok_or_else(|| "The agent profile this session was started with was removed.".into())
     }
 
+    /// The model such an agent runs with, by the name a person chooses it by. `None`
+    /// where there is no choosing.
+    pub(super) fn led_by(&self, workspace_id: Option<&str>, runtime: &str, profile: Option<&str>, role: Option<crate::work::roles::Role>, chosen: Option<&str>) -> Option<String> {
+        let profile = self.profile(workspace_id, runtime, profile).ok()?;
+        if !crate::work::roles::choosable(runtime, profile.as_ref()) {
+            return None;
+        }
+        Some(self.roles.get().apply(role, chosen, runtime, profile).and_then(|p| p.model).unwrap_or_default())
+    }
+
     /// What a plan comes to, or why it cannot be. `st` is whoever asks.
     fn drafted(&self, st: &State, all: Vec<Wanted>) -> Result<Vec<Draft>, String> {
         let meta = &st.meta;
@@ -902,7 +912,7 @@ impl Conversations {
         };
         let task = work.as_ref().map(|t| t.id.clone());
         let begun = self.begin(Beginning {
-            pool: false, after: None,
+            pool: false, after: None, chosen: None,
             note: None,
             told: told(&sender, wanted.kind),
             title,

@@ -16,6 +16,7 @@ import { messageOf } from "./host";
 import { COST, NoteLine, useNote } from "./Note";
 import { issueName, type Issue, type Pull, type Session, type Standing, type Task } from "./model";
 import { below, STATUS_WORD } from "./model";
+import { ModelPick } from "./models";
 import { Button, Icon, Mark } from "./parts";
 import { QuoteThis } from "./Quote";
 import { PoolLine, PoolWork } from "./Pool";
@@ -156,6 +157,15 @@ function useStable<A extends unknown[]>(does: ((...a: A) => void) | null) {
   return does ? same : null;
 }
 
+/** The model that leads it, which can be changed at any time: it holds from the next step. */
+function Led({ chat, by, model }: { chat: Chat; by: string; model?: string | null }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  return <>
+    <ModelPick inLine label="Model" value={by} title={model ?? undefined} onChange={(to) => { setProblem(null); chat.chooseModel(to).catch((why) => setProblem(messageOf(why))); }} />
+    {problem && <span className="bad" role="alert"> {problem}</span>}
+  </>;
+}
+
 export function ChatPage({ deck, session: s, canTask, go }: {
   deck: Deck;
   session: Session;
@@ -288,7 +298,13 @@ export function ChatPage({ deck, session: s, canTask, go }: {
             {stopping && others.length > 0 && <StopWhich others={others} stop={chat.stop} close={() => askStop(false)} />}
             {head && <Waiting chat={chat} head={head} edit={(text, files) => { addToDraft(chat.session, text, false, files); setDraft((n) => n + 1); }} />}
           </Composer>
-          {head && <p className="how dim" title={modeOf(head.mode)[1]}>{head.runtime} · {modeOf(head.mode)[0]}</p>}
+          {head && (
+            <p className="how dim">
+              {head.runtime} ·{" "}
+              {typeof head.ledBy === "string" && <><Led chat={chat} by={head.ledBy} model={head.model} />{" · "}</>}
+              <span title={modeOf(head.mode)[1]}>{modeOf(head.mode)[0]}</span>
+            </p>
+          )}
         </div>
       </div>}
       {showing && (pool ? <aside className="beside scroll" aria-label="Its work"><PoolWork deck={deck} session={s} pool={pool} enlarge={() => enlarge(true)} /></aside> : <Beside deck={deck} session={s.id} />)}

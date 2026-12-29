@@ -132,7 +132,7 @@ mod tests {
         let action = |id: &str, name: &str, command: &str| Action { id: id.into(), name: name.into(), command: command.into() };
         deck.all.save_actions("a", vec![action("1", "Migrate", "echo to $DB_URL in $(basename $PWD); exit 3"), action("2", "Test", "cargo test"), action("3", "Wait", "sleep 30")]).unwrap();
         deck.all.set_secret("a", "DB_URL", None, &Token::new("postgres://sesame")).unwrap();
-        let listed = deck.all.start_session(Some("a".into()), "hello".to_string().into()).unwrap();
+        let listed = deck.all.start_session(Some("a".into()), "hello".to_string().into(), None).unwrap();
         let c = deck.all.get(&listed.session).unwrap();
         rest(&c).await;
 

@@ -8,8 +8,44 @@ use crate::work::rules::{Rules, Say};
 use serde_json::json;
 
 fn session(deck: &Deck, text: &str) -> Arc<Conversation> {
-    let listed = deck.all.start_session(Some("a".into()), text.into()).unwrap();
+    let listed = deck.all.start_session(Some("a".into()), text.into(), None).unwrap();
     deck.all.get(&listed.session).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_is_led_by_the_model_chosen_for_it() {
+    let (deck, _kept) = two();
+    let led = |c: &Conversation| { let st = lock(&c.state); c.head(&st).led_by };
+    let last = || read(&deck, "agent.args").lines().last().unwrap().to_string();
+    assert_eq!(deck.all.leader(Some("a")).unwrap().as_deref(), Some("opus"));
+    let begun = deck.all.start_session(Some("a".into()), "hello".into(), Some("sonnet".into())).unwrap();
+    let c = deck.all.get(&begun.session).unwrap();
+    rest(&c).await;
+    assert!(last().contains("--model sonnet"), "{}", last());
+    assert_eq!(led(&c).as_deref(), Some("sonnet"));
+
+    // The process that is there is told, and keeps what was said.
+    let started = || read(&deck, "agent.args").lines().count();
+    let before = started();
+    c.choose_model("haiku").unwrap();
+    for _ in 0..200 {
+        if !read(&deck, "agent.model").is_empty() { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(read(&deck, "agent.model").contains(r#""model":"haiku""#));
+    assert_eq!((led(&c).as_deref(), started()), (Some("haiku"), before));
+
+    // One there is none of is said, and is not kept for the next process either.
+    c.choose_model("none-such").unwrap();
+    until(&c, "why not", |_, all| all.iter().any(|i| i.contains("It keeps the model it had"))).await;
+    assert_eq!(led(&c).as_deref(), Some("haiku"));
+    assert!(c.choose_model("--dangerous").is_err());
+
+    // The others keep what Settings has for them.
+    call(&c, "add_tasks", json!({ "tasks": [{ "title": "One", "brief": "do one" }] })).unwrap();
+    rest(&child(&deck, &c, 1)).await;
+    assert!(read(&deck, "agent.args").lines().any(|l| l.contains("--model sonnet") && !l.contains("You are the orchestrator")));
+    assert_eq!(deck.all.leader(Some("a")).unwrap().as_deref(), Some("opus"));
 }
 
 /// As its agent would call it.

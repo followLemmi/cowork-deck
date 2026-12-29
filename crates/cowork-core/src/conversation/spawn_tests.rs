@@ -29,6 +29,9 @@ call() {
 while read -r line; do
   case "$line" in
     *'"initialize"'*) out '{"type":"control_response","response":{"subtype":"success","request_id":"first","response":{}}}' ;;
+    *'"set_model"'*) printf '%s\n' "$line" >> "$0.model"
+      case "$line" in *none-such*) out '{"type":"control_response","response":{"subtype":"error","request_id":"model","error":"there is no such model"}}' ;;
+        *) out '{"type":"control_response","response":{"subtype":"success","request_id":"model","response":{}}}' ;; esac ;;
     *'"interrupt"'*) out '{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming"}' ;;
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$0.told"
