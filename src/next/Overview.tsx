@@ -1,6 +1,7 @@
 /** Every session by what it needs, the ones that wait for a person first. */
 import { useContext, useState } from "react";
-import { ago, apart, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session, type Workspace } from "./model";
+import { ago, apart, byStatus, newestRuns, STATUS_WORD, type Goal, type Heavy, type Limits, type MachineState, type Session, type Status, type Workspace } from "./model";
+import { askedOf, Asks, endedOf, From, QuestionsOf, ReportsOf, type Placed } from "./Pool";
 import { Elsewhere } from "./elsewhere";
 import { messageOf } from "./host";
 import type { Place } from "./App";
@@ -170,7 +171,9 @@ function ThisMachine({ machine, save }: { machine: MachineState; save?: (limits:
   );
 }
 
-export function Overview({ projects, sessions: all, abroad = [], goals, heavy = [], machine, saveLimits, deck, canChat, now, go, openGoal }: {
+export function Overview({ projects, sessions: all, abroad = [], goals, heavy = [], machine, saveLimits, deck, canChat, now, go, openGoal, placed = [] }: {
+  /** All of them again, each with the daemon that has it, for what is answered here. */
+  placed?: Placed[];
   projects?: Workspace[];
   sessions: Session[];
   /** Those on the other machines, with where that is. */
@@ -213,13 +216,15 @@ export function Overview({ projects, sessions: all, abroad = [], goals, heavy = 
       </div>
     );
   }
-  return (
-    <div className="page scroll">
-      <h2 className="title">Overview</h2>
-      <Machine heavy={heavy} sessions={sessions} now={now} go={go} />
-      <Favourites items={waiting} now={now} go={go} />
-      <Goals goals={goals} sessions={sessions} openGoal={openGoal} />
-      {byStatus(sessions).map(({ status, sessions }) => (
+  const asked = askedOf(placed).length;
+  const ended = endedOf(placed).length;
+  const asking = placed.filter((p) => p.session.asks);
+  const here = (s: Session) => asking.some((p) => p.session.id === s.id);
+  /** What is asked is answered over the lists, and has no row in them besides. */
+  const rows = byStatus(sessions.filter((s) => !(s.status === "needsYou" && here(s)))
+    // One whose agents are at work is among those at work, though one of them has a question.
+    .map((s) => (s.pool && s.status === "needsYou" ? { ...s, status: "working" as const } : s)));
+  const list = (some: typeof rows) => some.map(({ status, sessions }) => (
         <section key={status} className="group" aria-label={STATUS_WORD[status]}>
           <h3><span className={`word is-${status}`}>{STATUS_WORD[status]}</span><span className="dim">{sessions.length}</span></h3>
           <ul className="sheet">
@@ -237,7 +242,24 @@ export function Overview({ projects, sessions: all, abroad = [], goals, heavy = 
             ))}
           </ul>
         </section>
-      ))}
+  ));
+  const first = ({ status }: { status: Status }) => status === "needsYou" || status === "failed" || status === "working";
+  return (
+    <div className="page scroll">
+      <h2 className="title">Overview</h2>
+      {asked > 0 && <section className="group" aria-label="Questions"><h3><span className="word is-needsYou">Questions</span><span className="dim">{asked}</span></h3><div className="cards"><QuestionsOf all={placed} /></div></section>}
+      {asking.length > 0 && (
+        <section className="group" aria-label="Needs you now">
+          <h3><span className="word is-needsYou">Waits for you</span><span className="dim">{asking.length}</span></h3>
+          <div className="cards">{asking.map((p) => <div key={`${p.on} ${p.session.id}`} className="asks-here"><From session={p.session} on={p.on} go={p.go} /><Asks deck={p.deck} session={p.session} /></div>)}</div>
+        </section>
+      )}
+      {ended > 0 && <section className="group" aria-label="To look at"><h3><span className="word is-finished">To look at</span><span className="dim">{ended}</span></h3><div className="cards"><ReportsOf all={placed} /></div></section>}
+      {list(rows.filter(first))}
+      <Machine heavy={heavy} sessions={sessions} now={now} go={go} />
+      <Favourites items={waiting} now={now} go={go} />
+      <Goals goals={goals} sessions={sessions} openGoal={openGoal} />
+      {list(rows.filter((r) => !first(r)))}
       {deck && <OlderPart deck={deck} older={older} again={again} workspaces={projects ?? []} now={now} open={(id) => go({ at: "session", id })} />}
       {deck && <UsagePart deck={deck} now={now} />}
       {machine && <ThisMachine machine={machine} save={saveLimits} />}

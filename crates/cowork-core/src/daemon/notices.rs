@@ -59,8 +59,14 @@ pub fn save(dir: &Path, level: Level) -> Result<Notices, String> {
 /// told. A window that reloads or is opened again is away for less.
 pub const PAUSE: Duration = Duration::from_secs(4);
 
-/// A session's title, and its project's name if it has one.
-pub type About = (String, Option<String>);
+/// What a person is told of a session.
+pub struct About {
+    pub title: String,
+    /// Its project's name, or another machine's.
+    pub place: Option<String>,
+    /// What to say in place of what its state is.
+    pub what: Option<String>,
+}
 
 type Find = dyn Fn(&str, SessionState) -> Option<About> + Send;
 
@@ -81,8 +87,9 @@ pub fn tell(heard: Receiver<(Instant, StatePayload)>, pause: Duration, ask: Ask,
         if !(ask.alone)() {
             continue;
         }
-        if let Some((title, project)) = (ask.find)(&session, state) {
-            say(&title, &project.map_or_else(|| what.to_string(), |p| format!("{what} · {p}")));
+        if let Some(About { title, place, what: own }) = (ask.find)(&session, state) {
+            let what = own.unwrap_or_else(|| what.to_string());
+            say(&title, &place.map_or_else(|| what.clone(), |p| format!("{what} · {p}")));
         }
     }
 }
@@ -128,7 +135,7 @@ mod tests {
         let ask = Ask {
             level: Box::new(move || level),
             alone: Box::new(move || alone),
-            find: Box::new(move |_, state| (state == now).then(|| ("Fix the cart".into(), Some("shop".into())))),
+            find: Box::new(move |_, state| (state == now).then(|| About { title: "Fix the cart".into(), place: Some("shop".into()), what: None })),
         };
         tell(rx, Duration::from_millis(1), ask, |title, body| said.lock().unwrap().push(format!("{title}: {body}")));
         said.into_inner().unwrap()
