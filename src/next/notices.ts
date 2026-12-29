@@ -21,6 +21,8 @@ export function news(before: Status | undefined, s: Session, level: Level, all: 
   if (level === "none" || before === s.status) return null;
   // What a review comes to is told of its task.
   if (s.review && s.status !== "needsYou") return null;
+  // The session it works for looks at what became of it, and says what the person is to know.
+  if (s.inPool && s.status !== "needsYou") return null;
   const word = WORD[s.status];
   if (word) return word;
   // A helper's end is its task's business, and a pull request that merges says so itself.

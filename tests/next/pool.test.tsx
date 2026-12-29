@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../../src/next/App";
+import { Deck } from "../../src/next/deck";
+import { fakeHost } from "../../src/next/fake-host";
+import { news } from "../../src/next/notices";
+import { sessionsOf, type Session } from "../../src/next/model";
+import { openOf, sessionStatus, standOf, sumOf, type Pool, type PoolTask } from "../../src/next/pool";
+import { blocksOf, lay, passed } from "../../src/next/Team";
+
+const task = (n: number, more: Partial<PoolTask> = {}): PoolTask => ({ n, title: `Task ${n}`, brief: "Do it.", stage: "started", session: `s${n}`, state: "working", ...more });
+const pool = (tasks: PoolTask[], questions: Pool["questions"] = []): Pool => ({ session: "root", tasks, questions });
+
+it("has a session at work while its agents are, and wanting the person for what holds one of them", () => {
+  expect(sessionStatus(pool([]), "finished")).toBe("finished");
+  expect(sessionStatus(pool([task(1)]), "finished")).toBe("working");
+  expect(sessionStatus(pool([task(1, { stage: "done", state: "done" })]), "idle")).toBe("finished");
+  const asked = { n: 1, from: "s1", text: "Which?", askedMs: 1 };
+  expect(sessionStatus(pool([task(1)], [asked]), "finished")).toBe("needsYou");
+  // What it chose itself is in the list, and calls nobody.
+  expect(sessionStatus(pool([task(1)], [{ ...asked, chose: "This" }]), "finished")).toBe("working");
+  expect(sessionStatus(pool([task(1)], [{ ...asked, chose: "This", dear: true }]), "finished")).toBe("needsYou");
+  expect(openOf(pool([], [{ ...asked, chose: "This" }, { ...asked, n: 2, askedMs: 5 }])).map((q) => q.n)).toEqual([2, 1]);
+});
+
+it("says why a task has not begun, and what it waits for", () => {
+  const all = pool([task(1), task(2, { stage: "done" }), task(3, { stage: "ready", session: undefined, after: [1, 2] }), task(4, { stage: "ready", session: undefined }), task(5, { stage: "aside", trouble: "There is no such branch." })]);
+  expect(all.tasks.slice(2).map((t) => standOf(t, all))).toEqual(["Starts after 1", "Starts when there is room", "There is no such branch."]);
+  expect(sumOf(all)).toEqual({ questions: 0, working: 1, finished: 1, done: 1, all: 5 });
+});
+
+it("puts the session in the middle of its tasks where it is wide, and over them where it is not", () => {
+  const blocks = blocksOf(pool([task(1), task(2), task(3), task(4, { stage: "dropped" })]), "All of it", "working", null, () => null);
+  expect(blocks.map((b) => b.title)).toEqual(["All of it", "Task 1", "Task 2", "Task 3"]);
+  const wide = lay(blocks, 900);
+  expect(wide.at.get("root")!.y).toBe(wide.at.get("task 2")!.y);
+  expect(wide.at.get("task 1")!.x).toBeGreaterThan(wide.at.get("root")!.w);
+  const narrow = lay(blocks, 340);
+  expect(narrow.wide).toBe(false);
+  expect([...narrow.at.values()].map((l) => l.x)).toEqual([0, 22, 22, 22]);
+  expect(narrow.at.get("task 1")!.w).toBe(318);
+});
+
+it("sees what has passed between them", () => {
+  const was = { pool: pool([task(1), task(2, { stage: "ready", session: undefined, state: undefined })]), letters: new Set(["old"]) };
+  const letter = (id: string, from: string, to: string) => ({ id, root: "root", from, fromTitle: "", to, toTitle: "", text: id, atMs: 0 });
+  const now = pool([task(1, { state: "done" }), task(2)]);
+  expect(passed(was, now, [letter("old", "root", "s1"), letter("new", "s1", "root"), letter("stranger", "x", "y")]).map(({ n, back }) => [n, back]))
+    .toEqual([[1, true], [1, true], [2, false]]);
+  expect(passed({ pool: now, letters: new Set() }, now, [])).toEqual([]);
+});
+
+it("tells the person of a task in a pool only when it asks them something", () => {
+  const s = { id: "s1", status: "finished", inPool: { session: "root", n: 1 } } as Session;
+  expect(news("working", s, "all")).toBeNull();
+  expect(news("working", { ...s, status: "failed" }, "all")).toBeNull();
+  expect(news("working", { ...s, status: "needsYou" }, "all")).toBe("Needs your answer");
+});
+
+let root: Root | undefined;
+let page: HTMLElement;
+let deck: Deck;
+const wait = (ms = 60) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers();
+  localStorage.clear();
+  page = document.body.appendChild(document.createElement("div"));
+  root = createRoot(page);
+  deck = new Deck(fakeHost(new URLSearchParams("pool")));
+  act(() => root!.render(<App deck={deck} />));
+  await act(async () => { void deck.connect(); await vi.advanceTimersByTimeAsync(400); });
+});
+afterEach(() => { act(() => root?.unmount()); page.remove(); vi.useRealTimers(); });
+
+const button = (text: string, within: ParentNode = page) => {
+  const found = [...within.querySelectorAll("button")].find((b) => b.textContent?.includes(text) || b.ariaLabel === text);
+  if (!found) throw new Error(`no button ${text}`);
+  return found;
+};
+const click = async (text: string, within?: ParentNode) => { act(() => button(text, within).click()); await wait(); };
+const part = (name: string) => page.querySelector<HTMLElement>(`.pool-work section[aria-label="${name}"]`);
+const type = (into: HTMLInputElement | HTMLTextAreaElement, text: string) => act(() => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(into), "value")!.set!.call(into, text);
+  into.dispatchEvent(new Event("input", { bubbles: true }));
+});
+const kept = () => deck.read().known!.pools!.find((p) => p.session === "pool")!;
+
+it("keeps the agents of a session out of the lists, and has them beside it", async () => {
+  const listed = page.querySelector(".sidebar")!;
+  expect(listed.textContent).toContain("Everything for the shop this week2/6");
+  expect(listed.textContent).not.toContain("Remember the address between orders");
+  await click("Everything for the shop this week");
+  const team = page.querySelector(".team")!;
+  expect(team.textContent).toContain("Find where the address is read");
+  expect(team.textContent).toContain("Starts after 2 and 4");
+  expect(part("Working copies")!.querySelectorAll("li")).toHaveLength(3);
+  await click("Remember the address between orders", team);
+  expect(page.querySelector(".bar h2")!.textContent).toBe("Remember the address between orders");
+});
+
+it("answers a question where it is seen, by agreeing, by picking and in words", async () => {
+  await click("Everything for the shop this week");
+  const cards = () => [...part("Questions")!.querySelectorAll<HTMLElement>(".p-question")];
+  // What holds a merge comes first, though it was asked later.
+  expect(cards().map((c) => c.querySelector("h4")!.textContent)).toEqual(["May a receipt go to another address than the one of the order?", "How long is an address remembered?"]);
+  await click("That is right", cards()[0]);
+  expect(kept().questions[0].closed).toMatchObject({ person: true, how: "Only to the same one" });
+  const own = cards()[0].querySelector("input")!;
+  type(own, "Ninety days");
+  await click("Answer", cards()[0]);
+  expect(kept().questions[1].closed!.how).toBe("Ninety days");
+  expect(part("Questions")).toBeNull();
+  // The one who asked hears it, and that is seen.
+  await wait(2100);
+  expect(page.querySelector(".team .heard")!.textContent).toContain("Ninety days");
+  await wait(8000);
+  expect(page.querySelector(".team .heard")).toBeNull();
+});
+
+it("accepts what is finished, or sends it back with what is wrong", async () => {
+  await click("Everything for the shop this week");
+  await click("Fix", part("Finished")!);
+  type(part("Finished")!.querySelector("textarea")!, "It is not translated.");
+  await click("Send it back", part("Finished")!);
+  expect(part("Finished")).toBeNull();
+  expect(page.querySelector(".feed")!.textContent).toContain("Task 1, “Say what is wrong with an empty invoice”, is not right yet: It is not translated.");
+});
+
+it("begins a session, and asks once how far a project's agents are trusted", async () => {
+  await click("New in relay");
+  expect(page.querySelector(".new h2")!.textContent).toBe("What do you want done?");
+  expect(page.textContent).toContain("How should agents work in relay?");
+  await click("On their own", page.querySelector(".trust")!);
+  type(page.querySelector("textarea")!, "Two things at once");
+  act(() => { page.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+  await wait(100);
+  expect(page.querySelector(".bar h2")!.textContent).toBe("Two things at once");
+  expect(sessionsOf(deck.read().known!).find((s) => s.title === "Two things at once")!.pool).toBeTruthy();
+  expect((await deck.readRules("relay")).rules.trusted).toBe(true);
+  await click("New in relay");
+  expect(page.textContent).not.toContain("How should agents work in relay?");
+});

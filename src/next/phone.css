@@ -354,3 +354,26 @@ main.blank .machines { text-align: left; }
 @media (prefers-reduced-motion: reduce) {
   .phone *, .phone *::before { animation: none !important; transition-duration: 1ms !important; }
 }
+
+/* --- a session's work --- */
+.phone .pool-work { gap: 24px; }
+.phone .pool-work h3 { font-size: 15px; color: var(--mid); }
+.phone :is(.p-question, .p-report) { gap: 10px; padding: 15px; border-radius: 22px; background: var(--raised); }
+.phone :is(.p-question, .p-report) h4 { font-size: 17px; }
+.phone .asked-of { font-size: 13px; }
+.phone .picks { gap: 9px; }
+.phone .picks .button { flex: 1 1 auto; min-height: 44px; padding-inline: 16px; border-radius: 22px; text-align: center; }
+.phone .picks .pull { flex: none; }
+.phone .own-words .field { height: 44px; padding-inline: 16px; border-radius: 22px; font-size: 16px; }
+.phone .own-words .button { width: 44px; height: 44px; border-radius: 50%; }
+.phone .p-report textarea { padding: 11px 15px; border-radius: 18px; font-size: 16px; }
+.phone .block { border-radius: 18px; }
+.phone .block-name { font-size: 15px; }
+.phone :is(.block-step, .block-about) { font-size: 13px; }
+.phone .folded summary { min-height: 44px; }
+.phone .copies { border-radius: 20px; }
+.phone .copies li { min-height: 44px; }
+.phone .dock { grid-template-columns: minmax(0, 1fr); }
+.phone .pool-line { gap: 12px; min-height: 44px; padding: 8px 12px 8px 16px; border-radius: 22px; font-size: 14px; }
+.phone .pool-line > .dim { display: none; }
+.phone .trust { border-radius: 22px; }

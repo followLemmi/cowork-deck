@@ -9,7 +9,7 @@ import { AskCard } from "./AskCard";
 import { FilesOf } from "./attach";
 import type { Deck } from "./deck";
 import type { OnMachine } from "./everywhere";
-import { ago, newestRuns, STATUS_WORD, type Session, type Status } from "./model";
+import { ago, apart, newestRuns, STATUS_WORD, type Session, type Status } from "./model";
 import { Button, Icon, Mark } from "./parts";
 import { UsagePart } from "./Usage";
 
@@ -63,7 +63,7 @@ const keyOf = ({ s, on }: One) => `${on.machine ?? ""} ${s.id}`;
 
 function rowsOf(machines: OnMachine[]): One[] {
   // A review counts as its task's work, unless it asks something itself.
-  return machines.flatMap((on) => newestRuns(on.sessions).filter((s) => !s.review || s.status === "needsYou").map((s) => ({ s, on })))
+  return machines.flatMap((on) => newestRuns(apart(on.sessions)).filter((s) => !s.review || s.status === "needsYou").map((s) => ({ s, on })))
     .sort((a, b) => ORDER.indexOf(a.s.status) - ORDER.indexOf(b.s.status) || b.s.startedMs - a.s.startedMs);
 }
 

@@ -20,6 +20,9 @@ const SAY: Record<Kind, [title: string, what: string]> = {
   chat: ["What do you want to talk about?", "The agent can read the code and look things up. It changes nothing."],
 };
 
+/** Several machines: what this one is called, and the projects of the others. */
+export interface Machines { here: string; others: { name: string; workspaces: Workspace[]; go: (workspace: string) => void }[] }
+
 export function New({ workspaces, workspace, chat, joining, jira, ask, deck, canTask, start, join, issues, settle, codeOf, back, machines }: {
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
@@ -45,7 +48,7 @@ export function New({ workspaces, workspace, chat, joining, jira, ask, deck, can
   /** Back to an issue on the Work page. */
   back?: (key: string, site: string) => void;
   /** Where there are several: what this one is called, and the projects of the others. */
-  machines?: { here: string; others: { name: string; workspaces: Workspace[]; go: (workspace: string) => void }[] };
+  machines?: Machines;
 }) {
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
