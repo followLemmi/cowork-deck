@@ -7,7 +7,7 @@ import { asked, clock, DAYS, firstLine, lateBy, long, markOf, missing, sayRule, 
 import { Elsewhere } from "./elsewhere";
 import { messageOf } from "./host";
 import { Markdown } from "./Markdown";
-import type { Session, Workspace } from "./model";
+import type { Profile, Session, Workspace } from "./model";
 import { Button, Choice, Icon, Mark } from "./parts";
 
 interface Props {
@@ -22,12 +22,24 @@ interface Props {
   go: (to: Place) => void;
 }
 
+/** The agents there are to choose from: the profiles of this machine. */
+export function useProfiles(deck: Deck): Profile[] | null {
+  const [all, set] = useState<Profile[] | null>(null);
+  useEffect(() => {
+    let left = false;
+    deck.readProfiles().then((r) => { if (!left) set(r.profiles); }, () => {});
+    return () => { left = true; };
+  }, [deck]);
+  return all;
+}
+
 /** As many runs as are shown before one asks for more. */
 const SOME = 20;
 
 export function AutomationsPage(props: Props) {
   const { deck, id, workspaces, sessions, now, go } = props;
   const { all, runs, problem } = useSyncExternalStore(deck.automations.watch, deck.automations.read);
+  const profiles = useProfiles(deck);
   const one = all?.find((a) => a.id === id);
   if (!all) return <div className="page scroll">{problem && <p className="bad" role="alert">{problem}</p>}</div>;
   if (id === "new" || one) return <One key={id} {...props} of={one} runs={(runs ?? []).filter((r) => r.skillId === id)} />;
@@ -45,7 +57,7 @@ export function AutomationsPage(props: Props) {
         </div>
       ) : (
         <ul className="sheet automations-list">
-          {all.map((a) => <Row key={a.id} a={a} deck={deck} workspaces={workspaces} now={now} go={go} />)}
+          {all.map((a) => <Row key={a.id} a={a} agent={a.profile ? profiles?.find((p) => p.id === a.profile)?.name : undefined} deck={deck} workspaces={workspaces} now={now} go={go} />)}
         </ul>
       )}
       {!!runs?.length && <Runs runs={runs} named sessions={sessions} now={now} go={go} />}
@@ -55,7 +67,7 @@ export function AutomationsPage(props: Props) {
 
 const nameOf = (id: string | null, workspaces: Workspace[]) => (id ? workspaces.find((w) => w.id === id)?.name ?? "A project that is gone" : "Any project");
 
-function Row({ a, deck, workspaces, now, go }: { a: Automation; deck: Deck; workspaces: Workspace[]; now: number; go: (to: Place) => void }) {
+function Row({ a, agent, deck, workspaces, now, go }: { a: Automation; agent?: string; deck: Deck; workspaces: Workspace[]; now: number; go: (to: Place) => void }) {
   const [problem, say] = useState<string | null>(null);
   const [busy, set] = useState(false);
   const running = a.last?.status === "running";
@@ -76,7 +88,7 @@ function Row({ a, deck, workspaces, now, go }: { a: Automation; deck: Deck; work
           <span className="automations-what">
             <span className="name cut">{a.name}</span>
             <span className="dim cut">
-              {a.schedule ? `${sayRule(a.schedule.preset)}${on ? "" : ", paused"}` : "By hand"} · {nameOf(a.workspaceId, workspaces)}
+              {a.schedule ? `${sayRule(a.schedule.preset)}${on ? "" : ", paused"}` : "By hand"} · {nameOf(a.workspaceId, workspaces)}{agent && ` · ${agent}`}
             </span>
           </span>
           <span className="automations-next">{running ? "Running" : on && a.nextMs ? `Next ${sayWhen(a.nextMs, now)}` : a.last ? `Last ${sayWhen(a.last.startedAt, now)}` : "Has not run yet"}</span>
@@ -152,6 +164,7 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
   const here = workspaces.filter((w) => w.path);
   const blank = (): Saved => ({ id: "", name: "", icon: "play", prompt: "", workspaceId: here.length === 1 ? here[0].id : null, schedule: null, works: false });
   const saved = of ?? null;
+  const profiles = useProfiles(deck);
   const [draft, edit] = useState<Saved>(() => saved ?? blank());
   const [said, say] = useState<{ text: string; bad: boolean } | null>(null);
   const [wrong, point] = useState<string | null>(null);
@@ -162,7 +175,7 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
   const names = asked(draft.prompt);
   const change = (to: Partial<Saved>) => { say(null); point(null); edit({ ...draft, ...to }); };
   const plan = (to: Partial<NonNullable<Saved["schedule"]>> & { preset: Rule }) => change({ schedule: { defaults: {}, enabled: true, ...draft.schedule, ...to } });
-  const keep = (a: Saved) => JSON.stringify([a.name.trim(), a.prompt, a.workspaceId, !!a.works, a.schedule ? [a.schedule.preset, asked(a.prompt).map((n) => a.schedule!.defaults[n] ?? ""), a.schedule.enabled] : null]);
+  const keep = (a: Saved) => JSON.stringify([a.name.trim(), a.prompt, a.workspaceId, !!a.works, a.profile ?? null, a.schedule ? [a.schedule.preset, asked(a.prompt).map((n) => a.schedule!.defaults[n] ?? ""), a.schedule.enabled] : null]);
   const changed = !saved || keep(saved) !== keep(draft);
 
   const save = async (a: Saved, words: string) => {
@@ -225,6 +238,19 @@ function One({ deck, id, run: running, of, runs, workspaces, sessions, now, go }
             <Icon name="chevron" />
           </span>
         </label>
+        {profiles && (profiles.length > 0 || !!draft.profile) && (
+          <label className="part">
+            <span className="name">Agent</span>
+            <span className="pick">
+              <select data-field="agent" value={draft.profile ?? ""} onChange={(e) => change({ profile: e.target.value || null })}>
+                <option value="">The project's own</option>
+                {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                {draft.profile && !profiles.some((p) => p.id === draft.profile) && <option value={draft.profile}>One that was removed</option>}
+              </select>
+              <Icon name="chevron" />
+            </span>
+          </label>
+        )}
         <div className="part">
           <span className="name">When it runs</span>
           <Choice label="When it runs" hidden value={rule?.kind ?? "hand"} options={STARTS} onChange={(to) => (to === "hand" ? change({ schedule: null }) : plan({ preset: turned(rule, to) }))} />

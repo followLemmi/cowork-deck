@@ -689,7 +689,7 @@ mod tests {
         std::fs::write(s.sk_path(), "[{ not json }]").unwrap();
         assert!(s
             .upsert_skill(Skill {
-                works: false,
+                works: false, profile: None,
                 id: "s1".into(), name: "S".into(), icon: "play".into(),
                 prompt: "p".into(), workspace_id: None, schedule: None,
                 pinned_by_migration: false,
@@ -1042,7 +1042,7 @@ mod tests {
     fn deleting_the_scenario_itself_leaves_its_history_alone() {
         let s = Store::new(tmp());
         s.upsert_skill(Skill {
-            works: false,
+            works: false, profile: None,
             id: "s1".into(), name: "Triage".into(), icon: "bolt".into(),
             prompt: "p".into(), workspace_id: Some("w1".into()), schedule: None,
             pinned_by_migration: false,
@@ -1224,7 +1224,7 @@ mod tests {
         assert_eq!(s.workspaces().len(), 2, "and the new records are the ones on disk");
 
         let sk = |id: &str| Skill {
-            works: false,
+            works: false, profile: None,
             id: id.into(), name: id.into(), icon: "play".into(), prompt: "p".into(),
             workspace_id: None, schedule: None, pinned_by_migration: false,
         };

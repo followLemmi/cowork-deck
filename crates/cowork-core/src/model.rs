@@ -399,6 +399,11 @@ pub struct Skill {
     /// a person says otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub works: bool,
+    /// The agent that does it, which is a profile by its id. The project's own when there is
+    /// none. Profiles are each machine's own, and so is this: it does not travel. A run whose
+    /// profile was removed says so rather than go to another account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// True when `workspace_id` above was *inferred* by the #249 migration
     /// rather than chosen by anybody — see `scheduler::pin_scheduled`.
     ///

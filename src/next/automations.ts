@@ -46,6 +46,8 @@ export interface Automation {
   schedule?: { preset: Rule; defaults: Record<string, string>; enabled: boolean } | null;
   /** Its runs are tasks, each with a copy of its own. Else they are chats and only read. */
   works?: boolean;
+  /** The agent profile that does it. The project's own when there is none. */
+  profile?: string | null;
   nextMs: number | null;
   last: Run | null;
 }
@@ -189,8 +191,8 @@ export class Automations {
   };
 
   readonly save = async (a: Saved): Promise<void> => {
-    const { id, name, icon, prompt, workspaceId, schedule, works } = a;
-    await this.host.call("save_skill", { sk: { id, name: name.trim(), icon, prompt, workspaceId, schedule: schedule ?? undefined, works: !!works } });
+    const { id, name, icon, prompt, workspaceId, schedule, works, profile } = a;
+    await this.host.call("save_skill", { sk: { id, name: name.trim(), icon, prompt, workspaceId, schedule: schedule ?? undefined, works: !!works, profile: profile ?? undefined } });
     await this.refresh();
   };
 
