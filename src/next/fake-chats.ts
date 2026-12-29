@@ -280,7 +280,7 @@ function poolRun(pool: Pool, add: (title: string, workspace: string, minutes: nu
     { kind: "person", text: "An empty invoice shows a blank page. The address should be remembered. People ask for the receipt again. Prices in Germany want a comma. And the old checkout can go once that is done." },
     { kind: "text", text: "Five tasks. The old checkout goes last, because two of the others still change it. The rest does not touch the same places and has begun.\n\nOne thing is unclear, and is in the list: where a receipt may be sent." },
     { kind: "person", text: "Also say how many are left in stock." },
-    { kind: "text", text: "Added as the sixth. It starts at once." },
+    { kind: "text", text: "Added as the sixth. It starts at once.\n\n|  | What is done | When |\n|---|---|---|\n| 1 | Say what is wrong with an empty invoice (#305) | done |\n| 2 | Remember the address between orders, for thirty days | now |\n| 5 | Take the old checkout out | after 2 and 4 |\n\n**What I settled myself**, all of it can be changed:\n\n- **Stock.** It is said when fewer than ten are left, and nowhere else.\n- **Addresses.** They are forgotten after thirty days.\n\n| Task | Branch | Pull request | Checks | Cost |\n|---|---|---|---|--:|\n| Prices with a comma | `comma-prices` | #312 | running | 132 k |\n| Send the receipt again on request | `send-again` | none yet | none yet | 109 k |" },
   ], { session: POOL, mode: "edits", spent: 96_000, ledBy: "opus", model: "claude-opus-5-6" });
   const at = (tool: string, input: Record<string, unknown>): New => ({ kind: "tool", tool, input, progress: "running", output: null });
   const busy = { state: "working", busy: true, activity: "thinking" } as const;
