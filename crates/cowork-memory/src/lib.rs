@@ -1,6 +1,7 @@
 pub mod corpus;
 pub mod dates;
 pub mod embed;
+pub mod hear;
 pub mod index;
 pub mod mcp;
 pub mod model;

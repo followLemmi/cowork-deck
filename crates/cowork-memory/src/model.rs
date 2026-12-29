@@ -199,11 +199,15 @@ pub struct ModelStatus {
 /// renames out of `.part` once the length matches exactly, so a final file of
 /// the wrong length was not written by us and is not resumable.
 pub fn status(dir: &Path) -> ModelStatus {
+    status_of(dir, &files())
+}
+
+/// The same of any model.
+pub fn status_of(dir: &Path, all: &[ModelFile]) -> ModelStatus {
     let mut have = 0u64;
     let mut total = 0u64;
     let mut complete = 0usize;
-    let all = files();
-    for f in &all {
+    for f in all {
         total += f.expected;
         let final_len = std::fs::metadata(dir.join(f.name)).map(|m| m.len()).unwrap_or(0);
         if final_len == f.expected {

@@ -167,10 +167,7 @@ fn handle(
 
     // A notification. `initialized` is the one that matters and the rule is the
     // same for all of them.
-    if id.is_none() {
-        return None;
-    }
-    let id = id.unwrap();
+    let id = id?;
 
     let result = match method {
         "initialize" => Ok(initialize(&params)),

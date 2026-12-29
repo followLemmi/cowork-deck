@@ -76,8 +76,10 @@ fn try_load(cache: &Path) -> Option<Index> {
         return None; // this matrix belongs to a different chunk list
     }
     let emb: Vec<f32> = bytes[8..]
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     if emb.len() != meta.chunks.len() * meta.dim {
         return None;
