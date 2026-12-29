@@ -192,6 +192,7 @@ pub(super) fn open(dir: &std::path::Path) -> (Arc<Conversations>, Arc<Recorder>)
         limits: super::machine::Settings::open(dir.join("limits.json")),
         roles: crate::work::roles::Roles::open(dir.join("roles.json")),
         budget: super::budget::Budget::open(dir.join("budget.json")),
+        commands: commands::Commands::open(dir.join("commands.json")),
         sizes: Default::default(),
         places: super::machine::Places::default(),
         trees: super::tree::Trees::open(dir.join("trees.json")),

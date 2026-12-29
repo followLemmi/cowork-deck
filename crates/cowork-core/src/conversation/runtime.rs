@@ -151,6 +151,10 @@ pub trait Link: Send {
     fn spent(&mut self) -> Option<Spent>;
     /// And which model it named, if it did.
     fn model(&self, m: &Value) -> Option<String>;
+    /// And of what can be written after a slash.
+    fn commands(&self, _m: &Value) -> Option<Vec<super::commands::Command>> {
+        None
+    }
     /// And of its limits.
     fn limits(&self, _m: &Value) -> Option<super::budget::Said> {
         None

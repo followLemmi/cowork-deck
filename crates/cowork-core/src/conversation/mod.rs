@@ -28,6 +28,7 @@
 pub mod agents;
 mod browse;
 mod budget;
+mod commands;
 mod chat;
 mod claude;
 mod codex;
@@ -137,6 +138,8 @@ struct Shared {
     /// Held while it is decided which of the queues goes on.
     advancing: Mutex<()>,
     budget: budget::Budget,
+    /// What can be written after a slash.
+    commands: commands::Commands,
     /// How large the working copies are, as last measured.
     sizes: running::Sizes,
     /// Which model does what in a session with a pool.
@@ -337,6 +340,7 @@ impl Conversations {
             limits: machine::Settings::open(dir.join("limits.json")),
             roles: crate::work::roles::Roles::open(dir.join("roles.json")),
             budget: budget::Budget::open(dir.join("budget.json")),
+            commands: commands::Commands::open(dir.join("commands.json")),
             sizes: running::Sizes::default(),
             places: machine::Places::default(),
             trees: tree::Trees::open(dir.join("trees.json")),
@@ -620,6 +624,17 @@ impl Conversations {
         let session = session.map(|s| self.get(s)).transpose()?.map(|c| c.session());
         let (kind, data) = self.shared.disk.1.picture(id, session.as_deref()).map_err(failed)?;
         Ok(format!("data:{kind};base64,{}", BASE64.encode(data)))
+    }
+
+    /// What can be written after a slash in a session, or in one that is to begin in a
+    /// workspace.
+    pub fn commands(&self, session: Option<&str>, workspace: Option<&str>) -> Result<Vec<commands::Command>, WireError> {
+        let Some(session) = session else {
+            return Ok(self.shared.commands.of(self.shared.runtime_for(workspace)?.id(), workspace));
+        };
+        let c = self.get(session)?;
+        let workspace = lock(&c.state).meta.workspace_id.clone();
+        Ok(self.shared.commands.of(c.runtime.id(), workspace.as_deref()))
     }
 
     /// A piece of what the words `item` of a session show, from `at` on. Only what they
@@ -1550,6 +1565,9 @@ impl Conversation {
         let passing = link.passing(m);
         if let Some(model) = link.model(m) {
             st.meta.model = Some(model);
+        }
+        if let Some(found) = link.commands(m) {
+            self.shared.commands.note(self.runtime.id(), st.meta.workspace_id.as_deref(), found);
         }
         if let Some(said) = link.limits(m) {
             if self.shared.budget.note(&said, chrono::Utc::now().timestamp_millis()) {

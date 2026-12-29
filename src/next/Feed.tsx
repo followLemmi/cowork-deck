@@ -11,6 +11,7 @@ import { issueName } from "./New";
 import { PlannedText } from "./Plan";
 import type { Status } from "./model";
 import { Button, Icon, Mark } from "./parts";
+import { Words } from "./Quote";
 import { From, Sent, Started } from "./Started";
 
 /** As `Status` has it, so that a shape means the same everywhere. */
@@ -127,7 +128,7 @@ function Tracked({ issue, state, said }: TrackedOne) {
 
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
-    case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className={item.from ? "me theirs" : "me"}>{item.from && <From from={item.from} />}{item.text}</div>}</>;
+    case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className={item.from ? "me theirs" : "me"}>{item.from && <From from={item.from} />}<Words text={item.text} /></div>}</>;
     case "text": return <Saying value={item.id}><PlannedText text={item.text} /></Saying>;
     case "note": return <p className="aside"><span>{item.text}</span></p>;
     case "failure": return <p className="failure"><Mark status="failed" />{item.text}</p>;

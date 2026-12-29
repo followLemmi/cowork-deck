@@ -284,6 +284,10 @@ impl Link for Reader {
         text(&m["model"]).filter(|_| m["type"] == "system" && m["subtype"] == "init")
     }
 
+    fn commands(&self, m: &Value) -> Option<Vec<super::commands::Command>> {
+        super::commands::read(m)
+    }
+
     fn limits(&self, m: &Value) -> Option<super::budget::Said> {
         super::budget::read(m)
     }
@@ -469,7 +473,8 @@ impl Reader {
                         log.push(parent, Body::Person { text: cut(said), files: Vec::new(), from: None });
                     } else if let Some(printed) = said.strip_prefix("<local-command-stdout>") {
                         let printed = printed.trim_end().trim_end_matches("</local-command-stdout>").trim();
-                        if !printed.is_empty() {
+                        // That it was shortened is noted already.
+                        if !printed.is_empty() && m["local_command_run"]["command"] != "compact" {
                             log.push(None, Body::Note { text: cut(printed) });
                         }
                     }
