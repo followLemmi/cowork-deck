@@ -72,6 +72,26 @@ it("runs one at once, or asks for what it needs first", async () => {
   expect(main()).toContain("Write the notes for version 0.7.0");
 });
 
+it("runs one every few minutes, between two hours", async () => {
+  const call = calls();
+  await click("Look at last night's build");
+  await click("Every few minutes");
+  const put = (label: string, value: string) => act(() => {
+    const el = [...page.querySelectorAll<HTMLLabelElement>("label.automations-at")].find((l) => l.textContent === label)!.querySelector("input")!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  put("Minutes apart", "0");
+  put("Minutes apart", "20");
+  put("Not before", "9:30");
+  put("Not after", "18:00");
+  expect(main()).toContain("Every 20 minutes, from 09:30 to 18:00");
+  put("Not after", "");
+  await click("Save");
+  const saved = call.mock.calls.find(([m]) => m === "save_skill")![1] as { sk: { schedule: { preset: unknown } } };
+  expect(saved.sk.schedule.preset).toEqual({ kind: "often", minutes: 20, from: { hour: 9, minute: 30 } });
+});
+
 it("makes one and says what it lacks", async () => {
   const call = calls();
   await click("New automation");

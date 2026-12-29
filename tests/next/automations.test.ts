@@ -17,6 +17,9 @@ it("reads a time as a person types it", () => {
 
 it("says rules and times in words", () => {
   expect(sayRule({ kind: "hourly", minute: 5 })).toBe("Every hour at 5 past");
+  expect(sayRule({ kind: "often", minutes: 15 })).toBe("Every 15 minutes");
+  expect(sayRule({ kind: "often", minutes: 1, from: { hour: 9, minute: 0 }, to: { hour: 18, minute: 30 } })).toBe("Every minute, from 09:00 to 18:30");
+  expect(sayRule({ kind: "often", minutes: 5, from: { hour: 9, minute: 0 } })).toBe("Every 5 minutes, from 09:00 on");
   expect(sayRule({ kind: "weekly", weekday: 0, hour: 7, minute: 5 })).toBe("Every Sunday at 07:05");
   expect([at(24, 9), at(23, 9), at(25, 9), at(20, 9), at(3, 9)].map((ms) => sayWhen(ms, now)))
     .toEqual(["today 09:00", "yesterday 09:00", "tomorrow 09:00", "Monday 09:00", "3 Jul 09:00"]);

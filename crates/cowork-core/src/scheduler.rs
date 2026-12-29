@@ -1,5 +1,5 @@
 use crate::events::{Events, FirePayload};
-use crate::model::{ScheduleRun, SchedulePreset, Skill, Workspace, SCHEDULE_STATE_VERSION};
+use crate::model::{Clock, ScheduleRun, SchedulePreset, Skill, Workspace, SCHEDULE_STATE_VERSION};
 use crate::store::Store;
 use chrono::{Datelike, Duration, NaiveDateTime, Timelike};
 use std::path::PathBuf;
@@ -15,9 +15,24 @@ fn at(base: NaiveDateTime, h: u32, m: u32) -> NaiveDateTime {
         .unwrap_or_else(|| base.date().and_hms_opt(0, 0, 0).unwrap())
 }
 
+/// The firing times of a rule that fires often, of the day `now` is in and the ones beside it.
+fn often(minutes: u32, from: Option<Clock>, to: Option<Clock>, now: NaiveDateTime) -> impl DoubleEndedIterator<Item = NaiveDateTime> {
+    let step = Duration::minutes(minutes.clamp(1, 24 * 60) as i64);
+    [-1, 0, 1].into_iter().flat_map(move |day| {
+        let day = now + Duration::days(day);
+        let begin = from.map_or(at(day, 0, 0), |c| at(day, c.hour, c.minute));
+        let end = to.map_or(at(day, 23, 59), |c| at(day, c.hour, c.minute));
+        // From its beginning to the end of the day, where no end is said.
+        let end = if end <= begin && to.is_some() { end + Duration::days(1) } else { end };
+        let times = (end - begin).num_minutes().max(0) / step.num_minutes();
+        (0..=times).map(move |n| begin + step * n as i32)
+    })
+}
+
 /// Nearest firing time strictly after `now` (local wall clock).
 pub fn next_occurrence(preset: &SchedulePreset, now: NaiveDateTime) -> NaiveDateTime {
     match preset {
+        SchedulePreset::Often { minutes, from, to } => often(*minutes, *from, *to, now).find(|t| *t > now).expect("there is one tomorrow"),
         SchedulePreset::Hourly { minute } => {
             let base = at(now, now.hour(), *minute);
             if base > now { base } else { base + Duration::hours(1) }
@@ -39,6 +54,7 @@ pub fn next_occurrence(preset: &SchedulePreset, now: NaiveDateTime) -> NaiveDate
 /// Most recent firing time at or before `now` (local wall clock).
 pub fn prev_occurrence(preset: &SchedulePreset, now: NaiveDateTime) -> NaiveDateTime {
     match preset {
+        SchedulePreset::Often { minutes, from, to } => often(*minutes, *from, *to, now).rev().find(|t| *t <= now).expect("there was one yesterday"),
         SchedulePreset::Hourly { minute } => {
             let base = at(now, now.hour(), *minute);
             if base <= now { base } else { base - Duration::hours(1) }
@@ -145,6 +161,10 @@ pub fn migrate_pins(store: &Store) {
 /// same rule" when this matches.
 pub fn fingerprint(preset: &SchedulePreset) -> String {
     match preset {
+        SchedulePreset::Often { minutes, from, to } => {
+            let said = |c: &Option<Clock>| c.map_or(String::new(), |c| format!("{}:{}", c.hour, c.minute));
+            format!("often:{minutes}:{}-{}", said(from), said(to))
+        }
         SchedulePreset::Hourly { minute } => format!("hourly:{minute}"),
         SchedulePreset::Daily { hour, minute } => format!("daily:{hour}:{minute}"),
         SchedulePreset::Weekly { weekday, hour, minute } => format!("weekly:{weekday}:{hour}:{minute}"),
@@ -189,6 +209,15 @@ const LATE_S: i64 = 120;
 /// the morning; one of last week's on a machine that was off since is not.
 const TOO_LATE: Duration = Duration::hours(12);
 
+/// How late one of this rule may be. One that runs often is not made up for once the next
+/// is due: outside its hours it would run when it is not wanted.
+fn too_late(preset: &SchedulePreset) -> Duration {
+    match preset {
+        SchedulePreset::Often { minutes, .. } => TOO_LATE.min(Duration::minutes((*minutes).max(1) as i64)),
+        _ => TOO_LATE,
+    }
+}
+
 /// The outcome of an occurrence that was missed and not made up for.
 pub const MISSED: &str = "missed";
 
@@ -217,7 +246,7 @@ pub fn decide(
     }
     match from_epoch_ms(run.last_attempt, run.version) {
         Some(dt) if dt >= occ => TickAction::Idle,
-        _ if now - occ >= TOO_LATE => TickAction::Skip(occ),
+        _ if now - occ >= too_late(preset) => TickAction::Skip(occ),
         _ => TickAction::Fire(occ),
     }
 }
@@ -339,7 +368,10 @@ pub async fn run(events: Events, dir: PathBuf, ready: Arc<Notify>) {
                 }
                 TickAction::Skip(occ) => {
                     let occurrence_ms = to_epoch_ms(occ);
-                    missed.push((sk.id.clone(), occurrence_ms));
+                    // Of those that run often nobody wants to read each.
+                    if !matches!(sched.preset, SchedulePreset::Often { .. }) {
+                        missed.push((sk.id.clone(), occurrence_ms));
+                    }
                     let prev_run = state.get(&sk.id).and_then(|r| r.last_run);
                     state.insert(sk.id.clone(), ScheduleRun {
                         last_attempt: occurrence_ms,
@@ -671,6 +703,33 @@ mod tests {
         let now = dt(2026, 7, 24, 10, 45);
         assert_eq!(next_occurrence(&p, now), dt(2026, 7, 24, 11, 30));
         assert_eq!(prev_occurrence(&p, now), dt(2026, 7, 24, 10, 30));
+    }
+
+    #[test]
+    fn often_goes_by_the_minutes_and_only_within_its_hours() {
+        let clock = |hour, minute| Some(Clock { hour, minute });
+        let of = |minutes, from, to| SchedulePreset::Often { minutes, from, to };
+        let around = |p: &SchedulePreset, now| (prev_occurrence(p, now), next_occurrence(p, now));
+        let all_day = of(15, None, None);
+        assert_eq!(around(&all_day, dt(2026, 7, 24, 10, 20)), (dt(2026, 7, 24, 10, 15), dt(2026, 7, 24, 10, 30)));
+        assert_eq!(next_occurrence(&all_day, dt(2026, 7, 24, 23, 50)), dt(2026, 7, 25, 0, 0));
+        let day = of(20, clock(9, 30), clock(18, 0));
+        assert_eq!(around(&day, dt(2026, 7, 24, 9, 50)), (dt(2026, 7, 24, 9, 50), dt(2026, 7, 24, 10, 10)));
+        assert_eq!(around(&day, dt(2026, 7, 24, 20, 0)), (dt(2026, 7, 24, 17, 50), dt(2026, 7, 25, 9, 30)));
+        let night = of(60, clock(22, 0), clock(6, 0));
+        assert_eq!(around(&night, dt(2026, 7, 24, 3, 10)), (dt(2026, 7, 24, 3, 0), dt(2026, 7, 24, 4, 0)));
+        assert_eq!(around(&night, dt(2026, 7, 24, 12, 0)), (dt(2026, 7, 24, 6, 0), dt(2026, 7, 24, 22, 0)));
+        // Whatever somebody wrote by hand, it goes on.
+        assert_eq!(next_occurrence(&of(0, None, None), dt(2026, 7, 24, 10, 20)), dt(2026, 7, 24, 10, 21));
+        assert_eq!(next_occurrence(&of(99_999, clock(9, 0), clock(9, 0)), dt(2026, 7, 24, 10, 20)), dt(2026, 7, 25, 9, 0));
+
+        // What was missed is made up for until the next is due, and not outside its hours.
+        let ran = |at| ScheduleRun { last_attempt: to_epoch_ms(at), last_run: None, last_outcome: None, preset: Some(fingerprint(&day)), version: SCHEDULE_STATE_VERSION };
+        let before = ran(dt(2026, 7, 24, 12, 10));
+        assert_eq!(decide(&day, Some(&before), dt(2026, 7, 24, 15, 5)), TickAction::Fire(dt(2026, 7, 24, 14, 50)));
+        assert_eq!(decide(&day, Some(&before), dt(2026, 7, 24, 21, 0)), TickAction::Skip(dt(2026, 7, 24, 17, 50)));
+        assert_ne!(fingerprint(&day), fingerprint(&of(20, clock(9, 30), None)));
+        assert_eq!(serde_json::to_value(&day).unwrap(), serde_json::json!({ "kind": "often", "minutes": 20, "from": { "hour": 9, "minute": 30 }, "to": { "hour": 18, "minute": 0 } }));
     }
 
     #[test]
