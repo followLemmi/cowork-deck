@@ -72,7 +72,9 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .p-page {
   position: absolute; inset: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: none;
   padding: calc(var(--safe-top) + 22px) 16px calc(var(--safe-end) + 100px);
-  -webkit-mask-image: linear-gradient(transparent, #000 calc(var(--safe-top) + 14px)); mask-image: linear-gradient(transparent, #000 calc(var(--safe-top) + 14px));
+  /* It fades under the bar as well: a shade of the bar's own would shrink with it. */
+  -webkit-mask-image: linear-gradient(transparent, #000 calc(var(--safe-top) + 14px), #000 calc(100% - var(--safe-end) - 96px), rgba(0, 0, 0, .12) calc(100% - var(--safe-end) - 8px));
+  mask-image: linear-gradient(transparent, #000 calc(var(--safe-top) + 14px), #000 calc(100% - var(--safe-end) - 96px), rgba(0, 0, 0, .12) calc(100% - var(--safe-end) - 8px));
 }
 .p-page h1 { margin: 8px 4px 14px; font-size: 34px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 .p-page h2 { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin: 16px 0 4px 6px; font-size: 14px; font-weight: 600; color: var(--mid); }
@@ -110,7 +112,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 /* --- the bar --- */
 .p-bar { position: absolute; isolation: isolate; left: 16px; right: 16px; bottom: calc(var(--safe-end) + 2px); display: flex; align-items: center; justify-content: space-between; transition: transform 420ms var(--spring); transform-origin: 50% 100%; }
 .p-bar[data-small] { transform: translateY(8px) scale(.88); }
-.p-bar::before, .phone .dock::before { content: ""; position: absolute; z-index: -1; left: -24px; right: -24px; bottom: -60px; height: 160px; pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 88%, transparent) 72%); }
+.phone .dock::before { content: ""; position: absolute; z-index: -1; left: -10px; right: -10px; bottom: 0; height: calc(100% + 40px); pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 88%, transparent) 72%); }
 .p-tabs { display: grid; grid-template-columns: repeat(3, 1fr); width: 262px; height: 60px; padding: 4px; border-radius: 30px; }
 .p-tabs > i { position: absolute; z-index: -1; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: 26px; background: var(--on); transition: transform 460ms var(--spring); }
 .p-tabs button { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; font-size: 12px; font-weight: 550; color: var(--mid); }
@@ -174,7 +176,6 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .feed { padding: 0 0 22px; gap: 18px; font-size: 16.5px; line-height: 1.5; }
 .phone .feed table { font-size: 14px; }
 .phone .dock { isolation: isolate; margin-inline: -6px; width: calc(100% + 12px) !important; padding-bottom: calc(var(--safe-end) - 6px); }
-.phone .dock::before { left: -10px; right: -10px; bottom: 0; height: calc(100% + 40px); }
 .phone .dock .how { padding: 0; }
 .phone .chat > .page { overflow-x: hidden; -webkit-mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + 62px)); mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + 62px)); }
 .phone .chat > .page.changes { padding-bottom: calc(var(--safe-end) + 20px); }
