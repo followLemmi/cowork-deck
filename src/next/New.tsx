@@ -21,7 +21,7 @@ const SAY: Record<Kind, [title: string, what: string]> = {
 };
 
 /** Several machines: what this one is called, and the projects of the others. */
-export interface Machines { here: string; others: { name: string; workspaces: Workspace[]; go: (workspace: string) => void }[] }
+export interface Machines { here: string; others: { name: string; workspaces: Workspace[]; go: (workspace: string) => void; add: () => void }[] }
 
 export function New({ workspaces, workspace, chat, joining, jira, ask, deck, canTask, start, join, issues, settle, codeOf, back, machines }: {
   workspaces: Workspace[];

@@ -839,9 +839,9 @@ impl Attached {
             "clone_project" => {
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
-                struct P { url: String, within: String, #[serde(default)] workspace_id: Option<String> }
+                struct P { url: String, within: String, #[serde(default)] workspace_id: Option<String>, #[serde(default)] account: Option<String> }
                 let p: P = read(params)?;
-                work(move || daemon.core.clone_project(&p.url, &p.within, p.workspace_id.as_deref()).inspect(|_| daemon.ear.workspaces_changed()))
+                work(move || daemon.core.clone_project(&p.url, &p.within, p.workspace_id.as_deref(), p.account.as_deref()).inspect(|_| daemon.ear.workspaces_changed()))
             }
             "describe_project" => {
                 #[derive(Deserialize)]

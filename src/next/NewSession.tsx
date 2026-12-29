@@ -26,13 +26,15 @@ function useTrust(deck: Deck, workspace: string) {
   return { asked, own, choose, keep: async () => { if (asked) await deck.saveRules(workspace, { ...rules.rules, trusted: own }); } };
 }
 
-export function NewSession({ deck, workspaces, workspace, started, machines }: {
+export function NewSession({ deck, workspaces, workspace, started, machines, add }: {
   deck: Deck;
   workspaces: Workspace[];
   /** The one it was asked for in, if any. */
   workspace: string | null;
   started: (session: string) => void;
   machines?: Machines;
+  /** Make a project first. */
+  add: () => void;
 }) {
   // One that came from another machine has no folder here until it is given one.
   const here = workspaces.filter((w) => w.path);
@@ -53,12 +55,14 @@ export function NewSession({ deck, workspaces, workspace, started, machines }: {
                 // It begins where the project is. What was written goes along.
                 const [, there, of] = /^(\d+) (.+)$/.exec(e.target.value) ?? [];
                 if (there) return machines!.others[Number(there)].go(of);
+                if (e.target.value === "+") return add();
                 choose(e.target.value);
                 localStorage.setItem(LAST, e.target.value);
               }}>
                 {machines ? <optgroup label={machines.here}>{here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</optgroup>
                   : here.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
                 <option value="">no project</option>
+                <option value="+">Add a project…</option>
                 {machines?.others.map((m, n) => (
                   <optgroup key={n} label={m.name}>{m.workspaces.filter((w) => w.path).map((w) => <option key={w.id} value={`${n} ${w.id}`}>{w.name}</option>)}</optgroup>
                 ))}
