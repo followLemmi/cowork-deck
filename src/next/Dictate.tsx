@@ -4,7 +4,7 @@ import { useContext, useEffect, useRef, useSyncExternalStore, type KeyboardEvent
 import { FilesOf } from "./attach";
 import { clock, DictationIn, putIn, type Dictating } from "./dictation";
 import { draftOf, write } from "./drafts";
-import { Button, Icon, Mark } from "./parts";
+import { Button, Icon, Mark, touch } from "./parts";
 import type { CommandsOf } from "./Slash";
 
 const OFF: Dictating = { draft: null, at: "off", hearing: null, problem: null };
@@ -29,9 +29,10 @@ export function useDictation(id: string, area: RefObject<HTMLTextAreaElement | n
       const { text } = draftOf(id);
       const put = putIn(text, Math.min(last[0], text.length), Math.min(last[1], text.length), words);
       write(id, put.text);
-      requestAnimationFrame(() => { area.current?.focus(); area.current?.setSelectionRange(put.at, put.at); });
+      requestAnimationFrame(() => { if (touch()) return; area.current?.focus(); area.current?.setSelectionRange(put.at, put.at); });
     });
-    box.focus();
+    // On a phone that would bring the keyboard up, which dictating is instead of.
+    if (!touch()) box.focus();
   };
   const toggle = () => { if (at === "hears") it!.end(); else if (at === "asks") it!.drop(); else start(); };
   // With whatever in focus, since a hand on the mouse is what dictating saves.
@@ -84,7 +85,7 @@ export function useDictation(id: string, area: RefObject<HTMLTextAreaElement | n
           {hearing.fetching.total > 0 && <progress aria-label="Download of the speech model" max={hearing.fetching.total} value={hearing.fetching.got} />}
           <Button onClick={it!.drop} title="It goes on downloading">Hide</Button>
         </> : <>
-          <span className={hearing.problem ? "bad" : "dim"}>{hearing.problem ?? `To write down what you say the deck needs a speech model for Russian and English. It is ${mb(hearing.model?.total ?? 0)}, downloaded once. It runs on this computer, and no sound leaves it.`}</span>
+          <span className={hearing.problem ? "bad" : "dim"}>{hearing.problem ?? `To write down what you say the deck needs a speech model for Russian and English. It is ${mb(hearing.model?.total ?? 0)}, downloaded once. ${there?.phone ? "It runs on your computer. What you say goes there encrypted, and nowhere else." : "It runs on this computer, and no sound leaves it."}`}</span>
           <Button look="edged" onClick={() => void it!.fetch()}>{hearing.problem ? "Try again" : hearing.model?.state === "partial" ? "Finish the download" : "Download it"}</Button>
           <Button onClick={it!.drop}>Not now</Button>
         </>}

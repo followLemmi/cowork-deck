@@ -44,6 +44,10 @@ const ICONS = {
   goal: <><circle cx="8" cy="8" r="5.500" /><circle cx="8" cy="8" r="2.500" /><circle cx="8" cy="8" r=".6" fill="currentColor" stroke="none" /></>,
 };
 
+/** Where a finger writes, the keyboard comes when it is asked for, and its return key
+ *  begins a line. */
+export const touch = () => window.matchMedia?.("(pointer: coarse)").matches ?? false;
+
 export function Icon({ name }: { name: keyof typeof ICONS }) {
   return <svg className="icon" viewBox="0 0 16 16" aria-hidden="true">{ICONS[name]}</svg>;
 }

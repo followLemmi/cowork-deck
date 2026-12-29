@@ -18,6 +18,7 @@ use crate::wire::message::{Code, WireError};
 use crate::wire::output::OutputLog;
 use crate::wire::server::{Answer, Peer, Service};
 use crate::memory;
+use base64::{prelude::BASE64_STANDARD as BASE64, Engine};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -163,7 +164,7 @@ pub const HERE: &[&str] = &[
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
     "list_hosts", "pair_with", "forget_host",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
-    "read_dictation", "fetch_dictation", "start_dictation", "end_dictation", "drop_dictation", "list_words",
+    "read_dictation", "fetch_dictation", "start_dictation", "end_dictation", "drop_dictation", "read_hearing", "fetch_hearing", "begin_sound", "add_sound", "end_sound", "drop_sound", "list_words",
     "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser", "stop_agent_at_tab",
     "far_projects", "far_start", "far_message", "far_stop", "far_ask",
 ];
@@ -840,6 +841,35 @@ impl Attached {
                 struct P { #[serde(default)] words: Vec<String> }
                 let p: P = read(params)?;
                 work(move || daemon.hearing.end(&p.words))
+            }
+            // What somebody recorded with a microphone of their own, a phone above all.
+            "read_hearing" | "fetch_hearing" | "begin_sound" => {
+                read::<Nothing>(params)?;
+                let method = method.to_string();
+                work(move || match method.as_str() {
+                    "read_hearing" => answer(ok(daemon.hearing.look_for_brought())),
+                    "fetch_hearing" => answer(daemon.hearing.fetch().map_err(WireError::from)),
+                    _ => answer(daemon.hearing.begin_brought().map_err(WireError::from)),
+                })
+            }
+            "add_sound" => {
+                #[derive(Deserialize)]
+                struct P { id: String, n: u64, data: String }
+                let p: P = read(params)?;
+                let piece = BASE64.decode(&p.data).map_err(|e| WireError::new(Code::BadParams, e.to_string()))?;
+                work(move || daemon.hearing.add_brought(&p.id, p.n, piece))
+            }
+            "end_sound" => {
+                #[derive(Deserialize)]
+                struct P { id: String, pieces: u64, #[serde(default)] words: Vec<String> }
+                let p: P = read(params)?;
+                work(move || daemon.hearing.end_brought(&p.id, p.pieces, &p.words))
+            }
+            "drop_sound" => {
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                work(move || { daemon.hearing.drop_brought(&p.id); Ok::<_, WireError>(Value::Null) })
             }
             // The names a session or a project has, for what is dictated on another machine.
             "list_words" => {

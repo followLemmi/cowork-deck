@@ -58,7 +58,8 @@ fill by hand from any board.
 - **Memory:** notes, facts and lessons as Markdown on your disk, written by a cheap model when a session
   ends, searched on your machine, and given to every agent.
 - **Dictating:** say a message instead of typing it, in Russian or English, with the terms and the
-  branches spelled right. It is recognised on your computer, and on Linux only so far.
+  branches spelled right, at the computer or into your phone. It is recognised on your computer, which
+  has to run Linux so far.
 - **Other machines:** pair one once, by code or over SSH, and work on it from here with no ports opened.
 - **Your phone:** point its camera at the code on the Machines page. It shows the same sessions, answers
   what an agent asks, and is told of a question while the page is closed. How it is built:
