@@ -97,17 +97,12 @@ it("tells of what needs a person, unless it is on the screen or was seen to at o
 });
 
 it("tells of another machine too, and a click goes there", async () => {
-  const pick = page.querySelector<HTMLSelectElement>('select[aria-label="Machine"]')!;
-  act(() => { pick.value = SERVER; pick.dispatchEvent(new Event("change", { bubbles: true })); });
-  await wait(100);
-  act(() => { const back = page.querySelector<HTMLSelectElement>('select[aria-label="Machine"]')!; back.value = ""; back.dispatchEvent(new Event("change", { bubbles: true })); });
-  await wait(100);
   expect(on()).toBe("Overview");
   click.does = true;
   act(() => there.now("waitingInput"));
   await wait(5000);
   expect(told).toEqual([["Chat b", "Needs your answer · deploy on build-server"]]);
-  expect(page.querySelector<HTMLSelectElement>('select[aria-label="Machine"]')!.value).toBe(SERVER);
+  expect(page.querySelector('[aria-label="On build-server"] [aria-current]')).not.toBeNull();
   expect(on()).toContain("Chat b");
 });
 

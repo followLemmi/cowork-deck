@@ -2,7 +2,7 @@
 
 use super::{failed, Conversations};
 use crate::wire::message::WireError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// How many issues go with one message.
 const MOST: usize = 20;
@@ -18,21 +18,34 @@ impl Conversations {
     /// What issues say, as files for the message they go to a session with. With a
     /// workspace, that is where their projects have their code.
     pub fn attach_issues(&self, issues: Vec<About>, workspace_id: Option<&str>) -> Result<Vec<super::model::Attached>, WireError> {
+        let told = self.tell_issues(&issues)?;
+        for (i, ws) in issues.iter().zip(workspace_id.into_iter().cycle()) {
+            // Only a convenience: without it the person chooses again.
+            let _ = self.shared.core.remember_code(&i.account, &i.issue, ws);
+        }
+        told.iter().map(|t| self.shared.disk.1.add(None, &t.name, 0, t.text.as_bytes()).map_err(failed)).collect()
+    }
+
+    /// The same files as they are to be, for a session on another machine: that one need not
+    /// know the tracker, nor who is signed in to it here.
+    pub fn tell_issues(&self, issues: &[About]) -> Result<Vec<Told>, WireError> {
         if issues.is_empty() || issues.len() > MOST {
             return Err(failed(format!("from one to {MOST} can be given at once")));
         }
         let core = &self.shared.core;
-        let cards = std::thread::scope(|s| {
+        std::thread::scope(|s| {
             let asked: Vec<_> = issues.iter().map(|i| s.spawn(|| core.work_of(&i.account, &i.issue))).collect();
-            asked.into_iter().map(|a| a.join().unwrap_or_else(|_| Err("it could not be read".into()))).collect::<Result<Vec<_>, String>>()
-        }).map_err(failed)?;
-        for (i, ws) in issues.iter().zip(workspace_id.into_iter().cycle()) {
-            // Only a convenience: without it the person chooses again.
-            let _ = core.remember_code(&i.account, &i.issue, ws);
-        }
-        cards.iter().map(|c| self.shared.disk.1.add(None, &file_of(c), 0, told_in_file(c).as_bytes()).map_err(failed)).collect()
+            asked.into_iter().map(|a| a.join().unwrap_or_else(|_| Err("it could not be read".into())))
+                .map(|card| card.map(|c| Told { name: file_of(&c), text: told_in_file(&c) })).collect::<Result<Vec<_>, String>>()
+        }).map_err(failed)
     }
+}
 
+/// What an issue says, as the file it goes to a session in.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Told {
+    pub name: String,
+    pub text: String,
 }
 
 /// What the file of an issue is called, which a person sees in the message.

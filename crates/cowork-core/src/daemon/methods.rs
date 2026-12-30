@@ -146,7 +146,7 @@ pub const HERE: &[&str] = &[
     "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
-    "attach_file", "attach_issues", "read_attachment", "read_shown", "list_commands", "list_models", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
+    "attach_file", "attach_issues", "tell_issues", "read_attachment", "read_shown", "list_commands", "list_models", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
     "list_tasks", "begin_session", "read_leader", "choose_model", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
     "read_recipe", "save_recipe", "list_actions", "list_places", "save_actions", "run_action", "stop_action", "list_secrets", "set_secret", "remove_secret", "list_issues", "list_heavy",
     "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "save_tracker",
@@ -405,6 +405,12 @@ impl Attached {
                 struct P { issues: Vec<crate::conversation::given::About>, #[serde(default)] workspace_id: Option<String> }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.attach_issues(p.issues, p.workspace_id.as_deref()))
+            }
+            "tell_issues" => {
+                #[derive(Deserialize)]
+                struct P { issues: Vec<crate::conversation::given::About> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.tell_issues(&p.issues))
             }
             "read_attachment" => {
                 #[derive(Deserialize)]

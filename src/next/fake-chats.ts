@@ -860,6 +860,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       attached.set(it.file.id, it);
       return it.file;
     },
+    tell_issues: ({ issues }) => (issues as { issue: string }[]).map(({ issue }) => ({ name: `${issue.replace(/^.*#/, "#")} From the tracker.md`, text: `# ${issue}` })),
     attach_issues: ({ issues }) => (issues as { issue: string }[]).map(({ issue }) => {
       const file = { id: `f${attached.size}`, name: `${issue.replace(/^.*#/, "#")} From the tracker.md`, path: `/home/dev/.config/cowork-deck/${issue}.md`, size: 900, image: false };
       attached.set(file.id, { file, data: "" });

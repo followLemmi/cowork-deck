@@ -9,11 +9,21 @@ export interface Seen { name: string; source: { account: string; project: string
 export interface Tab {
   id: number;
   place: Place;
+  /** The machine it is on, `null` for this one. None where the place is the person's own,
+   *  whichever machine is meant: see {@link mine}. */
+  on?: string | null;
   /** What Work was last asked for here. The page is kept as it is while the tab shows something else. */
   work?: WorkPlace;
   seen?: Seen;
 }
 export interface TabsState { tabs: Tab[]; on: number }
+
+/** Whether a place is the same for all machines: the work, the plans, the window itself. What
+ *  it knows is kept on the machine the window is on. */
+export const mine = (to: Place): boolean =>
+  ["overview", "work", "list", "finished", "sync", "machines", "settings"].includes(to.at) || (to.at === "new" && !!to.several);
+/** A place, and the machine it is on. */
+export const placeOn = (to: Place, on?: string | null): Pick<Tab, "place" | "on"> => (mine(to) || on === undefined ? { place: to } : { place: to, on });
 
 const START: Place = { at: "overview" };
 const only = (place: Place): TabsState => ({ tabs: [{ id: 1, place, ...(place.at === "work" ? { work: place } : {}) }], on: 1 });
@@ -50,25 +60,25 @@ function read(key: string, first: Place): TabsState {
 /** One tab is as if there were none, and begins with the overview. */
 function write(key: string, { tabs, on }: TabsState): void {
   if (tabs.length < 2) localStorage.removeItem(key);
-  else localStorage.setItem(key, JSON.stringify({ on, tabs: tabs.map((t) => ({ id: t.id, place: lasting(t), seen: t.seen })) }));
+  else localStorage.setItem(key, JSON.stringify({ on, tabs: tabs.map((t) => ({ id: t.id, place: lasting(t), on: t.on, seen: t.seen })) }));
 }
 
-export function into(was: TabsState, to: Place): TabsState {
+export function into(was: TabsState, to: Place, on?: string | null): TabsState {
   return {
     ...was, tabs: was.tabs.map((t) => {
       if (t.id !== was.on) return t;
-      if (to.at !== "work") return { ...t, place: to };
+      if (to.at !== "work") return { ...t, on: undefined, ...placeOn(to, on) };
       // Back to the page as it was left, unless something else is asked of it.
       const back = t.work && t.place.at !== "work" && (!to.issue || to.issue === t.seen?.issue);
-      return { ...t, place: to, work: back ? t.work : to };
+      return { ...t, on: undefined, place: to, work: back ? t.work : to };
     }),
   };
 }
 
-export function beside(was: TabsState, to: Place, look = false): TabsState {
+export function beside(was: TabsState, to: Place, look = false, on?: string | null): TabsState {
   const id = Math.max(...was.tabs.map((t) => t.id)) + 1;
   const at = was.tabs.findIndex((t) => t.id === was.on) + 1;
-  const tab: Tab = { id, place: to, ...(look && to.at === "work" ? { work: to } : {}) };
+  const tab: Tab = { id, ...placeOn(to, on), ...(look && to.at === "work" ? { work: to } : {}) };
   return { tabs: [...was.tabs.slice(0, at), tab, ...was.tabs.slice(at)], on: look ? id : was.on };
 }
 
@@ -85,14 +95,14 @@ export function turned(was: TabsState, id: number): TabsState {
 }
 
 /** What a press on which goes somewhere, and changes nothing. */
-const LEADS = ".sidebar .row, .finder .row, .group .line, .outline .what, .jira-card, .jira-row, .lane-name";
+const LEADS = ".sidebar .row, .sidebar .named, .finder .row, .group .line, .outline .what, .jira-card, .jira-row, .lane-name";
 
-export function useTabs(key: string, wanted: Place | null) {
-  const [state, set] = useState(() => (wanted ? into(read(key, START), wanted) : read(key, START)));
+export function useTabs(key: string) {
+  const [state, set] = useState(() => read(key, START));
   useEffect(() => write(key, state), [key, state]);
   const does = useMemo(() => ({
-    go: (to: Place) => { const apart = aside; set((was) => (apart ? beside(was, to) : into(was, to))); },
-    aside: (to: Place) => { if (aside) set((was) => beside(was, to)); return aside; },
+    go: (to: Place, on?: string | null) => { const apart = aside; set((was) => (apart ? beside(was, to, false, on) : into(was, to, on))); },
+    aside: (to: Place, on?: string | null) => { if (aside) set((was) => beside(was, to, false, on)); return aside; },
     turn: (id: number) => set((was) => turned(was, id)),
     close: (id: number) => set((was) => without(was, id)),
     /** Where a page has got to without being sent there. */

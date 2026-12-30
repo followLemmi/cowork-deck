@@ -141,7 +141,7 @@ A session that needs an answer, stopped with an error or finished is told of onc
 attached that window does it, for every machine it reaches, and not for
 the session on its screen. While no window is attached the daemon does it on its own machine, with
 `notify-send` on Linux and `osascript` on macOS; a server with neither stays silent. What to tell of is
-chosen in the menu at the top of the sidebar, and kept in `notices.json` on the machine the window is on.
+chosen in Settings, and kept in `notices.json` on the machine the window is on.
 
 A click on a notification of the window brings it to the front with that session, on Linux. On macOS it
 brings the app to the front.
@@ -170,10 +170,16 @@ cowork-deckd status --on <machine id>   # from a paired machine: is it there, an
 
 The new window does the same on its Machines page, and `pair` keeps the machine in `hosts.json`: the
 window connects to every machine in it when it starts, and once a minute tries those that did not answer. The
-sidebar has a group for each, which can be folded away, with whether the connection is direct, relayed or over
-SSH; the overview, the finder and the count of what needs you are of all of them (ADR-0034). Opening something
-of a machine makes it the one that is looked at, and the pages at the top of the sidebar are of that one. While
-another machine is looked at, its daemon answers everything; what is paired is still this machine's own.
+sidebar has a group for each, which can be folded away; the overview, the finder and the count of what needs you
+are of all of them (ADR-0034). No machine is switched to ([ADR-0039](adr/0039-no-machine-is-switched-to.md)): what
+is opened of a machine is answered by its daemon, beside what is opened of another. The name of a machine leads to
+its page, with how it is reached and what is set for it alone, and the name of a project to that project's page.
+Agents, resources, automations and memory are of one machine at a time, which is chosen on the page itself.
+
+Trackers are connected once, on the machine the window is on, and are for the projects of all of them. An issue
+that is given to a session on another machine is read here (`tell_issues`) and goes there as a file. The account
+stays here: the agent there knows what the issue says, and cannot move it or read others unless that machine is
+connected to the tracker itself.
 
 Only the daemon is on the network: a window, and `cowork-deckd status --on` and `forward`, reach another
 machine through the daemon of their own, which hands them the connection as a socket. A relay keeps one
@@ -268,7 +274,7 @@ Files can go with a message: chosen with `+`, pasted, or dropped on the window, 
 carried to the machine the agent runs on, so this works for another machine too, and are kept in
 `conversations/files/` there until the conversation is removed. The agent is told where they are and reads
 them itself. One that was attached and never sent is deleted after a week. A path pasted instead of a file is
-refused while another machine is looked at, because the agent there could not read it.
+refused in a session on another machine, because the agent there could not read it.
 
 A link to `localhost` that an agent on another machine wrote opens here through a forward of that port, as
 the line of ports does.

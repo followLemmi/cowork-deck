@@ -1,4 +1,4 @@
-/** The window: this machine's deck, and another machine's when one is chosen. */
+/** The window: a deck for this machine and for each other one, and what is told of them all. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { App, type Place } from "./App";
 import { Deck } from "./deck";
@@ -13,15 +13,16 @@ import { NoticesIn, tellOf, type Level } from "./notices";
 /** How often one that was not reached is tried again. */
 const AGAIN = 60_000;
 
-/** Every machine that is paired is connected to, and keeps its connection while another is
- *  looked at: the lists show them all, and what wants a person there is told of here. */
+/** Every machine that is paired is connected to, and keeps its connection: the lists
+ *  show them all, and what wants a person there is told of here. */
 export function Root({ hostFor }: { hostFor: (machine: string | null) => Host }) {
   const [here] = useState(() => hostFor(null));
   const [local] = useState(() => new Deck(here));
   const [dictation] = useState(() => new Dictation(here.phone ? (there) => here.phone!.ear(there!) : () => deskEar(here)));
   const [machines] = useState(() => new Machines(here));
   const [decks, setDecks] = useState<ReadonlyMap<string | null, Deck>>(() => new Map([[null, local]]));
-  const [current, setCurrent] = useState<string | null>(null);
+  /** The one that the person's own things are on. A phone has no machine, so it is one that is on. */
+  const [home, setHome] = useState<string | null>(null);
   const [wanted, want] = useState<{ place: Place; machine: string | null } | null>(null);
   const [level, setLevel] = useState<Level | null>(null);
   const link = useSyncExternalStore(local.watch, local.read).link.at;
@@ -29,7 +30,7 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
   const { phone } = here;
   /** Whose notifications are chosen here: a phone has none of its own, and its first machine
    *  may be off. */
-  const teller = phone ? decks.get(current)! : local;
+  const teller = decks.get(home)!;
   const tells = useSyncExternalStore(teller.watch, teller.read).link.at === "open";
 
   useEffect(() => { void local.connect(); }, [local]);
@@ -47,16 +48,8 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
   }, [tells, teller]);
 
   const chosen = useRef(false);
-  const choose = useCallback((machine: string | null) => {
-    chosen.current = true;
-    setDecks((decks) => (machine && !decks.has(machine) ? new Map(decks).set(machine, new Deck(hostFor(machine))) : decks));
-    want(null);
-    setCurrent(machine);
-  }, [hostFor]);
-  const visit = useCallback((machine: string | null, place: Place) => {
-    choose(machine);
-    want({ place, machine });
-  }, [choose]);
+  const begin = useCallback((machine: string | null) => { chosen.current = true; setHome(machine); }, []);
+  const visit = useCallback((machine: string | null, place: Place) => want({ place, machine }), []);
   const { hosts } = useSyncExternalStore(machines.watch, machines.read);
   useEffect(() => {
     setDecks((decks) => {
@@ -94,7 +87,7 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     const timer = setInterval(() => {
       for (const [machine, deck] of decks) {
         const { link } = deck.read();
-        if (machine && machine !== now.current.current && link.at === "failed" && link.why.kind === "unreachable") void deck.connect();
+        if (machine && machine !== now.current.on && link.at === "failed" && link.why.kind === "unreachable") void deck.connect();
       }
     }, AGAIN);
     return () => clearInterval(timer);
@@ -120,24 +113,23 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     if (!phone) return;
     const instead = () => {
       const other = [...decks].find(([, d]) => d.read().known);
-      if (!chosen.current && !local.read().known && other) choose(other[0]);
+      if (!chosen.current && !local.read().known && other) begin(other[0]);
     };
     const timer = setTimeout(instead, 2500);
     const stops = [...decks.values()].map((d) => d.watch(() => { if (local.read().link.at === "failed") instead(); }));
     return () => { clearTimeout(timer); for (const stop of stops) stop(); };
-  }, [phone, decks, local, choose]);
+  }, [phone, decks, local, begin]);
 
   // What the timers below read when they run out.
-  const now = useRef<{ level: Level; current: string | null; session: string | null }>({ level: "all", current: null, session: null });
+  const now = useRef<{ level: Level; on: string | null; session: string | null }>({ level: "all", on: null, session: null });
   now.current.level = level ?? "all";
-  now.current.current = current;
-  const seen = useCallback((session: string | null) => { now.current.session = session; }, []);
+  const seen = useCallback((session: string | null, on: string | null) => { Object.assign(now.current, { session, on }); }, []);
   useEffect(() => {
     const stops = [...decks].map(([machine, deck]) => tellOf(deck, {
       level: () => now.current.level,
       // Where a window looks at that machine too, it hears of it there.
       elsewhere: (id) => decks.has(id),
-      inSight: (id) => document.hasFocus() && now.current.current === machine && now.current.session === id,
+      inSight: (id) => document.hasFocus() && now.current.on === machine && now.current.session === id,
       say: (s, what) => {
         const where = s.on?.name ?? (machine && machines.read().hosts.find((h) => h.id === machine)?.name);
         const about = [s.workspace?.name, where].filter(Boolean).join(" on ");
@@ -178,7 +170,7 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
   return (
     <NoticesIn.Provider value={notices}>
       <DictationIn value={dictation}>
-      <App key={current ?? ""} deck={decks.get(current)!} looking={{ machines, current, choose, visit, all }} wanted={wanted?.machine === current ? wanted : null} seen={seen} />
+      <App deck={decks.get(home)!} looking={{ machines, home, begin, all }} wanted={wanted} seen={seen} />
       </DictationIn>
     </NoticesIn.Provider>
   );

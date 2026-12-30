@@ -230,7 +230,7 @@ it("is a client of its own: machines by their names, no browser, and one that is
   act(() => go!(WORK, "s1"));
   await wait();
   expect(page.querySelector("main h1")!.textContent).toBe("work cannot be reached");
-  await press("Show home");
+  await press("Back to the overview");
   expect(page.querySelector(".phone")).not.toBeNull();
 });
 
