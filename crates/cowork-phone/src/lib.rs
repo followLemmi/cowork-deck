@@ -14,11 +14,15 @@ const PAIR_ALPN: &[u8] = b"cowork-deck/pair/1";
 const MAGIC: &[u8; 12] = b"cowork-deck\n";
 const PROTOCOL: u32 = 1;
 
+/// In place of a relay's address, for iroh's public relays.
+const PUBLIC: &str = "public";
+
 /// How a host closes on a device it does not let in, or no longer.
 const SHUT_OUT: [u32; 2] = [403, 410];
 
 use base64::{prelude::BASE64_STANDARD, Engine};
 use frame::{Frame, Read};
+use iroh::address_lookup::PkarrResolver;
 use iroh::endpoint::{presets, Connection, ConnectionError};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey};
 use serde_json::{json, Value};
@@ -62,25 +66,28 @@ pub fn new_key() -> Vec<u8> {
     SecretKey::generate().to_bytes().to_vec()
 }
 
-/// This phone on one relay. There can be only one of it there: the relay passes what is
-/// for a key to whoever came last with it.
+/// This phone on one relay, or on iroh's public ones. There can be only one of it there:
+/// a relay passes what is for a key to whoever came last with it.
 #[wasm_bindgen]
 pub struct Phone {
     ep: Endpoint,
-    relay: RelayUrl,
+    /// None on the public ones: a machine may move from one to another, so where it is
+    /// now is looked up each time.
+    relay: Option<RelayUrl>,
 }
 
 #[wasm_bindgen]
 impl Phone {
-    /// Bind with this device's key, on a relay that asks for `token`.
+    /// Bind with this device's key, on a relay that asks for `token`, or on `public`.
     pub async fn open(key: Vec<u8>, relay: String, token: String) -> Result<Phone, JsValue> {
         let key: [u8; 32] = key.try_into().map_err(|_| said("not a key"))?;
-        let relay: RelayUrl = relay.parse().map_err(said)?;
-        let config = RelayConfig::new(relay.clone(), None).with_auth_token(token);
-        let ep = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Custom(RelayMap::from_iter([config])))
-            .secret_key(SecretKey::from_bytes(&key))
-            .bind().await.map_err(said)?;
+        let relay: Option<RelayUrl> = if relay == PUBLIC { None } else { Some(relay.parse().map_err(said)?) };
+        let builder = Endpoint::builder(presets::Minimal).secret_key(SecretKey::from_bytes(&key));
+        let builder = match &relay {
+            Some(url) => builder.relay_mode(RelayMode::Custom(RelayMap::from_iter([RelayConfig::new(url.clone(), None).with_auth_token(token)]))),
+            None => builder.relay_mode(RelayMode::Default).address_lookup(PkarrResolver::n0_dns()),
+        };
+        let ep = builder.bind().await.map_err(said)?;
         Ok(Phone { ep, relay })
     }
 
@@ -89,7 +96,11 @@ impl Phone {
     }
 
     fn at(&self, host: &str) -> Result<EndpointAddr, JsValue> {
-        Ok(EndpointAddr::new(host.parse::<EndpointId>().map_err(said)?).with_relay_url(self.relay.clone()))
+        let at = EndpointAddr::new(host.parse::<EndpointId>().map_err(said)?);
+        Ok(match &self.relay {
+            Some(relay) => at.with_relay_url(relay.clone()),
+            None => at,
+        })
     }
 
     /// Pair with the machine that showed `code`, and what it calls itself.

@@ -41,6 +41,7 @@ pub mod pty;
 pub mod run_journal;
 pub mod runs;
 pub mod scheduler;
+pub mod servers;
 pub mod store;
 pub mod sync;
 pub mod tasks;

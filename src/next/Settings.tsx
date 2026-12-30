@@ -13,6 +13,7 @@ import type { Workspace } from "./model";
 import { NoticesIn } from "./notices";
 import { Button, Choice, Icon } from "./parts";
 import type { Roles } from "./pool";
+import { OwnServers } from "./OwnServers";
 import { OnPhone } from "./Phone";
 import { wants } from "./sync";
 import { TrackerAccounts } from "./Trackers";
@@ -93,6 +94,7 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
           </ul>
         </section>
       )}
+      <OwnServers deck={deck} />
       <About deck={deck} machines={machines} go={go} />
     </div>
   );

@@ -70,11 +70,34 @@ fill by hand from any board.
 <kbd>Shift</kbd> <kbd>]</kbd> to the next session that needs you. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> <kbd>Shift</kbd> <kbd>D</kbd> begins and ends
 dictating.
 
+## Your phone and your other computers
+
+On one computer there is nothing to set up. Beyond it:
+
+| | Works at once | Better, or only, with a server of your own |
+|---|---|---|
+| **Two computers** | Straight between them, or through a public relay where a network is in the way | A relay of your own is faster and steadier than the public ones |
+| **Your phone** | Through a public relay | The same |
+| **Sync:** the same projects, memory and conversations on each computer | No | Needs a server |
+
+A release leads to nobody's servers: this project has no accounts and no company to pay for them. Your own
+are free on Cloudflare and take one command:
+
+```bash
+git clone https://github.com/followLemmi/cowork-deck.git && cd cowork-deck
+npm run servers
+```
+
+It prints one line. Paste it on each computer in **Settings → Your own servers**, and pair your phone again. A
+friend can paste the same line and share your servers, not your data. Neither server can read what passes.
+**[The whole guide](docs/own-servers.md)** says what the free plan holds, how to update them and how to take them away.
+
 ## What leaves your machine
 
 What an agent sends to its own provider, what you ask of Jira and GitHub, and what passes between your
 own machines, encrypted between them. The deck has no account and no telemetry. Tokens are kept in the
-system's keychain or by `gh`.
+system's keychain or by `gh`. The encryption has had no outside review; [SECURITY.md](SECURITY.md) says what
+to know and how to report a problem.
 
 ## Coming from 0.6
 

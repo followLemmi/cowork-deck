@@ -122,3 +122,29 @@ it("says which model does what in a session, and puts it back if that cannot be 
   expect(code().value).toBe("opus");
   expect(page.querySelector('[aria-label="Models"] [role="alert"]')?.textContent).toBe("the disk is full");
 });
+
+it("takes the line of a person's own servers, never shows it, and gives them up again", async () => {
+  await open();
+  await click("Settings");
+  await wait(100);
+  const part = () => group("Your own servers");
+  expect(part().textContent).toContain("Public ones");
+  await click("Add", part());
+  const give = async (line: string) => {
+    const field = part().querySelector<HTMLInputElement>("input")!;
+    expect(field.type).toBe("password");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, line);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Use them", part());
+  };
+  await give("https://relay.example");
+  expect(part().querySelector('[role="alert"]')!.textContent).toContain("begins with cowork-servers:");
+  await give("cowork-servers:e30");
+  expect(called.find(([m, p]) => m === "save_servers" && String(p?.line).startsWith("cowork-servers"))).toBeTruthy();
+  expect(part().textContent).toContain("relay.example");
+  expect(part().querySelector("input")).toBeNull();
+  await click("Stop using them", part());
+  expect(part().textContent).toContain("nothing is synced");
+});

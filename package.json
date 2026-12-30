@@ -15,6 +15,7 @@
     "test": "vitest run",
     "contrast": "node scripts/contrast.mjs",
     "adr:check": "node scripts/adr-check.mjs",
+    "servers": "node scripts/own-servers.mjs",
     "tauri:versions": "node scripts/tauri-versions.mjs",
     "tauri": "tauri",
     "dev:instance": "bash scripts/dev-instance.sh",

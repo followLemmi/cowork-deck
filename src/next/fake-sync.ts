@@ -11,6 +11,8 @@ export function fakeSync(on: boolean, projects: Workspace[], tell: (event: strin
   const failed = (message: string) => ({ code: "failed", message });
   const me = { id: "m1", name: "workstation", addedMs: now - 9 * 86_400_000, me: true };
   const off: Shared = { server: true, on: false, machines: [], every: false, shared: [], away: [], alike: [], doneMs: null, problem: null, odd: [] };
+  const none = { relay: { at: "default", url: null as string | null }, sync: { at: "default", url: null as string | null } };
+  let servers = none;
   let state: Shared = on ? {
     ...off, on: true, every: true, machines: [me, { id: "m2", name: "travel-laptop", addedMs: now - 5 * 86_400_000, me: false }],
     shared: projects.map((w) => w.id).filter((id) => id !== "relay"), away: [{ id: "recipes", name: "recipes" }], doneMs: now - 40_000,
@@ -20,6 +22,12 @@ export function fakeSync(on: boolean, projects: Workspace[], tell: (event: strin
   const begin = (every: unknown) => set({ ...off, on: true, every: !!every, machines: [me], shared: every ? projects.map((w) => w.id) : [], doneMs: Date.now() });
   return {
     read_vault: () => state,
+    read_servers: () => servers,
+    save_servers: ({ line }) => {
+      if (line !== null && !String(line).trim().startsWith("cowork-servers:")) throw failed("This is not a line of `npm run servers`. It begins with cowork-servers:");
+      servers = line === null ? none : { relay: { at: "own", url: "https://relay.example" }, sync: { at: "own", url: "https://sync.example" } };
+      return { now: true };
+    },
     make_vault: ({ every }) => { begin(every); return KEY; },
     join_vault: ({ code, every }) => {
       if (String(code).replace(/\W/g, "").toUpperCase() !== CODE.replace(/-/g, "")) throw failed("This code is not open any more, or was never given. Ask for a new one.");
