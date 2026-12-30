@@ -10,6 +10,7 @@
 //! needs it wherever it runs.
 
 pub mod activity;
+pub mod appimage;
 pub mod boot;
 #[cfg(unix)]
 pub mod browser;
