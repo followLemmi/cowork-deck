@@ -6,6 +6,7 @@ import { AgentsMap } from "./AgentsMap";
 import type { Deck } from "./deck";
 import { useMachine } from "./elsewhere";
 import { codeOf, messageOf } from "./host";
+import { LetterText } from "./Letter";
 import { ago, STATUS_WORD, tokens, type Session } from "./model";
 import { Button, Choice, Icon, Mark } from "./parts";
 import { OnPhone } from "./Phone";
@@ -154,7 +155,7 @@ export function Letters({ all, of, now }: { all: Letter[]; of?: string; now: num
               <span className="cut" title={name(m.to, m.toTitle)}>{m.to === of ? "it" : name(m.to, m.toTitle)}</span>
               <span className="when">{ago(m.atMs, now)}</span>
             </p>
-            <p className="words">{m.text}</p>
+            <LetterText text={m.text} />
           </li>
         ))}
       </ol>

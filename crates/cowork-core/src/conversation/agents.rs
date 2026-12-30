@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 const FRESH: Duration = Duration::from_secs(5);
 /// How much is told of what a step is about.
 const ABOUT: usize = 200;
+/// How much of a message is kept for the list of them, in characters.
+const LETTER: usize = 8000;
 /// What a step can be about, the plainest first. `src/next/blocks.ts` has the same.
 const TELLS: &[&str] = &["description", "file_path", "pattern", "command", "query", "url", "skill"];
 
@@ -220,7 +222,7 @@ pub(super) fn said(root: &str, id: &str, from: (&str, &str), to: (&str, &str), t
         from_title: from.1.into(),
         to: to.0.into(),
         to_title: to.1.into(),
-        text: text.chars().take(1000).collect(),
+        text: text.chars().take(LETTER).collect(),
         at_ms: chrono::Utc::now().timestamp_millis(),
     }
 }

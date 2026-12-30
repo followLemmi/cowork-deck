@@ -65,6 +65,11 @@ pub const TOLD: &str = "You can start other sessions with the `start_sessions` t
     `wait_for_sessions`, which costs nothing while it waits and gives you each one's last message. A session knows only \
     what its prompt says, and what you send it with `send_message`.";
 
+/// How agents write to each other: the person reads along, in the window and on a phone.
+pub(super) const READABLE: &str = "The person reads it too, so write Markdown that is easy to take in: first a sentence on what \
+    it comes to, then a numbered list with one thing to each point, what it is about in bold at its beginning, and short \
+    paragraphs with an empty line between them. Names of files and code go in backticks.";
+
 /// What one is told that may start none but has others to talk to.
 const TALKS: &str = "Other sessions work on parts of the same thing. `list_sessions` of the `cowork` server names them, and \
     `send_message` writes to one of them. Each message has it work and costs the person tokens, so write only what it \
@@ -998,7 +1003,7 @@ fn tools() -> Vec<Value> {
                 there or once you stop.",
             "inputSchema": { "type": "object", "required": ["to", "text"], "properties": {
                 "to": { "type": "string", "description": "Its id." },
-                "text": { "type": "string", "description": "Everything it needs to know: it sees nothing of this conversation." },
+                "text": { "type": "string", "description": format!("Everything it needs to know: it sees nothing of this conversation. {READABLE}") },
             } },
         },
     ]);
