@@ -5,7 +5,7 @@ import type { Place } from "./App";
 import { carry } from "./carry";
 import type { OnMachine } from "./everywhere";
 import { WAYS } from "./Machines";
-import { sumOf, type Pool } from "./pool";
+import { sumOf, type Pool } from "./pool-model";
 import { newestRuns, wanting, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { FindButton } from "./Finder";

@@ -7,7 +7,7 @@ import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
 import { news } from "../../src/next/notices";
 import { sessionsOf, type Session } from "../../src/next/model";
-import { openOf, sessionStatus, standOf, sumOf, type Pool, type PoolTask } from "../../src/next/pool";
+import { openOf, sessionStatus, standOf, sumOf, type Pool, type PoolTask } from "../../src/next/pool-model";
 import { blocksOf, lay, passed } from "../../src/next/Team";
 
 const task = (n: number, more: Partial<PoolTask> = {}): PoolTask => ({ n, title: `Task ${n}`, brief: "Do it.", stage: "started", session: `s${n}`, state: "working", ...more });

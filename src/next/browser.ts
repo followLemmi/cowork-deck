@@ -2,7 +2,7 @@
  *  one that is looked at. What a tab shows comes as video over a connection of its own,
  *  and what is done to it goes back the same way (`crates/cowork-core/src/browser/view.rs`). */
 import { messageOf, type Host } from "./host";
-import type { Box, Part } from "./point";
+import type { Box, Part } from "./point-model";
 
 export interface WebTab {
   id: string;

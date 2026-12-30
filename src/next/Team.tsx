@@ -1,9 +1,9 @@
 /** The agents of a session at work, drawn: the session, the tasks it gave out, and what
  *  passes between them. Wide it goes from left to right, and narrow from top to bottom. */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { atWork, modelName, span, stepOf, type Letter, type Node } from "./agents";
+import { atWork, modelName, span, stepOf, type Letter, type Node } from "./agents-model";
 import type { Status } from "./model";
-import { holds, isAtWork, standOf, taskStatus, type Pool, type PoolTask } from "./pool";
+import { holds, isAtWork, standOf, taskStatus, type Pool, type PoolTask } from "./pool-model";
 import { Mark } from "./parts";
 
 /** How long a word is in the air, and then in sight where it arrived. */

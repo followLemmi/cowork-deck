@@ -1,7 +1,7 @@
 /** Sessions that one session starts (ADR-0026): the plan a person approves, those
  *  that were started, and whose request a session works on. */
 import { createContext, useContext, useState } from "react";
-import { modelName } from "./agents";
+import { modelName } from "./agents-model";
 import type { GivenOne, SentOne, StartedOne } from "./blocks";
 import type { Ask, Reply, Sender } from "./chat";
 import { messageOf } from "./host";

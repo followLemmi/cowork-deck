@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { modelName, flat, runsOf, span, stepOf, treesOf, type Agent, type Subagent } from "../../src/next/agents";
+import { modelName, flat, runsOf, span, stepOf, treesOf, type Agent, type Subagent } from "../../src/next/agents-model";
 import { placed, towards } from "../../src/next/agents-map";
 import { fakeHost } from "../../src/next/fake-host";
 import { App } from "../../src/next/App";

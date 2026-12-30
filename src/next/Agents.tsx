@@ -1,7 +1,7 @@
 /** Everyone who is working, as a tree of who started whom, and what they say to each
  *  other: a page of its own, and beside a session that is one of them. */
 import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { atWork, flat, modelName, runsOf, span, stepOf, treesOf, type Letter, type Node, type Working } from "./agents";
+import { atWork, flat, modelName, runsOf, span, stepOf, treesOf, type Letter, type Node, type Working } from "./agents-model";
 import { AgentsMap } from "./AgentsMap";
 import type { Deck } from "./deck";
 import { useMachine } from "./elsewhere";
