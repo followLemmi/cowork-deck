@@ -49,6 +49,8 @@ In a trusted project agents push, open and merge pull requests, run migrations o
 connected services without asking. Four things are asked about everywhere: spending money, deleting data for good,
 releasing to real users, and writing to other people. Where a merge itself releases, merging is asked about. So is what the deck cannot place, such as
 a command with `sudo`, a file outside the project, or a service's tool that is given anything to execute.
+What only reads is never asked about there, in a session that only reviews either, unless it reads where a home keeps
+keys and logins.
 
 **The orchestrator picks the model by the role.** A strong one orchestrates, reviews and takes hard tasks; a middling
 one writes code; a cheap one runs tests and gathers facts. The person can change the table, and choose for

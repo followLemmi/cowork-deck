@@ -8,6 +8,7 @@
 //! Each command of a line is looked at for itself, and one that is asked about has the
 //! whole line asked about.
 
+use super::chat;
 use super::task::{self, *};
 use crate::work::rules::Rules;
 use serde_json::Value;
@@ -41,25 +42,55 @@ pub fn goes_ahead(rules: &Rules, tool: &str, input: &Value, copy: &Path, why: &s
     }
 }
 
-/// Whether it reads this without asking, where the runtime would ask about it.
-pub fn reads(rules: &Rules, tool: &str, input: &Value) -> bool {
-    reads_in(rules, tool, input, std::env::var_os("HOME").as_deref().map(Path::new))
+/// Whether it reads this without asking, where the runtime would ask about it. `at` is
+/// where it works.
+pub fn reads(rules: &Rules, tool: &str, input: &Value, at: &Path) -> bool {
+    reads_in(rules, tool, input, at, std::env::var_os("HOME").as_deref().map(Path::new))
 }
 
-fn reads_in(rules: &Rules, tool: &str, input: &Value, home: Option<&Path>) -> bool {
+fn reads_in(rules: &Rules, tool: &str, input: &Value, at: &Path, home: Option<&Path>) -> bool {
     // Under the hidden folders of a home are keys and logins, and in these are none.
     const PLAIN: &[&str] = &[".claude/skills", ".claude/plugins", ".cargo/registry", ".cargo/git", ".rustup", ".npm", ".nvm", ".cache"];
+    let open = |path: &Path| {
+        let Some(home) = home.map(real) else { return false };
+        // One that has the home in it is all of the home.
+        !home.starts_with(path) && path.strip_prefix(&home).map_or(true, |inside| {
+            !inside.to_string_lossy().starts_with('.') || PLAIN.iter().any(|p| inside.starts_with(p))
+        })
+    };
     match tool {
         _ if !rules.trusted => false,
         "WebFetch" | "WebSearch" => true,
-        _ => read_path(tool, input).map(Path::new).filter(|p| p.is_absolute()).is_some_and(|path| {
-            let (path, Some(home)) = (real(path), home.map(real)) else { return false };
-            // One that has the home in it is all of the home.
-            !home.starts_with(&path) && path.strip_prefix(&home).map_or(true, |inside| {
-                !inside.to_string_lossy().starts_with('.') || PLAIN.iter().any(|p| inside.starts_with(p))
-            })
+        // Claude Code asks about `git -C a log`, `cd a && git status` and `gh api`.
+        "Bash" => input["command"].as_str().filter(|line| chat::only_reads(line)).and_then(chat::commands).is_some_and(|all| {
+            // Wherever it goes on the way: a path is to be plain from each of these.
+            let mut from = vec![at.to_path_buf()];
+            for words in &all {
+                let to = match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                    ["cd", to] if !to.starts_with('-') => Some(to),
+                    ["cd", ..] => return false,
+                    ["git", "-C", to, ..] => Some(to),
+                    _ => None,
+                };
+                from.extend(to.map(|to| from[from.len() - 1].join(to)));
+            }
+            all.iter().flatten().all(|word| from.iter().all(|from| names_no_secret(word, |path| path.starts_with(real(at)) || open(path), from)))
         }),
+        _ => read_path(tool, input).map(Path::new).filter(|p| p.is_absolute()).is_some_and(|p| open(&real(p))),
     }
+}
+
+/// Whether a word of a command, if it is a path at all, is one that is `open`. A shell
+/// makes other words of some, and which ones is not known here.
+fn names_no_secret(word: &str, open: impl Fn(&Path) -> bool, at: &Path) -> bool {
+    // `--file=/a`, `-f/a`.
+    let path = match word.split_once('=') {
+        Some((_, value)) if word.starts_with('-') => value,
+        _ if word.starts_with('-') => word.find(['/', '~']).map_or("", |i| &word[i..]),
+        _ => word,
+    };
+    let leaves = path.starts_with(['/', '~']) || path.split('/').any(|p| p == "..");
+    !path.starts_with('~') && !path.contains('$') && !(leaves && path.contains(['*', '?', '['])) && open(&real(&at.join(path)))
 }
 
 /// `mcp__telegram__send_message` and `sendMessage` both have `send` in them.
@@ -205,7 +236,7 @@ mod tests {
     #[test]
     fn a_trusted_project_reads_what_is_no_secret() {
         let home = Path::new("/home/ann");
-        let reads = |rules: &Rules, tool: &str, input: Value| reads_in(rules, tool, &input, Some(home));
+        let reads = |rules: &Rules, tool: &str, input: Value| reads_in(rules, tool, &input, Path::new("/home/ann/shop"), Some(home));
         for path in ["/w/other/a.rs", "/etc/hosts", "/home/ann/Pictures/a.png", "/home/ann/.claude/skills/a/SKILL.md", "/home/ann/.cargo/registry/src/a.rs"] {
             assert!(reads(&trusting(), "Read", json!({ "file_path": path })), "{path}");
             assert!(!reads(&Rules::default(), "Read", json!({ "file_path": path })), "{path}");
@@ -215,6 +246,20 @@ mod tests {
         }
         assert!(!reads(&trusting(), "Grep", json!({ "pattern": "key", "path": "/home" })));
         assert!(reads(&trusting(), "WebFetch", json!({ "url": "https://example.com" })));
+        for line in [
+            "git -C /w/other log --oneline -3", "cd /home/ann/shop/src && git status --short", "git ls-tree --name-only HEAD docs/", "git diff main...HEAD -- '*.ts'",
+            "gh api 'repos/{owner}/{repo}/compare/main...dev' --jq .status", "cat a.txt ../other/b.txt", "grep -rn 'a*b' src --include=*.ts",
+        ] {
+            assert!(reads(&trusting(), "Bash", json!({ "command": line })), "{line}");
+            assert!(!reads(&Rules::default(), "Bash", json!({ "command": line })), "{line}");
+        }
+        for line in [
+            "cat ~/.ssh/id", "cat /home/ann/.ssh/id", "cat ../.ssh/id", "cd .. && cat .ssh/id", "cd ../.. && cat ann/.ssh/id", "cat $HOME/.ssh/id", "cd && cat .ssh/id", "cd - && cat a",
+            "cd /home/ann/w/b && cat ../../.ssh/id", "cd ../w/b; cd ..; cd ..; cat .ssh/id", "git -C /home/ann/w diff --no-index a ../.ssh/id", "cat /home/a*/.ssh/id",
+            "grep --file=/home/ann/.ssh/id a", "grep -f/home/ann/.ssh/id a", "grep -r key /home", "git push", "git -C /w/other commit -m a",
+        ] {
+            assert!(!reads(&trusting(), "Bash", json!({ "command": line })), "{line}");
+        }
         // This is the question itself, and is the person's to answer.
         assert!(!reads(&trusting(), "AskUserQuestion", json!({})));
     }
