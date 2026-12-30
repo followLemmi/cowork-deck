@@ -50,6 +50,7 @@ everything works but memory.
 
 By default the daemon uses the app's own config directory: `~/.config/dev.coworkdeck` on Linux,
 `~/Library/Application Support/dev.coworkdeck` on macOS. `--dir` names another.
+A folder of 0.6 or before had another name; it is renamed when this version first starts, and a link is left in its place.
 
 ## Keep it running on Linux
 
