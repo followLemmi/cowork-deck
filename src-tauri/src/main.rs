@@ -371,7 +371,31 @@ async fn deck_install(app: AppHandle) -> Result<(), String> {
 }
 
 /// Run the window until it is closed. The sessions go on without it.
+/// The version of the WebKitGTK this runs with.
+#[cfg(target_os = "linux")]
+fn engine() -> [u32; 3] {
+    extern "C" {
+        fn webkit_get_major_version() -> std::ffi::c_uint;
+        fn webkit_get_minor_version() -> std::ffi::c_uint;
+        fn webkit_get_micro_version() -> std::ffi::c_uint;
+    }
+    // SAFETY: they take nothing and answer with a constant of the library.
+    unsafe { [webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version()] }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        let engine = engine();
+        if std::env::args_os().nth(1).is_some_and(|a| a == cowork_core::appimage::ENGINE) {
+            return println!("{}", engine.map(|n| n.to_string()).join("."));
+        }
+        cowork_core::appimage::system_engine(engine);
+    }
+    #[cfg(target_os = "linux")]
+    let old = engine() < [2, 52, 0];
+    #[cfg(not(target_os = "linux"))]
+    let old = false;
     cowork_core::appimage::quiet_driver();
     cowork_core::moved::take_over();
     let mut context: tauri::Context = tauri::generate_context!();
@@ -390,6 +414,8 @@ fn main() {
             tauri::http::Response::builder().header("Content-Type", "text/html; charset=utf-8")
                 .body(include_bytes!("../../phone/public/mockup.html").as_slice()).expect("it is made of constants")
         })
+        // The page leaves out what an old WebKitGTK is too slow for (`appearance.ts`).
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("engine").js_init_script(if old { "window.OLD_ENGINE = true;" } else { "" }).build())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
