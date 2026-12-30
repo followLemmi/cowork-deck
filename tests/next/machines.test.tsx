@@ -33,30 +33,55 @@ const click = async (text: string) => {
   act(() => button(text).click());
   await wait(50);
 };
-const machine = () => page.querySelector<HTMLSelectElement>('select[aria-label="Machine"]')!;
-const pickMachine = async (value: string) => {
-  act(() => { machine().value = value; machine().dispatchEvent(new Event("change", { bubbles: true })); });
-  await wait(400);
-};
-const workspaces = () => [...page.querySelectorAll(".sidebar section h2 .cut")].map((h) => h.textContent);
+const names = () => [...page.querySelectorAll(".sidebar .on-machine > h2 .cut")].map((n) => n.textContent);
+const workspaces = () => [...page.querySelectorAll(".sidebar section section h2 .cut")].map((h) => h.textContent);
 const type = (into: HTMLInputElement, text: string) => act(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(into, text);
   into.dispatchEvent(new Event("input", { bubbles: true }));
 });
-const SERVER = "5e7a0c".padEnd(64, "0");
 
-it("looks at another machine and back, and says which way it is reached", async () => {
-  expect([...machine().options].map((o) => o.textContent)).toEqual(["This machine · workstation", "build-server"]);
+it("shows every machine with its projects, and a press on one leads to its settings", async () => {
+  await wait(2600);
+  expect(names()).toEqual(["workstation", "build-server"]);
   expect(workspaces()).toContain("relay");
+  expect(workspaces()).toContain("deploy");
+  await click("Settings of build-server");
+  expect(page.querySelector("main h2")!.textContent).toBe("build-serverdirect");
+  expect(page.querySelector('.sidebar [aria-label="On build-server"] .named[aria-current]')).not.toBeNull();
+  expect(page.querySelector('main [aria-label="Projects"]')!.textContent).toContain("deploy");
+  // What holds for the window stays apart from it.
+  expect(page.querySelector('main [aria-label="Appearance"]')).toBeNull();
+  await click("Settings of deploy");
+  expect(page.querySelector(".recipe")).not.toBeNull();
+  await click("Settings");
+  expect(page.querySelector('main [aria-label="Models"]')).toBeNull();
+  expect([...page.querySelectorAll('main [aria-label="Machines"] .name')].map((n) => n.textContent)).toEqual(["workstation", "build-server"]);
+});
+
+it("shows a page that is of one machine for whichever is chosen in it", async () => {
   await wait(2000);
-  await pickMachine(SERVER);
-  expect(page.querySelector('.sidebar [aria-label="New session in deploy"]')).not.toBeNull();
+  act(() => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent!.startsWith("Agents"))!.click());
+  await wait(50);
+  const which = () => [...page.querySelectorAll('.which button')].map((b) => `${b.textContent} ${b.getAttribute("aria-pressed")}`);
+  expect(which()).toEqual(["workstation true", "build-server false"]);
+  await click("build-server");
+  expect(which()).toEqual(["workstation false", "build-server true"]);
   await click("New session");
-  expect(page.querySelector<HTMLSelectElement>(".new select")!.selectedOptions[0].textContent).toBe("deploy");
-  expect(page.querySelector(".machine .route")?.textContent).toBe("direct");
-  await pickMachine("");
-  expect(workspaces()).toContain("relay");
-  expect(page.querySelector(".machine .route")).toBeNull();
+  expect(which()).toEqual([]);
+});
+
+it("keeps a session of each machine open side by side", async () => {
+  await wait(2000);
+  act(() => rowOf(groups()[0]).click());
+  await wait(300);
+  act(() => { rowOf(groups()[1]).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })); });
+  await wait(300);
+  const tabs = () => [...page.querySelectorAll<HTMLElement>('[role="tab"]')];
+  expect(tabs()).toHaveLength(2);
+  act(() => tabs()[1].click());
+  await wait(300);
+  expect(page.querySelector("main .bar h2")!.textContent).toBe(tabs()[1].textContent);
+  expect(rowOf(groups()[1]).getAttribute("aria-current")).toBe("true");
 });
 
 it("takes over the name a machine was given since it was paired", async () => {
@@ -64,7 +89,7 @@ it("takes over the name a machine was given since it was paired", async () => {
   root = createRoot(page);
   act(() => root.render(<Root hostFor={(machine) => fakeHost(new URLSearchParams("renamed=rack-7"), machine)} />));
   await wait(1500);
-  expect([...machine().options].map((o) => o.textContent)).toEqual(["This machine · workstation", "rack-7"]);
+  expect(names()).toEqual(["workstation", "rack-7"]);
 });
 
 it("says when only SSH gets to it", async () => {
@@ -72,8 +97,8 @@ it("says when only SSH gets to it", async () => {
   root = createRoot(page);
   act(() => root.render(<Root hostFor={(machine) => fakeHost(new URLSearchParams("route=ssh"), machine)} />));
   await wait(400);
-  await pickMachine(SERVER);
-  const badge = page.querySelector<HTMLElement>(".machine .route")!;
+  await wait(400);
+  const badge = page.querySelector<HTMLElement>(".sidebar .route.ssh")!;
   expect(badge.textContent).toBe("SSH");
   expect(badge.title).toContain("neither a direct connection nor the relay got through");
 });
@@ -92,7 +117,7 @@ it("pairs with another machine by its ticket, and forgets it", async () => {
   expect(ticket.value).toBe("");
   const reached = () => [...page.querySelectorAll('[aria-labelledby="reaches"] li .name')].map((n) => n.textContent);
   expect(reached()).toEqual(["build-server", "home-desktop"]);
-  expect([...machine().options].map((o) => o.textContent)).toContain("home-desktop");
+  expect(names()).toContain("home-desktop");
   act(() => [...page.querySelectorAll('[aria-labelledby="reaches"] li')][1].querySelectorAll("button")[1].click());
   await wait(50);
   expect(reached()).toEqual(["build-server"]);
@@ -127,15 +152,16 @@ it("shows a phone a picture, with a relay of one's own and without", async () =>
   expect(page.querySelector(".invitation")!.textContent).toContain("Point the phone's camera at it");
 });
 
-it("says plainly when another machine no longer lets this one in, and goes back", async () => {
+it("says plainly when another machine no longer lets this one in, and leaves the rest", async () => {
   await click("Machines");
   type(page.querySelector<HTMLInputElement>("#ticket")!, `${"ab".repeat(32)}:7PVX-YW9B`);
   await click("Pair");
   act(() => [...page.querySelectorAll('[aria-labelledby="reaches"] li')][1].querySelector("button")!.click());
   await wait(400);
   expect(page.querySelector("main h1")?.textContent).toBe("home-desktop does not let this one in");
-  await click("Back to this machine");
+  await click("Back to the overview");
   await wait(50);
+  expect(page.querySelector("main .title")!.textContent).toBe("Overview");
   expect(workspaces()).toContain("relay");
 });
 
@@ -179,7 +205,8 @@ it("opens a port of the machine looked at in this machine's browser, and stops",
   }} />));
   await wait(400);
   expect(page.querySelector('[aria-label="Ports"]')).toBeNull();
-  await pickMachine(SERVER);
+  await wait(400);
+  await click("Settings of build-server");
   const chips = () => [...page.querySelectorAll('[aria-label="Ports"] .port')].map((p) => p.textContent);
   expect(chips()).toEqual(["5173node", "8080java"]);
   act(() => page.querySelector<HTMLButtonElement>('[aria-label="Ports"] .go')!.click());
@@ -210,14 +237,14 @@ it("lists every machine at once, and goes to the one a session is on when it is 
   const title = rowOf(there).querySelector(".cut")!.textContent;
   act(() => rowOf(there).click());
   await wait(400);
-  expect(machine().value).toBe(SERVER);
   expect(page.querySelector("main h2")!.textContent).toBe(title);
   // Nothing in the list moved.
   expect(groups().map((g) => g.ariaLabel ?? g.getAttribute("aria-label"))).toEqual(["On this machine", "On build-server"]);
   expect(rowOf(groups()[1]).getAttribute("aria-current")).toBe("true");
   act(() => rowOf(groups()[0]).click());
   await wait(400);
-  expect(machine().value).toBe("");
+  expect(rowOf(groups()[0]).getAttribute("aria-current")).toBe("true");
+  expect(rowOf(groups()[1]).getAttribute("aria-current")).toBeNull();
 });
 
 it("folds a machine away, and remembers it", async () => {
@@ -244,7 +271,6 @@ it("begins on the machine that has the project, with what was written so far", a
   expect([...pick.querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["workstation", "build-server"]);
   act(() => { pick.value = "0 deploy"; pick.dispatchEvent(new Event("change", { bubbles: true })); });
   await wait(400);
-  expect(machine().value).toBe(SERVER);
   expect(page.querySelector("textarea")!.value).toBe("Look at the disk");
   expect(page.querySelector<HTMLSelectElement>(".new .pick select")!.value).toBe("deploy");
 });
@@ -265,4 +291,33 @@ it("says that a machine is off, tries it again, and goes on with the rest", asyn
   on = true;
   await wait(61_000);
   expect(projects(groups()[1])).toEqual(["deploy"]);
+});
+
+it("gives an issue of the one tracker there is to a project of another machine", async () => {
+  act(() => root.unmount());
+  root = createRoot(page);
+  const calls: [string | null, string, Record<string, unknown> | undefined][] = [];
+  act(() => root.render(<Root hostFor={(m) => {
+    const host = fakeHost(new URLSearchParams("jira&lists"), m);
+    const call = host.call.bind(host);
+    host.call = ((method: string, params?: Record<string, unknown>) => { calls.push([m, method, params]); return call(method, params); }) as typeof host.call;
+    return host;
+  }} />));
+  await wait(2600);
+  act(() => [...page.querySelectorAll<HTMLElement>(".sidebar .row")].find((r) => r.textContent!.startsWith("Favourites"))!.click());
+  await wait(500);
+  act(() => [...page.querySelectorAll("main button")].find((b) => b.textContent === "To a session" || b.ariaLabel?.startsWith("To a session"))!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  await wait(500);
+  const pick = page.querySelector<HTMLSelectElement>('.give select[aria-label="Project"]')!;
+  expect([...pick.querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["workstation", "build-server"]);
+  act(() => { pick.value = "1 deploy"; pick.dispatchEvent(new Event("change", { bubbles: true })); });
+  const boxes = [...page.querySelectorAll<HTMLInputElement>(".give .pick-one")];
+  if (boxes.length && !boxes.some((b) => b.checked)) act(() => boxes[0].click());
+  act(() => page.querySelector<HTMLButtonElement>(".give-new .button")!.click());
+  await wait(800);
+  // Read where the tracker is known, and carried to where the code is.
+  expect(calls.filter(([, method]) => method === "tell_issues").map(([m]) => m)).toEqual([null]);
+  expect(calls.filter(([, method]) => method === "attach_file").map(([m]) => m)).toEqual(["5e7a0c".padEnd(64, "0")]);
+  expect(calls.some(([, method]) => method === "attach_issues")).toBe(false);
+  expect(page.querySelector<HTMLSelectElement>(".new .pick select")!.value).toBe("deploy");
 });

@@ -93,7 +93,7 @@ it("leaves the name alone on Escape, when empty, and says why it could not be ke
 
 it("gives a project a name, a colour and an account", async () => {
   await click(page.querySelector('[aria-label="Settings"]'));
-  await click([...page.querySelectorAll(".settings button")].find((b) => b.querySelector(".swatch") && b.textContent!.includes("relay")));
+  await click([...page.querySelectorAll(".settings button")].find((b) => b.querySelector(".badge") && b.textContent!.includes("relay")));
   const part = () => page.querySelector(".project-part")!;
   const [name] = part().querySelectorAll<HTMLInputElement>("input");
   expect(name.value).toBe("relay");

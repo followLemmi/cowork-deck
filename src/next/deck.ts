@@ -145,6 +145,8 @@ export class Deck {
   /** What issues say, as files for a message. In `workspaceId` is the code of their projects. */
   readonly attachIssues = (issues: { account: string; issue: string }[], workspaceId: string | null) => this.host.call<Attached[]>("attach_issues", { issues, workspaceId });
 
+  /** What such files would say, for a session on another machine. */
+  readonly tellIssues = (issues: { account: string; issue: string }[]) => this.host.call<{ name: string; text: string }[]>("tell_issues", { issues });
   readonly lookAtTask = (task: string) => this.host.call<Standing>("look_at_task", { task });
   readonly readChanges = (task: string) => this.host.call<Changes>("read_changes", { task });
   readonly readPatch = (task: string, path: string, was: string | null) => this.host.call<Patch>("read_patch", { task, path, was });

@@ -57,7 +57,7 @@ it("a press on a project's own button carries nothing", async () => {
   await wait(300);
   const was = order();
   lay();
-  pointer("pointerdown", 10, shown()[0].querySelector("h2 button")!);
+  pointer("pointerdown", 10, shown()[0].querySelector("h2 .add")!);
   pointer("pointermove", 260);
   pointer("pointerup", 260);
   await wait(300);

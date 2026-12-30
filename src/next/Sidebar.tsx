@@ -1,57 +1,57 @@
-/** Where everything is: each project with its sessions. A row keeps its
- *  place whatever happens to the session; what needs a person is `Overview`'s. */
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
+/** Where everything is (ADR-0039): what is the person's own at the top, and under it each
+ *  machine with its projects, and each project with its sessions. Nothing is switched: every
+ *  machine is here at once, and what is pressed opens where it is. A row keeps its place
+ *  whatever happens to the session; what needs a person is `Overview`'s. */
+import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent as Pressed, type ReactNode } from "react";
 import type { Place } from "./App";
 import { carry } from "./carry";
 import type { OnMachine } from "./everywhere";
 import { WAYS } from "./Machines";
 import { sumOf, type Pool } from "./pool-model";
-import { newestRuns, wanting, type Session, type Workspace } from "./model";
+import { newestRuns, STATUS_WORD, wanting, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
+import { shortNames } from "./short-names";
 import { FindButton } from "./Finder";
 import { Button, Icon, Mark } from "./parts";
 
+type Go = (to: Place, on?: string | null) => void;
+
 interface Props {
-  workspaces: Workspace[];
-  sessions: Session[];
-  /** Those held on the person's other computers. */
-  talks?: Session[];
+  /** Every machine that is reached, the window's own first. */
+  machines: OnMachine[];
+  own: OnMachine;
+  /** Whether each has a heading. There is none where others cannot be paired. */
+  grouped: boolean;
+  /** The one that `place` is on. */
+  on: string | null;
   /** Those on other machines that sessions here started. */
   far?: Session[];
   canChat: boolean;
-  /** Tasks, and so recipes, are there. */
-  canTask: boolean;
   /** A tracker is connected, so there is something to put in a plan. */
   listed?: boolean;
-  /** Some project here is from GitHub. */
-  hosted?: boolean;
+  /** A machine with a project from GitHub. */
+  hosted?: string | null;
   /** What the sync wants of a person, in words. */
   synced?: string | null;
   place: Place;
-  go: (to: Place) => void;
-  /** Put a project of this list before another, or last. */
-  move?: (id: string, before: string | null) => void;
+  go: Go;
   /** Open the way to anything by its name. */
   find?: () => void;
-  /** Which machine this is, under the header. */
-  machine?: ReactNode;
-  /** Every machine that is reached, where there are others than this one. */
-  all?: OnMachine[];
-  /** The one that is looked at, of which everything above is. */
-  current?: string | null;
-  visit?: (machine: string | null, to: Place) => void;
 }
 
-/** What of the list survives another machine being looked at, which draws all of it anew. */
-const kept = { top: 0, within: false };
 const FOLDED = "cowork.folded";
 const HERE = "here";
+
+/** A project by two letters on its colour, as colours alone are soon too many. */
+export function Badge({ of, among }: { of: Workspace; among: Workspace[] }) {
+  return <span className="badge" style={{ "--of": of.color } as CSSProperties} data-short={shortNames(among).get(of.id)} aria-hidden="true" />;
+}
 
 /** Arrows go from row to row, so that the list is not walked by Tab alone. */
 function walk(e: KeyboardEvent<HTMLElement>): void {
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
   if (!step) return;
-  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".row")];
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(".row, .named")];
   const at = rows.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   e.preventDefault();
@@ -64,8 +64,28 @@ function tally(pool: Pool): ReactNode {
   return all > 0 && <span className="tally" title={`${done} of ${all} done`}>{done}/{all}</span>;
 }
 
+/** What goes on in one, in words, where there is something to say. */
+function stateOf(s: Session): string | null {
+  const { questions, working, finished } = s.pool ? sumOf(s.pool) : { questions: 0, working: 0, finished: 0 };
+  const atWork = working > 0 && `${working} at work`;
+  switch (s.status) {
+    case "needsYou": return [questions > 1 ? `${questions} questions` : questions ? "A question for you" : STATUS_WORD.needsYou, atWork].filter(Boolean).join(" · ");
+    case "working": return atWork || STATUS_WORD.working;
+    case "finished": return finished ? `${finished} to look at` : STATUS_WORD.finished;
+    case "failed": case "inReview": return STATUS_WORD[s.status];
+    default: return null;
+  }
+}
+
 /** The projects of one machine, each with its sessions. */
-function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, place, go, add, move }: Pick<Props, "workspaces" | "sessions" | "talks" | "canChat" | "canTask" | "place" | "go"> & { /** Put a project before another, or last. */ move?: (id: string, before: string | null) => void; /** Between those of a project and those of none. */ add?: ReactNode }) {
+function Projects({ of: { workspaces, sessions: all, talks, state }, place, go, add, move }: {
+  of: OnMachine; place: Place; go: (to: Place) => void;
+  /** Put a project before another, or last. */
+  move: (id: string, before: string | null) => void;
+  /** Between those of a project and those of none. */
+  add?: ReactNode;
+}) {
+  const canChat = !!state.known?.chats, canTask = !!state.known?.tasks;
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   // What works on a session's task is with that session, until it asks something itself.
@@ -77,27 +97,32 @@ function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, pla
   const elsewhere = free.filter((s) => !s.workspace);
   const [held, hold] = useState<string | null>(null);
   const press = (id: string) => (e: Pressed<HTMLElement>) => {
-    if (!move || (e.target as Element).closest("button")) return;
+    if ((e.target as Element).closest(".add")) return;
     const among = e.currentTarget.closest("nav")!;
     carry(e, {
       id, hold: (on) => hold(on ? id : null), rows: () => [...among.querySelectorAll<HTMLElement>("section[data-project]")], nameOf: (r) => r.dataset.project,
       place: (before) => move(id, before),
     });
   };
-  const row = (s: Session, depth: number, apart?: boolean) => (
+  const row = (s: Session, depth: number, apart?: boolean) => {
+    const says = stateOf(s);
+    return (
     <li key={s.id} className={depth > 0 ? "sub" : undefined} style={depth > 1 ? { paddingLeft: 12 * (depth - 1) } : undefined}>
       <button type="button" className="row" aria-current={(place.at === "session" && place.id === s.id) || undefined} onClick={() => go({ at: "session", id: s.id })}>
         <Mark status={s.status} />
-        <span className="cut" title={s.title}>{s.title}</span>
+        <span className="told">
+          <span className="cut" title={s.title}>{s.title}</span>
+          {says && <span className={`says is-${s.status}`}>{says}</span>}
+        </span>
         {s.held ? <span className="kind dim" title={`On ${s.held.machine}`}><Icon name="machine" /></span>
           : s.automation ? <span className="kind" title="A run of an automation"><Icon name="clock" /></span>
-          : s.pool ? tally(s.pool)
-          : s.kind === "chat" && !s.task && <span className="kind" title="Only reads"><Icon name="bubble" /></span>}
+          : s.pool && tally(s.pool)}
         {s.parent && depth === 0 && <span className="kind dim" title={`Started by ${all.find((p) => p.id === s.parent)?.title ?? "a session that is gone"}`}><Icon name="tree" /></span>}
         {apart && s.workspace && <span className="swatch" role="img" aria-label={`In ${s.workspace.name}`} title={s.workspace.name} style={{ background: s.workspace.color }} />}
       </button>
     </li>
-  );
+    );
+  };
   // And one that a session here started is under that. In another project it is in its own.
   const rows = (list: Session[], apart?: boolean) => {
     const under = (s: Session, depth: number): ReactNode[] =>
@@ -110,10 +135,14 @@ function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, pla
         {workspaces.map((w) => {
           const here = free.filter((s) => s.workspace?.id === w.id);
           return (
-            <section key={w.id} aria-label={w.name} data-project={move && workspaces.length > 1 ? w.id : undefined} data-held={held === w.id || undefined}>
+            <section key={w.id} aria-label={w.name} data-project={workspaces.length > 1 ? w.id : undefined} data-held={held === w.id || undefined} data-of="" style={{ "--of": w.color } as CSSProperties}>
               <h2 title={w.path} className={here.length ? "" : "empty"} onPointerDown={press(w.id)}>
-                <span className="swatch" style={{ background: w.color }} />
-                <span className="cut">{w.name}</span>
+                {canTask && w.path ? (
+                  <button type="button" className="named" aria-label={`Settings of ${w.name}`} title={`${w.path}. Press for its settings`}
+                    aria-current={(place.at === "recipe" && place.workspace === w.id) || undefined} onClick={() => go({ at: "recipe", workspace: w.id })}>
+                    <Badge of={w} among={workspaces} /><span className="cut">{w.name}</span>
+                  </button>
+                ) : <span className="named"><Badge of={w} among={workspaces} /><span className="cut">{w.name}</span></span>}
                 {canChat && w.path && (
                   <Button className="square add" aria-label={`Browser of ${w.name}`} title={`Browser of ${w.name}`}
                     aria-current={(place.at === "browser" && place.workspace === w.id) || undefined}
@@ -123,11 +152,6 @@ function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, pla
                   <Button className="square add" aria-label={`Code of ${w.name}`} title={`Code of ${w.name}`}
                     aria-current={(place.at === "code" && !place.task && place.workspace === w.id) || undefined}
                     onClick={() => go({ at: "code", workspace: w.id })}><Icon name="file" /></Button>
-                )}
-                {canTask && w.path && (
-                  <Button className="square add" aria-label={`Settings of ${w.name}`} title={`Settings of ${w.name}`}
-                    aria-current={(place.at === "recipe" && place.workspace === w.id) || undefined}
-                    onClick={() => go({ at: "recipe", workspace: w.id })}><Icon name="recipe" /></Button>
                 )}
                 {canChat && w.path && (
                   <Button className="square add" aria-label={`New session in ${w.name}`} title={`New session in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
@@ -144,8 +168,8 @@ function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, pla
         })}
         {add}
         {elsewhere.length > 0 && (
-          <section aria-label="Without a workspace">
-            <h2><span className="swatch none" /><span className="cut">Without a workspace</span></h2>
+          <section aria-label="Without a workspace" data-of="">
+            <h2><span className="named"><span className="swatch none" /><span className="cut">Without a workspace</span></span></h2>
             <ul>{rows(elsewhere)}</ul>
           </section>
         )}
@@ -154,24 +178,28 @@ function Projects({ workspaces, sessions: all, talks = [], canChat, canTask, pla
 }
 
 /** A machine's name over what is on it, or why nothing is. */
-function MachineGroup({ of: { machine, name, state, workspaces, sessions, talks }, folded, fold, place, go, canAdd, children }: {
-  of: OnMachine; folded: boolean; fold: () => void; place: Place; go: (to: Place) => void; canAdd: boolean; children?: ReactNode;
+function MachineGroup({ of, alone, folded, fold, place, go, children }: {
+  of: OnMachine; /** There is no other. */ alone: boolean; folded: boolean; fold: () => void; place: Place; go: (to: Place) => void; children: ReactNode;
 }) {
-  const { link, known, way } = state;
+  const { machine, name, sessions, state: { link, known, way } } = of;
   const waiting = wanting(sessions).length;
   const why = link.at === "failed" ? link.why.kind === "unreachable" ? "Off or out of reach" : link.why.message : !known ? "Connecting" : null;
+  // Where there is one, what holds for it is with the rest of the settings.
+  const to: Place = { at: alone ? "settings" : "machine" };
   return (
-    <section className="on-machine" aria-label={machine ? `On ${name}` : "On this machine"}>
+    <section className="on-machine" aria-label={machine ? `On ${name}` : "On this machine"} data-off={!!why || undefined}>
       <h2>
-        <button type="button" className="fold" aria-expanded={!folded} title={machine ? name : `${name}, this machine`} onClick={fold}>
-          <Icon name="chevron" /><span className="cut">{name}</span>
+        <button type="button" className="named" aria-label={`Settings of ${name}`} title={`${machine ? name : `${name}, this machine`}. Press for its settings`}
+          aria-current={place.at === "machine" || undefined} onClick={() => go(to)}>
+          <Icon name="machine" /><span className="cut">{name}</span>
+          {!machine && !alone && <span className="route">here</span>}
+          {machine && link.at === "open" && way && <span className={`route ${way}`} title={WAYS[way].means}>{WAYS[way].name}</span>}
         </button>
-        {canAdd && <Button className="square add" aria-label={`Add a project on ${name}`} title={`Add a project on ${name}`} onClick={() => go({ at: "add" })}><Icon name="plus" /></Button>}
         {folded && waiting > 0 && <span className="count" aria-label={`${waiting} need you`}>{waiting}</span>}
-        {machine && link.at === "open" && way && <span className={`route ${way}`} title={WAYS[way].means}>{WAYS[way].name}</span>}
+        {link.at === "open" && <Button className="square add" aria-label={`Add a project on ${name}`} title={`Add a project on ${name}`} onClick={() => go({ at: "add" })}><Icon name="plus" /></Button>}
+        <Button className="square fold" aria-expanded={!folded} aria-label={folded ? `Show what is on ${name}` : `Fold ${name}`} title={folded ? "Show what is on it" : "Fold it"} onClick={fold}><Icon name="chevron" /></Button>
       </h2>
-      {!folded && (why ? <p className="dim why" title={link.at === "failed" ? link.why.message : undefined}>{why}</p>
-        : children ?? <Projects workspaces={workspaces} sessions={sessions} talks={talks} canChat={known!.chats !== null} canTask={known!.tasks !== null} place={place} go={go} />)}
+      {!folded && (why ? <p className="dim why" title={link.at === "failed" ? link.why.message : undefined}>{why}</p> : children)}
     </section>
   );
 }
@@ -182,10 +210,10 @@ function foldedOnes(): string[] {
   try { return JSON.parse(localStorage.getItem(FOLDED) ?? "[]") as string[]; } catch { return []; }
 }
 
-export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canChat, canTask, synced, listed, hosted, place, go, find, move, machine, all: machines = [], current = null, visit }: Props) {
+export function Sidebar({ machines, own, grouped, on, far = [], canChat, synced, listed, hosted, place, go, find }: Props) {
   const lists = useLists();
-  const together = machines.length > 1 && !!visit;
-  const waiting = together ? machines.reduce((n, m) => n + wanting(m.sessions).length, 0) : wanting(all).length;
+  const all = own.sessions;
+  const waiting = machines.reduce((n, m) => n + wanting(m.sessions).length, 0);
   // One on another machine counts with those it started there.
   const working = newestRuns(all).filter((s) => s.kind === "chat" && !s.review && s.status === "working").length
     + far.reduce((n, s) => n + (s.away ? 0 : s.atWork ?? Number(s.status === "working")), 0);
@@ -195,19 +223,15 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canCh
     setFolded(now);
     localStorage.setItem(FOLDED, JSON.stringify(now));
   };
-  const nav = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const list = nav.current!;
-    list.scrollTop = kept.top;
-    if (kept.within) list.querySelector<HTMLElement>("[aria-current]")?.focus({ preventScroll: true });
-    return () => { kept.within = list.contains(document.activeElement); };
-  }, []);
-  const own = <Projects workspaces={workspaces} sessions={all} talks={talks} canChat={canChat} canTask={canTask} place={place} go={go} move={move} add={together ? undefined : (
-        <button type="button" className="row dim add-one" aria-current={(place.at === "add" && !place.workspace) || undefined} onClick={() => go({ at: "add" })}>
-          <Icon name="folder" />
-          <span className="cut">Add a project</span>
-        </button>
-  )} />;
+  const alone = machines.length === 1;
+  const projects = (m: OnMachine) => (
+    <Projects of={m} place={m.machine === on ? place : NOT_HERE} go={(to) => go(to, m.machine)} move={(id, before) => void m.deck.placeProject(id, before).catch(() => {})} add={alone && (
+      <button type="button" className="row dim add-one" aria-current={(place.at === "add" && !place.workspace) || undefined} onClick={() => go({ at: "add" }, m.machine)}>
+        <Icon name="folder" />
+        <span className="cut">Add a project</span>
+      </button>
+    )} />
+  );
   return (
     <aside className="sidebar glass">
       <header>
@@ -215,8 +239,7 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canCh
         {find && <FindButton open={find} />}
         <Button className="square" aria-label="Settings" title="Settings" aria-pressed={place.at === "settings"} onClick={() => go({ at: "settings" })}><Icon name="settings" /></Button>
       </header>
-      {machine}
-      <nav ref={nav} aria-label="Sessions" onKeyDown={walk} onScroll={(e) => { kept.top = e.currentTarget.scrollTop; }}>
+      <nav aria-label="Sessions" onKeyDown={walk}>
         <button type="button" className="row" aria-current={place.at === "overview" || undefined} onClick={() => go({ at: "overview" })}>
           <Icon name="overview" />
           <span className="cut">Overview</span>
@@ -251,8 +274,8 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canCh
             <span className="cut">Memory</span>
           </button>
         )}
-        {hosted && (
-          <button type="button" className="row" aria-current={place.at === "pulls" || undefined} onClick={() => go({ at: "pulls" })}>
+        {hosted !== undefined && (
+          <button type="button" className="row" aria-current={place.at === "pulls" || undefined} onClick={() => go({ at: "pulls" }, hosted)}>
             <Icon name="pull" />
             <span className="cut">Pull requests</span>
           </button>
@@ -293,14 +316,16 @@ export function Sidebar({ workspaces, sessions: all, talks = [], far = [], canCh
             )}
           </section>
         )}
-        {!together ? own : machines.map((m) => {
+        {!grouped ? projects(own) : machines.map((m) => {
           const key = m.machine ?? HERE;
-          const looked = m.machine === current;
-          const to = looked ? go : (to: Place) => visit!(m.machine, to);
-          return (
-              <MachineGroup key={key} of={m} folded={folded.includes(key)} fold={() => fold(key)} place={looked ? place : NOT_HERE} go={to} canAdd={m.state.link.at === "open"}>{looked ? own : undefined}</MachineGroup>
-          );
+          return <MachineGroup key={key} of={m} alone={alone} folded={folded.includes(key)} fold={() => fold(key)} place={m.machine === on ? place : NOT_HERE} go={(to) => go(to, m.machine)}>{projects(m)}</MachineGroup>;
         })}
+        {grouped && (
+          <button type="button" className="row dim add-one" aria-current={place.at === "machines" || undefined} onClick={() => go({ at: "machines" })}>
+            <Icon name="machine" />
+            <span className="cut">Machines</span>
+          </button>
+        )}
       </nav>
     </aside>
   );

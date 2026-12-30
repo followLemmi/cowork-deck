@@ -35,7 +35,16 @@ export function carry(e: Pressed<HTMLElement>, of: {
     mark(undefined);
     of.hold(false);
   };
-  const up = () => { const was = to; over(); if (was !== undefined) of.place(was); };
+  const up = () => {
+    const was = to;
+    over();
+    if (was === undefined) return;
+    // What it was held by is not pressed as well.
+    const quiet = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
+    window.addEventListener("click", quiet, true);
+    setTimeout(() => window.removeEventListener("click", quiet, true));
+    of.place(was);
+  };
   const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); over(); } };
   const all = [["pointermove", move], ["pointerup", up], ["pointercancel", over], ["keydown", key]] as const;
   for (const [type, f] of all) window.addEventListener(type, f as EventListener, true);

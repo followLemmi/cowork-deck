@@ -48,12 +48,13 @@ export function useCode(picks: Picked[], workspaces: Workspace[], codeOf?: CodeO
   return { of, choose: (p: Picked, id: string) => choose(p, id, !known(p)) };
 }
 
-export function CodePick({ label, value, workspaces, change }: { label: string; value: string; workspaces: Workspace[]; change: (id: string) => void }) {
+export function CodePick({ label, value, workspaces, groups, change }: { label: string; value: string; workspaces: Workspace[]; /** The same by the machine they are on. */ groups?: { name: string; of: Workspace[] }[]; change: (id: string) => void }) {
+  const option = (w: Workspace) => <option key={w.id} value={w.id}>{w.name}</option>;
   return (
     <span className="pick">
       <select aria-label={label} value={value} onChange={(e) => change(e.target.value)}>
         {!value && <option value="">Choose one</option>}
-        {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+        {groups ? groups.filter((g) => g.of.length).map((g) => <optgroup key={g.of[0].id} label={g.name}>{g.of.map(option)}</optgroup>) : workspaces.map(option)}
       </select>
       <Icon name="chevron" />
     </span>

@@ -99,7 +99,7 @@ const kept = () => deck.read().known!.pools!.find((p) => p.session === "pool")!;
 
 it("keeps the agents of a session out of the lists, and has them beside it", async () => {
   const listed = page.querySelector(".sidebar")!;
-  expect(listed.textContent).toContain("Everything for the shop this week2/6");
+  expect(listed.textContent).toMatch(/Everything for the shop this week2 questions · \d+ at work2\/6/);
   expect(listed.textContent).not.toContain("Remember the address between orders");
   await click("Everything for the shop this week");
   const team = page.querySelector(".team")!;

@@ -1,15 +1,19 @@
-/** The other machines: which this window is looking at, and which are paired with
+/** The other machines: what holds for each, and which are paired with
  *  this one either way (ADR-0023). What is paired is always this machine's to say,
- *  so all of it is asked of this machine's daemon, whichever one is looked at. */
-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
+ *  so all of that is asked of this machine's daemon. */
+import { useContext, useEffect, useState, useSyncExternalStore, type ComponentProps } from "react";
 import type { Place } from "./App";
 import { FilesOf } from "./attach";
-import type { Everywhere } from "./everywhere";
+import type { Everywhere, OnMachine } from "./everywhere";
 import type { Host, Way } from "./host";
 import { messageOf } from "./host";
 import { Button, Icon } from "./parts";
+import { Ports } from "./Ports";
+import { Installed, OfMachine } from "./Settings";
 import { PhoneMachines } from "./PhoneMachines";
 import { qr } from "./qr";
+
+type Go = (to: Place, on?: string | null) => void;
 
 /** A machine as the daemon lists it, either way round. */
 export interface Machine {
@@ -129,11 +133,10 @@ export class Machines {
 /** Which machine the window shows, and how to show another. */
 export interface Looking {
   machines: Machines;
-  /** The id of the one shown, or `null` for this one. */
-  current: string | null;
-  choose: (machine: string | null) => void;
-  /** Show something of one. */
-  visit: (machine: string | null, to: Place) => void;
+  /** The one in the place of "this machine": `null`, but on a phone that began with another. */
+  home: string | null;
+  /** Put another in that place. */
+  begin: (machine: string | null) => void;
   /** What goes on on all of them. */
   all: Everywhere;
 }
@@ -150,39 +153,44 @@ export const WAYS: Record<Way, { name: string; means: string }> = {
   ssh: { name: "SSH", means: "Over SSH, because neither a direct connection nor the relay got through. They are tried first each time it reconnects." },
 };
 
-/** Under the sidebar's header: which machine this is, and the way to the others. */
-export function MachineLine({ looking, way, go }: { looking: Looking; way: Way | null; go: () => void }) {
-  const { me, hosts } = useSyncExternalStore(looking.machines.watch, looking.machines.read);
-  const { current, choose } = looking;
-  const here = `This machine${me ? ` · ${me.name}` : ""}`;
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** The machines paired with this one, either way, and pairing another. */
+export function MachinesPage({ looking, go }: { looking: Looking; go: Go }) {
+  const phone = useContext(FilesOf)?.phone;
+  if (!phone) return <Pairing looking={looking} go={go} />;
   return (
-    <div className="machine">
-      <Icon name="machine" />
-      {hosts.length > 0 ? (
-        <span className="pick">
-          <select aria-label="Machine" value={current ?? ""} onChange={(e) => choose(e.target.value || null)}>
-            <option value="">{here}</option>
-            {hosts.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
-          </select>
-          <Icon name="chevron" />
-        </span>
-      ) : <span className="cut">{here}</span>}
-      {current && way && <span className={`route ${way}`} title={WAYS[way].means}>{WAYS[way].name}</span>}
-      <Button className="square" aria-label="Machines" title="Pair machines" onClick={go}><Icon name="plus" /></Button>
+    <div className="page scroll">
+      <h2 className="title">Machines</h2>
+      <PhoneMachines phone={phone} choose={(id) => go({ at: "machine" }, wayTo(looking.machines.read(), id) ?? null)} />
     </div>
   );
 }
 
-const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-
-/** The machines paired with this one, either way, and pairing another. */
-export function MachinesPage({ looking }: { looking: Looking }) {
-  const phone = useContext(FilesOf)?.phone;
-  if (!phone) return <Pairing looking={looking} />;
+/** What holds for a machine, and the way to the pages that are about it. */
+export function MachinePage({ of, own, looking, pulls, go }: { of: OnMachine; own: boolean; looking: Looking; /** It has a project from GitHub. */ pulls: boolean; go: (to: Place) => void }) {
+  const { deck, name, machine, workspaces, state: { known, way, link } } = of;
+  const { hosts } = useSyncExternalStore(looking.machines.watch, looking.machines.read);
+  const paired = hosts.find((h) => h.id === machine);
+  const ways: [Place, string, ComponentProps<typeof Icon>["name"]][] = [
+    ...(known?.chats ? [[{ at: "agents" }, "Agents", "tree"], [{ at: "resources" }, "Resources", "machine"], [{ at: "automations" }, "Automations", "clock"], [{ at: "memory" }, "Memory", "memory"]] as [Place, string, "tree"][] : []),
+    ...(pulls ? [[{ at: "pulls" }, "Pull requests", "pull"]] as [Place, string, "pull"][] : []),
+    [{ at: "add" }, "Add a project", "folder"],
+  ];
   return (
-    <div className="page scroll">
-      <h2 className="title">Machines</h2>
-      <PhoneMachines phone={phone} choose={(id) => looking.visit(wayTo(looking.machines.read(), id) ?? null, { at: "overview" })} />
+    <div className="page scroll settings of-machine">
+      <h2 className="title">{name}{machine && link.at === "open" && way && <span className={`route ${way}`} title={WAYS[way].means}>{WAYS[way].name}</span>}</h2>
+      <nav className="machine-ways" aria-label={`Pages of ${name}`}>
+        {ways.map(([to, word, sign]) => <Button key={word} look="edged" onClick={() => go(to)}><Icon name={sign} />{word}</Button>)}
+      </nav>
+      {!own && <Ports host={deck.host} />}
+      <OfMachine deck={deck} workspaces={workspaces.filter((w) => w.path)} go={go} />
+      <Installed deck={deck}>
+        {!own && <div className="settings-row">
+          <span className="settings-what"><span className="name">Pairing</span><span className="dim">{paired ? `Since ${day(paired.pairedMs)}. It can be taken off the list, or off that machine.` : "Which machines reach each other"}</span></span>
+          <Button look="edged" onClick={() => go({ at: "machines" })}>Machines</Button>
+        </div>}
+      </Installed>
     </div>
   );
 }
@@ -218,7 +226,7 @@ function ForPhone({ invitation, copy, copied }: { invitation: Invitation; copy: 
   );
 }
 
-function Pairing({ looking }: { looking: Looking }) {
+function Pairing({ looking, go }: { looking: Looking; go: Go }) {
   const { machines } = looking;
   const { me, hosts, devices, unable } = useSyncExternalStore(machines.watch, machines.read);
   const [ticket, setTicket] = useState("");
@@ -281,7 +289,7 @@ function Pairing({ looking }: { looking: Looking }) {
               <span className="name">{h.name}</span>
               <span className="mono dim" title={h.id}>{h.id.slice(0, 10)}</span>
               <span className="dim">since {day(h.pairedMs)}</span>
-              <Button look="edged" onClick={() => looking.choose(h.id)}>Open</Button>
+              <Button look="edged" onClick={() => go({ at: "machine" }, h.id)}>Open</Button>
               {h.ssh ? (
                 sure === h.id ? (
                   <Button look="edged" className="danger" disabled={busy}
