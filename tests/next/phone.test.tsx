@@ -263,8 +263,13 @@ it("has the questions of sessions in the pile, and their work in place of the co
   await click(among(".wants button", "For ever"));
   expect(waiting()).toBe(before - 1);
   await line("Everything for the shop this week");
+  // The conversation stands at its end, and what is opened over it begins at its top.
+  const talk = page.querySelector(".chat .page.scroll")!;
+  talk.scrollTop = 400;
   await click(page.querySelector(".pool-line"));
   expect(page.querySelector(".whole-work .team")).not.toBeNull();
+  expect(page.querySelector(".chat .page.scroll")).not.toBe(talk);
+  expect(page.querySelector(".whole-work")!.scrollTop).toBe(0);
   expect(page.querySelector(".p-over .feed")).toBeNull();
   await back();
   expect(page.querySelector(".p-over .feed")).not.toBeNull();

@@ -118,7 +118,8 @@ export function blocksOf(pool: Pool, title: string, status: Status, root: Node |
 interface Laid { x: number; y: number; w: number }
 
 /** Where each is. Narrow, one is under the other and a step to the right. Wide, each depth
- *  is a column, and what gave work out is in the middle of those it gave it to. */
+ *  is a column, what gave work out is in the middle of those it gave it to, and all of it
+ *  is in the middle of the page. */
 export function lay(blocks: Block[], width: number): { at: Map<string, Laid>; height: number; wide: boolean } {
   const wide = width >= WIDE;
   const at = new Map<string, Laid>();
@@ -129,12 +130,13 @@ export function lay(blocks: Block[], width: number): { at: Map<string, Laid>; he
   const deep = Math.max(1, ...blocks.map((b) => b.depth)) + 1;
   const between = 56;
   const w = Math.min(280, (width - between * (deep - 1)) / deep);
+  const left = (width - deep * w - between * (deep - 1)) / 2;
   let next = 0;
   const place = (b: Block): number => {
     const under = blocks.filter((c) => c.above === b.id).map(place);
     const y = under.length ? (under[0] + under[under.length - 1]) / 2 : next;
     if (!under.length) next += HIGH + GAP;
-    at.set(b.id, { x: b.depth * (w + between), y, w });
+    at.set(b.id, { x: left + b.depth * (w + between), y, w });
     return y;
   };
   blocks.filter((b) => !b.above).forEach(place);

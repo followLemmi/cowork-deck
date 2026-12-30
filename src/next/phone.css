@@ -185,7 +185,7 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .dock { isolation: isolate; margin-inline: -6px; width: calc(100% + 12px) !important; padding-bottom: calc(var(--safe-end) - 6px); }
 .phone .dock .how { padding: 0; }
 .phone .chat > .page { overflow-x: hidden; -webkit-mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + var(--head) + 56px)); mask-image: linear-gradient(transparent var(--safe-top), #000 calc(var(--safe-top) + var(--head) + 56px)); }
-.phone .chat > .page.changes { padding-bottom: calc(var(--safe-end) + 20px); }
+.phone .chat > .page:is(.changes, .whole-work) { padding-bottom: calc(var(--safe-end) + 20px); }
 .phone .scroll { scrollbar-width: none; }
 .phone .composer { padding: 6px; border-radius: 27px; }
 .phone .composer textarea { padding: 6px 4px; font-size: 17px; }
