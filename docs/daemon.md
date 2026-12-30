@@ -48,8 +48,9 @@ install -m 0755 src-tauri/target/release/{cowork-deckd,cowork_report} \
 Neither build needs the system packages the app does. `cowork_memory` may be left out, and then
 everything works but memory.
 
-By default the daemon uses the app's own config directory: `~/.config/ca.jvl.coworkdeck` on Linux,
-`~/Library/Application Support/ca.jvl.coworkdeck` on macOS. `--dir` names another.
+By default the daemon uses the app's own config directory: `~/.config/dev.coworkdeck` on Linux,
+`~/Library/Application Support/dev.coworkdeck` on macOS. `--dir` names another.
+A folder of 0.6 or before had another name; it is renamed when this version first starts, and a link is left in its place.
 
 ## Keep it running on Linux
 
@@ -80,14 +81,14 @@ journalctl --user -u cowork-deckd -f
 
 ## Keep it running on macOS
 
-`~/Library/LaunchAgents/ca.jvl.cowork-deckd.plist`, with your own home directory written out, because
+`~/Library/LaunchAgents/dev.coworkdeck.deckd.plist`, with your own home directory written out, because
 launchd does not expand `~`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>ca.jvl.cowork-deckd</string>
+  <key>Label</key><string>dev.coworkdeck.deckd</string>
   <key>ProgramArguments</key>
   <array><string>/Users/you/.local/lib/cowork-deck/cowork-deckd</string></array>
   <key>RunAtLoad</key><true/>
@@ -99,7 +100,7 @@ launchd does not expand `~`:
 ```
 
 ```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ca.jvl.cowork-deckd.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.coworkdeck.deckd.plist
 ```
 
 A launch agent belongs to a login, so a Mac nobody logs in to has to log in by itself after a restart
@@ -120,7 +121,7 @@ disk and can be resumed. Work in the middle of a turn is. So look at `status` fi
 
 ```bash
 systemctl --user restart cowork-deckd                       # Linux
-launchctl kickstart -k gui/$(id -u)/ca.jvl.cowork-deckd     # macOS
+launchctl kickstart -k gui/$(id -u)/dev.coworkdeck.deckd     # macOS
 ```
 
 A client and a daemon of different releases work together as long as they speak the same version of the

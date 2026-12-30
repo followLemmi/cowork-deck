@@ -60,7 +60,7 @@ Two config directories are two apps contending over nothing, and they keep
 working. That is the case a machine-wide guard gets wrong, and the reason this
 one is keyed where it is.
 
-The dev build and the release build share the identifier `ca.jvl.coworkdeck`
+The dev build and the release build share the identifier `dev.coworkdeck`
 and therefore share a config directory, so they now refuse to run at the same
 time. That is not a side effect to work around: they were contending on one git
 repository, which is the fault this record is about.

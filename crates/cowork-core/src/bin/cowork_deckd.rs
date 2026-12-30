@@ -137,6 +137,9 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             (_, Some(_)) => return Err("--on goes with status".into()),
             (command, None) => command,
         };
+        if dir.is_none() {
+            cowork_core::moved::take_over();
+        }
         let dir = dir.or_else(cowork_core::config_dir)
             .ok_or("there is no home directory to find the configuration in; say where with --dir")?;
         Ok(match command {

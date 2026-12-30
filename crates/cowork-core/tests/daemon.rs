@@ -58,9 +58,9 @@ fn start(prepare: impl FnOnce(&Path, &Path)) -> Deckd {
     )).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let dir = home.path().join(if cfg!(target_os = "macos") {
-        "Library/Application Support/ca.jvl.coworkdeck"
+        "Library/Application Support/dev.coworkdeck"
     } else {
-        ".config/ca.jvl.coworkdeck"
+        ".config/dev.coworkdeck"
     });
     std::fs::create_dir_all(&dir).unwrap();
     prepare(home.path(), &dir);
@@ -343,7 +343,7 @@ impl OverSsh {
         use std::os::unix::fs::PermissionsExt;
         let (home, near) = (short_dir(), short_dir());
         let at = home.path();
-        let dir = at.join(if cfg!(target_os = "macos") { "Library/Application Support" } else { ".config" }).join("ca.jvl.coworkdeck");
+        let dir = at.join(if cfg!(target_os = "macos") { "Library/Application Support" } else { ".config" }).join("dev.coworkdeck");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(at.join(".local/lib/cowork-deck")).unwrap();
         std::os::unix::fs::symlink(BIN, at.join(".local/lib/cowork-deck/cowork-deckd")).unwrap();

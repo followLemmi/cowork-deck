@@ -268,6 +268,7 @@ fn deck_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), String> {
 
 /// Run the window until it is closed. The sessions go on without it.
 fn main() {
+    cowork_core::moved::take_over();
     let mut context: tauri::Context = tauri::generate_context!();
     // What a browser's tab shows comes over a socket of the daemon's on this machine,
     // or through a port of another one opened here (`cowork_core::browser`).

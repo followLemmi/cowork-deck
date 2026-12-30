@@ -31,8 +31,8 @@ pub(super) const PLACE: &str = ".local/lib/cowork-deck";
 /// The systemd unit, below the home.
 const UNIT: &str = ".config/systemd/user/cowork-deckd.service";
 /// The launchd agent, below the home.
-const AGENT: &str = "Library/LaunchAgents/ca.jvl.cowork-deckd.plist";
-const LABEL: &str = "ca.jvl.cowork-deckd";
+const AGENT: &str = "Library/LaunchAgents/dev.coworkdeck.deckd.plist";
+const LABEL: &str = "dev.coworkdeck.deckd";
 
 /// The hosts named in the person's SSH config, in its order, without patterns.
 pub fn hosts(home: &Path) -> Vec<String> {
@@ -485,11 +485,11 @@ fi"#;
 
 const LAUNCHD_START: &str = r#"set -e
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-cat > "$HOME/Library/LaunchAgents/ca.jvl.cowork-deckd.plist" <<EOF
+cat > "$HOME/Library/LaunchAgents/dev.coworkdeck.deckd.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>ca.jvl.cowork-deckd</string>
+  <key>Label</key><string>dev.coworkdeck.deckd</string>
   <key>ProgramArguments</key>
   <array><string>$HOME/.local/lib/cowork-deck/cowork-deckd</string></array>
   <key>RunAtLoad</key><true/>
@@ -500,10 +500,10 @@ cat > "$HOME/Library/LaunchAgents/ca.jvl.cowork-deckd.plist" <<EOF
 </dict></plist>
 EOF
 uid=$(id -u)
-launchctl bootout "gui/$uid/ca.jvl.cowork-deckd" 2>/dev/null || launchctl bootout "user/$uid/ca.jvl.cowork-deckd" 2>/dev/null || true
+launchctl bootout "gui/$uid/dev.coworkdeck.deckd" 2>/dev/null || launchctl bootout "user/$uid/dev.coworkdeck.deckd" 2>/dev/null || true
 sleep 1
-launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/ca.jvl.cowork-deckd.plist" 2>/dev/null \
-  || launchctl bootstrap "user/$uid" "$HOME/Library/LaunchAgents/ca.jvl.cowork-deckd.plist""#;
+launchctl bootstrap "gui/$uid" "$HOME/Library/LaunchAgents/dev.coworkdeck.deckd.plist" 2>/dev/null \
+  || launchctl bootstrap "user/$uid" "$HOME/Library/LaunchAgents/dev.coworkdeck.deckd.plist""#;
 
 /// Stop and remove the service and the programs, after the daemon there has let go
 /// of this machine.
