@@ -78,6 +78,7 @@ export function apply(appearance: Appearance): void {
   const { theme, glass } = resolved(appearance);
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.glass = glass ? "on" : "off";
+  if ("OLD_ENGINE" in window) document.documentElement.dataset.engine = "old";
   document.documentElement.dataset.blur = blurs(navigator.userAgent) ? "on" : "off";
 }
 
