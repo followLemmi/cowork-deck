@@ -32,6 +32,7 @@ pub mod listener;
 pub mod lists;
 pub mod memory;
 pub mod model;
+pub mod moved;
 pub mod ownership;
 #[cfg(unix)]
 pub mod peer;
@@ -70,11 +71,20 @@ pub fn version() -> &'static str {
 /// Where the app keeps everything, worked out as Tauri works it out, for a program
 /// that has no Tauri to ask. `None` without a home directory.
 pub fn config_dir() -> Option<std::path::PathBuf> {
-    let set = |name| std::env::var_os(name).map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    own_dir("XDG_CONFIG_HOME", ".config")
+}
+
+/// Where the window's web engine keeps what it stores. On macOS that is the same folder.
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    own_dir("XDG_DATA_HOME", ".local/share")
+}
+
+fn own_dir(named: &str, usual: &str) -> Option<std::path::PathBuf> {
+    let set = |name: &str| std::env::var_os(name).map(std::path::PathBuf::from).filter(|p| p.is_absolute());
     let base = if cfg!(target_os = "macos") {
         set("HOME")?.join("Library/Application Support")
     } else {
-        set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?
+        set(named).or_else(|| Some(set("HOME")?.join(usual)))?
     };
     Some(base.join(about()["identifier"].as_str().expect("tauri.conf.json has an identifier")))
 }
