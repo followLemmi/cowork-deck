@@ -386,7 +386,7 @@ pub(super) mod tests {
             r#"case "$4" in
 --status) if [ -e "$2.here" ]; then echo '{{"state":"present","have":9,"total":9}}'; else echo '{{"state":"{model}","have":0,"total":9}}'; fi;;
 --download) echo '{{"got":4,"total":9}}'; if [ -e "$2.off" ]; then echo 'Error: no network' >&2; exit 1; fi; touch "$2.here";;
-*) echo "{{\"text\":\"ребейз ветки фичер логин, $(wc -c)\"}}";;
+*) echo "{{\"text\":\"ребейз ветки фичер логин, $(($(wc -c)))\"}}";;
 esac"#
         ));
         Hearing::with(dir.join("m"), helper, Ok((script("recorder", recorder), Vec::new())))
@@ -463,7 +463,7 @@ esac"#
         assert!(none.look().unable.unwrap().contains("no part that hears"));
         let none = Hearing::with(dir.path().into(), dir.path().join("nothing"), Err("no recorder".into()));
         assert_eq!((none.look().unable.as_deref(), none.start().is_err()), (Some("no recorder"), true));
-        let older = Hearing::with(dir.path().into(), "/bin/false".into(), Ok((PathBuf::new(), Vec::new())));
+        let older = Hearing::with(dir.path().into(), "/usr/bin/false".into(), Ok((PathBuf::new(), Vec::new())));
         assert!(older.look().unable.unwrap().contains("older"));
     }
 }
