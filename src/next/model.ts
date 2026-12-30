@@ -1,6 +1,6 @@
 /** What the daemon tells about sessions, and what is made of it. Nothing here
  *  knows of a screen or of a connection. */
-import { sessionStatus, type Pool } from "./pool";
+import { sessionStatus, type Pool } from "./pool-model";
 
 export interface Workspace {
   id: string;

@@ -2,12 +2,12 @@
  *  slowly enough to be seen writing. `ask` in a message makes it ask, `long` makes
  *  it write for a while. */
 import type { Older } from "./Older";
-import type { Agent, Letter, Working } from "./agents";
+import type { Agent, Letter, Working } from "./agents-model";
 import { subject } from "./blocks";
 import type { Ask, Head, Item, Of, Sender } from "./chat";
 import type { Attached } from "./attach";
 import type { NoteOf } from "./notes";
-import type { Pool, PoolTask } from "./pool";
+import type { Pool, PoolTask } from "./pool-model";
 import type { RunsOfSession } from "./Resources";
 import type { Changed } from "./changes";
 import type { FarOne, Issue, Limits, Listed, MachineState, Profile, Pull, Recipe, Reported, Rules, Standing, TalkOne, Task } from "./model";

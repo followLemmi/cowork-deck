@@ -1,6 +1,6 @@
 /** Where each of a tree stands on the map: who started one is to its left, and it is
  *  level with the middle of what it started. */
-import { atWork, flat, type Node } from "./agents";
+import { atWork, flat, type Node } from "./agents-model";
 import type { Status } from "./model";
 
 /** One that is shown, or the `gathered` ones of `node` that are over, as a single card. */
