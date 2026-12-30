@@ -133,7 +133,12 @@ pub async fn serve(socket: WebSocketStream<TcpStream>, looked: Looked) {
                 Aside::Download(v) => tell(v),
             },
             _ = &mut left => break Some(json!({ "t": "taken" })),
-            _ = run.cdp.ended() => break Some(json!({ "t": "over", "why": "The browser has ended." })),
+            // One that was closed ends right after it has let go of who looks, and both may
+            // be there at once.
+            _ = run.cdp.ended() => break Some(match left.try_recv() {
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => json!({ "t": "over", "why": "The browser has ended." }),
+                _ => json!({ "t": "taken" }),
+            }),
         }
     };
     if let Some(why) = why {
