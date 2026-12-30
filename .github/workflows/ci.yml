@@ -1,3 +1,11 @@
+# THE JOBS RUN ONLY WHILE THE REPOSITORY IS PUBLIC. GitHub's machines cost nothing
+# then, macOS included. In a private repository every job is skipped, and a skipped
+# job satisfies a required check: whoever merges runs these same commands on their
+# own machine first and says so in the pull request.
+#
+# Never a self-hosted runner here: anyone may open a pull request, and what a pull
+# request says is run.
+#
 # Runs the tests on every pull request, and on what lands in dev and main.
 #
 # Until this existed the only workflow was `release.yml`, which triggers on a
@@ -10,9 +18,24 @@
 #     rustfmt wants, throughout — adding the check would fail every run until
 #     someone reformats the crate, which is a decision about the code's style
 #     and not something a CI file gets to make on its own.
-#   * No bundling. `tauri build` is the release workflow's job; duplicating it
-#     per pull request would multiply the slowest step in the project for no
-#     answer that a tag build does not already give.
+#   * No bundling. `tauri build` is the release workflow's job, and running it
+#     per pull request would cost far more than the bundle it skips: its
+#     `beforeBuildCommand` release-builds all three sidecars, `cowork_memory`
+#     and its ONNX Runtime among them, on top of a release build of the app,
+#     and none of that shares a target directory with the debug artifacts
+#     `cargo test` leaves in the cache.
+#
+# That second trade stands; the sentence that used to follow it does not. It
+# claimed a tag build gives no answer a pull request does not, and twice it has
+# been wrong. `tauri build`'s very first step, before any compiling, compares
+# the Tauri versions in Cargo.lock against the ones in package-lock.json —
+# v0.6.0 failed there on all three platforms because a bump had moved one
+# lockfile and left the other behind (#523). That comparison is not the slow
+# part of a build and no longer waits for a tag: `npm run tauri:versions` in the
+# `frontend` job does the same comparison in milliseconds. What remains true is
+# narrower and worth stating plainly — nothing here bundles, so nothing here
+# notices a sidecar that `beforeBuildCommand` forgets to stage (#460), which is
+# guarded instead by `stage-sidecar.sh` reading its list out of tauri.conf.json.
 #
 # Clippy used to be on that list, with 21 warnings standing. It is a gate now
 # (see the step in the `rust` job): the warnings are gone, so `-D warnings` fails
@@ -34,6 +57,7 @@ permissions:
 
 jobs:
   frontend:
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -56,7 +80,7 @@ jobs:
       # `scripts/contrast.mjs` exits non-zero when a pair the design system
       # claims does not actually reach its WCAG ratio. It has been in the repo,
       # exiting correctly, and called by nobody — so three green ticks could sit
-      # over a contrast regression (#455). It reads styles.css and needs no
+      # over a contrast regression (#455). It reads the styles and needs no
       # browser, which is why it costs a second and runs here rather than in a
       # job of its own.
       - name: Contrast
@@ -68,35 +92,44 @@ jobs:
       - name: ADR numbering
         run: npm run adr:check
 
-  rust:
+      # The one thing a tag build used to be alone in checking. Reads the two
+      # lockfiles and nothing else — no `node_modules`, no toolchain, no
+      # network — so it belongs beside the other second-long gates rather than
+      # in the `rust` job with the crates it is talking about.
+      - name: Tauri versions
+        run: npm run tauri:versions
+
+  # Two jobs and not a matrix: a matrix that is skipped is never named, and `dev`
+  # and `main` require these checks by name.
+  rust-linux:
+    if: ${{ !github.event.repository.private }}
     # Both platforms, and not for symmetry: the terminal bugs this project has
     # shipped were platform-shaped. The Darwin tty caps a pty read at 1024 bytes
     # where Linux fills a 4096-byte buffer, which is the difference between a
     # rare glitch and one corrupted line in five — a suite that ran on Linux
     # alone would have called that fixed while macOS was still broken.
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-22.04, macos-latest]
-    runs-on: ${{ matrix.platform }}
+    runs-on: ubuntu-22.04
+    env:
+      # Full debug info fills the runner's disk, and a full disk fails a job whose every
+      # step has passed. This still names the line in a backtrace.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     # Named by OS family rather than by runner label, and that is load-bearing:
     # a required status check is matched by name, so `rust (ubuntu-22.04)` would
     # silently stop being required the day this matrix moves to 24.04 — the check
     # a branch ruleset waits for would be one that no longer runs, and every
     # merge would block on a tick that never arrives.
-    name: rust (${{ startsWith(matrix.platform, 'ubuntu') && 'linux' || 'macos' }})
-    steps:
+    name: rust (linux)
+    steps: &rust
       - uses: actions/checkout@v7
 
       # The crate depends on tauri, so even `cargo test` needs the webkit
       # headers. Same list as the release workflow's, minus the bundling-only
       # packages.
       - name: Install Linux dependencies
-        if: startsWith(matrix.platform, 'ubuntu')
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -122,15 +155,21 @@ jobs:
       - name: Seed the sidecar placeholders
         run: bash scripts/stage-sidecar.sh --seed-only
 
-      # No target filter, and that is worth stating because both obvious
-      # filters are wrong here. `--lib` reaches only `tasks` — every other
-      # module (commands, pty, gh, store, the scheduler) lives in the binary
-      # crate, so it covers 154 of 436 tests. `--bins` inverts the mistake and
-      # drops the lib plus the two integration suites in `src-tauri/tests/`.
-      # The default target set is the only one that runs all six binaries'
-      # worth.
+      # `--workspace`, because most of the suite is not in the app any more: the
+      # core is a crate of its own, and without the flag cargo tests the root
+      # package alone and is green about the rest. No target filter beside it,
+      # for the same reason: `--lib` drops the app and the helpers, `--bins` drops
+      # the core.
       - name: Tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
+
+      # The daemon has to build on a machine with no window system (ADR-0019).
+      # Nothing above would notice the core picking one up, since this runner
+      # has the headers installed. Asking cargo for the tree costs a second.
+      - name: The core does not depend on a window system
+        run: |
+          tree="$(cargo tree --manifest-path src-tauri/Cargo.toml -p cowork-core -e normal,build --prefix none)"
+          ! grep -E '^(tauri|wry|tao|gtk|webkit2gtk|objc2-app-kit)[ -]' <<< "$tree"
 
       # `--all-targets`, so the test code is linted too — and that is not
       # thoroughness for its own sake: half the dead code the audit turned up was
@@ -143,12 +182,11 @@ jobs:
       # tests are, and running it on both would double the slowest half of this
       # job for the same answer.
       - name: Clippy
-        if: startsWith(matrix.platform, 'ubuntu')
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
       # `cowork-memory` is a separate crate with its own target directory,
-      # deliberately outside any root `[workspace]` — one would move src-tauri's
-      # target directory and break the staging scripts. The consequence here is
+      # deliberately outside the workspace src-tauri is the root of. The consequence is
       # that the step above does not reach it: without naming it, its suite
       # never runs on a pull request, and a golden parity test that never runs
       # guards nothing.
@@ -159,3 +197,11 @@ jobs:
       # second cache entry above is for.
       - name: Memory sidecar tests
         run: cargo test --manifest-path crates/cowork-memory/Cargo.toml
+
+  rust-macos:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    name: rust (macos)
+    steps: *rust

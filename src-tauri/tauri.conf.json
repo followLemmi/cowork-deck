@@ -1,16 +1,15 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "cowork-deck",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "dev.coworkdeck",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
-    "beforeDevCommand": "npm run stage:reporter && npm run stage:task && npm run stage:memory && npm run dev",
-    "beforeBuildCommand": "npm run build && npm run stage:reporter && npm run stage:task && npm run stage:memory"
+    "beforeDevCommand": "npm run stage:reporter && npm run stage:memory && npm run stage:daemon && npm run dev",
+    "beforeBuildCommand": "npm run build && npm run stage:reporter && npm run stage:memory && npm run stage:daemon"
   },
   "app": {
-    "macOSPrivateApi": true,
     "windows": [
       {
         "title": "cowork-deck",
@@ -18,12 +17,13 @@
         "height": 800,
         "minWidth": 900,
         "minHeight": 600,
-        "resizable": true
+        "resizable": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost",
-      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src mockup:; connect-src 'self' ipc: http://ipc.localhost",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src mockup:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420"
     }
   },
   "plugins": {
@@ -47,16 +47,8 @@
     ],
     "externalBin": [
       "binaries/cowork_report",
-      "binaries/cowork_task",
-      "binaries/cowork_memory"
-    ],
-    "linux": {
-      "deb": {
-        "depends": ["libayatana-appindicator3-1"]
-      },
-      "rpm": {
-        "depends": ["libayatana-appindicator3"]
-      }
-    }
+      "binaries/cowork_memory",
+      "binaries/cowork-deckd"
+    ]
   }
 }

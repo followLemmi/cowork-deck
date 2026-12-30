@@ -18,3 +18,7 @@ src-tauri/binaries/
 # branch that has ever been checked out under it. The tooling in .claude/ IS
 # committed — see the commit that added it — this is only the worktrees it makes.
 .claude/worktrees/
+
+# What `scripts/phone-link.sh` builds from `crates/cowork-phone`.
+phone/pkg/
+.wrangler/

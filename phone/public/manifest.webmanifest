@@ -1,0 +1,1 @@
+{ "name": "Cowork", "short_name": "Cowork", "display": "standalone", "background_color": "#e9eaee", "theme_color": "#e9eaee", "icons": [{ "src": "icon.png", "sizes": "256x256", "type": "image/png" }] }

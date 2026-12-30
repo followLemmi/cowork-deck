@@ -1,0 +1,129 @@
+/** Every session by what it needs, the ones that wait for a person first. */
+import { useState } from "react";
+import { ago, apart, byStatus, newestRuns, STATUS_WORD, type MachineState, type Session, type Status, type Workspace } from "./model";
+import { askedOf, Asks, endedOf, From, QuestionsOf, ReportsOf, type Placed } from "./Pool";
+import type { Place } from "./App";
+import type { Deck } from "./deck";
+import { Button, Icon, Mark } from "./parts";
+import { FAVOURITES, idOf, isDue, lies, sayDay, useLists, type Item } from "./lists";
+import { OlderPart, useOlder } from "./Older";
+import { Hold } from "./Resources";
+import { UsagePart } from "./Usage";
+
+/** As many as are shown of what waits for its turn. */
+const SHORT = 5;
+
+/** What the person put by to get to, with what is due first. */
+function Favourites({ items, now, go }: { items: Item[]; now: number; go: (to: Place) => void }) {
+  const lists = useLists();
+  if (!lists || !items.length) return null;
+  const some = [...items.filter((i) => isDue(i, now)), ...items.filter((i) => !isDue(i, now))].slice(0, SHORT);
+  return (
+    <section className="group" aria-label="Favourites">
+      <h3><span>Favourites</span><span className="dim">{items.length}</span></h3>
+      <ul className="sheet">
+        {some.map((i) => (
+          <li key={idOf(i)}>
+            <button type="button" className="line" onClick={() => go({ at: "work", issue: i.key, site: i.site, from: FAVOURITES })}>
+              <Icon name="star" />
+              <span className="name cut">{lists.cards[idOf(i)]?.title ?? i.title}</span>
+              <span className="place cut">{i.note ?? i.key}</span>
+              <span className={`listed-when ${isDue(i, now) ? "due" : "dim"}`}>{i.remind ? sayDay(i.remind, now) : lies(i, now)}</span>
+            </button>
+          </li>
+        ))}
+        {items.length > SHORT && <li><button type="button" className="line dim" onClick={() => go({ at: "list", id: FAVOURITES })}>All {items.length}</button></li>}
+      </ul>
+    </section>
+  );
+}
+
+export function Overview({ projects, sessions: all, abroad = [], machine, deck, canChat, now, go, placed = [] }: {
+  /** All of them again, each with the daemon that has it, for what is answered here. */
+  placed?: Placed[];
+  projects?: Workspace[];
+  sessions: Session[];
+  /** Those on the other machines, with where that is. */
+  abroad?: { s: Session; on: string; open: () => void }[];
+  machine?: MachineState | null;
+  deck?: Deck;
+  canChat: boolean;
+  now: number;
+  go: (to: Place) => void;
+}) {
+  // A review counts as its task's work, unless it asks something itself.
+  const shown = (all: Session[]) => newestRuns(apart(all)).filter((s) => !s.review || s.status === "needsYou");
+  const sessions = [...shown(all), ...shown(abroad.map((a) => a.s))];
+  const away = new Map(abroad.map((a) => [a.s.id, a]));
+  const [older, again] = useOlder(deck);
+  const lists = useLists()?.all;
+  const waiting = lists?.list(FAVOURITES)?.items.filter((i) => !lists.isDone(i)) ?? [];
+  if (sessions.length === 0 && projects?.length === 0 && !older.length) {
+    return (
+      <div className="blank">
+        <h2>Begin with a project</h2>
+        <p>A project is a folder with your code. A session in it splits the work and gives it to agents with copies of their own.</p>
+        <div className="row-of">
+          <Button look="filled" onClick={() => go({ at: "add" })}>Add a project</Button>
+          {canChat && <Button look="edged" onClick={() => go({ at: "new", workspace: null })}>Without a project</Button>}
+        </div>
+      </div>
+    );
+  }
+  if (sessions.length === 0 && !waiting.length && !older.length) {
+    return (
+      <div className="blank">
+        <h2>Nothing is running</h2>
+        <p>Everything that runs appears here, and what needs you comes first.</p>
+        {canChat && <Button look="filled" onClick={() => go({ at: "new", workspace: null })}>New session</Button>}
+      </div>
+    );
+  }
+  const asked = askedOf(placed).length;
+  const ended = endedOf(placed).length;
+  const asking = placed.filter((p) => p.session.asks);
+  const here = (s: Session) => asking.some((p) => p.session.id === s.id);
+  /** What is asked is answered over the lists, and has no row in them besides. */
+  const rows = byStatus(sessions.filter((s) => !(s.status === "needsYou" && here(s)))
+    // One whose agents are at work is among those at work, though one of them has a question.
+    .map((s) => (s.pool && s.status === "needsYou" ? { ...s, status: "working" as const } : s)));
+  const list = (some: typeof rows) => some.map(({ status, sessions }) => (
+        <section key={status} className="group" aria-label={STATUS_WORD[status]}>
+          <h3><span className={`word is-${status}`}>{STATUS_WORD[status]}</span><span className="dim">{sessions.length}</span></h3>
+          <ul className="sheet">
+            {sessions.map((s) => (
+              <li key={s.id}>
+                <button type="button" className="line" onClick={() => { const a = away.get(s.id); if (a) a.open(); else go({ at: "session", id: s.id }); }}>
+                  <Mark status={status} label={false} />
+                  <span className="name cut">{s.title}</span>
+                  {s.automation && <span className="dim" title="A run of an automation"><Icon name="clock" /></span>}
+                  {/* The folder of a session without a project is nobody's business. */}
+                  <span className="place cut" title={s.cwd}>{[s.workspace?.name, away.get(s.id)?.on].filter(Boolean).join(" on ")}</span>
+                  <span className="when">{ago(s.startedMs, now)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+  ));
+  const first = ({ status }: { status: Status }) => status === "needsYou" || status === "failed" || status === "working";
+  return (
+    <div className="page scroll">
+      <h2 className="title">Overview</h2>
+      <Hold machine={machine} now={now} />
+      {asked > 0 && <section className="group" aria-label="Questions"><h3><span className="word is-needsYou">Questions</span><span className="dim">{asked}</span></h3><div className="cards"><QuestionsOf all={placed} /></div></section>}
+      {asking.length > 0 && (
+        <section className="group" aria-label="Needs you now">
+          <h3><span className="word is-needsYou">Waits for you</span><span className="dim">{asking.length}</span></h3>
+          <div className="cards">{asking.map((p) => <div key={`${p.on} ${p.session.id}`} className="asks-here"><From session={p.session} on={p.on} go={p.go} /><Asks deck={p.deck} session={p.session} /></div>)}</div>
+        </section>
+      )}
+      {ended > 0 && <section className="group" aria-label="To look at"><h3><span className="word is-finished">To look at</span><span className="dim">{ended}</span></h3><div className="cards"><ReportsOf all={placed} /></div></section>}
+      {list(rows.filter(first))}
+      <Favourites items={waiting} now={now} go={go} />
+      {list(rows.filter((r) => !first(r)))}
+      {deck && <OlderPart deck={deck} older={older} again={again} workspaces={projects ?? []} now={now} open={(id) => go({ at: "session", id })} />}
+      {deck && <UsagePart deck={deck} now={now} />}
+    </div>
+  );
+}

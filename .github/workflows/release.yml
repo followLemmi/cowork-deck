@@ -55,8 +55,8 @@ jobs:
               '**Linux** — download the `.AppImage`, `chmod +x` it and run, or',
               'install the `.deb`.',
               '',
-              'The app checks this page for updates on launch and installs them',
-              'in place; the `xattr` step is first-install only.',
+              'The app looks here for a newer release now and then and offers to',
+              'install it; the `xattr` step is first-install only.',
             ].join('\n');
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,
@@ -83,6 +83,9 @@ jobs:
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.platform }}
+    # No relay and no sync server is compiled in, on purpose: a release would lead
+    # everyone who downloads it to one person's servers, and carry their tokens. See
+    # docs/own-servers.md.
     steps:
       - uses: actions/checkout@v7
 
@@ -91,7 +94,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
-            libayatana-appindicator3-dev librsvg2-dev patchelf
+            librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@stable
         with:

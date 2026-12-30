@@ -15,7 +15,7 @@
 #     `beforeDevCommand` gains a `--port` for Vite, `devUrl` follows it, and so
 #     does the dev CSP, which names the websocket the hot reload connects on.
 #
-#   * **The single-instance claim** (src-tauri/src/instance.rs). It is a lock on
+#   * **The single-instance claim** (crates/cowork-core/src/instance.rs). It is a lock on
 #     the *config directory*, and Tauri derives that directory from the bundle
 #     identifier — so two copies sharing an identifier are two copies sharing a
 #     store, a run journal, a memory corpus and the git repository the sync cycle

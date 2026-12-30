@@ -1,0 +1,24 @@
+[package]
+name = "cowork-phone"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+workspace = "../../src-tauri"
+
+# A browser's side of a connection (ADR-0034). It is empty anywhere but in
+# WebAssembly, so the workspace builds without that target; `scripts/phone.sh` has it
+# built. Its `iroh` is the daemon's by the one lock file, and must stay so.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+tokio = { version = "1", features = ["io-util", "sync", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"

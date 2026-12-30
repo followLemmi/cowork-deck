@@ -1,0 +1,72 @@
+[package]
+name = "cowork-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+# The workspace root is the app's crate, not a manifest at the top of the
+# repository: that keeps the target directory and `Cargo.lock` where the staging
+# scripts, `tauri-versions.mjs` and the release workflow already look for them.
+# A member that is not below its root has to name it.
+workspace = "../../src-tauri"
+
+[lib]
+name = "cowork_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cowork_report"
+path = "src/bin/cowork_report.rs"
+
+[[bin]]
+name = "cowork-deckd"
+path = "src/bin/cowork_deckd.rs"
+
+# No `tauri`, and no crate that pulls in a window system. This list is what keeps
+# the core buildable on a machine with neither (ADR-0019).
+[dependencies]
+portable-pty = "0.9"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time", "signal", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+ulid = "3"
+base64 = "0.22"
+
+# Another machine reaches the daemon by its key, directly or through a relay
+# (ADR-0023). `getrandom` makes the one-time pairing codes.
+iroh = "1.7"
+getrandom = "0.3"
+
+# The browser (ADR-0022): a client looks at a tab over a WebSocket, which `iroh`
+# brings along already, and the archive Chromium is downloaded in.
+tokio-websockets = { version = "0.13", default-features = false, features = ["server", "sha1_smol"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+zip = { version = "4", default-features = false, features = ["deflate"] }
+
+# Jira Cloud, whose token is kept in the system's keychain (ADR-0001). The Secret
+# Service is spoken to in Rust, without libdbus.
+ureq = "3"
+keyring = { version = "3.6", features = ["apple-native", "async-secret-service", "tokio", "crypto-rust"] }
+
+# What a vault is sealed with (ADR-0032).
+blake3 = "1"
+chacha20poly1305 = "0.10"
+crypto_box = { version = "0.9", features = ["seal"] }
+data-encoding = "2"
+flate2 = "1"
+
+# What a phone is told is sealed and signed with (#722). `iroh` and TLS use it already.
+ring = "0.17"
+
+# Signals and process-session lookup for `pty.rs`. Killing what a session
+# started means naming a process group and enumerating a session's members,
+# and neither has a std equivalent — `Child::kill` reaches one pid.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "fastrand"] }
+# `start_paused`, so a test of a ten-second timeout does not take ten seconds.
+tokio = { version = "1", features = ["test-util"] }

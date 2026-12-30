@@ -1,0 +1,84 @@
+/* What the new interface is made of (ADR-0021).
+ *
+ * Glass is `--tint` over what is behind it, blurred, with one lit edge. It is for
+ * what floats: the sidebar, a session's bar, a notice. What is read stands on
+ * `--surface`, which hides nearly everything behind it, and nothing made of glass
+ * stands on glass. `scripts/contrast-next.mjs` measures the text colours on each of
+ * these, over every colour the ground behind them can have. */
+
+@font-face { font-family: Geist; font-weight: 100 900; src: url("./fonts/Geist-Variable.ttf"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; src: url("./fonts/GeistMono-Variable.ttf"); }
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #131416;
+  --glow-a: rgba(74, 104, 158, 0.45);
+  --glow-b: rgba(126, 92, 74, 0.26);
+  --glow-c: rgba(60, 110, 112, 0.22);
+  --surface: rgba(23, 24, 27, 0.9);
+  --raised: #212327;
+  --solid: #1d1f23;
+  --tint: rgba(44, 47, 54, 0.5);
+  --lit: rgba(255, 255, 255, 0.22);
+  --line: rgba(255, 255, 255, 0.085);
+  --line-2: rgba(255, 255, 255, 0.15);
+  --hover: rgba(255, 255, 255, 0.06);
+  --on: rgba(255, 255, 255, 0.11);
+  --fg: #f1f2f4;
+  --mid: #b9bdc4;
+  --dim: #a6abb3;
+  --accent: #7fabff;
+  --accent-fill: #2f69dd;
+  --on-accent: #ffffff;
+  --work: #7fabff;
+  --wait: #f0b04a;
+  --err: #f8938a;
+  --done: #6fcb9b;
+  --idle: #a6abb3;
+  --code-word: #c4a6ff;
+  --code-text: #94d3a2;
+  --code-number: #f3b779;
+  --code-type: #74cfdc;
+  --code-name: #8ab6ff;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #e9ebef;
+  --glow-a: rgba(142, 176, 236, 0.62);
+  --glow-b: rgba(244, 206, 176, 0.5);
+  --glow-c: rgba(160, 212, 208, 0.42);
+  --surface: rgba(255, 255, 255, 0.9);
+  --raised: #ffffff;
+  --solid: #f6f7f9;
+  --tint: rgba(252, 253, 255, 0.56);
+  --lit: rgba(255, 255, 255, 0.95);
+  --line: rgba(18, 22, 30, 0.1);
+  --line-2: rgba(18, 22, 30, 0.18);
+  --hover: rgba(18, 22, 30, 0.05);
+  --on: rgba(255, 255, 255, 0.78);
+  --fg: #17191d;
+  --mid: #434851;
+  --dim: #525862;
+  --accent: #16469f;
+  --accent-fill: #2a66e2;
+  --on-accent: #ffffff;
+  --work: #16469f;
+  --wait: #7c4c00;
+  --err: #a82d22;
+  --done: #14663b;
+  --idle: #525862;
+  --code-word: #6b3fb5;
+  --code-text: #17663b;
+  --code-number: #8b4506;
+  --code-type: #0b6070;
+  --code-name: #1f4fa8;
+  --shadow: 0 12px 32px rgba(24, 34, 56, 0.14), 0 1px 3px rgba(24, 34, 56, 0.1);
+}
+
+/* More contrast: the quiet greys go, and every edge is drawn. */
+@media (prefers-contrast: more) {
+  :root { --mid: var(--fg); --dim: var(--fg); --idle: var(--fg); --line: currentColor; --line-2: currentColor; }
+}

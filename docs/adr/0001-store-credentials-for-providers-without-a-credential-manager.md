@@ -9,7 +9,7 @@ deciders:
 
 ## Context
 
-`src-tauri/src/gh.rs` opens with a design invariant: the app never stores a token
+`crates/cowork-core/src/gh.rs` opens with a design invariant: the app never stores a token
 and never changes global `gh` state. A workspace's settings hold an account
 *name*; the token is read out of `gh`'s keyring when a session starts and lives
 only in the child process's memory. The README states the same thing to users.

@@ -7,6 +7,8 @@ deciders:
 
 # ADR-0011 — The limits are one line at the foot of the panel, opened on demand
 
+> Superseded by ADR-0021: the panel is gone, and limits have a page.
+
 > **Amended three times at the foot of this record.** #461 moved the glance out
 > of the panel's foot and into the TOP BAR. #498 then changed its shape: the bar
 > carries one WORD, and behind it is a row of DIALS — each AI's own logo with a

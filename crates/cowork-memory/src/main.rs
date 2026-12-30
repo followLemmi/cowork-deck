@@ -73,6 +73,18 @@ enum Cmd {
     /// the whole deck is what makes a search 20 ms instead of two seconds
     /// (#389).
     Serve,
+    /// Write down what is said in the recording on stdin: 16-bit samples, 16 000 in a second,
+    /// one channel. `--root` is where the speech model is, and no corpus is touched.
+    ///
+    /// It is here, and not a program of its own, because ONNX Runtime is most of either.
+    Hear {
+        /// Download the model instead, and say how much of it there is as it comes.
+        #[arg(long)]
+        download: bool,
+        /// Only say whether the model is there.
+        #[arg(long)]
+        status: bool,
+    },
     /// Download or inspect the embedding model.
     Model {
         #[arg(long)]
@@ -279,6 +291,31 @@ fn main() -> Result<()> {
             let stdout = std::io::stdout();
             let mut output = stdout.lock();
             cowork_memory::serve::serve(&served, &lazy, &mut input, &mut output)?;
+        }
+        Cmd::Hear { download, status } => {
+            use cowork_memory::{hear, model};
+            let dir = &cli.root;
+            let all = hear::files();
+            if download {
+                let total: u64 = all.iter().map(|f| f.expected).sum();
+                let mut before = 0u64;
+                let mut said = 0u64;
+                for f in &all {
+                    model::download_one(dir, f, &model::HttpFetcher::new(), &mut |got, _| {
+                        if before + got >= said + 1_000_000 || before + got == total {
+                            said = before + got;
+                            println!("{}", serde_json::json!({ "got": said, "total": total }));
+                        }
+                    })?;
+                    before += f.expected;
+                }
+            } else if status {
+                let is = model::status_of(dir, &all);
+                println!("{}", serde_json::json!({ "state": is.state, "have": is.have, "total": is.total }));
+            } else {
+                let text = hear::hear(dir, &mut std::io::stdin())?;
+                println!("{}", serde_json::json!({ "text": text }));
+            }
         }
         Cmd::Model { download, status } => {
             let dir = model_dir(&cli.root);

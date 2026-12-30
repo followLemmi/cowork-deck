@@ -1,6 +1,13 @@
+# The app, and the root of a workspace of three: it, the core it is a window over, and
+# a phone's side of a connection to that core.
+# `crates/cowork-memory` stays out, with its own lock and target directory
+# (ADR-0003).
+[workspace]
+members = ["../crates/cowork-core", "../crates/cowork-phone"]
+
 [package]
 name = "cowork-deck"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "MIT"
 default-run = "cowork-deck"
@@ -9,50 +16,42 @@ default-run = "cowork-deck"
 name = "cowork-deck"
 path = "src/main.rs"
 
-[[bin]]
-name = "cowork_report"
-path = "src/bin/cowork_report.rs"
-
-[[bin]]
-name = "cowork_task"
-path = "src/bin/cowork_task.rs"
-
-[lib]
-name = "cowork_deck"
-path = "src/lib.rs"
-
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# `tray-icon` puts the status-area icon up; `image-png` is what decodes the
-# template image behind it (`Image::from_bytes`). Both are off by default.
-#
-# `macos-private-api` is back, and this time with a caller: the tray panel is a
-# transparent window. It moves as a pair with `macOSPrivateApi` in
-# `tauri.conf.json` — the build fails on a config asking for an API the crate
-# was not compiled with. Whatever removes the last transparent window turns
-# both off in the same commit.
-tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+cowork-core = { path = "../crates/cowork-core" }
+tauri = "2"
 tauri-plugin-notification = "2"
-portable-pty = "0.9"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "macros", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-plugin-dialog = "2.7.2"
 tauri-plugin-window-state = "2"
-chrono = "0.4"
-ulid = "3"
-notify = "8"
-tauri-plugin-updater = "2.10.1"
-tauri-plugin-process = "2.3.1"
+base64 = "0.22"
 tauri-plugin-opener = "2.5.4"
+tauri-plugin-updater = "2.10.1"
 
-# Signals and process-session lookup for `pty.rs`. Killing what a session
-# started means naming a process group and enumerating a session's members,
-# and neither has a std equivalent — `Child::kill` reaches one pid.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
+# The notification plugin shows through this too, and does not say when one is
+# clicked. On macOS a click brings the app to the front by itself.
+[target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Dependencies are built without debug information in a debug build; the
+# workspace's own crates keep theirs, so a backtrace still names our lines. iroh
+# (ADR-0023) tripled the daemon's debug binary to 358 MB, and the daemon's tests
+# copy it into every config directory they start one in, which filled the CI
+# runner's disk (#637).
+[profile.dev.package."*"]
+debug = false
+
+# What a phone downloads.
+[profile.phone]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
