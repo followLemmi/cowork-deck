@@ -338,6 +338,11 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .twist { width: 24px; padding-top: 10px; }
 .phone .both-lines .name { font-size: 16px; }
 .phone .past > button { min-height: 44px; }
+.phone .agents-page header .choice { order: 3; flex: 1 0 100%; }
+.phone .agents-map { margin: 0 -16px; padding: 0 2px; }
+.phone .card { border-radius: 16px; }
+.phone .card .name { font-size: 15px; }
+.phone .card .says { font-size: 13px; }
 .phone .agents-page > aside { position: absolute; z-index: 7; left: 10px; right: 10px; bottom: var(--safe-end); max-height: 78%; padding: 18px; border: 0; border-radius: 28px; background: var(--raised); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .28), inset 0 0 0 .75px var(--line-2); animation: rise 380ms var(--spring); }
 .agents-page .shut { position: absolute; z-index: 1; top: 10px; right: 8px; color: var(--accent); font-weight: 600; }
 .phone .chosen { font-size: 15px; }
