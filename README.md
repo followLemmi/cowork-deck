@@ -95,7 +95,8 @@ friend can paste the same line and share your servers, not your data. Neither se
 ## What leaves your machine
 
 What an agent sends to its own provider, what you ask of Jira and GitHub, and what passes between your
-own machines, encrypted between them. The deck has no account and no telemetry. Tokens are kept in the
+own machines, encrypted between them. The app asks GitHub now and then whether there is a newer
+release, and installs it when you say so. The deck has no account and no telemetry. Tokens are kept in the
 system's keychain or by `gh`. The encryption has had no outside review; [SECURITY.md](SECURITY.md) says what
 to know and how to report a problem.
 

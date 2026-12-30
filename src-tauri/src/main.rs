@@ -25,6 +25,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 use base64::{prelude::BASE64_STANDARD, Engine};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The connection to each machine, by its id or `""` for this one, as the page
 /// attached last. A page that was reloaded attaches again, and the connection it
@@ -266,6 +267,29 @@ fn deck_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), String> {
     window.set_badge_count((count > 0).then_some(i64::from(count))).map_err(|e| e.to_string())
 }
 
+/// The version of a newer release, if there is one. None also for a copy that no
+/// installer put here, which has nothing an update could replace.
+#[tauri::command]
+async fn deck_update(app: AppHandle) -> Result<Option<String>, String> {
+    if cfg!(debug_assertions) || tauri::utils::platform::bundle_type().is_none() {
+        return Ok(None);
+    }
+    Ok(newer(&app).await?.map(|update| update.version))
+}
+
+async fn newer(app: &AppHandle) -> Result<Option<Update>, String> {
+    app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())
+}
+
+/// Put the newer release in the place of this one and start it. It is taken only with
+/// the signature of `tauri.conf.json`. The daemon and its sessions go on meanwhile.
+#[tauri::command]
+async fn deck_install(app: AppHandle) -> Result<(), String> {
+    let update = newer(&app).await?.ok_or("There is no newer release any more.")?;
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart()
+}
+
 /// Run the window until it is closed. The sessions go on without it.
 fn main() {
     cowork_core::moved::take_over();
@@ -288,8 +312,9 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Deck::default())
-        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward, deck_notify, deck_editors, deck_edit, deck_zoom, deck_badge])
+        .invoke_handler(tauri::generate_handler![deck_attach, deck_call, deck_forward, deck_unforward, deck_notify, deck_editors, deck_edit, deck_zoom, deck_badge, deck_update, deck_install])
         .run(context)
         .expect("error while running cowork-deck");
 }

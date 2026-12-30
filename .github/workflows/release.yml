@@ -55,8 +55,8 @@ jobs:
               '**Linux** — download the `.AppImage`, `chmod +x` it and run, or',
               'install the `.deb`.',
               '',
-              'The app checks this page for updates on launch and installs them',
-              'in place; the `xattr` step is first-install only.',
+              'The app looks here for a newer release now and then and offers to',
+              'install it; the `xattr` step is first-install only.',
             ].join('\n');
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,

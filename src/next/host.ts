@@ -92,6 +92,10 @@ export interface Host {
   pause?: number;
   /** The address of the empty frame a page an agent made is shown in: `phone/public/mockup.html`. */
   mockup?: string;
+  /** Newer releases of the app, on the machine the window is on. `check` is null when there
+   *  is none, or when this copy was not installed from one. `install` starts the app anew,
+   *  and rejects with a message. The same object for as long as the host is. */
+  update?: { check(): Promise<string | null>; install(): Promise<void> };
   /** Set where this is a phone. */
   phone?: PhoneSide;
 }
