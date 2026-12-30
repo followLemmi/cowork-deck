@@ -4,6 +4,7 @@ import { App, type Place } from "./App";
 import { Deck } from "./deck";
 import { deskEar, Dictation, DictationIn } from "./dictation";
 import { everywhere } from "./everywhere";
+import { Hearth } from "./hearth";
 import type { Host } from "./host";
 import { Machines, wayTo } from "./Machines";
 import { sessionsOf, wanting } from "./model";
@@ -47,8 +48,8 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     if (tells) teller.host.call<{ level: Level }>("read_notices").then((n) => setLevel(n.level), () => setLevel(null));
   }, [tells, teller]);
 
-  const chosen = useRef(false);
-  const begin = useCallback((machine: string | null) => { chosen.current = true; setHome(machine); }, []);
+  const [hearth] = useState(() => phone && new Hearth((m) => m ?? phone.machines()[0]?.id, setHome));
+  const begin = useCallback((machine: string | null, keep = false) => { if (hearth) hearth.choose(machine, keep); else setHome(machine); }, [hearth]);
   const visit = useCallback((machine: string | null, place: Place) => want({ place, machine }), []);
   const { hosts } = useSyncExternalStore(machines.watch, machines.read);
   useEffect(() => {
@@ -108,17 +109,7 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
     };
   }, [phone, decks]);
   useEffect(() => phone?.wanted((machine, session) => visit(machine === phone.machines()[0]?.id ? null : machine, { at: "session", id: session })), [phone, visit]);
-  // It begins with one that is on, when the first is not.
-  useEffect(() => {
-    if (!phone) return;
-    const instead = () => {
-      const other = [...decks].find(([, d]) => d.read().known);
-      if (!chosen.current && !local.read().known && other) begin(other[0]);
-    };
-    const timer = setTimeout(instead, 2500);
-    const stops = [...decks.values()].map((d) => d.watch(() => { if (local.read().link.at === "failed") instead(); }));
-    return () => { clearTimeout(timer); for (const stop of stops) stop(); };
-  }, [phone, decks, local, begin]);
+  useEffect(() => hearth?.follow(decks), [hearth, decks]);
 
   // What the timers below read when they run out.
   const now = useRef<{ level: Level; on: string | null; session: string | null }>({ level: "all", on: null, session: null });

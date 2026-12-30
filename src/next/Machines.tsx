@@ -134,10 +134,10 @@ export class Machines {
 /** Which machine the window shows, and how to show another. */
 export interface Looking {
   machines: Machines;
-  /** The one in the place of "this machine": `null`, but on a phone that began with another. */
+  /** The one in the place of "this machine": `null`, but on a phone it may be another. */
   home: string | null;
-  /** Put another in that place. */
-  begin: (machine: string | null) => void;
+  /** Put another in that place, and `keep` it there from now on. */
+  begin: (machine: string | null, keep?: boolean) => void;
   /** What goes on on all of them. */
   all: Everywhere;
 }
