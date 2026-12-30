@@ -633,7 +633,7 @@ impl Conversations {
     /// for the runtime.
     pub fn models(&self) -> Vec<models::Model> {
         let runtime = self.shared.runtimes.iter().find(|r| crate::work::roles::choosable(r.id(), None));
-        runtime.map(|r| self.shared.models.get(r.clone())).unwrap_or_default()
+        runtime.cloned().map(|r| self.shared.models.get(r.stamp(), move || r.models())).unwrap_or_default()
     }
 
     /// What can be written after a slash in a session, or in one that is to begin in a

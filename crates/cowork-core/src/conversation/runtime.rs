@@ -201,6 +201,10 @@ pub trait Runtime: Send + Sync {
     fn models(&self) -> Option<Vec<super::models::Model>> {
         None
     }
+    /// Which program it is now, so that an update of it is noticed.
+    fn stamp(&self) -> Option<String> {
+        None
+    }
     /// Whether it failed because it no longer has the conversation it was to resume.
     fn forgotten(&self, complaint: &str) -> bool;
 }

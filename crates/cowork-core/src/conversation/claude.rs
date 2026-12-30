@@ -257,6 +257,10 @@ impl Runtime for ClaudeCode {
         found
     }
 
+    fn stamp(&self) -> Option<String> {
+        super::models::stamp(&self.locate()?.0)
+    }
+
     fn forgotten(&self, complaint: &str) -> bool {
         forgotten(complaint)
     }
