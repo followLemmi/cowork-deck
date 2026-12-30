@@ -41,6 +41,7 @@ import { titleOf } from "./memory";
 import { PullsPage } from "./PullsPage";
 import { Sidebar } from "./Sidebar";
 import { TabStrip } from "./TabStrip";
+import { UpdateNotice, Updates, useUpdate } from "./update";
 import { Aside, Away, useTabs, type Tab } from "./tabs";
 
 /** The time, to the minute. */
@@ -130,6 +131,7 @@ export function App({ deck, looking, wanted, seen }: {
   const narrow = useNarrow();
   useNoStrayDrops();
   useAppearance(deck.host);
+  const update = useUpdate(deck.host);
   const { link, known } = state;
   const sessions = useMemo(() => (known ? sessionsOf(known) : []), [known]);
   const talks = useMemo(() => (known ? talksOf(known) : []), [known]);
@@ -363,7 +365,8 @@ export function App({ deck, looking, wanted, seen }: {
           <p className="notice glass" role="status">{gathered.done.said}<Button look="edged" onClick={gathered.done.undo}>Undo</Button></p>
         ) : gathered.problem && here.at !== "list" ? (
           <p className="notice glass" role="alert"><Mark status="failed" label={false} />{gathered.problem}<Button look="edged" onClick={lists.calm}>Close</Button></p>
-        ) : <Notice state={state} retry={() => void deck.refresh()} />;
+        ) : update.version && here.at !== "session" && !update.put && state.link.at === "open" && !state.problem ? <UpdateNotice />
+        : <Notice state={state} retry={() => void deck.refresh()} />;
   const ways = (): [string, Way[]][] => {
     const way = (to: Place, name?: string): Way => { const of = signOf({ id: 0, place: to }); return { sign: of.sign, name: name ?? of.name, go: () => go(to) }; };
     return [
@@ -378,6 +381,7 @@ export function App({ deck, looking, wanted, seen }: {
     <Aside value={aside}>
     <Elsewhere value={elsewhere}>
     <OpenLink value={pages.open}>
+    <Updates value={update}>
     <FilesOf value={deck.host}>
     <Others value={others}>
     {narrow ? (
@@ -405,6 +409,7 @@ export function App({ deck, looking, wanted, seen }: {
     {finding && <Finder from={findable} close={() => find(false)} />}
     </Others>
     </FilesOf>
+    </Updates>
     </OpenLink>
     </Elsewhere>
     </Aside>

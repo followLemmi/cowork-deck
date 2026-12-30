@@ -81,6 +81,7 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .blank .said { max-width: 72ch; margin: 8px 0 12px; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 
 .notice { position: absolute; z-index: 2; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: calc(100% - 32px); width: max-content; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 12px; }
+.notice.glass, .notice.glass::before { background: var(--raised); }
 
 /* --- controls --- */
 

@@ -128,7 +128,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
         losing = false;
         setTimeout(() => heard({ kind: "closed" }), 1500);
       }
-      return { version: "0.6.0", outdated: ask.has("old") };
+      return { version: "0.7.0", outdated: ask.has("old") };
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
       if (params.account === HUB && method === "read_jira_code") return "relay" as T;
@@ -142,6 +142,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return port;
     },
     async unforward() {},
+    update: ask.has("update") ? { check: async () => "0.8.0", install: () => new Promise((_, no) => setTimeout(() => no("There is no room on the disk."), 2000)) } : undefined,
     mockup: "/phone/public/mockup.html",
     async editors() {
       return [{ id: "code", name: "VS Code" }, { id: "zed", name: "Zed" }];
@@ -306,7 +307,7 @@ function otherMachine(lets: boolean, bySsh: boolean): Host {
       if (!lets) throw { kind: "notPaired", message: "this device is not paired with the machine" } satisfies NotAttached;
       setTimeout(() => heard({ kind: "route", way: bySsh ? "ssh" : "relayed" }), 0);
       if (!bySsh) setTimeout(() => heard({ kind: "route", way: "direct" }), 2000);
-      return { version: "0.6.0", outdated: false };
+      return { version: "0.7.0", outdated: false };
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
       if (method in chats) return structuredClone(await chats[method](params)) as T;

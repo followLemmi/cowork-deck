@@ -6,6 +6,7 @@ import type { Core, Heard, Host } from "./host";
 /** To the daemon of `machine`, by its id, or of this machine. */
 export function tauriHost(machine: string | null): Host {
   return {
+    update: machine ? undefined : { check: () => invoke("deck_update"), install: () => invoke("deck_install") },
     mockup: "mockup://localhost/",
     attach(heard) {
       const channel = new Channel<Heard>();
