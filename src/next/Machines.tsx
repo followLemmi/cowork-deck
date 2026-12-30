@@ -182,8 +182,7 @@ const seen = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest"
 /** The ticket as a picture for a phone's camera. What follows `#` is not sent to
  *  whoever serves the page. */
 function ForPhone({ invitation, copy, copied }: { invitation: Invitation; copy: (text: string) => void; copied: boolean }) {
-  // `<id>:<code>:<token>@<relay>`, and only the first two where there is no relay.
-  if (!invitation.ticket.includes("@")) return <p className="invitation" role="status">A phone reaches this machine only through a relay, and there is none set here.</p>;
+  // `<id>:<code>:<token>@<relay>`, and only the first two on the public relays.
   const link = `${PHONE}#${invitation.ticket}`;
   const rows = qr(link);
   return (

@@ -19,6 +19,10 @@ Both are of the window that went with #569, kept because ADRs argue from them by
 
 Installing `cowork-deckd`, keeping it running under systemd or launchd, and updating it.
 
+## A relay and a sync server of one's own — [`own-servers.md`](own-servers.md)
+
+What they are for, how to put them on Cloudflare in one command, and how to share them.
+
 ## Agent contracts — [`agents/`](agents/)
 
 How the skills consume this repo: [`issue-tracker.md`](agents/issue-tracker.md) (issues live in

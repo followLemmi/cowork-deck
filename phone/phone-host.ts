@@ -16,8 +16,8 @@ export interface Phones {
 export function parse(text: string): { id: string; code: string; relay: string; token: string } {
   const [, id, code, token, relay] = /^(?:https?:\/\/\S*#)?([0-9a-z]{40,}):([^:\s]+)(?::([^@\s]*)@(\S+))?$/i.exec(decodeURIComponent(text.trim())) ?? [];
   if (!id) throw new Error("This is not a code for pairing. On the computer, open Machines and press “Pair a phone”.");
-  if (!relay) throw new Error("There is no relay in this code, and a phone has no other way to the machine.");
-  return { id, code, token, relay };
+  // A machine that names no relay is on the public ones.
+  return relay ? { id, code, token, relay } : { id, code, token: "", relay: "public" };
 }
 
 declare const BUILD: string;

@@ -1,8 +1,10 @@
-# SWITCHED OFF FOR NOW. Every job below carries `if: false`, so a green tick on a
-# pull request says nothing: a skipped job satisfies a required check. Until the
-# runner in `docs/ci-runner.md` is registered, whoever merges runs these same
-# commands on their own machine first and says so in the pull request. To switch
-# it back on, delete the `if: false` of `frontend` and of `rust`.
+# THE JOBS RUN ONLY WHILE THE REPOSITORY IS PUBLIC. GitHub's machines cost nothing
+# then, macOS included. In a private repository every job is skipped, and a skipped
+# job satisfies a required check: whoever merges runs these same commands on their
+# own machine first and says so in the pull request.
+#
+# Never a self-hosted runner here: anyone may open a pull request, and what a pull
+# request says is run.
 #
 # Runs the tests on every pull request, and on what lands in dev and main.
 #
@@ -38,11 +40,6 @@
 # Clippy used to be on that list, with 21 warnings standing. It is a gate now
 # (see the step in the `rust` job): the warnings are gone, so `-D warnings` fails
 # only on something new.
-#
-# The jobs are written for our own runner, not on GitHub's machines: a virtual machine
-# with Ubuntu 24.04, described in `docs/ci-runner.md`. Its disk outlives a run,
-# so nothing here goes through GitHub's cache: `~/.npm` and `~/.cargo` are
-# simply still there, and so are the build directories (see the `rust` job).
 name: ci
 
 on:
@@ -60,14 +57,15 @@ permissions:
 
 jobs:
   frontend:
-    if: false
-    runs-on: cowork-deck
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+          cache: npm
 
       - run: npm ci
 
@@ -101,65 +99,45 @@ jobs:
       - name: Tauri versions
         run: npm run tauri:versions
 
-  # Switched off, and kept by name. `rust (macos)` is a required check on `dev`
-  # and `main`, and a skipped job satisfies one; deleting the job would leave
-  # every merge waiting for a tick that never arrives.
-  #
-  # What that costs: nothing tests macOS now, and the terminal bugs this project
-  # has shipped were platform-shaped. The Darwin tty caps a pty read at 1024
-  # bytes where Linux fills a 4096-byte buffer, which is the difference between
-  # a rare glitch and one corrupted line in five. A green run therefore says
-  # nothing about macOS: try it by hand before a release. To bring the job back,
-  # give it a Mac and the steps of `rust` below, less the two for Linux only.
-  rust-macos:
-    name: rust (macos)
-    if: false
-    runs-on: macos-latest
-    steps:
-      - run: exit 1
-
-  rust:
-    if: false
-    runs-on: cowork-deck
+  # Two jobs and not a matrix: a matrix that is skipped is never named, and `dev`
+  # and `main` require these checks by name.
+  rust-linux:
+    if: ${{ !github.event.repository.private }}
+    # Both platforms, and not for symmetry: the terminal bugs this project has
+    # shipped were platform-shaped. The Darwin tty caps a pty read at 1024 bytes
+    # where Linux fills a 4096-byte buffer, which is the difference between a
+    # rare glitch and one corrupted line in five — a suite that ran on Linux
+    # alone would have called that fixed while macOS was still broken.
+    runs-on: ubuntu-22.04
     env:
       # Full debug info fills the runner's disk, and a full disk fails a job whose every
       # step has passed. This still names the line in a backtrace.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     # Named by OS family rather than by runner label, and that is load-bearing:
-    # a required status check is matched by name, so a name that follows the
-    # label would stop being the required one the day the runner changes, and
-    # every merge would block on a tick that never arrives.
+    # a required status check is matched by name, so `rust (ubuntu-22.04)` would
+    # silently stop being required the day this matrix moves to 24.04 — the check
+    # a branch ruleset waits for would be one that no longer runs, and every
+    # merge would block on a tick that never arrives.
     name: rust (linux)
-    steps:
+    steps: &rust
       - uses: actions/checkout@v7
 
       # The crate depends on tauri, so even `cargo test` needs the webkit
       # headers. Same list as the release workflow's, minus the bundling-only
-      # packages, plus the compiler that GitHub's image has and a plain Ubuntu
-      # does not. They stay installed, so only the first run pays for them. The
-      # wait is for a runner of another repository on the same machine.
+      # packages.
       - name: Install Linux dependencies
+        if: runner.os == 'Linux'
         run: |
-          packages="build-essential curl pkg-config libssl-dev libwebkit2gtk-4.1-dev
-            libgtk-3-dev librsvg2-dev"
-          if ! dpkg -s $packages >/dev/null 2>&1; then
-            sudo apt-get -o DPkg::Lock::Timeout=300 update
-            sudo apt-get -o DPkg::Lock::Timeout=300 install -y $packages
-          fi
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # Outside the checkout, because `actions/checkout` removes everything git
-      # ignores and would take the build with it. Cargo never deletes an old
-      # artifact, so past 30 GB the directory starts again from nothing.
-      - name: Keep the build between runs
-        run: |
-          target="$HOME/.cache/cowork-deck/target"
-          mkdir -p "$target"
-          if [ "$(du -sm "$target" | cut -f1)" -gt 30000 ]; then
-            rm -rf "$target"
-          fi
-          echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            crates/cowork-memory
 
       # `scripts/stage-sidecar.sh` reads the sidecar list out of
       # tauri.conf.json with node.
@@ -199,7 +177,12 @@ jobs:
       # target set reports as dead and this reports correctly. `-D warnings`
       # rather than a report nobody reads, because the crate is at zero; the one
       # configured lint is in `src-tauri/clippy.toml`, with the reason.
+      #
+      # Linux only. Clippy's findings are not platform-shaped the way the pty
+      # tests are, and running it on both would double the slowest half of this
+      # job for the same answer.
       - name: Clippy
+        if: runner.os == 'Linux'
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
       # `cowork-memory` is a separate crate with its own target directory,
@@ -210,7 +193,15 @@ jobs:
       #
       # No model and no network at test time: the suite uses a deterministic
       # fake embedder, and the tests needing the real 470 MB model are
-      # `#[ignore]`d. Building it does fetch ONNX Runtime, once: it
-      # stays in the home directory.
+      # `#[ignore]`d. Building it does fetch ONNX Runtime, which is what the
+      # second cache entry above is for.
       - name: Memory sidecar tests
-        run: CARGO_TARGET_DIR="$CARGO_TARGET_DIR/memory" cargo test --manifest-path crates/cowork-memory/Cargo.toml
+        run: cargo test --manifest-path crates/cowork-memory/Cargo.toml
+
+  rust-macos:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    name: rust (macos)
+    steps: *rust

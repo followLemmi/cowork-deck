@@ -105,10 +105,10 @@ it("lets a machine in by a code, with what that allows said, and unpairs at the 
   expect(reaching()).toEqual([]);
 });
 
-it("shows a phone a picture, or says that it needs a relay", async () => {
+it("shows a phone a picture, with a relay of one's own and without", async () => {
   await click("Machines");
   await click("Pair a phone");
-  expect(page.querySelector(".invitation")!.textContent).toContain("only through a relay");
+  expect(page.querySelector('.invitation svg[role="img"]')).not.toBeNull();
   act(() => root.unmount());
   root = createRoot(page);
   act(() => root.render(<Root hostFor={(machine) => fakeHost(new URLSearchParams("relay"), machine)} />));

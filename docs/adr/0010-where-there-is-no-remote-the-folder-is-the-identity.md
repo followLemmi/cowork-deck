@@ -22,8 +22,8 @@ see, for two different reasons (#359).
 that reported the bug:
 
 ```
-/home/…/workspace/jvl/platform-datacenter
-github  git@github.com:JVL-Core/platform-datacenter.git (fetch)
+/home/…/workspace/acme/storefront
+github  git@github.com:acme/storefront.git (fetch)
 ```
 
 The remote is called `github`. The lookup failed, `identity::resolve` cached
