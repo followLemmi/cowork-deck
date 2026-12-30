@@ -10,8 +10,9 @@ export interface Model { id: string; name: string }
 /** Until the machine has said which versions these are, and where it is too old to. */
 const NAMES: Model[] = [["opus", "Opus"], ["fable", "Fable"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]].map(([id, name]) => ({ id, name }));
 const AS_SET = "As Claude Code is set";
-/** How long an answer is good for: a new version comes with an update of Claude Code. */
-const FRESH = 10 * 60_000;
+/** How long an answer is good for. The machine knows when its Claude Code was updated, so
+ *  this only keeps the lists of one page from each asking. */
+const FRESH = 10_000;
 
 /** What each machine has said, for every list that is shown of it. */
 class Known {
