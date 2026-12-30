@@ -166,7 +166,7 @@ struct Stored {
 impl Core {
     fn vault_server(&self) -> Result<Http, String> {
         let dir = self.store().dir.clone();
-        http::chosen(&dir)?.map(Http::new).ok_or_else(|| "This build of cowork-deck was given no sync server.".into())
+        http::chosen(&dir)?.map(Http::new).ok_or_else(|| "Sync needs a server. Add yours in Settings, under “Your own servers”.".into())
     }
 
     fn vault_member(&self) -> Result<Member, Refusal> {

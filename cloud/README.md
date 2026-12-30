@@ -36,8 +36,9 @@ openssl rand -hex 32 > .token && npx wrangler secret put CLOUD_TOKEN < .token
 Without `CLOUD_TOKEN` it refuses everyone. `.token` is ignored by git, as is `.url`,
 a convenient place for the address `wrangler deploy` printed.
 
-The app is given both when it is built, as `COWORK_SYNC_URL` and
-`COWORK_SYNC_TOKEN`. The token only keeps strangers from using the server; it opens
+The app takes both in Settings, under "Your own servers", as the line `npm run servers`
+prints ([docs/own-servers.md](../docs/own-servers.md)). A build of your own can have them
+inside, from `COWORK_SYNC_URL` and `COWORK_SYNC_TOKEN`. The token only keeps strangers from using the server; it opens
 no vault. A machine can use another server: `sync-server.json` in its config
 directory, `{"url": "https://…", "token": "…"}`.
 

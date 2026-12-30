@@ -45,6 +45,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                                the relay this machine goes through where it cannot
                                reach another directly; `set` reads the relay's
                                token from standard input
+  servers [set | default]      your own relay and sync server; `set` reads the line
+                               of `npm run servers` from standard input
 
   --dir <path>   the config directory, when it is not the app's own
   --version      the release this is
@@ -57,6 +59,8 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         Devices,
         Unpair(String),
         Relay(Option<RelaySetting>),
+        /// Set them, or take them back, or say what they are.
+        Servers(Option<bool>),
         SetUp(String),
         Remove(String),
         Forward(String, String),
@@ -115,6 +119,12 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                     Some("public") => Some(RelaySetting::Public),
                     Some("default") => Some(RelaySetting::Default),
                     Some(other) => return Err(format!("`relay {other}` is not something this knows\n\n{USAGE}")),
+                }),
+                "servers" => Command::Servers(match args.next().as_deref() {
+                    None => None,
+                    Some("set") => Some(true),
+                    Some("default") => Some(false),
+                    Some(other) => return Err(format!("`servers {other}` is not something this knows\n\n{USAGE}")),
                 }),
                 other => return Err(format!("`{other}` is not something this knows\n\n{USAGE}")),
             };
@@ -281,6 +291,7 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
                 Ok(())
             }
             Command::Relay(setting) => relay(dir, setting),
+            Command::Servers(set) => servers(dir, set),
             Command::LetIn(id, name) => {
                 let said = call(here(dir).await?.0, "let_device_in", serde_json::json!({ "id": id, "name": name })).await?;
                 println!("{said}");
@@ -382,6 +393,25 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         relay::choose(dir, &choice).map_err(failed)?;
         println!("Done. It is used from the next start of cowork-deckd and the app.");
         println!("A machine paired with this one before knows the old relay: pair it again, with a new code.");
+        Ok(())
+    }
+
+    /// The same for both servers at once.
+    fn servers(dir: &Path, set: Option<bool>) -> Result<(), String> {
+        use cowork_core::servers;
+        let Some(set) = set else {
+            println!("{}", serde_json::to_string_pretty(&servers::shown(dir)?).map_err(|e| e.to_string())?);
+            return Ok(());
+        };
+        let mut line = String::new();
+        if set {
+            std::io::stdin().read_line(&mut line).map_err(|e| format!("could not read the line ({e})"))?;
+        }
+        if servers::save(dir, set.then_some(line.as_str()))? {
+            println!("Done. The relay is used from the next start of cowork-deckd. Pair your phone again after it.");
+        } else {
+            println!("Done.");
+        }
         Ok(())
     }
 

@@ -51,7 +51,7 @@ export function SyncPage({ deck, workspaces, near }: {
         <Projects {...at} workspaces={workspaces} />
         <Rest {...at} show={show} />
       </> : state.server ? <Begin {...at} show={show} />
-        : <p className="dim">This build of cowork-deck was given no sync server.</p>}
+        : <p className="dim">Sync needs a server. Add yours in Settings, under “Your own servers”.</p>}
     </div>
   );
 }

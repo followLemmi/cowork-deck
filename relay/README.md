@@ -1,9 +1,10 @@
-# Our relay
+# The relay
 
 Where two machines cannot reach each other directly, iroh passes their traffic
-through a relay, which forwards what it cannot read (ADR-0023). This is ours: iroh's
+through a relay, which forwards what it cannot read (ADR-0023). This is one of your own: iroh's
 relay protocol on one Cloudflare Durable Object, so iroh uses it unchanged and no
-server needs looking after. The app goes through it by default (#575).
+server needs looking after. A release is built with none and goes through iroh's public relays;
+[docs/own-servers.md](../docs/own-servers.md) is how to have this one, in one command.
 
 A device needs the relay's token **and** must prove that it holds its key. The relay
 sees which keys talk, when and how much, never what is said. It logs nothing; it
@@ -21,10 +22,9 @@ openssl rand -hex 32 > .token && npx wrangler secret put RELAY_TOKEN < .token
 Without `RELAY_TOKEN` it refuses everyone. `.token` is ignored by git, as is `.url`,
 a convenient place for the address `wrangler deploy` printed.
 
-The app is given both when it is built, as `COWORK_RELAY_URL` and
-`COWORK_RELAY_TOKEN`: the release workflow reads them from the repository's secrets
-of those names, so neither is in the source. A build without them goes through
-iroh's public relays. On one machine, `cowork-deckd relay set <url>` sets another
+The app takes both in Settings, under "Your own servers", as the line `npm run servers`
+prints. A build of your own can have them inside, from `COWORK_RELAY_URL` and
+`COWORK_RELAY_TOKEN`. On one machine, `cowork-deckd relay set <url>` sets another
 relay and reads its token from standard input; `relay public` and `relay default`
 go back. A host's pairing ticket carries its relay, so a machine paired with it can
 go through it too.
