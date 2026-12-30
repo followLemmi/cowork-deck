@@ -249,6 +249,7 @@ fn spawn(dir: &Path, program: &Path) -> io::Result<Child> {
     command.arg("--for-app").arg("--dir").arg(dir)
         .current_dir("/")
         .stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
+    crate::appimage::leave_out(&mut command);
     // Safety: `setsid` is safe to call between fork and exec.
     unsafe {
         command.pre_exec(|| if libc::setsid() < 0 { Err(io::Error::last_os_error()) } else { Ok(()) });

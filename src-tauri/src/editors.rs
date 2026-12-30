@@ -126,6 +126,7 @@ pub fn open(id: &str, folder: &str, path: &str, line: u32) -> Result<(), String>
         cmd.args(arguments(*how, folder, path, line));
         cmd
     };
+    cowork_core::appimage::leave_out(&mut cmd);
     if let Some(path) = which::login_path() {
         cmd.env("PATH", path);
     }
