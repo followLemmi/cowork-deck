@@ -61,6 +61,11 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
    to the system they are smooth, on a ground that cannot be seen through. */
 [data-blur="off"] body { font-size: 14px; font-weight: 430; -webkit-font-smoothing: auto; }
 [data-blur="off"] .stage { background: var(--solid); }
+/* WebKitGTK before 2.52 draws the whole window anew for every frame in which anything moves,
+   and the ground and the wide shadows took it most of a second. Told by the window. */
+:root[data-engine="old"] { --shadow: 0 0 transparent; }
+[data-engine="old"] body::before { display: none; }
+[data-engine="old"] :is(.stage, .glass::before) { border: 1px solid var(--line); box-shadow: none; }
 .on-stage { position: relative; height: 100%; min-height: 0; }
 .stage.tabbed { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 .kept { position: absolute; inset: 0; }

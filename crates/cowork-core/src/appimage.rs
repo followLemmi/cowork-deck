@@ -25,6 +25,67 @@ pub fn quiet_driver() {
     }
 }
 
+/// Asked of the window's own program, it says the version of the engine it would draw with.
+#[cfg(target_os = "linux")]
+pub const ENGINE: &str = "--engine";
+
+/// Goes with a start on the system's engine, and holds what `LD_LIBRARY_PATH` was before.
+#[cfg(target_os = "linux")]
+const CHOSEN: &str = "COWORK_ENGINE_CHOSEN";
+
+/// Go on with the system's WebKitGTK in an AppImage, where it is there, starts and is not
+/// older than `own`, the one the AppImage brought. That one is of the oldest system the
+/// AppImage is for: 2.50 drew two frames a second for as long as anything moved in a long
+/// session, where 2.52 drew 58. Comes back if it stays with its own, and is to be called
+/// before any thread is there.
+#[cfg(target_os = "linux")]
+pub fn system_engine(own: [u32; 3]) {
+    use std::os::unix::process::CommandExt;
+    if let Some(before) = std::env::var_os(CHOSEN) {
+        // The loader has read it. What this starts is not to.
+        std::env::remove_var(CHOSEN);
+        match before.is_empty() {
+            true => std::env::remove_var("LD_LIBRARY_PATH"),
+            false => std::env::set_var("LD_LIBRARY_PATH", before),
+        }
+        return;
+    }
+    let (Some(disk), Ok(program)) = (std::env::var_os("APPDIR").filter(|d| !d.is_empty()), std::env::current_exe()) else { return };
+    let Some(libraries) = LIBRARIES.iter().find(|l| std::path::Path::new(l).join("libwebkit2gtk-4.1.so.0").exists()) else { return };
+    let on_it = |asks: bool| {
+        let mut command = Command::new(&program);
+        leave_out(&mut command);
+        let before = command.get_envs().find(|(n, _)| *n == "LD_LIBRARY_PATH").map(|(_, v)| v.map(OsString::from))
+            .unwrap_or_else(|| std::env::var_os("LD_LIBRARY_PATH")).unwrap_or_default();
+        command.env("LD_LIBRARY_PATH", libraries).env(CHOSEN, before);
+        // What updates it has to know that it is one.
+        for name in ["APPIMAGE", "ARGV0", "OWD"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        command.env("APPDIR", &disk);
+        if asks { command.arg(ENGINE); } else { command.args(std::env::args_os().skip(1)); }
+        command
+    };
+    let said = on_it(true).stderr(std::process::Stdio::null()).output();
+    let theirs = said.ok().filter(|o| o.status.success()).and_then(|o| version(&String::from_utf8_lossy(&o.stdout)));
+    if theirs.is_some_and(|v| v >= own) {
+        // It comes back only if it could not be started.
+        let _ = on_it(false).exec();
+    }
+}
+
+/// Where the systems keep them: Debian and Ubuntu, Fedora and openSUSE, Arch.
+#[cfg(target_os = "linux")]
+const LIBRARIES: [&str; 3] = ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib"];
+
+#[cfg(target_os = "linux")]
+fn version(said: &str) -> Option<[u32; 3]> {
+    let parts: Vec<u32> = said.trim().split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
+    parts.try_into().ok()
+}
+
 /// Give `command` the environment the person had: without what the window set for itself,
 /// and without what an AppImage did, if this runs from one.
 pub fn leave_out(command: &mut Command) {
@@ -70,6 +131,14 @@ fn changes(disk: &str, all: impl Iterator<Item = (OsString, OsString)>) -> Vec<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_engine_is_known_by_three_numbers() {
+        assert_eq!(version("2.52.6\n"), Some([2, 52, 6]));
+        assert!(version("2.52.6") > version("2.50.40"));
+        assert_eq!([version(""), version("2.52"), version("Gtk: no display")], [None; 3]);
+    }
 
     #[test]
     fn only_what_leads_to_the_disk_is_left_out() {
