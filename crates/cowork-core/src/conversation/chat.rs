@@ -63,7 +63,7 @@ pub fn only_reads(line: &str) -> bool {
 
 /// The simple commands of a line, each as its words. `None` for whatever is more
 /// than that: substitution, redirection into a file, groups, comments.
-fn commands(line: &str) -> Option<Vec<Vec<String>>> {
+pub(super) fn commands(line: &str) -> Option<Vec<Vec<String>>> {
     let (mut all, mut words): (Vec<Vec<String>>, Vec<String>) = Default::default();
     // `None` between words, because `''` is a word and a space is not.
     let mut word: Option<String> = None;
