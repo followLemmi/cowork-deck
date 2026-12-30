@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { modelName, flat, runsOf, span, stepOf, treesOf, type Agent, type Subagent } from "../../src/next/agents";
+import { placed, towards } from "../../src/next/agents-map";
 import { fakeHost } from "../../src/next/fake-host";
 import { App } from "../../src/next/App";
 import { Deck } from "../../src/next/deck";
@@ -190,4 +191,50 @@ it("an earlier background service is said to be one", async () => {
 
 it("names a model as a person does", () => {
   expect(["claude-sonnet-5-6", "claude-haiku-4-5-20251001", "claude-opus-5", "gpt-5.2-codex"].map(modelName)).toEqual(["Sonnet 5.6", "Haiku 4.5", "Opus 5", "gpt-5.2-codex"]);
+});
+
+it("on the map whoever started one is to its left, and those that are over make one card", () => {
+  const roots = treesOf([
+    agent("alone"), agent("lead", null, { subagents: [1, 2, 3, 4].map((id) => sub(id, null, "done")) }), agent("child", "lead"), agent("asks", "lead", { state: "waitingInput" }),
+  ], []);
+  const { cards, columns, rows } = placed(roots, new Set());
+  const at = (id: string) => cards.find((c) => c.id === id)!;
+  expect(cards.map((c) => c.id)).toEqual(["alone", "lead", "child", "asks", "lead/over"]);
+  expect([columns, at("lead").x, at("child").x, at("lead/over").gathered]).toEqual([2, 0, 1, 4]);
+  // Level with the middle of what it started, and no two in one place.
+  expect(at("lead").y).toBeCloseTo((at("child").y + at("lead/over").y) / 2);
+  expect(new Set(cards.map((c) => `${c.x} ${c.y}`)).size).toBe(cards.length);
+  expect(Math.max(...cards.map((c) => c.y))).toBeCloseTo(rows - 1);
+  expect([at("lead").carries, at("child").carries, at("lead/over").carries]).toEqual(["needsYou", "working", null]);
+  expect(towards(cards, at("lead"), "ArrowRight")!.id).toBe("child");
+  expect(towards(cards, at("child"), "ArrowDown")!.id).toBe("asks");
+  expect(towards(cards, at("asks"), "ArrowLeft")!.id).toBe("lead");
+  expect(towards(cards, at("lead"), "ArrowUp")!.id).toBe("alone");
+  expect(placed(roots, new Set(["lead"])).cards).toHaveLength(8);
+});
+
+it("the map shows everyone the list does, is walked by keyboard, and is kept", async () => {
+  await show();
+  await page();
+  await press("Map");
+  expect(at.querySelector(".agents-page > aside")).toBeNull();
+  expect(rows().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+  const card = (name: string) => rows().find((r) => r.textContent!.includes(name))!;
+  act(() => card("Take payments in euros").click());
+  expect(at.querySelector(".agents-page > aside h3")!.textContent).toBe("Take payments in euros everywhere");
+  key("ArrowRight");
+  expect(chosen()).toBe("Store the currency with each amount");
+  key("ArrowLeft");
+  await press("Done");
+  expect(at.querySelector(".agents-page > aside")).toBeNull();
+  // Those who wait are gone through here as well.
+  await press([...at.querySelectorAll("button")].find((b) => / need you$/.test(b.textContent!))!.textContent!);
+  expect(at.querySelector("[aria-selected=true]")!.className).toContain("is-needsYou");
+  act(() => card("Take payments in euros").focus());
+  act(() => card("Take payments in euros").click());
+  key("Enter");
+  await wait();
+  expect(at.querySelector(".bar h2")!.textContent).toBe("Take payments in euros everywhere");
+  await page();
+  expect(at.querySelector(".agents-map")).not.toBeNull();
 });
