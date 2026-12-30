@@ -3,7 +3,7 @@ import { useEffect, useId, useState, useSyncExternalStore, type FormEvent } from
 import { MARK_OF, standing, type Action, type ActionRecord, type Where } from "./actions";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
-import { span } from "./agents";
+import { span } from "./agents-model";
 import { ago, type Workspace } from "./model";
 import { Button, Icon, Mark } from "./parts";
 

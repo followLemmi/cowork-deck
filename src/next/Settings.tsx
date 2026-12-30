@@ -12,7 +12,7 @@ import { messageOf, type Host, type PhoneSide } from "./host";
 import type { Workspace } from "./model";
 import { NoticesIn } from "./notices";
 import { Button, Choice, Icon } from "./parts";
-import type { Roles } from "./pool";
+import type { Roles } from "./pool-model";
 import { OwnServers } from "./OwnServers";
 import { OnPhone } from "./Phone";
 import { wants } from "./sync";

@@ -7,7 +7,7 @@ import type { Browser, View } from "./browser";
 import type { Deck } from "./deck";
 import { addToDraft, attach } from "./drafts";
 import { messageOf } from "./host";
-import { messageAbout, pictureOf, type Box, type Part } from "./point";
+import { messageAbout, pictureOf, type Box, type Part } from "./point-model";
 import type { Session, Workspace } from "./model";
 import { Button, Icon } from "./parts";
 import { Others } from "./Started";

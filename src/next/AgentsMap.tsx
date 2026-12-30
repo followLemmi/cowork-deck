@@ -1,7 +1,7 @@
 /** Everyone who is working, as cards with lines from whoever started one to it. It is
  *  the tree of the list, and is walked and chosen from in the same way. */
 import { useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { modelName, span, stepOf, type Node } from "./agents";
+import { modelName, span, stepOf, type Node } from "./agents-model";
 import { placed, towards, type Card } from "./agents-map";
 import { STATUS_WORD, tokens } from "./model";
 import { Icon, Mark } from "./parts";

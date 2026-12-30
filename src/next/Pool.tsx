@@ -4,14 +4,14 @@ import { useContext, useEffect, useState, useSyncExternalStore, type FormEvent, 
 import { AskCard } from "./AskCard";
 import { FilesOf, picture } from "./attach";
 import { Thumb } from "./Attachments";
-import { flat, treesOf } from "./agents";
+import { flat, treesOf } from "./agents-model";
 import { Letters, useWorking } from "./Agents";
 import type { Deck } from "./deck";
 import { messageOf } from "./host";
 import { Link } from "./Markdown";
 import type { Session } from "./model";
 import { bytes, RunsHere, useRunning } from "./Resources";
-import { finishedOf, holds, openOf, sumOf, type Pool, type PoolQuestion, type PoolTask } from "./pool";
+import { finishedOf, holds, openOf, sumOf, type Pool, type PoolQuestion, type PoolTask } from "./pool-model";
 import { Button, Icon, Mark } from "./parts";
 import { Others } from "./Started";
 import { Team } from "./Team";
