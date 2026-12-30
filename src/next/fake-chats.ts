@@ -431,7 +431,8 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     ], { session: FAR.id, parent: LEAD.session, parentOn: HERE, spent: 212_000, state: "working", busy: true, activity: "thinking" });
   }
   if (!empty) {
-    started.forEach(([title, workspace, state, minutes], i) => add(title, workspace, minutes, [{ kind: "person", text: title }], { session: `s${i}`, state, busy: state === "working" || state === "waitingInput" }));
+    started.forEach(([title, workspace, state, minutes], i) => add(title, workspace, minutes, [{ kind: "person", text: title }], { session: `s${i}`, state, busy: state === "working" || state === "waitingInput",
+      asks: state === "waitingInput" ? [{ ...permission, id: `s${i}`, tool: "Bash", input: { command: "npm run db:migrate" }, reason: "This changes the database.", canAlways: false }] : [] }));
     add("Read the refund again before each attempt", "relay", 20, MADE, { task: addTask("Read the refund again before each attempt", "relay", 20, "fix-refund-retry", 2, 1) });
     add("Round invoices the way the ledger does", "billing-api", 4000, [{ kind: "person", text: "Round invoices the way the ledger does" }, { kind: "text", text: "It is merged." }],
       { task: addTask("Round invoices the way the ledger does", "billing-api", 4000, "ledger-rounding", 4, 0, { doneMs: Date.now() - 900 * MIN }) });

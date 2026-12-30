@@ -11,8 +11,26 @@ use std::process::Command;
 /// Those of the start script that name no place on the disk.
 const ITS_OWN: [&str; 4] = ["APPIMAGE", "ARGV0", "OWD", "GTK_THEME"];
 
-/// Give `command` the environment the person had, if this runs from an AppImage.
+/// How NVIDIA's driver waits for the card. The window sets it for itself (`quiet_driver`).
+const YIELD: (&str, &str) = ("__GL_YIELD", "USLEEP");
+
+/// Let NVIDIA's driver sleep while the card draws. It asks over and over otherwise: at
+/// 2560x1440 a single small thing that moved in the window took most of a core, and
+/// scrolling a whole one. Measured with WebKitGTK 2.52 and driver 595, 87% became 28%,
+/// with as many frames. Other drivers do not read it. To be called before any thread
+/// is there and anything is drawn.
+pub fn quiet_driver() {
+    if cfg!(target_os = "linux") && std::env::var_os(YIELD.0).is_none() {
+        std::env::set_var(YIELD.0, YIELD.1);
+    }
+}
+
+/// Give `command` the environment the person had: without what the window set for itself,
+/// and without what an AppImage did, if this runs from one.
 pub fn leave_out(command: &mut Command) {
+    if std::env::var(YIELD.0).is_ok_and(|v| v == YIELD.1) {
+        command.env_remove(YIELD.0);
+    }
     let Some(disk) = std::env::var("APPDIR").ok().filter(|d| !d.is_empty()) else { return };
     for (name, value) in changes(&disk, std::env::vars_os()) {
         match value {
