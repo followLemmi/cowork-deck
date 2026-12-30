@@ -1,11 +1,10 @@
 //! The relay a machine goes through where it cannot reach another directly (#575).
 //!
-//! Ours by default: a Cloudflare Durable Object that speaks iroh's relay protocol,
-//! in `relay/` of the repository (ADR-0023). Where it is and the token it asks for
-//! are given when the app is built, as `COWORK_RELAY_URL` and `COWORK_RELAY_TOKEN`,
-//! so neither is in the source; a build without them goes through iroh's public
-//! relays. `relay.json` in the config directory sets another relay, or the public
-//! ones, over either.
+//! A release goes through iroh's public relays (ADR-0038). A person can run one of
+//! their own: a Cloudflare Durable Object that speaks iroh's relay protocol, in
+//! `relay/` of the repository (ADR-0023). `relay.json` in the config directory names
+//! it, and [`crate::servers`] writes that. A build can also have one inside, from
+//! `COWORK_RELAY_URL` and `COWORK_RELAY_TOKEN`.
 //!
 //! A relay of our own has no UDP side, so it cannot tell a machine its public
 //! address, and without that address there is no direct path. [`learn_address`]

@@ -15,20 +15,48 @@ pub struct Where {
 }
 
 /// The one this build was given, as it was given its relay.
-fn built_in() -> Option<Where> {
+pub fn built_in() -> Option<Where> {
     Some(Where { url: option_env!("COWORK_SYNC_URL")?.trim().into(), token: option_env!("COWORK_SYNC_TOKEN")?.trim().into() }).filter(|w| !w.url.is_empty())
+}
+
+const FILE: &str = "sync-server.json";
+
+impl Where {
+    pub fn checked(self) -> Result<Where, String> {
+        let here = ["http://127.0.0.1:", "http://localhost:"].iter().any(|h| self.url.starts_with(h));
+        if self.url.starts_with("https://") || here { Ok(self) } else { Err("the address of a sync server begins with https://".into()) }
+    }
+}
+
+/// Use this one, or the build's own.
+pub fn choose(dir: &Path, server: Option<&Where>) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(FILE);
+    let Some(server) = server else {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    };
+    std::fs::create_dir_all(dir)?;
+    crate::store::Store::write_atomic(&path, &serde_json::to_string_pretty(server).map_err(io::Error::other)?)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
 }
 
 /// What `sync-server.json` names, or the build's own.
 pub fn chosen(dir: &Path) -> Result<Option<Where>, String> {
+    Ok(set(dir)?.or_else(built_in))
+}
+
+/// What `sync-server.json` names.
+pub fn set(dir: &Path) -> Result<Option<Where>, String> {
     let bad = |e: String| format!("sync-server.json does not name a server: {e}.");
-    let named: Where = match std::fs::read(dir.join("sync-server.json")) {
+    let named: Where = match std::fs::read(dir.join(FILE)) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(built_in()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(bad(e.to_string())),
     };
-    let here = ["http://127.0.0.1:", "http://localhost:"].iter().any(|h| named.url.starts_with(h));
-    if named.url.starts_with("https://") || here { Ok(Some(named)) } else { Err(bad("its address begins with https://".into())) }
+    named.checked().map(Some).map_err(bad)
 }
 
 pub struct Http {

@@ -26,7 +26,8 @@ it("reads a code as it is and as the link of the picture", () => {
   expect(parse(` ${code}\n`)).toEqual(is);
   expect(parse(`https://app.example/#${code}`)).toEqual(is);
   expect(parse(`https://app.example/#${encodeURIComponent(code)}`)).toEqual(is);
-  expect(() => parse(`${A}:7PVX-YW9B`)).toThrow("no relay");
+  // A machine with no relay of its own is on the public ones.
+  expect(parse(`${A}:7PVX-YW9B`)).toEqual({ id: A, code: "7PVX-YW9B", token: "", relay: "public" });
   expect(() => parse("hello")).toThrow("not a code");
 });
 

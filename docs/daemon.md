@@ -176,7 +176,7 @@ another machine is looked at, its daemon answers everything; what is paired is s
 
 The connection goes straight between the two machines where it can, and through a relay where it cannot.
 The relay forwards what it cannot read: it sees which keys talk, when and how much, and never what is said.
-It is our own (`relay/`), which a release is built to use; the lookup that finds a machine by its key is
+A release uses iroh's public ones; a person can run their own ([own-servers.md](own-servers.md)). The lookup that finds a machine by its key is
 iroh's. A daemon with nothing paired opens no connection at all until a code is asked for.
 
 Some networks let neither through. A machine that was set up over SSH is then reached over SSH: when the

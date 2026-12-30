@@ -159,6 +159,7 @@ pub const HERE: &[&str] = &[
     "look_in_folder", "make_folder", "add_project", "clone_project", "describe_project", "place_project", "remove_project",
     "read_notices", "save_notices", "i_am_here", "save_push", "forget_push",
     "read_vault", "make_vault", "join_vault", "leave_vault", "erase_vault", "sync_vault", "invite_to_vault", "add_to_vault", "renew_vault_key", "remove_from_vault", "share_project", "bring_project", "answer_alike",
+    "read_servers", "save_servers",
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
@@ -705,6 +706,23 @@ impl Attached {
             "read_vault" => {
                 read::<Nothing>(params)?;
                 work(move || daemon.core.read_vault())
+            }
+            "read_servers" => {
+                read::<Nothing>(params)?;
+                work(move || { let dir = daemon.core.store().dir.clone(); crate::servers::shown(&dir) })
+            }
+            // Whether it is used at once: another relay is taken up by a new start.
+            "save_servers" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { line: Option<String> }
+                let p: P = read(params)?;
+                work(move || {
+                    let dir = daemon.core.store().dir.clone();
+                    let another = crate::servers::save(&dir, p.line.as_deref())?;
+                    daemon.step_soon();
+                    Ok::<_, String>(json!({ "now": !another || daemon.make_way() }))
+                })
             }
             "make_vault" => {
                 self.at_the_machine()?;
