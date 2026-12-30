@@ -346,7 +346,7 @@ mod tests {
     fn a_subscription_names_its_plan() {
         let a = parse_auth_status(
             r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty",
-                "email":"person@example.com","orgName":"JVL","subscriptionType":"team"}"#,
+                "email":"person@example.com","orgName":"Acme","subscriptionType":"team"}"#,
         );
         assert!(a.logged_in);
         assert_eq!(a.account.as_deref(), Some("person@example.com"));
