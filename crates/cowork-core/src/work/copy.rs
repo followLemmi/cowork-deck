@@ -26,6 +26,8 @@ pub(crate) fn command(dir: &Path, args: &[&str]) -> Command {
     cmd.args(args).current_dir(dir).stdin(std::process::Stdio::null());
     // Nobody is there to be asked, in a terminal or in a window.
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("SSH_ASKPASS_REQUIRE", "never");
+    // A look at a copy must not take the lock its agent needs to commit.
+    cmd.env("GIT_OPTIONAL_LOCKS", "0");
     // What git sets for its own hooks would point it at another repository.
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         cmd.env_remove(name);
@@ -223,6 +225,21 @@ pub mod tests {
 
     pub fn run(dir: &Path, args: &[&str]) -> String {
         git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+    }
+
+    #[test]
+    fn a_look_does_not_write_the_index() {
+        let (_dir, shop) = project();
+        let index = || std::fs::read(shop.join(".git/index")).unwrap();
+        // As it was, but written at another time, which git would like to note.
+        let file = std::fs::File::options().write(true).open(shop.join("api/a.txt")).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(1000)).unwrap();
+        let before = index();
+        assert_eq!(run(&shop, &["status", "--porcelain"]), "");
+        assert!(index() == before);
+        let mut noting = command(&shop, &["status", "--porcelain"]);
+        assert!(noting.env_remove("GIT_OPTIONAL_LOCKS").status().unwrap().success());
+        assert!(index() != before, "it would have");
     }
 
     pub fn commit(dir: &Path, message: &str) {
