@@ -192,6 +192,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   const { head, items, problem } = useSyncExternalStore(chat.watch, chat.read);
   const page = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const from = useRef(0);
   const [behind, setBehind] = useState(false);
   // Another draft makes another composer, which is how text gets into one.
   const [draft, setDraft] = useState(0);
@@ -199,10 +200,12 @@ export function ChatPage({ deck, session: s, canTask, go }: {
   const toEnd = () => { page.current!.scrollTop = page.current!.scrollHeight; };
   const scrolled = () => {
     const { scrollHeight, scrollTop, clientHeight } = page.current!;
+    from.current = scrollTop;
     atEnd.current = scrollHeight - scrollTop - clientHeight < NEAR;
     setBehind(!atEnd.current);
   };
-  // Whoever reads further up is left there.
+  // Whoever reads further up is left there, and finds it so on coming back to it.
+  useLayoutEffect(() => { if (!atEnd.current && page.current) page.current.scrollTop = from.current; }, [changes, large]);
   useLayoutEffect(() => { if (atEnd.current && page.current) toEnd(); }, [items, head, changes, large]);
 
   const feed = useRef<HTMLDivElement>(null);
@@ -276,7 +279,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
       {changes && task ? (
         <ChangesPage deck={deck} task={task.id} session={s.id} working={!!working} uncommitted={standing?.uncommitted ?? 0} here={!!standing?.here} edit={(path) => openCode(path)} send={(text) => send(text).then(() => seeChanges(false))} />
       ) : large && pool ? (
-        <div className="page scroll whole-work">{phone && <Button className="back" onClick={() => enlarge(false)}>Conversation</Button>}<PoolWork deck={deck} session={s} pool={pool} /></div>
+        <div key="work" className="page scroll whole-work">{phone && <Button className="back" onClick={() => enlarge(false)}>Conversation</Button>}<PoolWork deck={deck} session={s} pool={pool} /></div>
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" ref={feed} role="log" aria-busy={head?.busy}>
           <Within value={s.id}><OpenCode value={canTask ? openNamed : null}><Blocks items={items} cwd={s.cwd} /></OpenCode></Within>

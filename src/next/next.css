@@ -1515,7 +1515,7 @@ div.goes-to .ends .grow { flex: 1; }
 .pool-work h3 .square { width: 26px; height: 26px; margin: -2px 0 -2px auto; }
 .has-pool > .beside { width: 372px; padding: 8px 10px 20px 6px; }
 .has-pool.has-beside > .page, .has-pool.has-beside > .shellbox { margin-right: 380px; }
-.whole-work { padding-top: 76px; }
+.chat .whole-work { display: block; padding: 76px 24px 48px; }
 .whole-work > .pool-work { max-width: 1040px; gap: 28px; }
 .whole-work section:is([aria-label="Questions"], [aria-label="Finished"]) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); align-items: start; }
 .whole-work section > h3 { grid-column: 1 / -1; }

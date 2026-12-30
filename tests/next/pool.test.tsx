@@ -40,6 +40,9 @@ it("puts the session in the middle of its tasks where it is wide, and over them 
   const wide = lay(blocks, 900);
   expect(wide.at.get("root")!.y).toBe(wide.at.get("task 2")!.y);
   expect(wide.at.get("task 1")!.x).toBeGreaterThan(wide.at.get("root")!.w);
+  // As far from one side of the page as from the other.
+  const last = wide.at.get("task 1")!;
+  expect(900 - last.x - last.w).toBe(wide.at.get("root")!.x);
   const narrow = lay(blocks, 340);
   expect(narrow.wide).toBe(false);
   expect([...narrow.at.values()].map((l) => l.x)).toEqual([0, 22, 22, 22]);
