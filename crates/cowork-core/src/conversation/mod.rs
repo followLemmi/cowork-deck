@@ -965,7 +965,11 @@ impl State {
                 Verdict::Yes if tool == "Bash" && input["command"].as_str().is_some_and(trust::throws_away) => Verdict::Ask(task::LOSES),
                 verdict => verdict,
             },
-            None => chat::may(tool, input),
+            None => match chat::may(tool, input) {
+                // More than any chat may, and nothing it changes.
+                Verdict::No(_) if tool == "Bash" && trust::reads(rules, tool, input, Path::new(&self.meta.cwd)) => Verdict::Yes,
+                verdict => verdict,
+            },
             Some(work) => task::may(tool, input, Path::new(&work.copy), asks),
         };
         match verdict {
