@@ -686,6 +686,9 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .agents-page .title { font-size: 22px; font-weight: 600; letter-spacing: -0.015em; }
 .agents-page header p { flex: 1; font-variant-numeric: tabular-nums; }
 .agents-page > aside { padding: 32px 24px 32px 20px; border-left: 1px solid var(--line); }
+.agents-page.alone { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.agents-page > aside { position: relative; }
+.agents-page > aside > .shut ~ .chosen h3 { padding-right: 56px; }
 .agents.sheet > :not(:first-child) { border-top: 0; }
 .node { display: flex; align-items: stretch; gap: 9px; padding: 0 14px 0 8px; min-height: 46px; cursor: default; }
 .node:hover { background: var(--hover); }
@@ -712,6 +715,33 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .past > button .icon { width: 14px; }
 .past > button[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .past .agents { margin-top: 8px; }
+
+/* The same, as a map. A line that leads to somebody at work moves towards them, in few
+   steps: it is drawn again at each, and a run may have twenty of them. */
+.agents-map { margin: 0 -20px 0 -28px; padding-left: 14px; overflow: auto hidden; cursor: grab; }
+.agents-map.held { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.agents-map .ground { position: relative; }
+.agents-map .ground > svg { position: absolute; inset: 0; }
+.ground > svg path { fill: none; stroke: var(--line-2); stroke-width: 1.5; }
+.ground > svg path.live { stroke: var(--state); stroke-dasharray: 5 5; stroke-linecap: round; opacity: 0.75; }
+.ground > svg path.is-needsYou { stroke-width: 2; opacity: 1; }
+.agents-map .icon { width: 14px; height: 14px; flex: none; }
+.card { position: absolute; scroll-margin: 16px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); cursor: default; }
+.card .words { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; min-width: 0; }
+.card .name { font-weight: 550; }
+.card .says { font-size: 12.5px; color: var(--mid); }
+.card.is-working { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--state) 55%, transparent); }
+.card:is(.is-needsYou, .is-failed) { box-shadow: inset 0 0 0 1.5px var(--state), 0 0 14px color-mix(in srgb, var(--state) 34%, transparent); }
+.card:is(.is-needsYou, .is-failed) .says { color: var(--state); }
+.card:is(.is-finished, .is-ended, .is-idle, .is-done) .name { font-weight: 450; }
+.card:hover { background: color-mix(in srgb, var(--fg) 5%, var(--raised)); }
+.card[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--raised)); }
+.card.gathered { color: var(--mid); background: none; box-shadow: inset 0 0 0 1px var(--line-2); }
+.card.gathered .name { flex: 1; font-weight: 450; }
+@media (prefers-reduced-motion: no-preference) {
+  .ground > svg path.live { animation: along 0.9s steps(10) infinite; }
+  @keyframes along { to { stroke-dashoffset: -10; } }
+}
 
 .chosen { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; font-size: 13.5px; }
 .chosen h3 { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

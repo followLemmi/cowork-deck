@@ -2,11 +2,12 @@
  *  other: a page of its own, and beside a session that is one of them. */
 import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { atWork, flat, modelName, runsOf, span, stepOf, treesOf, type Letter, type Node, type Working } from "./agents";
+import { AgentsMap } from "./AgentsMap";
 import type { Deck } from "./deck";
 import { useMachine } from "./elsewhere";
 import { codeOf, messageOf } from "./host";
 import { ago, STATUS_WORD, tokens, type Session } from "./model";
-import { Button, Icon, Mark } from "./parts";
+import { Button, Choice, Icon, Mark } from "./parts";
 import { OnPhone } from "./Phone";
 import { Others, StopWhich } from "./Started";
 
@@ -247,6 +248,18 @@ function Details({ deck, node, all, parent, open, again }: {
   );
 }
 
+const LOOK = "cowork-agents-look";
+type Look = "list" | "map";
+
+/** As a list or as a map, whichever it was the last time. */
+function useLook(): [Look, (to: Look) => void] {
+  const [look, set] = useState<Look>(() => { try { return localStorage.getItem(LOOK) === "map" ? "map" : "list"; } catch { return "list"; } });
+  return [look, (to) => {
+    set(to);
+    try { localStorage.setItem(LOOK, to); } catch { /* It is forgotten with the window. */ }
+  }];
+}
+
 export function AgentsPage({ deck, sessions }: { deck: Deck; sessions: Session[] }) {
   const { all, problem, again } = useWorking(deck);
   const { open } = useContext(Others);
@@ -254,6 +267,7 @@ export function AgentsPage({ deck, sessions }: { deck: Deck; sessions: Session[]
   const [past, showPast] = useState(false);
   const page = useRef<HTMLDivElement>(null);
   const phone = useContext(OnPhone);
+  const [look, setLook] = useLook();
   if (!all) {
     return <div className="blank">{problem ? <><h2>The agents cannot be shown</h2><p>{problem}</p></> : <p role="status">Looking who is at work</p>}</div>;
   }
@@ -265,8 +279,10 @@ export function AgentsPage({ deck, sessions }: { deck: Deck; sessions: Session[]
   const working = flat(now).map((r) => r.node);
   const needs = working.filter((n) => n.status === "needsYou");
   const shown = [...working, ...(past ? flat(earlier).map((r) => r.node) : [])];
-  // There is no room beside the tree on a phone: one is shown over it once it is chosen.
-  const node = shown.find((n) => n.id === at) ?? (phone ? undefined : needs[0] ?? shown[0]);
+  // There is no room beside the tree on a phone, and a map wants all there is: one is
+  // shown once it is chosen.
+  const asked = phone || look === "map";
+  const node = shown.find((n) => n.id === at) ?? (asked ? undefined : needs[0] ?? shown[0]);
   const root = node && roots.find((r) => flat([r]).some((x) => x.node.id === node.id));
   const way = (n: Node) => open(n.agent.session, n.agent.machine ?? undefined);
   const next = () => {
@@ -278,9 +294,10 @@ export function AgentsPage({ deck, sessions }: { deck: Deck; sessions: Session[]
   // A subagent is part of its session's work, and its tokens are among that one's.
   const those = working.filter((n) => !n.sub);
   const spent = those.reduce((sum, n) => sum + n.agent.spent, 0);
-  const tree = (roots: Node[], label: string) => <Tree roots={roots} label={label} at={node?.id ?? null} choose={choose} act={(n) => way(n)?.()} />;
+  const Shape = look === "map" ? AgentsMap : Tree;
+  const tree = (roots: Node[], label: string) => <Shape roots={roots} label={label} at={node?.id ?? null} choose={choose} act={(n) => way(n)?.()} />;
   return (
-    <div className="agents-page" ref={page}>
+    <div className={`agents-page ${node ? "" : "alone"}`} ref={page}>
       <div className="scroll whole">
         <header>
           <h2 className="title">Agents</h2>
@@ -290,6 +307,7 @@ export function AgentsPage({ deck, sessions }: { deck: Deck; sessions: Session[]
             spent > 0 && `${tokens(spent)} tokens`,
           ].filter(Boolean).join(" · ")}</p>
           {needs.length > 0 && <Button look="filled" onClick={next}>{needs.length === 1 ? "1 needs you" : `${needs.length} need you`}</Button>}
+          <Choice label="Show them as" hidden value={look} options={[["list", "List"], ["map", "Map"]]} onChange={setLook} />
         </header>
         {problem && <p className="bad" role="alert">{problem}</p>}
         {now.length > 0 && tree(now, "Agents at work")}
@@ -302,7 +320,7 @@ export function AgentsPage({ deck, sessions }: { deck: Deck; sessions: Session[]
       </div>
       {node && root && (
         <aside className="scroll" aria-label="The chosen agent">
-          {phone && <Button className="shut" onClick={() => choose(null)}>Done</Button>}
+          {asked && <Button className="shut" onClick={() => choose(null)}>Done</Button>}
           <Details key={node.id} deck={deck} node={node} again={again} open={way(node)}
             parent={node.agent.parent && (all.agents.find((a) => a.session === node.agent.parent)?.title ?? parentOf(sessions, node.agent.session))}
             all={all.messages.filter((m) => flat([root]).some((r) => r.node.id === m.from || r.node.id === m.to))} />
