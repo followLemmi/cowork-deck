@@ -5,6 +5,7 @@
  *  that breaks after a moment, `?busy` a run of twenty agents, `?old` a daemon of an earlier release. Another
  *  machine is `machine`: a server with one project, reached through a relay at
  *  first and then directly. */
+import type { Versions } from "./Versions";
 import { fakeChats, HERE, SERVER } from "./fake-chats";
 import { fakeSync } from "./fake-sync";
 import { fakeShells } from "./fake-shell";
@@ -119,6 +120,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
   const told = chats.memory_read_note;
   delete chats.memory_read_note;
   Object.assign(machines, memory, { memory_read_note: (p: Record<string, unknown>) => (p.file === "/notes/a.md" ? told(p) : memory.memory_read_note(p)) });
+  Object.assign(machines, fakeVersions(ask.has("update") ? null : "0.8.0"));
   Object.assign(machines, fakeShells(sessions, (heard) => tell(heard)));
   Object.assign(machines, fakeBrowser(ask.get("browser"), (event, data) => tell({ kind: "event", event, data })));
   let losing = ask.has("lose");
@@ -146,7 +148,7 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
       return port;
     },
     async unforward() {},
-    update: ask.has("update") ? { check: async () => "0.8.0", install: () => new Promise((_, no) => setTimeout(() => no("There is no room on the disk."), 2000)) } : undefined,
+    update: ask.has("update") ? { check: async () => ({ version: "0.8.0", alone: false }), install: () => new Promise((_, no) => setTimeout(() => no("There is no room on the disk."), 2000)) } : undefined,
     mockup: "/phone/public/mockup.html",
     async editors() {
       return [{ id: "code", name: "VS Code" }, { id: "zed", name: "Zed" }];
@@ -297,6 +299,7 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void, co
  *  Any other machine has unpaired this one. */
 function otherMachine(lets: boolean, bySsh: boolean, name: string): Host {
   const chats = fakeChats(() => {}, true, lets);
+  const versions = fakeVersions("0.8.0", "2.1.358");
   const answers: Record<string, unknown> = {
     this_device: { id: SERVER.id, name },
     call_me: true,
@@ -317,6 +320,7 @@ function otherMachine(lets: boolean, bySsh: boolean, name: string): Host {
     },
     async call<T>(method: string, params: Record<string, unknown> = {}) {
       if (method in chats) return structuredClone(await chats[method](params)) as T;
+      if (method in versions) return structuredClone(await versions[method](params)) as T;
       if (!(method in answers)) throw { code: "failed", message: "devices are paired and unpaired at the machine itself" };
       return structuredClone(answers[method]) as T;
     },
@@ -343,6 +347,29 @@ function otherMachine(lets: boolean, bySsh: boolean, name: string): Host {
     },
     open(url) {
       window.open(url, "_blank", "noreferrer");
+    },
+  };
+}
+
+/** What a machine has, and an update that takes some seconds. */
+function fakeVersions(latest: string | null, claude: string | null = null): Record<string, (p: Record<string, unknown>) => unknown> {
+  const deck: Versions["deck"] = { version: "0.7.0", latest, going: null, problem: null };
+  const agents: Versions["agents"] = [
+    { id: "claude", name: "Claude Code", version: "2.1.354", latest: claude, busy: false, problem: null },
+    { id: "codex", name: "Codex", version: claude ? null : "0.158.1", latest: null, busy: false, problem: null },
+  ];
+  return {
+    read_updates: () => ({ deck, agents }),
+    update_deck: ({ now }) => {
+      if (deck.going) { if (now) deck.going.stage = "starting"; return; }
+      deck.going = { to: latest!, stage: "downloading" };
+      setTimeout(() => { if (deck.going) deck.going.stage = "waiting"; }, 1500);
+    },
+    leave_update: () => { deck.going = null; },
+    update_agent: ({ id }) => {
+      const a = agents.find((a) => a.id === id)!;
+      a.busy = true;
+      setTimeout(() => Object.assign(a, { busy: false, version: a.latest ?? a.version, latest: null }), 1500);
     },
   };
 }

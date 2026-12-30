@@ -31,6 +31,8 @@ pub struct Attached {
     pub name: String,
     /// The key of the machine it is on, where that is not this one.
     pub device: Option<String>,
+    /// The release it is of.
+    pub release: String,
 }
 
 fn read<P: DeserializeOwned>(params: Value) -> Result<P, WireError> {
@@ -142,7 +144,7 @@ table! { core;
 /// or are not a plain call.
 #[cfg(test)]
 pub const HERE: &[&str] = &[
-    "make_way", "list_sessions", "attach_session", "detach_session",
+    "make_way", "read_updates", "update_deck", "leave_update", "update_agent", "list_sessions", "attach_session", "detach_session",
     "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
@@ -256,7 +258,33 @@ impl Attached {
             }));
         }
         Ok(match method {
-            "make_way" => now(ok(self.daemon.make_way())),
+            // Not for an older one, whose own daemon would take the place of this.
+            "make_way" => now(ok(!crate::update::release::newer(crate::version(), &self.release) && self.daemon.make_way())),
+            "read_updates" => {
+                #[derive(Deserialize)]
+                struct P { look: bool }
+                let p: P = read(params)?;
+                work(move || ok(daemon.updates.read(p.look)))
+            }
+            // A machine that may do this may run commands here as well, and only a release
+            // of the project's own is ever taken.
+            "update_deck" => {
+                #[derive(Deserialize)]
+                struct P { now: bool }
+                let p: P = read(params)?;
+                work(move || daemon.updates.deck(p.now, daemon.clone()))
+            }
+            "leave_update" => {
+                read::<Nothing>(params)?;
+                daemon.updates.leave();
+                now(ok(()))
+            }
+            "update_agent" => {
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                now(daemon.updates.agent(&p.id))
+            }
 
             // `you` is the name this client goes by in `owner` and in `session://owner`.
             "list_sessions" => {

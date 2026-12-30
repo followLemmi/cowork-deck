@@ -60,7 +60,8 @@ fill by hand from any board.
 - **Dictating:** say a message instead of typing it, in Russian or English, with the terms and the
   branches spelled right, at the computer or into your phone. It is recognised on your computer, which
   has to run Linux so far.
-- **Other machines:** pair one once, by code or over SSH, and work on it from here with no ports opened.
+- **Other machines:** pair one once, by code or over SSH, and work on it from here with no ports opened. The deck and the agents on
+  each are updated from here too.
 - **Your phone:** point its camera at the code on the Machines page. It shows the same sessions, answers
   what an agent asks, and is told of a question while the page is closed. How it is built:
   [phone/README.md](phone/README.md).

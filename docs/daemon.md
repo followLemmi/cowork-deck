@@ -34,8 +34,8 @@ says so where it is not.
 
 ### By hand
 
-It is not in the release bundles yet, so it is built from a checkout. It finds its helpers beside
-itself, so the three go in one directory.
+It is in every release: in `usr/bin` of the `.deb`, and in `Contents/MacOS` of the app for macOS. It finds its
+helpers beside itself, so the three go in one directory. From a checkout it is built so:
 
 ```bash
 cargo build --release --manifest-path src-tauri/Cargo.toml -p cowork-core
@@ -107,7 +107,32 @@ A launch agent belongs to a login, so a Mac nobody logs in to has to log in by i
 (System Settings, Users & Groups). macOS keeps the login keychain, which is where Claude Code keeps its
 credentials there, closed until then, so a daemon started earlier would have agents that cannot sign in.
 
-## Look at it, and update it
+## Update it from another machine
+
+A machine's page in the window says which release it runs and which version of each agent it has, and updates
+either ([ADR-0040](adr/0040-each-machine-updates-itself-when-asked.md)). The Machines page does it for all of them at
+once. The machine does the work itself:
+
+- **The deck.** It downloads the newest release from GitHub, takes it only with the project's signature and only if
+  it is newer, and tries whether it starts there. Then it waits until no agent works and no terminal is open, or not
+  if you say so, and goes on as the new program in the same process, so systemd or launchd has nothing to do.
+  Conversations are on disk and go on. Its programs have to be where its user may write, as in
+  `~/.local/lib/cowork-deck`.
+- **The app on that machine** is older than its daemon then. An AppImage or an app on macOS follows by itself when
+  nobody is at its window; a package of the system offers it, since it asks for a password.
+- **The agents** with their own `claude update` and `codex update`. What is at work goes on with the version it
+  began with.
+
+`read_updates{look}` answers `{deck: {version, latest, going, problem}, agents: [{id, name, version, latest, busy,
+problem}]}`, `update_deck{now}` and `update_agent{id}` begin one, and `leave_update` gives up one that still waits.
+
+A release before 0.8 cannot do this. On such a machine, once:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/followLemmi/cowork-deck/main/scripts/update-service.sh | sh
+```
+
+## Look at it, and update it by hand
 
 ```bash
 ~/.local/lib/cowork-deck/cowork-deckd status
@@ -133,7 +158,8 @@ The other way to have it running is not to install it at all. An app that attach
 its config directory, or copies the one it came with to `bin/<release>` there and starts it. That one
 writes its log to `run/deckd.log` in the same directory. After an update it is replaced by the new one
 as soon as it has no session running. One that systemd or launchd started is left alone, whatever its
-release. No released app attaches yet.
+release. One that is newer than the app, because it was updated from another
+machine, stays.
 
 ## Notifications
 

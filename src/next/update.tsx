@@ -23,22 +23,26 @@ export interface Update {
 const NONE: Update = { version: null, installing: false, problem: null, put: false, install() {}, later() {}, page() {} };
 export const Updates = createContext<Update>(NONE);
 
-export function useUpdate(host: Host): Update {
-  const [version, setVersion] = useState<string | null>(null);
+const FOLLOWED = "cowork.update.followed";
+
+/** `core`: the release of this machine's background service. */
+export function useUpdate(host: Host, core: string | null): Update {
+  const [newer, setNewer] = useState<{ version: string; alone: boolean } | null>(null);
+  const version = newer?.version ?? null;
   const [installing, setInstalling] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [later, setLater] = useState(() => localStorage.getItem(LATER));
   const { update } = host;
   useEffect(() => {
-    setVersion(null);
+    setNewer(null);
     if (!update) return;
     let gone = false;
     // Being offline is no news, and it is looked again.
-    const look = () => update.check().then((v) => { if (!gone) setVersion(v); }, (why) => console.warn("could not look for a newer release", why));
+    const look = () => update.check().then((v) => { if (!gone) setNewer(v); }, (why) => console.warn("could not look for a newer release", why));
     void look();
     const timer = setInterval(look, EVERY);
     return () => { gone = true; clearInterval(timer); };
-  }, [update]);
+  }, [update, core]);
   const install = useCallback(() => {
     if (!update) return;
     setInstalling(true);
@@ -46,6 +50,13 @@ export function useUpdate(host: Host): Update {
     // The app starts anew when it is done, so only a failure comes back.
     update.install().catch((why) => { setProblem(messageOf(why)); setInstalling(false); });
   }, [update]);
+  // The service was updated from another machine, and nobody is at this one: the window
+  // follows by itself. Once, so that one that cannot does not try for ever.
+  useEffect(() => {
+    if (!newer?.alone || newer.version !== core || document.hasFocus() || localStorage.getItem(FOLLOWED) === core) return;
+    localStorage.setItem(FOLLOWED, core);
+    install();
+  }, [newer, core, install]);
   return {
     version, installing, problem, put: version !== null && later === version, install,
     later: () => { if (version) localStorage.setItem(LATER, version); setLater(version); },

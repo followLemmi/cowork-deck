@@ -109,7 +109,7 @@ export function App({ deck, looking, wanted, seen }: {
   const narrow = useNarrow();
   useNoStrayDrops();
   useAppearance(deck.host);
-  const update = useUpdate(deck.host);
+  const update = useUpdate(deck.host, state.link.at === "open" ? state.link.core.version : null);
   const { link, known } = state;
   const { phone } = deck.host;
   const all = looking?.all ?? NOWHERE;

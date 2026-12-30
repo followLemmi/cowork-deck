@@ -339,11 +339,19 @@ fn deck_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), String> {
 /// The version of a newer release, if there is one. None also for a copy that no
 /// installer put here, which has nothing an update could replace.
 #[tauri::command]
-async fn deck_update(app: AppHandle) -> Result<Option<String>, String> {
-    if cfg!(debug_assertions) || tauri::utils::platform::bundle_type().is_none() {
-        return Ok(None);
-    }
-    Ok(newer(&app).await?.map(|update| update.version))
+async fn deck_update(app: AppHandle) -> Result<Option<Newer>, String> {
+    use tauri::utils::config::BundleType;
+    let Some(bundle) = tauri::utils::platform::bundle_type().filter(|_| !cfg!(debug_assertions)) else { return Ok(None) };
+    let alone = matches!(bundle, BundleType::AppImage | BundleType::App | BundleType::Dmg);
+    Ok(newer(&app).await?.map(|update| Newer { version: update.version, alone }))
+}
+
+/// A newer release of the app.
+#[derive(Debug, Serialize)]
+struct Newer {
+    version: String,
+    /// It can be installed with nobody there: a package of the system asks for a password.
+    alone: bool,
 }
 
 async fn newer(app: &AppHandle) -> Result<Option<Update>, String> {
