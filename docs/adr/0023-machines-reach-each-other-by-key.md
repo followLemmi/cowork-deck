@@ -93,6 +93,19 @@ added delay. Not yet measured between two real networks or on macOS.
   about 5,800 messages a day in pings alone. Per device it also holds 4 MiB/s,
   which kept a relayed transfer to 37 Mbit/s. Figures are in `relay/README.md`.
 
+## One endpoint for a machine
+
+A relay keeps one connection for each key, and closes the older one. The window used to reach
+other machines by an endpoint of its own with the key of its machine, as the daemon beside it did. Each
+pushed the other off about every three seconds, and a request to a machine that was only reached
+through the relay could wait for minutes. So:
+
+- **Only the daemon is on the network.** It hands each way to another machine to a window as a
+  socket, good once, on which the window greets the other daemon itself. The command line does the same.
+- **A daemon from before this, or none, leaves the window its own endpoint**, as it was.
+- **A machine is asked for its name each time it is reached**, and is told this one's. The name was
+  kept from the day of pairing before.
+
 ## Alternatives considered
 
 **Embed Tailscale.** `tsnet` is for Go programs. The Rust implementation calls

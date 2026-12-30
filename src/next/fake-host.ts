@@ -41,7 +41,7 @@ const JIRA: JiraProject[] = [{ key: "BILL", name: "Billing" }, { key: "OPS", nam
 const BUILD: Machine = { ...SERVER, pairedMs: Date.now() - 3 * 86_400_000 };
 
 export function fakeHost(ask: URLSearchParams, machine: string | null = null): Host {
-  if (machine) return otherMachine(machine === SERVER.id, ask.get("route") === "ssh");
+  if (machine) return otherMachine(machine === SERVER.id, ask.get("route") === "ssh", ask.get("renamed") ?? SERVER.name);
   const now = Date.now();
   const sessions: Info[] = [];
   // Pairing, as far as the window sees it.
@@ -53,6 +53,10 @@ export function fakeHost(ask: URLSearchParams, machine: string | null = null): H
     config_paths: () => ({ dir: "/home/dev/.config/cowork-deck", files: [{ name: "skills.json", exists: false }, { name: "workspaces.json", exists: true }] }),
     reveal_path: () => null,
     list_hosts: () => hosts,
+    rename_host: ({ id, name }) => {
+      hosts = hosts.map((h) => (h.id === id ? { ...h, name: String(name) } : h));
+      return true;
+    },
     read_notices: () => ({ level: notices }),
     save_notices: ({ level }) => ({ level: (notices = String(level)) }),
     list_devices: () => devices,
@@ -291,9 +295,11 @@ function fakeProjects(workspaces: Workspace[], tell: (event: string) => void, co
 /** The server: one project and a session that one here started, through a relay and then direct,
  *  or over SSH with `?route=ssh`.
  *  Any other machine has unpaired this one. */
-function otherMachine(lets: boolean, bySsh: boolean): Host {
+function otherMachine(lets: boolean, bySsh: boolean, name: string): Host {
   const chats = fakeChats(() => {}, true, lets);
   const answers: Record<string, unknown> = {
+    this_device: { id: SERVER.id, name },
+    call_me: true,
     list_workspaces: [{ id: "deploy", name: "deploy", color: "#7fb7be", path: "/srv/deploy" }],
     list_sessions: { you: "client-2", sessions: [] },
     list_ports: [

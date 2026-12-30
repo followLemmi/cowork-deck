@@ -72,6 +72,20 @@ export class Machines {
     }
   };
 
+  /** What `there`, the machine `id`, calls itself now, and to it what this one does: a
+   *  machine can be given another name long after it was paired. */
+  readonly meet = async (id: string, there: Host): Promise<void> => {
+    const { me, hosts } = this.state;
+    // One of an earlier release does not know how to hear it.
+    if (me) void there.call("call_me", { name: me.name }).catch(() => {});
+    try {
+      const { name } = await there.call<{ name: string }>("this_device");
+      if (name === hosts.find((h) => h.id === id)?.name) return;
+      await this.host.call("rename_host", { id, name });
+      await this.load();
+    } catch { /* The old name does no harm. */ }
+  };
+
   /** Pair this machine with the one that showed `ticket`. */
   readonly pair = async (ticket: string): Promise<Machine> => {
     const host = await this.host.call<Machine>("pair_with", { ticket: ticket.trim() });

@@ -36,16 +36,17 @@ use relay::{Relay, Relays};
 use iroh::endpoint::{presets, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::future::Future;
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 
 /// The protocol of [`crate::wire`], for a paired device.
 pub const ALPN: &[u8] = b"cowork-deck/1";
@@ -71,8 +72,8 @@ pub enum Reach {
     /// From any network, through iroh's relays, and found by its key: where it is
     /// is published to iroh's address lookup.
     Host,
-    /// The same, but only looking others up. A client on a machine that is also a
-    /// host shares its key, and publishing would hide where the host is.
+    /// The same, but only looking others up, for a program that has no daemon to go
+    /// through. It shares the machine's key, and publishing would hide where the host is.
     Client,
     /// Only on this machine's loopback, with no relay and no lookup: for tests,
     /// which must neither need nor reach the internet.
@@ -213,13 +214,15 @@ struct Answered {
 /// A host's side of it: who may connect, and who is connected.
 pub struct Peers {
     key: SecretKey,
-    reach: Reach,
     relays: Relays,
     pub devices: Devices,
     /// The machines this one paired with, and the way to them.
     pub hosts: hosts::Hosts,
     caller: Caller,
-    endpoint: tokio::sync::OnceCell<Endpoint>,
+    /// The one of `caller` as well: a relay keeps one connection for a key, so a second
+    /// endpoint with this machine's would push the first one off, and be pushed off by it.
+    endpoint: Arc<tokio::sync::OnceCell<Endpoint>>,
+    accepting: AtomicBool,
     /// Every connection of a paired device, until it closes.
     live: Mutex<Vec<Connection>>,
 }
@@ -247,8 +250,9 @@ impl Peers {
         let relays = relay::chosen(dir)?;
         let devices = Devices::open(&dir.join("devices.json"))?;
         let hosts = hosts::Hosts::open(&dir.join("hosts.json"))?;
-        let caller = Caller::open(dir, reach.calling())?;
-        Ok(Arc::new(Peers { key, reach, relays, devices, hosts, caller, endpoint: Default::default(), live: Default::default() }))
+        let caller = Caller { answers: vec![ALPN.to_vec(), PAIR_ALPN.to_vec(), PORT_ALPN.to_vec()], ..Caller::open(dir, reach)? };
+        let endpoint = caller.endpoint.clone();
+        Ok(Arc::new(Peers { key, relays, devices, hosts, caller, endpoint, accepting: Default::default(), live: Default::default() }))
     }
 
     /// Pair this machine with the host of `ticket`, and keep it among the machines
@@ -268,6 +272,16 @@ impl Peers {
         self.caller.attach(host, me).await
     }
 
+    /// The way to one, for somebody else on this machine to greet it over.
+    pub async fn passage(&self, host: EndpointId) -> Result<Passage, Unreached> {
+        self.caller.passage(host).await
+    }
+
+    /// Open `port` of one on this machine.
+    pub async fn forward(&self, host: EndpointId, port: u16) -> Result<forward::Forward, String> {
+        self.caller.forward(host, port).await
+    }
+
     pub fn id(&self) -> EndpointId {
         self.key.public()
     }
@@ -283,15 +297,11 @@ impl Peers {
         !self.devices.list().is_empty()
     }
 
-    /// The endpoint, and whether it was bound by this call. The caller of a first
-    /// bind is to accept on it.
+    /// The endpoint, and whether this is the first to ask for it, who is to accept on
+    /// it. It may have been bound before, to reach another machine.
     pub async fn endpoint(&self) -> Result<(Endpoint, bool), String> {
-        let mut first = false;
-        let ep = self.endpoint.get_or_try_init(|| async {
-            first = true;
-            endpoint(self.key.clone(), self.reach, &self.relays, vec![ALPN.to_vec(), PAIR_ALPN.to_vec(), PORT_ALPN.to_vec()]).await
-        }).await?;
-        Ok((ep.clone(), first))
+        let ep = self.caller.own().await?;
+        Ok((ep, !self.accepting.swap(true, Ordering::Relaxed)))
     }
 
     /// The relay a device needs the token of to reach this machine.
@@ -503,6 +513,26 @@ impl Link {
             Link::Ssh => Way::Ssh,
         }
     }
+
+    /// Why the machine does not let this one in, if that is how it ended.
+    pub async fn refused(&self) -> Option<String> {
+        let Link::Peer(conn) = self else { return None };
+        match refused_or(conn, String::new()).await {
+            Unreached::NotPaired(why) => Some(why),
+            Unreached::Unreachable(_) => None,
+        }
+    }
+
+    /// Nothing more goes over it. Where the machine ended it, why is waited for first.
+    pub async fn done(&self) {
+        if let Link::Peer(conn) = self {
+            let _ = tokio::time::timeout(Duration::from_secs(1), conn.closed()).await;
+            // Closing takes the place of what the machine said.
+            if conn.close_reason().is_none() {
+                conn.close(0u32.into(), b"done");
+            }
+        }
+    }
 }
 
 /// Another machine's daemon, greeted.
@@ -526,14 +556,15 @@ pub async fn attach(ep: &Endpoint, host: EndpointAddr, me: &Hello) -> Result<Rea
     }
 }
 
-impl Reach {
-    /// How one that is this reaches out to others.
-    pub fn calling(self) -> Reach {
-        match self {
-            Reach::Host | Reach::Client => Reach::Client,
-            Reach::Here => Reach::Here,
-        }
-    }
+/// Both ways of a stream, whichever it is.
+pub trait Carries: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Carries for T {}
+
+/// The way to another machine, on which nothing was said yet. One that refuses this
+/// machine may say so only later: see [`Link::refused`].
+pub struct Passage {
+    pub link: Link,
+    pub stream: Box<dyn Carries>,
 }
 
 /// How long the peer transport is waited for before ssh is tried beside it. A
@@ -551,9 +582,13 @@ pub struct Caller {
     reach: Reach,
     relays: Relays,
     hosts: PathBuf,
-    endpoint: tokio::sync::OnceCell<Endpoint>,
-    /// The hosts' relays already given to the endpoint.
-    added: Mutex<Vec<String>>,
+    /// What its endpoint answers, where it is a host's as well.
+    answers: Vec<Vec<u8>>,
+    endpoint: Arc<tokio::sync::OnceCell<Endpoint>>,
+    /// One for each relay of a host that is not this machine's, by its address. On the
+    /// same endpoint this machine could come to be found through a relay which its own
+    /// devices have no token of.
+    abroad: tokio::sync::Mutex<HashMap<String, Endpoint>>,
     /// The machines last reached over ssh.
     by_ssh: Mutex<HashSet<EndpointId>>,
     /// Where a test's hosts are, as it has no lookup to find them by.
@@ -570,25 +605,30 @@ impl Caller {
             reach,
             relays: relay::chosen(dir)?,
             hosts: dir.join("hosts.json"),
+            answers: vec![],
             endpoint: Default::default(),
-            added: Default::default(),
+            abroad: Default::default(),
             by_ssh: Default::default(),
             here: Default::default(),
             ssh: "ssh".into(),
         })
     }
 
-    /// The endpoint, able to go through `relay` too.
-    async fn endpoint(&self, relay: Option<&Relay>) -> Result<&Endpoint, String> {
-        let ep = self.endpoint.get_or_try_init(|| endpoint(self.key.clone(), self.reach, &self.relays, vec![])).await?;
-        if let Some(relay) = relay {
-            let mine = matches!(&self.relays, Relays::Ours(r) if r.url == relay.url);
-            let fresh = !mine && !lock(&self.added).contains(&relay.url);
-            if fresh && self.reach != Reach::Here {
-                ep.insert_relay(relay.url()?, Arc::new(relay.config()?)).await;
-                lock(&self.added).push(relay.url.clone());
-            }
+    /// The endpoint on this machine's own relay.
+    async fn own(&self) -> Result<Endpoint, String> {
+        self.endpoint.get_or_try_init(|| endpoint(self.key.clone(), self.reach, &self.relays, self.answers.clone())).await.cloned()
+    }
+
+    /// The endpoint for a host on `relay`.
+    async fn endpoint(&self, relay: Option<&Relay>) -> Result<Endpoint, String> {
+        let mine = |relay: &Relay| matches!(&self.relays, Relays::Ours(r) if r.url == relay.url);
+        let Some(relay) = relay.filter(|r| self.reach != Reach::Here && !mine(r)) else { return self.own().await };
+        let mut abroad = self.abroad.lock().await;
+        if let Some(ep) = abroad.get(&relay.url) {
+            return Ok(ep.clone());
         }
+        let ep = endpoint(self.key.clone(), Reach::Client, &Relays::Ours(relay.clone()), vec![]).await?;
+        abroad.insert(relay.url.clone(), ep.clone());
         Ok(ep)
     }
 
@@ -636,7 +676,7 @@ impl Caller {
         let peer = async {
             let ep = self.endpoint_for(host).await.map_err(Unreached::Unreachable)?;
             let here = lock(&self.here).iter().find(|a| a.id == host).cloned();
-            attach(ep, here.unwrap_or_else(|| host.into()), me).await
+            attach(&ep, here.unwrap_or_else(|| host.into()), me).await
         };
         let Some(name) = self.ssh_of(host) else { return peer.await };
         let ssh = async {
@@ -647,8 +687,27 @@ impl Caller {
         self.either(host, peer, ssh).await
     }
 
-    /// The endpoint, able to go through the relay `host` was paired through.
-    async fn endpoint_for(&self, host: EndpointId) -> Result<&Endpoint, String> {
+    /// The way to `host`, which must have paired this machine.
+    pub async fn passage(&self, host: EndpointId) -> Result<Passage, Unreached> {
+        let peer = async {
+            let ep = self.endpoint_for(host).await.map_err(Unreached::Unreachable)?;
+            let at = lock(&self.here).iter().find(|a| a.id == host).cloned().unwrap_or_else(|| host.into());
+            let conn = ep.connect(at, ALPN).await.map_err(|e| Unreached::Unreachable(format!("could not reach the machine ({e})")))?;
+            match conn.open_bi().await {
+                Ok((send, recv)) => Ok(Passage { link: Link::Peer(conn), stream: Box::new(tokio::io::join(recv, send)) }),
+                Err(e) => Err(refused_or(&conn, e.to_string()).await),
+            }
+        };
+        let Some(name) = self.ssh_of(host) else { return peer.await };
+        let ssh = async {
+            let stream = over_ssh::reach(&self.ssh, &name, host, self.key.public()).await?;
+            Ok(Passage { link: Link::Ssh, stream: Box::new(stream) })
+        };
+        self.either(host, peer, ssh).await
+    }
+
+    /// The endpoint that gets through the relay `host` was paired through.
+    async fn endpoint_for(&self, host: EndpointId) -> Result<Endpoint, String> {
         let relay = hosts::relay_of(&self.hosts, &host.to_string()).ok().flatten();
         self.endpoint(relay.as_ref()).await
     }
@@ -664,7 +723,8 @@ impl Caller {
         // hear the same.
         let peer = async {
             let ep = self.endpoint_for(host).await.map_err(Unreached::Unreachable)?;
-            let conn = port_of(ep, host.into()).await.map_err(Unreached::Unreachable)?;
+            let at = lock(&self.here).iter().find(|a| a.id == host).cloned().unwrap_or_else(|| host.into());
+            let conn = port_of(&ep, at).await.map_err(Unreached::Unreachable)?;
             Ok(forward::Forward::open(conn, port).await)
         };
         let Some(name) = self.ssh_of(host) else { return peer.await? };
@@ -678,7 +738,7 @@ impl Caller {
     /// [`Caller::forward`], with the host at an address known without a lookup.
     #[cfg(test)]
     pub async fn forward_to(&self, host: EndpointAddr, port: u16) -> Result<forward::Forward, String> {
-        forward::Forward::open(port_of(self.endpoint(None).await?, host).await?, port).await
+        forward::Forward::open(port_of(&self.endpoint(None).await?, host).await?, port).await
     }
 
     /// Pair with the host of `ticket` as `name`; what the host calls itself, on a yes.
@@ -686,7 +746,7 @@ impl Caller {
         if self.reach == Reach::Here {
             lock(&self.here).push(at.clone());
         }
-        pair(self.endpoint(ticket.relay.as_ref()).await?, at, &ticket.code, name).await
+        pair(&self.endpoint(ticket.relay.as_ref()).await?, at, &ticket.code, name).await
     }
 }
 

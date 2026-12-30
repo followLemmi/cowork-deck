@@ -163,7 +163,8 @@ pub const HERE: &[&str] = &[
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
-    "list_hosts", "pair_with", "forget_host",
+    "list_hosts", "pair_with", "forget_host", "rename_host", "call_me",
+    "open_way", "look_at_way", "open_port", "close_port",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
     "read_dictation", "fetch_dictation", "start_dictation", "end_dictation", "drop_dictation", "read_hearing", "fetch_hearing", "begin_sound", "add_sound", "end_sound", "drop_sound", "list_words",
     "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser", "stop_agent_at_tab",
@@ -815,8 +816,15 @@ impl Attached {
                 daemon.phones.remove(&p.id)?;
                 now(daemon.peers()?.revoke(&p.id).map_err(|e| format!("could not change the paired devices ({e})")))
             }
-            // The machines this one may reach. Kept here, as the daemon holds the
-            // config directory, and connected to by the window itself.
+            // What a paired machine calls itself now.
+            "call_me" => {
+                #[derive(Deserialize)]
+                struct P { name: String }
+                let p: P = read(params)?;
+                let id = self.a_device()?;
+                now(daemon.peers()?.devices.rename(id, &p.name).map_err(|e| format!("could not change the paired devices ({e})")))
+            }
+            // The machines this one may reach, and the ways to them: see `ways`.
             "list_hosts" => {
                 read::<Nothing>(params)?;
                 self.at_the_machine()?;
@@ -836,6 +844,38 @@ impl Attached {
                 struct P { id: String }
                 let p: P = read(params)?;
                 now(daemon.peers()?.hosts.remove(&p.id).map_err(|e| format!("could not change the machines ({e})")))
+            }
+            "rename_host" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { id: String, name: String }
+                let p: P = read(params)?;
+                now(daemon.peers()?.hosts.rename(&p.id, &p.name).map_err(|e| format!("could not change the machines ({e})")))
+            }
+            "open_way" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { machine: String }
+                let p: P = read(params)?;
+                Box::pin(async move { answer(daemon.open_way(&p.machine).await) })
+            }
+            "look_at_way" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { way: u64, #[serde(default)] ended: bool }
+                let p: P = read(params)?;
+                Box::pin(async move { answer(ok(daemon.ways.look(p.way, p.ended).await)) })
+            }
+            "open_port" | "close_port" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { machine: String, port: u16 }
+                let p: P = read(params)?;
+                if method == "close_port" {
+                    daemon.ways.close_port(&name, &p.machine, p.port);
+                    return Ok(now(ok(Value::Null)));
+                }
+                Box::pin(async move { answer(daemon.open_port(&name, &p.machine, p.port).await) })
             }
             // What something the deck started listens on, for a device to open here.
             "list_ports" => {

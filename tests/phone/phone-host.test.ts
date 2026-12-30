@@ -8,12 +8,12 @@ vi.mock("../../phone/kept", () => ({ save: async (k: Kept) => void saved.push(k)
 
 const A = "a".repeat(64), B = "b".repeat(64);
 const machine = (id: string, name: string) => ({ id, name, relay: "https://relay.example", token: "key", pairedMs: 1 });
-let begun = 0;
+let begun = 0, called = "work";
 const calls: string[] = [];
 const phones = {
   open: async () => ({
     pair: async (_: string, code: string) => { if (code !== "GOOD-CODE") throw "The code is not right."; return "laptop"; },
-    attach: async (host: string) => ({ core: () => '{"version":"1.0.0"}', call: async (method: string) => { calls.push(`${host[0]} ${method}`); return '{"ok":null}'; }, close: () => {} }),
+    attach: async (host: string) => ({ core: () => '{"version":"1.0.0"}', call: async (method: string) => { calls.push(`${host[0]} ${method}`); return JSON.stringify({ ok: method === "this_device" ? { id: host, name: called } : null }); }, close: () => {} }),
     close: async () => {},
   }),
 };
@@ -38,7 +38,18 @@ it("has the first machine in the place of this one, and never asks it of the oth
   expect(calls).toEqual([]);
   await all.hostFor(B).attach(() => {});
   await all.hostFor(B).call("workspaces");
-  expect(calls).toEqual(["b workspaces"]);
+  expect(calls).toEqual(["b this_device", "b workspaces"]);
+  expect(saved).toHaveLength(0);
+});
+
+it("takes over the name a machine was given since it was paired", async () => {
+  const all = hosts(machine(A, "home"), machine(B, "work"));
+  called = "rack-7";
+  await all.hostFor(B).attach(() => {});
+  await vi.waitFor(() => expect(all.machines().map((m) => m.name)).toEqual(["home", "rack-7"]));
+  called = "work";
+  expect(saved).toHaveLength(1);
+  expect(begun).toBe(0);
 });
 
 it("pairs, says why it did not, and begins anew only when the first machine is another", async () => {

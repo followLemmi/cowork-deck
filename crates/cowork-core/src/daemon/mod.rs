@@ -24,6 +24,7 @@ mod methods;
 mod road;
 mod sessions;
 pub mod stdio;
+mod ways;
 pub mod notices;
 mod push;
 mod unattended;
@@ -135,6 +136,8 @@ pub struct Daemon {
     leaving: tokio::sync::Notify,
     /// The other machines that may connect, once it is open to them.
     peers: OnceLock<Arc<Peers>>,
+    /// What of those this machine reaches is open for its windows.
+    ways: ways::Ways,
     /// The clients with a person at them, by name, as they say themselves.
     present: Mutex<HashSet<String>>,
     /// The devices that are told while there is none.
@@ -184,7 +187,8 @@ impl Daemon {
             });
             let phones = push::Phones::open(&core.store().dir);
             Daemon { core, ear, conversations, browsers,
-            hearing, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(), present: Default::default(), phones }
+            hearing, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(),
+            ways: Default::default(), present: Default::default(), phones }
         })
     }
 
@@ -413,6 +417,7 @@ impl Daemon {
         }
         conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone(), device })).await;
         self.present().remove(&name);
+        self.ways.leave(&name);
         if !self.core.session_owners.release_window(&name).is_empty() {
             self.ear.hub.sessions_changed();
         }
