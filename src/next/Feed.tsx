@@ -6,11 +6,12 @@ import { blocksOf, subject, summary, thousands, toolName, whole, type Block, typ
 import { DOING, type Head, Item, Of, Question } from "./chat";
 import { namesFile, OpenCode } from "./code";
 import { useMachine } from "./elsewhere";
+import { LetterText } from "./Letter";
 import { Link, Markdown } from "./Markdown";
 import { issueName, type Status } from "./model";
 import { Button, Icon, Mark } from "./parts";
 import { Words } from "./Quote";
-import { From, Sent, Started } from "./Started";
+import { From, Given, Sent, Started } from "./Started";
 
 /** As `Status` has it, so that a shape means the same everywhere. */
 const SHOWN: Record<Of<"tool">["progress"], Status> = { running: "working", done: "finished", failed: "failed" };
@@ -103,7 +104,7 @@ function Tracked({ issue, state, said }: TrackedOne) {
 
 const Said = memo(function Said({ item }: { item: Extract<Block, { kind: "item" }>["item"] }): ReactNode {
   switch (item.kind) {
-    case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className={item.from ? "me theirs" : "me"}>{item.from && <From from={item.from} />}<Words text={item.text} /></div>}</>;
+    case "person": return <>{!!item.files?.length && <Attachments files={item.files} />}{item.text && <div className={item.from ? "me theirs" : "me"}>{item.from ? <><From from={item.from} /><LetterText text={item.text} /></> : <Words text={item.text} />}</div>}</>;
     case "text": return <Saying value={item.id}><Markdown text={item.text} /></Saying>;
     case "note": return <p className="aside"><span>{item.text}</span></p>;
     case "failure": return <p className="failure"><Mark status="failed" />{item.text}</p>;
@@ -122,6 +123,7 @@ export function Blocks({ items, cwd, parent }: { items: Item[]; cwd: string; par
       case "item": return <Said key={b.id} item={b.item} />;
       case "steps": return <Steps key={b.id} steps={b.steps} cwd={cwd} />;
       case "started": return <Started key={b.id} started={b.started} />;
+      case "given": return <Given key={b.id} given={b.given} />;
       case "sent": return <Sent key={b.id} sent={b.sent} />;
       case "tracked": return <Tracked key={b.id} {...b.tracked} />;
       case "answered": return <Answered key={b.id} item={b.item} />;

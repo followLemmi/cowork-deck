@@ -2,9 +2,11 @@
  *  that were started, and whose request a session works on. */
 import { createContext, useContext, useState } from "react";
 import { modelName } from "./agents";
-import type { SentOne, StartedOne } from "./blocks";
+import type { GivenOne, SentOne, StartedOne } from "./blocks";
 import type { Ask, Reply, Sender } from "./chat";
 import { messageOf } from "./host";
+import { Folding, LetterText } from "./Letter";
+import { Markdown } from "./Markdown";
 import { below, STATUS_WORD, tokens, type Session } from "./model";
 import { Button, Icon, Mark } from "./parts";
 
@@ -59,7 +61,7 @@ export function PlanCard({ ask, sending, problem, reply }: { ask: Ask; sending: 
                 </span>
                 <span className="kind">{s.task ? "Changes code on its own branch" : "Reads only"}</span>
               </summary>
-              <pre tabIndex={0}>{s.prompt}</pre>
+              <div className="brief"><Markdown letter text={s.prompt} /></div>
             </details>
           </li>
         ))}
@@ -104,7 +106,7 @@ export function MessagesCard({ ask, sending, problem, reply }: { ask: Ask; sendi
       <p className="dim">{ask.reason}</p>
       <div className="letter">
         <p className="dim">The next message{to && <>, to “{to.title}”</>}:</p>
-        <p>{String(ask.input.text ?? "")}</p>
+        <LetterText text={String(ask.input.text ?? "")} />
       </div>
       {problem}
       <div className="go">
@@ -139,6 +141,26 @@ export function Started({ started }: { started: StartedOne[] }) {
   );
 }
 
+/** The tasks one call gave to agents, each with what its agent was told. */
+export function Given({ given }: { given: GivenOne[] }) {
+  return (
+    <ul className="given sheet" aria-label="Tasks it gave out">
+      {given.map(({ n, title, brief, after, own }, i) => (
+        <li key={i}>
+          <details>
+            <summary>
+              <Icon name="chevron" />
+              <span className="name cut">{title}</span>
+              <span className="state cut">{[own ? "Does it itself" : after.length > 0 && `After ${after.join(", ")}`, n && `Task ${n}`].filter(Boolean).join(" · ")}</span>
+            </summary>
+            <div className="brief"><Folding><Markdown letter text={brief} /></Folding></div>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** The other one of a message between sessions, and the way there. */
 function Other({ session, title, machine }: Sender) {
   const { sessions, far, open } = useContext(Others);
@@ -163,7 +185,7 @@ export function Sent({ sent }: { sent: SentOne }) {
   return (
     <div className="me theirs">
       <span className="from"><Icon name="tree" />To <Other session={sent.to} title={sent.title} />{waits && <span className="waits">{waits}</span>}</span>
-      {sent.text}
+      <LetterText text={sent.text} />
     </div>
   );
 }

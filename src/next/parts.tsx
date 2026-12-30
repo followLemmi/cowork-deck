@@ -1,5 +1,5 @@
 /** The small pieces every screen is made of. */
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { STATUS_WORD, type Status } from "./model";
 
 const ICONS = {
@@ -56,7 +56,7 @@ export function Icon({ name }: { name: keyof typeof ICONS }) {
 const MARKS: Record<Status, ReactNode> = {
   needsYou: <><circle cx="7" cy="7" r="5.5" /><path d="M7 4v3.500M7 9.900v.1" /></>,
   failed: <><circle cx="7" cy="7" r="5.5" /><path d="m5 5 4 4M9 5 5 9" /></>,
-  working: <path d="M7 1.500A5.5 5.5 0 1 1 1.5 7" />,
+  working: null,
   finished: <path d="m2.5 7.5 3 3 6-7" />,
   inReview: <><circle cx="3.800" cy="3.300" r="1.600" /><circle cx="3.800" cy="10.700" r="1.600" /><circle cx="10.200" cy="10.700" r="1.600" /><path d="M3.800 4.900v4.200M10.200 9.100V6.300a2 2 0 0 0-2-2H6.800" /></>,
   idle: <circle cx="7" cy="7" r="2" />,
@@ -65,9 +65,19 @@ const MARKS: Record<Status, ReactNode> = {
   done: <><circle cx="7" cy="7" r="5.5" /><path d="m4.600 7.200 1.700 1.700 3.200-3.600" /></>,
 };
 
+/** How long a light takes to go round. */
+const ROUND = 1100;
+
+/** The light is where it would be if it had always gone round, so that one that is drawn
+ *  anew goes on from where the last one was. */
+function Ring() {
+  const [since] = useState(() => `${-Math.round(performance.now() % ROUND)}ms`);
+  return <i className="ring" style={{ "--since": since } as CSSProperties} />;
+}
+
 export function Mark({ status, label = true }: { status: Status; label?: boolean }) {
   const named = label ? { role: "img", "aria-label": STATUS_WORD[status] } : { "aria-hidden": true };
-  return <span className={`mark is-${status}`} {...named}><svg viewBox="0 0 14 14">{MARKS[status]}</svg></span>;
+  return <span className={`mark is-${status}`} {...named}>{status === "working" ? <Ring /> : <svg viewBox="0 0 14 14">{MARKS[status]}</svg>}</span>;
 }
 
 type ButtonProps = ComponentProps<"button"> & { look?: "plain" | "edged" | "filled" };

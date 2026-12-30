@@ -9,7 +9,7 @@
 //! is kept in the pool its task is in.
 
 use super::model::{Queued, Sender, Words};
-use super::spawn::Wanted;
+use super::spawn::{Wanted, READABLE};
 use super::tree::Origin;
 use super::{failed, lock, Beginning, Conversation, Conversations, Listed, Shared, State};
 use crate::model::SessionState;
@@ -581,6 +581,7 @@ impl Conversations {
             let how = child.outcome();
             let said = |k: &str| how[k].as_str().unwrap_or_default().to_string();
             let last = said("last_message");
+            // The window takes these apart (`reportOf` in Letter.tsx): change both together.
             let text = match entry.of {
                 Some(of) => format!("The review {} of task {of} is over ({}). It says:\n\n{last}", entry.n, said("state")),
                 None => format!("Task {} has stopped ({}), on the branch {}. Its last message:\n\n{last}", entry.n, said("state"), said("branch")),
@@ -695,7 +696,7 @@ fn tools() -> Vec<Value> {
         tool("add_tasks", "Add tasks to the pool. Each that waits for nothing is started at once, by an agent of its own.", &["tasks"], json!({ "tasks": {
             "type": "array", "minItems": 1, "items": { "type": "object", "required": ["title", "brief"], "properties": {
                 "title": text("A few words, for the person."),
-                "brief": text("Everything its agent needs to know: it sees nothing of this conversation. What to build, where, and how to tell it is done."),
+                "brief": text(&format!("Everything its agent needs to know: it sees nothing of this conversation. What to build, where, and how to tell it is done. {READABLE}")),
                 "after": { "type": "array", "items": { "type": "integer" }, "description": "The numbers of the tasks that are to be done first. Those of one call are numbered on from the last in the pool." },
                 "issue": text("The address of the issue it is the work of, as https://github.com/owner/name/issues/12."),
                 "role": { "type": "string", "enum": ["code", "hard", "review", "gather"], "description": "Who it is for. `code` if left out." },

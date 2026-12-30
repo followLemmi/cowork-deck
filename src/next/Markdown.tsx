@@ -47,10 +47,16 @@ export function Named({ text, children }: { text: string; children?: ReactNode }
   return file ? <button type="button" className="names-file" title={`Open ${file.path}`} onClick={() => open(file.path, file.line)}>{shown}</button> : shown;
 }
 
-function inline(tokens: Token[] | undefined, raw: string): ReactNode {
-  if (!tokens) return raw;
+/** A file named in the middle of a sentence. */
+const FILE = /((?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[a-z]{1,5})(?![\w/-])/;
+
+/** Agents name files to each other without setting them apart. */
+const files = (text: string): ReactNode => text.split(FILE).map((part, i) => (i % 2 && namesFile(part) ? <Named key={i} text={part} /> : part));
+
+function inline(tokens: Token[] | undefined, raw: string, letter = false): ReactNode {
+  if (!tokens) return letter ? files(raw) : raw;
   return tokens.map((t, i) => {
-    const inside = () => inline("tokens" in t ? t.tokens : undefined, "text" in t ? t.text : t.raw);
+    const inside = () => inline("tokens" in t ? t.tokens : undefined, "text" in t ? t.text : t.raw, letter);
     switch (t.type) {
       case "strong": return <strong key={i}>{inside()}</strong>;
       case "em": return <em key={i}>{inside()}</em>;
@@ -64,10 +70,25 @@ function inline(tokens: Token[] | undefined, raw: string): ReactNode {
   });
 }
 
+/** What a point is about: its first few words, up to a stop, when more comes after them. */
+const ABOUT = /^([^\n]{2,70}?[.:])\s+(?=\S)/;
+
+/** A point of a letter with what it is about set apart, unless who wrote it did so. */
+function pointed(tokens: Token[]): Token[] {
+  const first = tokens[0] as Tokens.Generic | undefined;
+  const words = first?.tokens?.[0] as Tokens.Generic | undefined;
+  if (!first || !words || words.type !== "text" || first.tokens!.some((t) => t.type === "strong")) return tokens;
+  const about = ABOUT.exec(words.text)?.[1];
+  if (!about) return tokens;
+  const text = (t: string) => ({ type: "text", raw: t, text: t });
+  const apart = [{ type: "strong", raw: about, text: about, tokens: [text(about)] }, text(words.text.slice(about.length)), ...first.tokens!.slice(1)];
+  return [{ ...first, tokens: apart } as Token, ...tokens.slice(1)];
+}
+
 /** A block of code that was written to its end. */
 const FENCED = /^ {0,3}(`{3,}|~{3,})[^]*\n {0,3}\1[`~]*\s*$/;
 
-function blocks(tokens: Token[]): ReactNode {
+function blocks(tokens: Token[], letter = false): ReactNode {
   return tokens.map((token, i) => {
     const t = token as Tokens.Generic;
     switch (t.type) {
@@ -75,19 +96,19 @@ function blocks(tokens: Token[]): ReactNode {
       case "heading": {
         // The conversation's own title is the second level.
         const H = `h${Math.min(6, t.depth + 2)}` as "h3";
-        return <H key={i}>{inline(t.tokens, t.raw)}</H>;
+        return <H key={i}>{inline(t.tokens, t.raw, letter)}</H>;
       }
       // What is shown is no part of a sentence, and a paragraph holds nothing else.
-      case "paragraph": return t.tokens?.some((x) => x.type === "image" && showable(x.href)) ? <div key={i} className="shows">{inline(t.tokens, t.raw)}</div> : <p key={i}>{inline(t.tokens, t.raw)}</p>;
-      case "text": return <span key={i}>{inline(t.tokens, t.text)}</span>;
+      case "paragraph": return t.tokens?.some((x) => x.type === "image" && showable(x.href)) ? <div key={i} className="shows">{inline(t.tokens, t.raw, letter)}</div> : <p key={i}>{inline(t.tokens, t.raw, letter)}</p>;
+      case "text": return <span key={i}>{inline(t.tokens, t.text, letter)}</span>;
       case "code": return <Code key={i} text={t.text} whole={FENCED.test(t.raw)} />;
-      case "blockquote": return <blockquote key={i}>{blocks(t.tokens!)}</blockquote>;
+      case "blockquote": return <blockquote key={i}>{blocks(t.tokens!, letter)}</blockquote>;
       case "hr": return <hr key={i} />;
       case "list": {
         const items = (t.items as Tokens.ListItem[]).map((item, n) => (
           <li key={n} className={item.task ? "task" : undefined}>
             {item.task && <input type="checkbox" checked={!!item.checked} disabled aria-label={item.checked ? "Done" : "Not done"} />}
-            {blocks(item.tokens)}
+            {blocks(letter ? pointed(item.tokens) : item.tokens, letter)}
           </li>
         ));
         return t.ordered ? <ol key={i} start={t.start || 1}>{items}</ol> : <ul key={i}>{items}</ul>;
@@ -98,9 +119,9 @@ function blocks(tokens: Token[]): ReactNode {
         return (
           <div key={i} className="table" tabIndex={0}>
             <table>
-              <thead><tr>{header.map((c, n) => <th key={n} {...cell(c)}>{inline(c.tokens, c.text)}</th>)}</tr></thead>
+              <thead><tr>{header.map((c, n) => <th key={n} {...cell(c)}>{inline(c.tokens, c.text, letter)}</th>)}</tr></thead>
               <tbody>{rows.map((r, m) => (
-                <tr key={m}>{r.map((c, n) => <td key={n} {...cell(c)}>{inline(c.tokens, c.text)}</td>)}</tr>
+                <tr key={m}>{r.map((c, n) => <td key={n} {...cell(c)}>{inline(c.tokens, c.text, letter)}</td>)}</tr>
               ))}</tbody>
             </table>
           </div>
@@ -112,16 +133,18 @@ function blocks(tokens: Token[]): ReactNode {
 }
 
 /** A finished block keeps its element while the text after it grows. */
-const Part = memo(function Part({ raw }: { raw: string }) {
-  return <>{blocks(lexer(raw))}</>;
+const Part = memo(function Part({ raw, letter }: { raw: string; letter?: boolean }) {
+  return <>{blocks(lexer(raw, { gfm: true, breaks: !!letter }), letter)}</>;
 });
 
 /** A link whose address is still being written is its words until then. */
 const HALF_LINK = /!?\[([^[\]\n]*)\]\([^\s()]*$/;
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const tokens = lexer(text.replace(HALF_LINK, "$1"));
+/** `letter`: it is what one agent wrote to another. Its lines end where they end, and what
+ *  each point is about and the files it names are set apart. */
+export const Markdown = memo(function Markdown({ text, letter }: { text: string; letter?: boolean }) {
+  const tokens = lexer(text.replace(HALF_LINK, "$1"), { gfm: true, breaks: !!letter });
   // A link whose address stands elsewhere needs the whole text.
   const whole = Object.keys(tokens.links).length > 0;
-  return <div className="md">{whole ? blocks(tokens) : tokens.map((t, i) => (t.type === "space" ? null : <Part key={i} raw={t.raw} />))}</div>;
+  return <div className="md">{whole ? blocks(tokens, letter) : tokens.map((t, i) => (t.type === "space" ? null : <Part key={i} raw={t.raw} letter={letter} />))}</div>;
 });

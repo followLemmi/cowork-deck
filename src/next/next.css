@@ -110,8 +110,13 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .mark { width: 14px; height: 14px; flex: none; color: var(--state); }
 .mark svg { width: 14px; height: 14px; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .word { display: inline-flex; align-items: center; gap: 7px; color: var(--state); font-weight: 500; white-space: nowrap; }
+/* A ring that stands still and a light that goes round in it, on a layer of its own.
+   In WebKitGTK an svg turned as a whole stood for some frames of a full window and then
+   jumped, back as well as forth; this one was filmed there and goes evenly. */
+.mark .ring { display: block; width: 14px; height: 14px; border-radius: 50%; overflow: hidden; -webkit-mask: radial-gradient(circle closest-side, transparent 62%, #000 69%, #000 89%, transparent 96%); mask: radial-gradient(circle closest-side, transparent 62%, #000 69%, #000 89%, transparent 96%); }
+.mark .ring::before { content: ""; display: block; width: 100%; height: 100%; background: conic-gradient(color-mix(in srgb, currentColor 16%, transparent) 8%, currentColor 82%, color-mix(in srgb, currentColor 16%, transparent) 86%); }
 @media (prefers-reduced-motion: no-preference) {
-  .mark.is-working svg { animation: turn 1.1s linear infinite; }
+  .mark .ring::before { animation: turn 1.1s linear var(--since, 0s) infinite; will-change: transform; }
   @keyframes turn { to { transform: rotate(1turn); } }
   .row, .line, .button { transition: background 0.12s; }
 }
@@ -657,20 +662,54 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .starts .what { flex: 1; display: grid; gap: 1px; min-width: 0; }
 .starts .name { font-weight: 500; overflow-wrap: anywhere; }
 .starts .kind { flex: none; color: var(--mid); font-size: 12.5px; }
-.starts li pre { padding-top: 0; font: inherit; background: none; }
+.starts .brief { padding-left: 36px; }
 .started li + li { border-top: 1px solid var(--line); }
 .started button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 42px; padding: 8px 12px 8px 14px; font-size: 13.5px; text-align: left; }
 .started button:hover:enabled { background: var(--hover); }
 .started button:focus-visible { outline-offset: -2px; }
 .started .name { flex: 0 1 auto; font-weight: 500; }
 .started .state { flex: 1 1 0; text-align: right; color: var(--mid); font-variant-numeric: tabular-nums; }
-.me.theirs { justify-self: start; background: none; }
-.me .from { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; color: var(--mid); font-size: 12.5px; white-space: nowrap; }
+.me.theirs { justify-self: stretch; max-width: 100%; padding: 0; overflow: hidden; white-space: normal; }
+.me .from { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 7px 14px; border-bottom: 0.75px solid var(--line); color: var(--mid); font-size: 12.5px; white-space: nowrap; }
 .me .from .waits, .me .from .at { flex: none; }
 .me .from .at { margin-left: -2px; }
 .me .from .waits::before { content: "·"; margin-right: 6px; }
 .queue .whose { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; max-width: 34%; margin-right: 8px; color: var(--mid); }
-.letter { display: grid; gap: 4px; max-height: 14em; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--hover); white-space: pre-wrap; overflow-wrap: anywhere; }
+.me .from > :is(button, .cut) { color: var(--fg); font-weight: 550; }
+.me.theirs > .letter-text { padding: 12px 16px 14px; }
+.letter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 22em; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--hover); }
+.letter-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.letter-text .md { font-size: 14px; line-height: 1.6; text-wrap: pretty; }
+.letter-text .md > * + * { margin-top: 0.85em; }
+.letter-text .md li + li { margin-top: 0.7em; }
+.letter-text .md :is(ul, ol) { padding-left: 1.7em; }
+.letter-text .md li::marker { color: var(--mid); font-weight: 600; font-variant-numeric: tabular-nums; }
+.letter-text .md :is(strong, b) { font-weight: 600; }
+.letter-of { display: flex; align-items: center; gap: 4px 10px; font-size: 13px; color: var(--mid); }
+.letter-of b { flex: none; font-weight: 600; color: var(--fg); }
+.letter-of .mono { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.letter-of .mono .icon { width: 13px; height: 13px; flex: none; }
+.letter-note { display: flex; gap: 9px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wait) 10%, transparent); font-size: 13px; }
+.letter-note .icon { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--wait); }
+.letter-rules { font-size: 12.5px; color: var(--mid); }
+.letter-rules summary { display: flex; align-items: center; gap: 6px; width: fit-content; list-style: none; cursor: pointer; }
+.letter-rules summary::-webkit-details-marker { display: none; }
+.letter-rules summary .icon { width: 13px; height: 13px; }
+.letter-rules[open] summary .icon { transform: rotate(90deg); }
+.letter-rules p { margin-top: 6px; padding-left: 19px; }
+.folding.is-folded { overflow: hidden; -webkit-mask-image: linear-gradient(#000 calc(100% - 72px), transparent); mask-image: linear-gradient(#000 calc(100% - 72px), transparent); }
+.button.unfold { justify-self: start; margin-left: -10px; color: var(--accent); }
+.given li + li { border-top: 1px solid var(--line); }
+.given summary { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 8px 14px; font-size: 13.5px; list-style: none; cursor: pointer; }
+.given summary::-webkit-details-marker { display: none; }
+.given summary:hover { background: var(--hover); }
+.given summary:focus-visible { outline-offset: -2px; }
+.given summary .icon { width: 14px; height: 14px; flex: none; color: var(--mid); }
+.given details[open] summary .icon { transform: rotate(90deg); }
+.given .name { flex: 1 1 auto; font-weight: 500; }
+.given .state { flex: none; color: var(--mid); font-variant-numeric: tabular-nums; }
+.brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 2px 16px 14px 39px; font-size: 13.5px; }
+.brief .md li + li { margin-top: 0.6em; }
 .me .from button { color: inherit; }
 .me .from button:hover { color: var(--fg); text-decoration: underline; }
 .bar .parent { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 24%; color: var(--mid); }
@@ -763,11 +802,14 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 
 .letters { margin-top: 8px; }
 .letters h3 { display: flex; gap: 8px; margin-bottom: 8px; font-size: 13.5px; font-weight: 550; }
-.letters ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 0; list-style: none; }
+.letters > ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 0; list-style: none; }
+.letters > ol > li { padding: 10px 14px 12px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 0.75px var(--line-2); }
 .letters .who { display: flex; align-items: baseline; gap: 6px; color: var(--mid); font-size: 12.5px; }
 .letters .who .cut { flex: 0 1 auto; }
 .letters .when { flex: none; margin-left: auto; color: var(--dim); }
-.letters .words { margin-top: 2px; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.letters .who { margin-bottom: 7px; }
+.letters .letter-text { user-select: text; -webkit-user-select: text; }
+.letters .letter-text .md { font-size: 13.5px; }
 
 .beside { position: absolute; z-index: 1; inset: 60px 8px 8px auto; width: 300px; padding: 0 2px 8px; }
 .beside :is(.by, .used) { display: none; }
