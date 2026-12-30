@@ -99,18 +99,16 @@ jobs:
       - name: Tauri versions
         run: npm run tauri:versions
 
-  rust:
+  # Two jobs and not a matrix: a matrix that is skipped is never named, and `dev`
+  # and `main` require these checks by name.
+  rust-linux:
     if: ${{ !github.event.repository.private }}
     # Both platforms, and not for symmetry: the terminal bugs this project has
     # shipped were platform-shaped. The Darwin tty caps a pty read at 1024 bytes
     # where Linux fills a 4096-byte buffer, which is the difference between a
     # rare glitch and one corrupted line in five — a suite that ran on Linux
     # alone would have called that fixed while macOS was still broken.
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-22.04, macos-latest]
-    runs-on: ${{ matrix.platform }}
+    runs-on: ubuntu-22.04
     env:
       # Full debug info fills the runner's disk, and a full disk fails a job whose every
       # step has passed. This still names the line in a backtrace.
@@ -120,15 +118,15 @@ jobs:
     # silently stop being required the day this matrix moves to 24.04 — the check
     # a branch ruleset waits for would be one that no longer runs, and every
     # merge would block on a tick that never arrives.
-    name: rust (${{ startsWith(matrix.platform, 'ubuntu') && 'linux' || 'macos' }})
-    steps:
+    name: rust (linux)
+    steps: &rust
       - uses: actions/checkout@v7
 
       # The crate depends on tauri, so even `cargo test` needs the webkit
       # headers. Same list as the release workflow's, minus the bundling-only
       # packages.
       - name: Install Linux dependencies
-        if: startsWith(matrix.platform, 'ubuntu')
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
@@ -184,7 +182,7 @@ jobs:
       # tests are, and running it on both would double the slowest half of this
       # job for the same answer.
       - name: Clippy
-        if: startsWith(matrix.platform, 'ubuntu')
+        if: runner.os == 'Linux'
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
       # `cowork-memory` is a separate crate with its own target directory,
@@ -199,3 +197,11 @@ jobs:
       # second cache entry above is for.
       - name: Memory sidecar tests
         run: cargo test --manifest-path crates/cowork-memory/Cargo.toml
+
+  rust-macos:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    name: rust (macos)
+    steps: *rust
