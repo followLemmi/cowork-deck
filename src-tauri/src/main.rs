@@ -14,7 +14,7 @@ mod editors;
 
 use cowork_core::daemon::local::{self, Failed};
 use cowork_core::peer::{self, Caller, Reach};
-use cowork_core::wire::client::{Arrival, Arrivals, Client};
+use cowork_core::wire::client::{self, Arrival, Arrivals, Client};
 use cowork_core::wire::hello::{Hello, Refused};
 use cowork_core::wire::message::{Code, WireError};
 use serde::Serialize;
@@ -33,7 +33,8 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 #[derive(Default)]
 struct Deck {
     clients: Mutex<HashMap<String, Client>>,
-    /// The way out to other machines, made when one is first asked for.
+    /// The way out to other machines past a daemon of an earlier release, which opens
+    /// none for a window. Made when one is first asked for.
     caller: tokio::sync::OnceCell<Caller>,
     /// Ports of other machines opened here, by machine and their port there. Each
     /// ends with its own connection, and they all end with the window.
@@ -49,11 +50,42 @@ impl Deck {
         self.forwards.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Ask this machine's daemon for something to do with another. None if it is of a
+    /// release that does not know how.
+    async fn through_ours(&self, method: &str, params: Value) -> Option<Result<(Client, Value), WireError>> {
+        let Some(ours) = self.clients().get("").cloned() else {
+            return Some(Err(WireError::new(Code::Closed, "This machine's own background service is not connected.")));
+        };
+        match ours.call(method, params).await {
+            Err(e) if e.code == Code::UnknownMethod => None,
+            said => Some(said.map(|v| (ours, v))),
+        }
+    }
+
     async fn caller(&self, app: &AppHandle) -> Result<&Caller, String> {
         let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
         self.caller.get_or_try_init(|| async {
             Caller::open(&dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))
         }).await
+    }
+}
+
+/// How another machine is reached: by the way this machine's daemon opened, as that
+/// calls it, or by this process itself.
+enum Link {
+    Ours(Client, Value),
+    Own(peer::Link),
+}
+
+impl Link {
+    async fn way(&self) -> Option<Value> {
+        match self {
+            Link::Own(link) => serde_json::to_value(link.way()).ok(),
+            Link::Ours(ours, way) => {
+                let looked = ours.call("look_at_way", serde_json::json!({ "way": way })).await.ok()?;
+                Some(looked["way"].clone()).filter(|w| !w.is_null())
+            }
+        }
     }
 }
 
@@ -69,7 +101,7 @@ enum Heard {
     Ended { session: String },
     /// Which way the connection to another machine goes. Said when it is made and
     /// whenever that changes.
-    Route { way: peer::Way },
+    Route { way: Value },
     /// The connection is gone, and nothing follows this.
     Closed,
 }
@@ -120,12 +152,37 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
 
     let unreachable = |why: String| NotAttached { kind: "unreachable", message: format!("The machine could not be reached: {why}") };
     let host: peer::EndpointId = machine.parse().map_err(|_| unreachable(format!("`{machine}` is not a machine's id")))?;
-    let caller = deck.caller(&app).await.map_err(unreachable)?;
-    let peer::Reached { link, client, arrivals, core } = caller.attach(host, &Hello::client(cowork_core::version())).await
-        .map_err(|why| match why {
-            peer::Unreached::NotPaired(said) => NotAttached { kind: "notPaired", message: said },
-            peer::Unreached::Unreachable(said) => unreachable(said),
-        })?;
+    let me = Hello::client(cowork_core::version());
+    let refused = |said: String| NotAttached { kind: "notPaired", message: said };
+    let (link, client, arrivals, core) = match deck.through_ours("open_way", serde_json::json!({ "machine": machine })).await {
+        Some(opened) => {
+            let (ours, opened) = opened.map_err(|e| unreachable(e.message))?;
+            if let Some(said) = opened["refused"].as_str() {
+                return Err(refused(said.into()));
+            }
+            let way = opened["way"].clone();
+            let socket = opened["socket"].as_str().unwrap_or_default();
+            let greeted = match tokio::net::UnixStream::connect(socket).await {
+                Ok(stream) => client::connect(stream, &me).await.map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            match greeted {
+                Ok((client, arrivals, core)) => (Link::Ours(ours, way), client, arrivals, core),
+                Err(why) => {
+                    let ended = ours.call("look_at_way", serde_json::json!({ "way": way, "ended": true })).await.unwrap_or_default();
+                    return Err(ended["refused"].as_str().map_or_else(|| unreachable(why), |said| refused(said.into())));
+                }
+            }
+        }
+        None => {
+            let caller = deck.caller(&app).await.map_err(unreachable)?;
+            let peer::Reached { link, client, arrivals, core } = caller.attach(host, &me).await.map_err(|why| match why {
+                peer::Unreached::NotPaired(said) => refused(said),
+                peer::Unreached::Unreachable(said) => unreachable(said),
+            })?;
+            (Link::Own(link), client, arrivals, core)
+        }
+    };
     // A page attaches again when it was reloaded, and knows of no forward then.
     deck.forwards().remove(&machine);
     deck.clients().insert(machine, client);
@@ -136,7 +193,7 @@ async fn deck_attach(app: AppHandle, deck: State<'_, Deck>, machine: Option<Stri
 
 /// What the daemon sends, to the page, until the connection ends. From another
 /// machine also which way it comes, looked at every two seconds.
-async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, link: Option<peer::Link>) {
+async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, link: Option<Link>) {
     let mut said = None;
     let mut look = tokio::time::interval(Duration::from_secs(2));
     loop {
@@ -154,9 +211,12 @@ async fn pass_on(mut arrivals: Arrivals, heard: Channel<Heard>, link: Option<pee
                 };
             }
             _ = look.tick(), if link.is_some() => {
-                let way = link.as_ref().map(peer::Link::way);
-                if let Some(way) = way.filter(|_| said != way) {
-                    said = Some(way);
+                let way = match &link {
+                    Some(link) => link.way().await,
+                    None => None,
+                };
+                if let Some(way) = way.filter(|w| said.as_ref() != Some(w)) {
+                    said = Some(way.clone());
                     let _ = heard.send(Heard::Route { way });
                 }
             }
@@ -180,6 +240,10 @@ async fn deck_call(deck: State<'_, Deck>, machine: Option<String>, method: Strin
 #[tauri::command]
 async fn deck_forward(app: AppHandle, deck: State<'_, Deck>, machine: Option<String>, port: u16) -> Result<u16, String> {
     let Some(machine) = machine.filter(|m| !m.is_empty()) else { return Ok(port) };
+    if let Some(opened) = deck.through_ours("open_port", serde_json::json!({ "machine": machine, "port": port })).await {
+        let (_, local) = opened.map_err(|e| e.message)?;
+        return serde_json::from_value(local).map_err(|e| e.to_string());
+    }
     if let Some(open) = deck.forwards().get_mut(&machine).and_then(|f| {
         f.retain(|_, forward| !forward.ended());
         f.get(&port).map(|forward| forward.local)
@@ -195,10 +259,15 @@ async fn deck_forward(app: AppHandle, deck: State<'_, Deck>, machine: Option<Str
 
 /// Stop opening `port` of `machine` here.
 #[tauri::command]
-fn deck_unforward(deck: State<'_, Deck>, machine: Option<String>, port: u16) {
+async fn deck_unforward(deck: State<'_, Deck>, machine: Option<String>, port: u16) -> Result<(), WireError> {
+    let to = serde_json::json!({ "machine": machine.as_deref().unwrap_or(""), "port": port });
+    if let Some(closed) = deck.through_ours("close_port", to).await {
+        return closed.map(drop);
+    }
     if let Some(forwards) = deck.forwards().get_mut(machine.as_deref().unwrap_or("")) {
         forwards.remove(&port);
     }
+    Ok(())
 }
 
 /// Tell the person at this machine, and whether they clicked on it, which is known
@@ -270,11 +339,19 @@ fn deck_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), String> {
 /// The version of a newer release, if there is one. None also for a copy that no
 /// installer put here, which has nothing an update could replace.
 #[tauri::command]
-async fn deck_update(app: AppHandle) -> Result<Option<String>, String> {
-    if cfg!(debug_assertions) || tauri::utils::platform::bundle_type().is_none() {
-        return Ok(None);
-    }
-    Ok(newer(&app).await?.map(|update| update.version))
+async fn deck_update(app: AppHandle) -> Result<Option<Newer>, String> {
+    use tauri::utils::config::BundleType;
+    let Some(bundle) = tauri::utils::platform::bundle_type().filter(|_| !cfg!(debug_assertions)) else { return Ok(None) };
+    let alone = matches!(bundle, BundleType::AppImage | BundleType::App | BundleType::Dmg);
+    Ok(newer(&app).await?.map(|update| Newer { version: update.version, alone }))
+}
+
+/// A newer release of the app.
+#[derive(Debug, Serialize)]
+struct Newer {
+    version: String,
+    /// It can be installed with nobody there: a package of the system asks for a password.
+    alone: bool,
 }
 
 async fn newer(app: &AppHandle) -> Result<Option<Update>, String> {
@@ -295,6 +372,7 @@ async fn deck_install(app: AppHandle) -> Result<(), String> {
 
 /// Run the window until it is closed. The sessions go on without it.
 fn main() {
+    cowork_core::appimage::quiet_driver();
     cowork_core::moved::take_over();
     let mut context: tauri::Context = tauri::generate_context!();
     // What a browser's tab shows comes over a socket of the daemon's on this machine,
@@ -336,7 +414,7 @@ mod tests {
         assert_eq!(json!(output), json!({ "kind": "output", "session": "s", "offset": 3, "data": "aGk=" }));
         assert_eq!(json!(Heard::Ended { session: "s".into() }), json!({ "kind": "ended", "session": "s" }));
         assert_eq!(json!(Heard::Closed), json!({ "kind": "closed" }));
-        assert_eq!(json!(Heard::Route { way: peer::Way::Ssh }), json!({ "kind": "route", "way": "ssh" }));
+        assert_eq!(json!(Heard::Route { way: json!(peer::Way::Ssh) }), json!({ "kind": "route", "way": "ssh" }));
 
         let attached = json!(Attached { core: Hello::core("0.6.0"), outdated: true });
         assert_eq!(attached["version"], "0.6.0");

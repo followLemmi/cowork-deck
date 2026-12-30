@@ -127,7 +127,7 @@ it("goes to the next session that needs somebody, and says how many do outside t
 });
 
 it("keeps no list of runs when told not to", async () => {
-  await click(button("Settings"));
+  await click(button("Settings of workstation"));
   await click([...page.querySelectorAll('[aria-label="Keep a list of runs"] button')].find((b) => b.textContent === "Do not"));
   expect(calls("save_ui_state")).toEqual([{ ui: { recordScenarioRuns: false } }]);
 });

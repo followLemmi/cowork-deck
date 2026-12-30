@@ -49,6 +49,8 @@ pub mod sync;
 pub mod tasks;
 #[cfg(unix)]
 mod tty;
+#[cfg(unix)]
+pub mod update;
 pub mod usage;
 pub mod which;
 pub mod wire;

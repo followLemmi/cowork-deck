@@ -56,6 +56,10 @@ crypto_box = { version = "0.9", features = ["seal"] }
 data-encoding = "2"
 flate2 = "1"
 
+# A release of the deck, checked and unpacked as the window's own updater does it (ADR-0040).
+minisign-verify = "0.3"
+tar = { version = "0.4", default-features = false }
+
 # What a phone is told is sealed and signed with (#722). `iroh` and TLS use it already.
 ring = "0.17"
 
@@ -66,6 +70,7 @@ ring = "0.17"
 libc = "0.2"
 
 [dev-dependencies]
+blake2 = "0.10"
 tempfile = "3"
 tokio-websockets = { version = "0.13", default-features = false, features = ["client", "fastrand"] }
 # `start_paused`, so a test of a ten-second timeout does not take ten seconds.

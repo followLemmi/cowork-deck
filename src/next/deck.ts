@@ -1,5 +1,6 @@
 /** What this window knows of the daemon, kept up to date, and the connection it
  *  comes by. React reads it through `useDeck`; nothing here needs React. */
+import type { Versions } from "./Versions";
 import type { Attached } from "./attach";
 import { Chat } from "./chat";
 import type { Core, Heard, Host, NotAttached, Way } from "./host";
@@ -145,6 +146,14 @@ export class Deck {
   /** What issues say, as files for a message. In `workspaceId` is the code of their projects. */
   readonly attachIssues = (issues: { account: string; issue: string }[], workspaceId: string | null) => this.host.call<Attached[]>("attach_issues", { issues, workspaceId });
 
+  /** What such files would say, for a session on another machine. */
+  readonly tellIssues = (issues: { account: string; issue: string }[]) => this.host.call<{ name: string; text: string }[]>("tell_issues", { issues });
+  /** What the machine has and what there is. `look`: ask the network now. */
+  readonly readVersions = (look: boolean) => this.host.call<Versions>("read_updates", { look });
+  /** `now`: without waiting for the agents at work, which are cut off. */
+  readonly updateDeck = (now: boolean) => this.host.call("update_deck", { now });
+  readonly leaveUpdate = () => this.host.call("leave_update");
+  readonly updateAgent = (id: string) => this.host.call("update_agent", { id });
   readonly lookAtTask = (task: string) => this.host.call<Standing>("look_at_task", { task });
   readonly readChanges = (task: string) => this.host.call<Changes>("read_changes", { task });
   readonly readPatch = (task: string, path: string, was: string | null) => this.host.call<Patch>("read_patch", { task, path, was });

@@ -51,7 +51,7 @@ const last = (method: string) => called.filter(([m]) => m === method).pop()?.[1]
 const row = (text: string) => [...page.querySelectorAll(".sync .settings-row")].find((r) => r.textContent!.includes(text))!;
 const toSync = async () => {
   await click("Settings");
-  await click("Set up", page.querySelector('.settings [aria-label="This installation"]')!);
+  await click("Look at it", page.querySelector('.settings [aria-label="Copies on other computers"]')!);
 };
 
 it("is turned on, shows the recovery key once, and lets another computer in", async () => {

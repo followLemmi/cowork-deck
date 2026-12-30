@@ -31,6 +31,8 @@ pub struct Attached {
     pub name: String,
     /// The key of the machine it is on, where that is not this one.
     pub device: Option<String>,
+    /// The release it is of.
+    pub release: String,
 }
 
 fn read<P: DeserializeOwned>(params: Value) -> Result<P, WireError> {
@@ -142,11 +144,11 @@ table! { core;
 /// or are not a plain call.
 #[cfg(test)]
 pub const HERE: &[&str] = &[
-    "make_way", "list_sessions", "attach_session", "detach_session",
+    "make_way", "read_updates", "update_deck", "leave_update", "update_agent", "list_sessions", "attach_session", "detach_session",
     "start_command_session", "start_shell_session",
     "write_session", "resize_session", "claim_session", "close_session",
     "list_conversations", "list_talks", "go_on", "list_far", "read_agents", "say_far", "stop_far", "read_conversation", "send_message", "send_queued_message",
-    "attach_file", "attach_issues", "read_attachment", "read_shown", "list_commands", "list_models", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
+    "attach_file", "attach_issues", "tell_issues", "read_attachment", "read_shown", "list_commands", "list_models", "unqueue_message", "stop_conversation", "answer_conversation", "rename_conversation", "remove_conversation", "list_older", "take_older", "leave_older",
     "list_tasks", "begin_session", "read_leader", "choose_model", "read_pool", "list_pools", "answer_question", "accept_task", "look_at_task", "read_changes", "read_patch", "read_file", "write_file", "list_folder", "find_files", "search_files", "find_definition", "finish_task", "note_of", "leave_note", "remove_task",
     "read_recipe", "save_recipe", "list_actions", "list_places", "save_actions", "run_action", "stop_action", "list_secrets", "set_secret", "remove_secret", "list_issues", "list_heavy",
     "read_machine", "read_running", "stop_running", "save_limits", "read_roles", "save_roles", "read_rules", "save_rules", "save_tracker",
@@ -163,7 +165,8 @@ pub const HERE: &[&str] = &[
     "read_profiles", "save_profile", "remove_profile", "choose_profile",
     "list_automations", "run_automation",
     "this_device", "list_devices", "pair_device", "let_device_in", "revoke_device",
-    "list_hosts", "pair_with", "forget_host",
+    "list_hosts", "pair_with", "forget_host", "rename_host", "call_me",
+    "open_way", "look_at_way", "open_port", "close_port",
     "list_ssh_hosts", "look_over_ssh", "set_up_over_ssh", "remove_over_ssh", "list_ports",
     "read_dictation", "fetch_dictation", "start_dictation", "end_dictation", "drop_dictation", "read_hearing", "fetch_hearing", "begin_sound", "add_sound", "end_sound", "drop_sound", "list_words",
     "read_browser", "get_browser", "add_tab", "close_tab", "look_at_tab", "rest_browser", "stop_agent_at_tab",
@@ -255,7 +258,33 @@ impl Attached {
             }));
         }
         Ok(match method {
-            "make_way" => now(ok(self.daemon.make_way())),
+            // Not for an older one, whose own daemon would take the place of this.
+            "make_way" => now(ok(!crate::update::release::newer(crate::version(), &self.release) && self.daemon.make_way())),
+            "read_updates" => {
+                #[derive(Deserialize)]
+                struct P { look: bool }
+                let p: P = read(params)?;
+                work(move || ok(daemon.updates.read(p.look)))
+            }
+            // A machine that may do this may run commands here as well, and only a release
+            // of the project's own is ever taken.
+            "update_deck" => {
+                #[derive(Deserialize)]
+                struct P { now: bool }
+                let p: P = read(params)?;
+                work(move || daemon.updates.deck(p.now, daemon.clone()))
+            }
+            "leave_update" => {
+                read::<Nothing>(params)?;
+                daemon.updates.leave();
+                now(ok(()))
+            }
+            "update_agent" => {
+                #[derive(Deserialize)]
+                struct P { id: String }
+                let p: P = read(params)?;
+                now(daemon.updates.agent(&p.id))
+            }
 
             // `you` is the name this client goes by in `owner` and in `session://owner`.
             "list_sessions" => {
@@ -404,6 +433,12 @@ impl Attached {
                 struct P { issues: Vec<crate::conversation::given::About>, #[serde(default)] workspace_id: Option<String> }
                 let p: P = read(params)?;
                 work(move || daemon.conversations.attach_issues(p.issues, p.workspace_id.as_deref()))
+            }
+            "tell_issues" => {
+                #[derive(Deserialize)]
+                struct P { issues: Vec<crate::conversation::given::About> }
+                let p: P = read(params)?;
+                work(move || daemon.conversations.tell_issues(&p.issues))
             }
             "read_attachment" => {
                 #[derive(Deserialize)]
@@ -815,8 +850,15 @@ impl Attached {
                 daemon.phones.remove(&p.id)?;
                 now(daemon.peers()?.revoke(&p.id).map_err(|e| format!("could not change the paired devices ({e})")))
             }
-            // The machines this one may reach. Kept here, as the daemon holds the
-            // config directory, and connected to by the window itself.
+            // What a paired machine calls itself now.
+            "call_me" => {
+                #[derive(Deserialize)]
+                struct P { name: String }
+                let p: P = read(params)?;
+                let id = self.a_device()?;
+                now(daemon.peers()?.devices.rename(id, &p.name).map_err(|e| format!("could not change the paired devices ({e})")))
+            }
+            // The machines this one may reach, and the ways to them: see `ways`.
             "list_hosts" => {
                 read::<Nothing>(params)?;
                 self.at_the_machine()?;
@@ -836,6 +878,38 @@ impl Attached {
                 struct P { id: String }
                 let p: P = read(params)?;
                 now(daemon.peers()?.hosts.remove(&p.id).map_err(|e| format!("could not change the machines ({e})")))
+            }
+            "rename_host" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { id: String, name: String }
+                let p: P = read(params)?;
+                now(daemon.peers()?.hosts.rename(&p.id, &p.name).map_err(|e| format!("could not change the machines ({e})")))
+            }
+            "open_way" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { machine: String }
+                let p: P = read(params)?;
+                Box::pin(async move { answer(daemon.open_way(&p.machine).await) })
+            }
+            "look_at_way" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { way: u64, #[serde(default)] ended: bool }
+                let p: P = read(params)?;
+                Box::pin(async move { answer(ok(daemon.ways.look(p.way, p.ended).await)) })
+            }
+            "open_port" | "close_port" => {
+                self.at_the_machine()?;
+                #[derive(Deserialize)]
+                struct P { machine: String, port: u16 }
+                let p: P = read(params)?;
+                if method == "close_port" {
+                    daemon.ways.close_port(&name, &p.machine, p.port);
+                    return Ok(now(ok(Value::Null)));
+                }
+                Box::pin(async move { answer(daemon.open_port(&name, &p.machine, p.port).await) })
             }
             // What something the deck started listens on, for a device to open here.
             "list_ports" => {

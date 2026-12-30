@@ -300,13 +300,17 @@ impl server::Service for Older {
 
 /// One connection's worth of it.
 fn older(place: &Place, agrees: bool) {
+    of_release(place, "0.0.1", agrees);
+}
+
+fn of_release(place: &Place, version: &'static str, agrees: bool) {
     std::fs::create_dir_all(place.dir()).unwrap();
     let claim = std::sync::Mutex::new(Some(cowork_core::instance::claim(&place.dir()).unwrap()));
     let _in = runtime().enter();
     let listener = cowork_core::daemon::listen(&place.dir()).unwrap();
     runtime().spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let conn = server::accept(stream, &Hello::core("0.0.1")).await.unwrap();
+        let conn = server::accept(stream, &Hello::core(version)).await.unwrap();
         conn.serve(std::sync::Arc::new(Older { agrees, claim })).await;
     });
 }
@@ -322,6 +326,15 @@ fn an_older_one_is_replaced_if_it_agrees_and_worked_with_if_not() {
     older(&place, false);
     let old = place.attach().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((old.core.version.as_str(), old.outdated), ("0.0.1", true));
+}
+
+/// It was updated from another machine, and an app that is behind must not undo that.
+#[test]
+fn a_newer_one_stays() {
+    let place = Place::new();
+    of_release(&place, "99.0.0", true);
+    let new = place.attach().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((new.core.version.as_str(), new.outdated), ("99.0.0", false));
 }
 
 /// Two machines, one with a daemon that no peer connection reaches, and an `ssh`

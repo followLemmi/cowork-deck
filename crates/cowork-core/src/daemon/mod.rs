@@ -24,6 +24,7 @@ mod methods;
 mod road;
 mod sessions;
 pub mod stdio;
+mod ways;
 pub mod notices;
 mod push;
 mod unattended;
@@ -133,12 +134,34 @@ pub struct Daemon {
     for_app: bool,
     /// It is to stop.
     leaving: tokio::sync::Notify,
+    /// The program to go on as, once it has stopped.
+    next: Mutex<Option<PathBuf>>,
+    updates: Arc<crate::update::Updates>,
     /// The other machines that may connect, once it is open to them.
     peers: OnceLock<Arc<Peers>>,
+    /// What of those this machine reaches is open for its windows.
+    ways: ways::Ways,
     /// The clients with a person at them, by name, as they say themselves.
     present: Mutex<HashSet<String>>,
     /// The devices that are told while there is none.
     phones: push::Phones,
+}
+
+impl crate::update::Quiet for Daemon {
+    fn close(&self, now: bool) -> bool {
+        // At once, those at work are cut off by the stop itself, and marked as such.
+        now || self.close_if_idle()
+    }
+
+    fn open(&self) {
+        self.conversations.resume();
+        self.ear.sessions.open();
+    }
+
+    fn go_on_as(&self, program: PathBuf) {
+        *self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(program);
+        self.leaving.notify_one();
+    }
 }
 
 /// What the id of a shell beside a session begins with. The session's own follows.
@@ -172,7 +195,8 @@ impl Daemon {
     /// Over a core that reports to this `ear`.
     pub fn new(core: Arc<Core>, ear: Arc<Ear>, for_app: bool) -> Arc<Daemon> {
         let (hub, tabs) = (ear.clone(), ear.clone());
-        let hearing = crate::hearing::Hearing::new(&core.store().dir);
+        let dir = core.store().dir.clone();
+        let hearing = crate::hearing::Hearing::new(&dir);
         let browsers = Browsers::open(core.store().dir.join("browser"), move |workspace| tabs.hub.browser_changed(workspace));
         Arc::new_cyclic(|me: &std::sync::Weak<Daemon>| {
             let me = me.clone();
@@ -184,7 +208,9 @@ impl Daemon {
             });
             let phones = push::Phones::open(&core.store().dir);
             Daemon { core, ear, conversations, browsers,
-            hearing, clients: AtomicU64::new(0), for_app, leaving: Default::default(), peers: OnceLock::new(), present: Default::default(), phones }
+            hearing, clients: AtomicU64::new(0), for_app, leaving: Default::default(), next: Default::default(),
+            updates: crate::update::Updates::of(&dir), peers: OnceLock::new(),
+            ways: Default::default(), present: Default::default(), phones }
         })
     }
 
@@ -354,16 +380,26 @@ impl Daemon {
     /// Asked by an app of another release: stop, if that costs nothing. From a yes on
     /// no session can be started, so none is lost in between.
     fn make_way(&self) -> bool {
-        if !self.for_app || !self.conversations.close_if_idle() {
+        self.for_app && self.close_if_idle() && {
+            self.leaving.notify_one();
+            true
+        }
+    }
+
+    fn close_if_idle(&self) -> bool {
+        if !self.conversations.close_if_idle() {
             return false;
         }
         let going = self.ear.sessions.close_if_idle();
-        if going {
-            self.leaving.notify_one();
-        } else {
+        if !going {
             self.conversations.resume();
         }
         going
+    }
+
+    /// What it is to go on as, once it has stopped. None if it only stops.
+    pub fn next(&self) -> Option<PathBuf> {
+        self.next.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     }
 
     /// Returns once it has agreed to make way.
@@ -403,6 +439,7 @@ impl Daemon {
                 return;
             }
         };
+        let release = conn.client.version.clone();
         // The name is ours and never the client's, so that none can speak as another.
         let name = format!("client-{}", self.clients.fetch_add(1, Ordering::Relaxed) + 1);
         // Before its first request is read, so nothing happens between the state it
@@ -411,8 +448,9 @@ impl Daemon {
         if conn.client.platform.is_none() {
             self.ear.hub.join(conn.peer());
         }
-        conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone(), device })).await;
+        conn.serve(Arc::new(methods::Attached { daemon: self.clone(), name: name.clone(), device, release })).await;
         self.present().remove(&name);
+        self.ways.leave(&name);
         if !self.core.session_owners.release_window(&name).is_empty() {
             self.ear.hub.sessions_changed();
         }

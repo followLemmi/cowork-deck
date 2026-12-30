@@ -54,9 +54,13 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 
 /* --- the frame --- */
 
-.shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 8px; padding: 8px; height: 100%; }
+.shell { display: grid; grid-template-columns: 288px minmax(0, 1fr); gap: 8px; padding: 8px; height: 100%; }
 .stage { position: relative; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 0.75px var(--line), var(--shadow); overflow: hidden; min-width: 0; }
 [data-glass="off"] .stage { background: var(--solid); }
+/* WebKitGTK draws thin grey letters when told to be "antialiased", as macOS needs to be. Left
+   to the system they are smooth, on a ground that cannot be seen through. */
+[data-blur="off"] body { font-size: 14px; font-weight: 430; -webkit-font-smoothing: auto; }
+[data-blur="off"] .stage { background: var(--solid); }
 .on-stage { position: relative; height: 100%; min-height: 0; }
 .stage.tabbed { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 .kept { position: absolute; inset: 0; }
@@ -128,10 +132,13 @@ h1, h2, h3 { font-size: inherit; font-weight: 550; }
 .sidebar header { display: flex; align-items: center; padding: 2px 2px 8px 8px; }
 .sidebar h1 { flex: 1; font-weight: 600; font-size: 14px; }
 .sidebar nav { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; margin: -2px; padding: 2px; }
-.sidebar h2 { display: flex; align-items: center; gap: 12px; padding: 14px 8px 4px 11px; color: var(--mid); font-size: 12.5px; font-weight: 500; }
-.sidebar h2.empty { padding-block: 6px 2px; color: var(--dim); }
-.sidebar section:has(> h2.empty) + section > h2.empty { padding-top: 3px; }
-.sidebar .plans + section > h2.empty { padding-top: 14px; }
+.sidebar h2 { display: flex; align-items: center; gap: 2px; padding: 14px 4px 4px 11px; color: var(--mid); font-size: 12.5px; font-weight: 500; }
+/* The name of a project or a machine, which leads to its settings. */
+.sidebar .named { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; min-height: 30px; padding: 3px 6px; border-radius: 8px; color: var(--fg); font-weight: 600; font-size: 13.5px; text-align: left; }
+.sidebar button.named:hover { background: var(--hover); }
+.sidebar .named[aria-current] { background: var(--on); }
+.sidebar .named .cut { flex: 0 1 auto; }
+.badge { --of: var(--dim); display: inline-grid; place-items: center; flex: none; width: 24px; height: 20px; border-radius: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.02em; color: color-mix(in srgb, var(--of) 45%, var(--fg)); background: color-mix(in srgb, var(--of) 26%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--of) 45%, transparent); }
 .swatch { width: 8px; height: 8px; border-radius: 3px; flex: none; }
 .swatch.none { box-shadow: inset 0 0 0 1.5px var(--dim); }
 .row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 8px; border-radius: 9px; }
@@ -469,16 +476,37 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .add-project .asked { display: grid; gap: 8px; margin-top: 16px; color: var(--mid); }
 .add-project > .dim { margin-top: 12px; }
 .sidebar .add-one { margin-top: 10px; }
-/* A machine over its projects, where there are several. */
-.sidebar .on-machine { margin-top: 14px; padding-top: 6px; border-top: 0.75px solid var(--line-2); }
-.sidebar .on-machine > h2 { padding: 2px 8px 0 5px; gap: 8px; color: var(--fg); }
-.sidebar .on-machine .fold { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; height: 26px; padding: 0 6px; border-radius: 7px; font-weight: 600; text-align: left; }
-.sidebar .on-machine .fold .icon { width: 10px; flex: none; color: var(--dim); }
-.sidebar .on-machine .fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
-.sidebar .on-machine .why { padding: 2px 8px 6px 30px; font-size: 12.5px; }
-.sidebar .on-machine section:first-of-type > h2 { padding-top: 6px; }
-.on-machine .route { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 400; color: var(--dim); box-shadow: inset 0 0 0 0.75px var(--line-2); }
-.on-machine .route.direct { color: var(--done); }
+.badge::before { content: attr(data-short); }
+/* A machine is a tray, a project in it a heading, and its sessions hang on a line of its colour. */
+.sidebar .on-machine { margin-top: 12px; padding: 4px 4px 8px; border-radius: 12px; background: var(--hover); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.sidebar .on-machine > h2 { padding: 0 2px 0 0; color: var(--mid); }
+.sidebar .on-machine > h2 > .named { font-size: 12.5px; }
+.sidebar .on-machine > h2 > .named .icon { width: 14px; color: var(--dim); }
+.sidebar .on-machine > h2 .add, .sidebar .on-machine > h2 .fold { width: 24px; height: 24px; margin: 0; border-radius: 6px; opacity: 1; color: var(--dim); }
+.sidebar .on-machine > h2 .fold .icon { width: 11px; }
+.sidebar .on-machine > h2 .fold[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.sidebar .on-machine > h2 .count { padding: 0 4px; font-size: 12.5px; }
+.sidebar .on-machine .why { padding: 0 8px 4px 31px; font-size: 12.5px; }
+.sidebar .on-machine > .add-one { margin-top: 6px; }
+.sidebar section[data-of] { margin-top: 10px; }
+.sidebar .on-machine > h2 + section[data-of] { margin-top: 2px; }
+.sidebar section[data-of] > h2 { padding: 0 4px 0 0; }
+.sidebar section[data-of] > h2 .add { margin: 0; }
+.sidebar section[data-of] > ul { margin: 1px 0 0 17px; padding-left: 6px; border-left: 2px solid color-mix(in srgb, var(--of) 55%, transparent); }
+.sidebar .told { display: grid; flex: 1; min-width: 0; }
+.sidebar .row:has(.says) { align-items: flex-start; padding-block: 4px 5px; }
+.sidebar .row:has(.says) > :is(.mark, .tally, .kind) { margin-top: 3px; }
+.says { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.3; color: var(--mid); }
+.says.is-needsYou, .says.is-failed, .says.is-finished { color: var(--state); }
+.route { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 400; letter-spacing: 0; color: var(--dim); box-shadow: inset 0 0 0 0.75px var(--line-2); }
+.route.direct { color: var(--done); }
+.of-machine .title { display: flex; align-items: center; gap: 10px; }
+.machine-ways { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.of-machine .ports { margin-top: 16px; }
+/* Which machine a page is of, where it can be of several. */
+.which { position: absolute; z-index: 2; top: 10px; right: 14px; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--hover); }
+.which button { height: 24px; padding: 0 10px; border-radius: 7px; font-size: 12.5px; color: var(--mid); }
+.which button[aria-pressed="true"] { background: var(--on); color: var(--fg); font-weight: 500; }
 
 /* --- a recipe --- */
 
@@ -570,17 +598,6 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
 .tracked .icon { width: 14px; }
 
 /* --- machines --- */
-
-.machine { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 4px 4px 4px 10px; border-radius: 10px; background: var(--hover); color: var(--mid); font-size: 12.5px; }
-.machine > .icon { width: 14px; flex: none; }
-.machine .pick { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
-.machine .pick .icon { position: absolute; right: 4px; width: 11px; transform: rotate(90deg); pointer-events: none; }
-.machine select { appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; height: 24px; padding: 0 20px 0 0; color: var(--fg); font-weight: 500; text-overflow: ellipsis; }
-.machine select option { background: var(--raised); }
-.machine > .cut { flex: 1; min-width: 0; }
-.machine .route { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: var(--dim); box-shadow: inset 0 0 0 0.75px var(--line-2); }
-.machine .route.direct { color: var(--done); }
-.machine .button.square { flex: none; }
 
 .ports { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 10px; }
 .ports .port { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; border-radius: 8px; background: var(--hover); color: var(--mid); font-size: 12px; box-shadow: inset 0 0 0 0.75px var(--line-2); }
@@ -1379,7 +1396,7 @@ div.goes-to .ends .grow { flex: 1; }
 
 /* --- the order of projects --- */
 .sidebar section[data-project] { position: relative; }
-.sidebar section[data-project] > h2 { cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.sidebar section[data-project] > h2, .sidebar section[data-project] > h2 > .named { cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .sidebar section[data-held] { opacity: 0.55; }
 .sidebar section[data-held] > h2 { cursor: grabbing; }
 .sidebar section:is([data-before], [data-after])::after { content: ""; position: absolute; z-index: 2; inset: -2px 6px auto; height: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; }

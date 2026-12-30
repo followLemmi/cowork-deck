@@ -116,6 +116,11 @@ impl Sessions {
         idle
     }
 
+    /// Take new ones again.
+    pub fn open(&self) {
+        self.closed.store(false, Ordering::SeqCst);
+    }
+
     /// List a session that is about to be started.
     pub fn begin(&self, info: Info) -> Result<(Starting<'_>, Writer), WireError> {
         let session = info.session.clone();

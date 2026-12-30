@@ -148,6 +148,8 @@ html:has(.phone), html:has(.phone) body { position: fixed; inset: 0; width: 100%
 .phone .field { min-height: 44px; border-radius: 13px; }
 .phone .notice { position: absolute; z-index: 30; left: 16px; right: 16px; top: calc(var(--safe-top) + var(--head) + 54px); bottom: auto; width: auto; max-width: none; margin: 0; transform: none; }
 .phone .kept { inset: 0; }
+.phone .which { top: calc(var(--safe-top) + 5px); right: 16px; max-width: calc(100% - 88px); padding: 3px; border-radius: 20px; overflow-x: auto; }
+.phone .which button { flex: none; height: 34px; padding: 0 13px; border-radius: 17px; font-size: 14px; }
 
 .phone .session, .phone .session.chat { padding: 0; }
 .phone .session .bar { z-index: 4; inset: calc(var(--safe-top) + var(--head)) 10px auto 64px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 11px; height: 46px; padding: 0 5px 0 16px; border-radius: 23px; container-type: normal; }

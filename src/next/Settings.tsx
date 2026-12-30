@@ -5,6 +5,7 @@ import type { Place } from "./App";
 import { appearance, apply, look, onSystemChange, resolved, sizeBy, SIZES, watchAppearance } from "./appearance";
 import { FilesOf } from "./attach";
 import type { Deck } from "./deck";
+import type { OnMachine } from "./everywhere";
 import { useMachine } from "./elsewhere";
 import type { Reach } from "./github";
 import { ModelPick } from "./models";
@@ -17,7 +18,9 @@ import { OwnServers } from "./OwnServers";
 import { OnPhone } from "./Phone";
 import { wants } from "./sync";
 import { Updates } from "./update";
+import { VersionsPart } from "./Versions";
 import { TrackerAccounts } from "./Trackers";
+import { Badge } from "./Sidebar";
 
 const MAC = /^Mac/.test(navigator.platform);
 
@@ -67,19 +70,50 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
   /** There is another account of Jira, or one less. */
   changed: () => void;
   workspaces: Workspace[];
-  /** Whether others can be paired from here. */
-  machines: boolean;
-  go: (to: Place) => void;
+  /** All that are reached, where others can be paired from here. */
+  machines?: OnMachine[];
+  go: (to: Place, on?: string | null) => void;
 }) {
+  // Where there are several, what holds for one is on its own page.
+  const many = !!machines && machines.length > 1;
   return (
     <div className="page scroll settings">
       <h2 className="title">Settings</h2>
       <Looks />
       <Told />
+      {many ? (
+        <section className="group" aria-label="Machines">
+          <h3>Machines</h3>
+          <p className="dim settings-lead">Models, memory, projects and what else holds for one machine is set on its own page.</p>
+          <ul className="sheet">
+            {machines.map((m) => (
+              <li key={m.machine ?? ""}>
+                <button type="button" className="line" onClick={() => go({ at: "machine" }, m.machine)}>
+                  <Icon name="machine" /><span className="name cut">{m.name}</span><span className="settings-to"><Icon name="chevron" /></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : <OfMachine deck={deck} workspaces={workspaces} go={go} />}
+      <section className="group trackers">
+        <p className="dim settings-lead">{many ? "Connected once, here, and used for the projects of every machine: Work, Favourites and plans give an issue to a session on whichever of them has the code." : "Connected once, and used for every project."}</p>
+        <TrackerAccounts deck={deck} reach={reach} look={lookAgain} changed={changed} />
+      </section>
+      <OwnServers deck={deck} />
+      <About deck={deck} machines={!!machines} go={go} />
+      <Copies deck={deck} go={go} />
+    </div>
+  );
+}
+
+/** What holds for a machine and everything on it. */
+export function OfMachine({ deck, workspaces, go }: { deck: Deck; workspaces: Workspace[]; go: (to: Place) => void }) {
+  return (
+    <>
       <Models deck={deck} />
       <Remembers deck={deck} />
       <Journal deck={deck} />
-      <section className="group trackers"><TrackerAccounts deck={deck} reach={reach} look={lookAgain} changed={changed} /></section>
       {workspaces.length > 0 && (
         <section className="group" aria-label="Projects">
           <h3>Projects</h3>
@@ -88,16 +122,28 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
             {workspaces.map((w) => (
               <li key={w.id}>
                 <button type="button" className="line" onClick={() => go({ at: "recipe", workspace: w.id })}>
-                  <span className="swatch" style={{ background: w.color }} /><span className="name cut">{w.name}</span><span className="settings-to"><Icon name="chevron" /></span>
+                  <Badge of={w} among={workspaces} /><span className="name cut">{w.name}</span><span className="settings-to"><Icon name="chevron" /></span>
                 </button>
               </li>
             ))}
           </ul>
         </section>
       )}
-      <OwnServers deck={deck} />
-      <About deck={deck} machines={machines} go={go} />
-    </div>
+    </>
+  );
+}
+
+/** The sync is an addition for those who want it: machines that reach each other need none. */
+function Copies({ deck, go }: { deck: Deck; go: (to: Place) => void }) {
+  const sync = useSyncExternalStore(deck.sync.watch, deck.sync.read);
+  if (!sync || sync.on || !sync.server) return null;
+  return (
+    <section className="group" aria-label="Copies on other computers">
+      <h3>Copies on other computers</h3>
+      <div className="sheet">
+        <Row name="Sync" about="Only needed to read a project's conversations and memory while the computer they are on is off. Machines paired with this one work without it."><Button onClick={() => go({ at: "sync" })}>Look at it</Button></Row>
+      </div>
+    </section>
   );
 }
 
@@ -262,12 +308,49 @@ function Journal({ deck }: { deck: Deck }) {
   );
 }
 
+const OLD = "Of an earlier release. It goes on for the sake of its sessions, and is replaced once they end.";
+
 function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to: Place) => void }) {
-  const machine = useMachine();
   const phone = useContext(FilesOf)?.phone;
   const update = useContext(Updates);
   const { link } = useSyncExternalStore(deck.watch, deck.read);
   const sync = useSyncExternalStore(deck.sync.watch, deck.sync.read);
+  return (
+    <section className="group" aria-label="This installation">
+      <h3>This installation</h3>
+      <div className="sheet">
+        {sync?.on && (
+          <Row name="Sync" about={sync.problem ?? wants(sync) ?? `On, with ${sync.machines.length === 1 ? "no other computer yet" : sync.machines.filter((m) => !m.me).map((m) => m.name).join(", ")}`}>
+            <Button look="edged" onClick={() => go({ at: "sync" })}>Open</Button>
+          </Row>
+        )}
+        {machines && <Row name="Other machines" about="Work on another machine from here, or on this one from elsewhere"><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
+        {link.at === "open" && link.core.outdated && <p className="dim settings-lead">{OLD}</p>}
+        <VersionsPart of={{ machine: null, name: "this machine", deck }} own={!phone} bare />
+        {update.problem && <p className="settings-lead"><Button look="edged" onClick={update.page}>Get it by hand</Button></p>}
+        {phone && <Row name="This page" about={`Made ${phone.build}. The page is ${window.innerWidth} by ${window.innerHeight}, ${Math.round(window.visualViewport?.height ?? 0)} in sight and ${document.querySelector(".phone")?.clientHeight} drawn, on a screen of ${window.screen.width} by ${window.screen.height}.`}>{null}</Row>}
+        <Where deck={deck} />
+      </div>
+    </section>
+  );
+}
+
+/** Which version runs on another machine, and where it keeps everything. */
+export function Installed({ deck, children }: { deck: Deck; children?: ReactNode }) {
+  const { link } = useSyncExternalStore(deck.watch, deck.read);
+  return (
+    <section className="group" aria-label="This installation">
+      <h3>This installation</h3>
+      <div className="sheet">
+        {children}
+        <Where deck={deck} />
+      </div>
+    </section>
+  );
+}
+
+function Where({ deck }: { deck: Deck }) {
+  const machine = useMachine();
   const [kept, set] = useState<Kept | null>(null);
   const [problem, say] = useState<string | null>(null);
   useEffect(() => {
@@ -275,25 +358,13 @@ function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to:
     deck.host.call<Kept>("config_paths").then((k) => { if (!left) set(k); }, () => {});
     return () => { left = true; };
   }, [deck]);
+  if (!kept) return null;
   // A file is what can be pointed at in a file manager, and it opens the folder around it.
-  const file = kept?.files.find((f) => f.exists);
-  const show = () => { say(null); deck.host.call("reveal_path", { path: `${kept!.dir}/${file!.name}` }).catch((why) => say(messageOf(why))); };
+  const file = kept.files.find((f) => f.exists);
+  const show = () => { say(null); deck.host.call("reveal_path", { path: `${kept.dir}/${file!.name}` }).catch((why) => say(messageOf(why))); };
   return (
-    <section className="group" aria-label="This installation">
-      <h3>This installation</h3>
-      <div className="sheet">
-        {sync && (sync.on || sync.server) && (
-          <Row name="Sync" about={sync.on ? sync.problem ?? wants(sync) ?? `On, with ${sync.machines.length === 1 ? "no other computer yet" : sync.machines.filter((m) => !m.me).map((m) => m.name).join(", ")}` : "The same projects, memory and plans on every computer of yours"}>
-            <Button look="edged" onClick={() => go({ at: "sync" })}>{sync.on ? "Open" : "Set up"}</Button>
-          </Row>
-        )}
-        {machines && <Row name="Other machines" about="Work on another machine from here, or on this one from elsewhere"><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
-        {link.at === "open" && <Row name="Version" about={link.core.outdated ? "Of an earlier release. It goes on for the sake of its sessions, and is replaced once they end." : undefined}><span className="mono dim">{link.core.version}</span>{update.version && <Button look="edged" disabled={update.installing} onClick={update.install}>{update.installing ? "Installing" : `Install ${update.version}`}</Button>}</Row>}
-        {update.problem && <p className="bad settings-lead" role="alert">{update.problem} <Button look="edged" onClick={update.page}>Get it by hand</Button></p>}
-        {phone && <Row name="This page" about={`Made ${phone.build}. The page is ${window.innerWidth} by ${window.innerHeight}, ${Math.round(window.visualViewport?.height ?? 0)} in sight and ${document.querySelector(".phone")?.clientHeight} drawn, on a screen of ${window.screen.width} by ${window.screen.height}.`}>{null}</Row>}
-        {kept && <Row name="Where everything is kept" about={<span className="mono">{kept.dir}</span>}>{file && machine === "this machine" && <Button look="edged" onClick={show}>Show</Button>}</Row>}
-      </div>
-      {problem && <p className="bad settings-lead" role="alert">{problem}</p>}
-    </section>
+    <Row name="Where everything is kept" about={problem ? <span className="bad" role="alert">{problem}</span> : <span className="mono">{kept.dir}</span>}>
+      {file && machine === "this machine" && <Button look="edged" onClick={show}>Show</Button>}
+    </Row>
   );
 }

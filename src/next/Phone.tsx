@@ -209,7 +209,7 @@ function More({ ways, deck, now }: { ways: [title: string, of: Way[]][]; deck: D
 const TABS = [["now", "Now", "overview"], ["sessions", "Sessions", "bubble"], ["more", "More", "more"]] as const;
 type TabName = (typeof TABS)[number][0];
 
-/** Kept over looking at another machine, which draws all of this anew. */
+/** Kept while the window is drawn anew. */
 const kept = {
   tab: "now" as TabName,
   order: [] as string[],
@@ -268,7 +268,10 @@ const OWN = "pre, table, input, textarea, select, .shellbox, .p-chips, .chips, .
 const SLIDE = "transform 300ms cubic-bezier(.2, .9, .25, 1)";
 const still = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
-export function Phone({ machines, current, place, deck, now, ways, canChat, go, visit, find, notice, children }: {
+/** Where one was on the way here. */
+interface Step { place: Place; on: string | null }
+
+export function Phone({ machines, current, place, deck, now, ways, canChat, go, find, notice, children }: {
   /** Every one that is reached, this window's own among them. */
   machines: OnMachine[];
   current: string | null;
@@ -277,8 +280,7 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
   now: number;
   ways: [title: string, of: Way[]][];
   canChat: boolean;
-  go: (to: Place) => void;
-  visit: (machine: string | null, place: Place) => void;
+  go: (to: Place, on?: string | null) => void;
   find: () => void;
   notice: ReactNode;
   /** The page of `place`, drawn also while the lists are looked at. */
@@ -291,38 +293,39 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
   const over = useRef<HTMLDivElement>(null);
   const home = place.at === "overview";
   const rows = rowsOf(machines);
-  const to = (machine: string | null, where: Place) => (machine === current ? go(where) : visit(machine, where));
+  const to = (machine: string | null, where: Place) => go(where, machine);
   const open = (one: One) => {
     kept.order = rows.map(keyOf);
     to(one.on.machine, { at: "session", id: one.s.id });
   };
 
   // The way back is the way one came, and at last to the lists.
-  const trail = useRef<Place[]>([]);
+  const trail = useRef<Step[]>([]);
+  const step: Step = { place, on: current };
   const aside = useRef(false);
-  const same = (a: Place | undefined, b: Place) => JSON.stringify(a) === JSON.stringify(b);
+  const same = (a: Step | undefined, b: Step) => JSON.stringify(a) === JSON.stringify(b);
   useEffect(() => {
     const { current: way } = trail;
     if (home) {
       trail.current = [];
       atWork.clear();
     }
-    else if (same(way[way.length - 2], place)) way.pop();
-    else if (!same(way[way.length - 1], place)) {
+    else if (same(way[way.length - 2], step)) way.pop();
+    else if (!same(way[way.length - 1], step)) {
       // To the session beside it is no step deeper, nor is one that was begun just now.
-      if (place.at === "session" && (aside.current || way[way.length - 1]?.at === "new")) way.pop();
-      way.push(place);
+      if (place.at === "session" && (aside.current || way[way.length - 1]?.place.at === "new")) way.pop();
+      way.push(step);
     }
     aside.current = false;
-  }, [home, place]);
-  const before = (): Place | null => {
+  }, [home, place, current]);
+  const before = (): Step | null => {
     const { current: way } = trail;
     if (way.length > 1) return way[way.length - 2];
     // One that no list led to, as from a notice, goes back to the session that started it.
     if (place.at !== "session" || at >= 0) return null;
     const all = machines.find((m) => m.machine === current)?.sessions ?? [];
     const parent = all.find((s) => s.id === place.id)?.parent;
-    return all.some((s) => s.id === parent) ? { at: "session", id: parent! } : null;
+    return all.some((s) => s.id === parent) ? { place: { at: "session", id: parent! }, on: current } : null;
   };
   const inside = () => [...over.current!.querySelectorAll<HTMLElement>(".back")].find((b) => !b.closest(".kept[data-away]"));
   const back = () => {
@@ -332,8 +335,8 @@ export function Phone({ machines, current, place, deck, now, ways, canChat, go, 
     const to = before();
     if (!to) return leave();
     if (trail.current.length < 2) trail.current = [to];
-    if (to.at === "session") kept.from = -1;
-    go(to);
+    if (to.place.at === "session") kept.from = -1;
+    go(to.place, to.on);
   };
   const slide = (x: string, then: () => void) => {
     const { style } = over.current!;

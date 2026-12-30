@@ -18,6 +18,7 @@ mod unix {
     use cowork_core::instance::{self, Held};
     use cowork_core::peer::{self, Peers, Reach, Ticket};
     use cowork_core::wire::client::{self, Client};
+    use cowork_core::wire::message::Code;
     use cowork_core::wire::hello::Hello;
     use serde_json::Value;
     use std::path::{Path, PathBuf};
@@ -231,7 +232,16 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         }
         let _ = std::fs::remove_file(&path);
         daemon.close_browsers().await;
+        let next = daemon.next();
         let _ = tokio::task::spawn_blocking(move || daemon.stop()).await;
+        if let Some(next) = next {
+            use std::os::unix::process::CommandExt;
+            // The same process, so whoever keeps this one running sees no end of it.
+            let why = std::process::Command::new(&next).args(std::env::args_os().skip(1)).exec();
+            eprintln!("cowork-deckd: {} did not start ({why})", next.display());
+            // As a failure, which a service manager starts anew.
+            std::process::exit(1);
+        }
         // Not by returning: that would wait for whatever is still blocked on a
         // network or a process.
         std::process::exit(0);
@@ -246,6 +256,25 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         Ok((client, core))
     }
 
+    /// What the daemon running here answers `method`. The network is its: a second endpoint
+    /// with this machine's key would push it off the relay. None when none runs, or one
+    /// from before it could be asked.
+    async fn through_ours(dir: &Path, method: &'static str, params: Value) -> Option<Result<(Client, Value), String>> {
+        let (client, _) = here(dir).await.ok()?;
+        match client.call(method, params).await {
+            Err(e) if e.code == Code::UnknownMethod => None,
+            said => Some(said.map(|v| (client, v)).map_err(|e| e.message)),
+        }
+    }
+
+    fn reached(machine: &str, way: &str) {
+        println!("reached {machine} {}", match way {
+            "direct" => "directly",
+            "ssh" => "over SSH, as the peer connection did not get there",
+            _ => "through a relay",
+        });
+    }
+
     async fn ask(dir: &Path, command: Command) -> Result<(), String> {
         let call = |client: Client, method: &'static str, params: Value| async move {
             client.call(method, params).await.map_err(|e| e.message)
@@ -257,14 +286,27 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             }
             Command::Status(Some(id)) => {
                 let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
+                if let Some(opened) = through_ours(dir, "open_way", serde_json::json!({ "machine": id })).await {
+                    let (ours, opened) = opened?;
+                    if let Some(said) = opened["refused"].as_str() {
+                        return Err(said.into());
+                    }
+                    let stream = tokio::net::UnixStream::connect(opened["socket"].as_str().unwrap_or_default()).await.map_err(|e| e.to_string())?;
+                    let greeted = client::connect(stream, &Hello::client(cowork_core::version())).await;
+                    let look = serde_json::json!({ "way": opened["way"], "ended": greeted.is_err() });
+                    let looked = ours.call("look_at_way", look).await.unwrap_or_default();
+                    let (client, _, core) = greeted.map_err(|e| looked["refused"].as_str().map_or_else(|| e.to_string(), String::from))?;
+                    reached(&host.fmt_short().to_string(), looked["way"].as_str().unwrap_or("relayed"));
+                    return status(client, core).await;
+                }
                 let caller = peer::Caller::open(dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))?;
-                let reached = caller.attach(host, &Hello::client(cowork_core::version())).await?;
-                println!("reached {} {}", host.fmt_short(), match reached.link.way() {
-                    peer::Way::Direct => "directly",
-                    peer::Way::Relayed => "through a relay",
-                    peer::Way::Ssh => "over SSH, as the peer connection did not get there",
+                let to = caller.attach(host, &Hello::client(cowork_core::version())).await?;
+                reached(&host.fmt_short().to_string(), match to.link.way() {
+                    peer::Way::Direct => "direct",
+                    peer::Way::Relayed => "relayed",
+                    peer::Way::Ssh => "ssh",
                 });
-                status(reached.client, reached.core).await
+                status(to.client, to.core).await
             }
             Command::Invite => {
                 let invitation = call(here(dir).await?.0, "pair_device", Value::Null).await?;
@@ -341,6 +383,22 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
             Command::Forward(id, port) => {
                 let host = id.parse::<iroh::EndpointId>().map_err(|_| format!("`{id}` is not a machine's id"))?;
                 let port: u16 = port.parse().map_err(|_| format!("`{port}` is not a port"))?;
+                let to = serde_json::json!({ "machine": id, "port": port });
+                if let Some(opened) = through_ours(dir, "open_port", to.clone()).await {
+                    // Open for as long as this client is there.
+                    let (ours, local) = opened?;
+                    println!("Port {port} of {} is on http://localhost:{local} here, until this is stopped.", host.fmt_short());
+                    let mut look = tokio::time::interval(std::time::Duration::from_secs(5));
+                    loop {
+                        tokio::select! {
+                            _ = tokio::signal::ctrl_c() => std::process::exit(0),
+                            // One that is open is only named again.
+                            _ = look.tick() => if ours.call("open_port", to.clone()).await.ok() != Some(local.clone()) {
+                                return Err("the machine has gone, and the port with it".into());
+                            },
+                        }
+                    }
+                }
                 let caller = peer::Caller::open(dir, Reach::Client).map_err(|e| format!("this machine cannot reach others ({e})"))?;
                 let forward = caller.forward(host, port).await?;
                 println!("Port {port} of {} is on http://localhost:{} here, until this is stopped.", host.fmt_short(), forward.local);

@@ -34,8 +34,8 @@ says so where it is not.
 
 ### By hand
 
-It is not in the release bundles yet, so it is built from a checkout. It finds its helpers beside
-itself, so the three go in one directory.
+It is in every release: in `usr/bin` of the `.deb`, and in `Contents/MacOS` of the app for macOS. It finds its
+helpers beside itself, so the three go in one directory. From a checkout it is built so:
 
 ```bash
 cargo build --release --manifest-path src-tauri/Cargo.toml -p cowork-core
@@ -107,7 +107,32 @@ A launch agent belongs to a login, so a Mac nobody logs in to has to log in by i
 (System Settings, Users & Groups). macOS keeps the login keychain, which is where Claude Code keeps its
 credentials there, closed until then, so a daemon started earlier would have agents that cannot sign in.
 
-## Look at it, and update it
+## Update it from another machine
+
+A machine's page in the window says which release it runs and which version of each agent it has, and updates
+either ([ADR-0040](adr/0040-each-machine-updates-itself-when-asked.md)). The Machines page does it for all of them at
+once. The machine does the work itself:
+
+- **The deck.** It downloads the newest release from GitHub, takes it only with the project's signature and only if
+  it is newer, and tries whether it starts there. Then it waits until no agent works and no terminal is open, or not
+  if you say so, and goes on as the new program in the same process, so systemd or launchd has nothing to do.
+  Conversations are on disk and go on. Its programs have to be where its user may write, as in
+  `~/.local/lib/cowork-deck`.
+- **The app on that machine** is older than its daemon then. An AppImage or an app on macOS follows by itself when
+  nobody is at its window; a package of the system offers it, since it asks for a password.
+- **The agents** with their own `claude update` and `codex update`. What is at work goes on with the version it
+  began with.
+
+`read_updates{look}` answers `{deck: {version, latest, going, problem}, agents: [{id, name, version, latest, busy,
+problem}]}`, `update_deck{now}` and `update_agent{id}` begin one, and `leave_update` gives up one that still waits.
+
+A release before 0.8 cannot do this. On such a machine, once:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/followLemmi/cowork-deck/main/scripts/update-service.sh | sh
+```
+
+## Look at it, and update it by hand
 
 ```bash
 ~/.local/lib/cowork-deck/cowork-deckd status
@@ -133,7 +158,8 @@ The other way to have it running is not to install it at all. An app that attach
 its config directory, or copies the one it came with to `bin/<release>` there and starts it. That one
 writes its log to `run/deckd.log` in the same directory. After an update it is replaced by the new one
 as soon as it has no session running. One that systemd or launchd started is left alone, whatever its
-release. No released app attaches yet.
+release. One that is newer than the app, because it was updated from another
+machine, stays.
 
 ## Notifications
 
@@ -141,7 +167,7 @@ A session that needs an answer, stopped with an error or finished is told of onc
 attached that window does it, for every machine it reaches, and not for
 the session on its screen. While no window is attached the daemon does it on its own machine, with
 `notify-send` on Linux and `osascript` on macOS; a server with neither stays silent. What to tell of is
-chosen in the menu at the top of the sidebar, and kept in `notices.json` on the machine the window is on.
+chosen in Settings, and kept in `notices.json` on the machine the window is on.
 
 A click on a notification of the window brings it to the front with that session, on Linux. On macOS it
 brings the app to the front.
@@ -170,10 +196,21 @@ cowork-deckd status --on <machine id>   # from a paired machine: is it there, an
 
 The new window does the same on its Machines page, and `pair` keeps the machine in `hosts.json`: the
 window connects to every machine in it when it starts, and once a minute tries those that did not answer. The
-sidebar has a group for each, which can be folded away, with whether the connection is direct, relayed or over
-SSH; the overview, the finder and the count of what needs you are of all of them (ADR-0034). Opening something
-of a machine makes it the one that is looked at, and the pages at the top of the sidebar are of that one. While
-another machine is looked at, its daemon answers everything; what is paired is still this machine's own.
+sidebar has a group for each, which can be folded away; the overview, the finder and the count of what needs you
+are of all of them (ADR-0034). No machine is switched to ([ADR-0039](adr/0039-no-machine-is-switched-to.md)): what
+is opened of a machine is answered by its daemon, beside what is opened of another. The name of a machine leads to
+its page, with how it is reached and what is set for it alone, and the name of a project to that project's page.
+Agents, resources, automations and memory are of one machine at a time, which is chosen on the page itself.
+
+Trackers are connected once, on the machine the window is on, and are for the projects of all of them. An issue
+that is given to a session on another machine is read here (`tell_issues`) and goes there as a file. The account
+stays here: the agent there knows what the issue says, and cannot move it or read others unless that machine is
+connected to the tracker itself.
+
+Only the daemon is on the network: a window, and `cowork-deckd status --on` and `forward`, reach another
+machine through the daemon of their own, which hands them the connection as a socket. A relay keeps one
+connection for each machine's key, and two programs with one key would push each other off it. A machine
+that was given another name is called by it as soon as it is next reached.
 
 The connection goes straight between the two machines where it can, and through a relay where it cannot.
 The relay forwards what it cannot read: it sees which keys talk, when and how much, and never what is said.
@@ -263,7 +300,7 @@ Files can go with a message: chosen with `+`, pasted, or dropped on the window, 
 carried to the machine the agent runs on, so this works for another machine too, and are kept in
 `conversations/files/` there until the conversation is removed. The agent is told where they are and reads
 them itself. One that was attached and never sent is deleted after a week. A path pasted instead of a file is
-refused while another machine is looked at, because the agent there could not read it.
+refused in a session on another machine, because the agent there could not read it.
 
 A link to `localhost` that an agent on another machine wrote opens here through a forward of that port, as
 the line of ports does.
