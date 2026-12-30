@@ -138,7 +138,7 @@ pub(super) fn commands(line: &str) -> Option<Vec<Vec<String>>> {
     Some(all)
 }
 
-fn reads(words: &[String]) -> bool {
+pub(super) fn reads(words: &[String]) -> bool {
     let args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
     let none = |bad: &dyn Fn(&str) -> bool| !args.iter().any(|a| bad(a));
     match words[0].as_str() {

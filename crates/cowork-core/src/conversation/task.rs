@@ -121,7 +121,7 @@ pub(super) const MERGE: &str = "This merges a pull request.";
 pub(super) const SERVER: &str = "This changes something on a server.";
 pub(super) const SHARED: &str = "This changes the project's repository, not only the task's copy.";
 pub(super) const CONTAINER: &str = "This works with containers.";
-const ADMIN: &str = "This reaches beyond the project, into the machine.";
+pub(super) const ADMIN: &str = "This reaches beyond the project, into the machine.";
 pub(super) const DATABASE: &str = "This may change a database.";
 const PUBLISH: &str = "This publishes something.";
 /// In the project's own folder, where a person may have been at work.
@@ -219,7 +219,9 @@ pub(super) fn asks(words: &[&str], copy: &Path) -> Option<&'static str> {
     let program = program.rsplit('/').next()?;
     let what = args.iter().find(|a| !a.starts_with('-')).copied().unwrap_or("");
     let has = |any: &[&str]| args.iter().any(|a| any.contains(a));
-    if words.iter().any(|w| !w.contains('/') && w.to_ascii_lowercase().contains("migrat")) {
+    // These only name it: `git diff --name-only | grep migration`.
+    const NAMING: &[&str] = &["git", "gh", "grep", "rg", "ls", "cat", "head", "tail", "sed", "wc", "echo", "find", "cd", "mkdir"];
+    if !NAMING.contains(&program) && words.iter().any(|w| !w.contains('/') && w.to_ascii_lowercase().contains("migrat")) {
         return Some(DATABASE);
     }
     match program {
@@ -281,7 +283,8 @@ fn git(mut args: &[&str]) -> Option<&'static str> {
         // The project's branches are the copy's too.
         "branch" if has(&["-D", "-d", "--delete", "-f", "--force", "-M"]) => Some(SHARED),
         "config" if !has(&["--get", "--list", "-l", "get", "list"]) => Some(SHARED),
-        "update-ref" | "filter-branch" | "filter-repo" | "gc" | "prune" | "reflog" => Some(SHARED),
+        "update-ref" | "filter-branch" | "filter-repo" | "gc" | "prune" => Some(SHARED),
+        "reflog" if has(&["expire", "delete", "drop"]) => Some(SHARED),
         _ => None,
     }
 }
@@ -302,7 +305,7 @@ mod tests {
             "git rebase origin/dev", "rm -rf node_modules dist", "rm /w/shop-tasks/fix/a", "rm -f /tmp/x", "echo a > b", "mkdir -p a/b",
             "grep -rn migrate src", "cat db/migrations/1.sql", "gh pr view 5", "gh run list", "curl -s https://example.com",
             "curl -X POST -d a=1 http://localhost:3000/x", "npm install aws-sdk", "cargo test ssh", "docker ps", "git config --get user.name",
-            "for f in a b; do sed -i s/a/b/ $f; done", "npm run dev &", "git fetch origin", "git worktree list", "node -e 'x()'",
+            "for f in a b; do sed -i s/a/b/ $f; done", "npm run dev &", "git fetch origin", "git worktree list", "node -e 'x()'", "git reflog --date=iso", "git diff --name-only | grep migration",
         ] {
             assert_eq!(line(l), None, "{l}");
         }
