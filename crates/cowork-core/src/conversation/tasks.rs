@@ -3,6 +3,7 @@
 
 use super::model::Body;
 use super::{failed, lock, process, Conversation, Conversations};
+use crate::gh_pr::ChecksSummary;
 use crate::model::SessionState;
 use crate::wire::message::WireError;
 use crate::work::copy::Standing;
@@ -198,6 +199,11 @@ impl Conversations {
             // The agent names the branch, and may rename it.
             let branch = crate::work::copy::look(&task.copy).map_or_else(|_| task.copy.branch.clone(), |s| s.branch);
             let Ok(Some(pull)) = fetch(&task, &branch).and_then(|json| watch::read(&json)) else { continue };
+            let over = match (task.pull.as_ref().map(|p| &p.checks), &pull.checks) {
+                (Some(ChecksSummary::Running { .. }), ChecksSummary::Passed { .. }) if pull.state == "OPEN" => Some((pull.number, "passed")),
+                (Some(ChecksSummary::Running { .. }), ChecksSummary::Failed { .. }) if pull.state == "OPEN" => Some((pull.number, "failed")),
+                _ => None,
+            };
             let mut waiting = None;
             for change in watch::compare(task.pull.as_ref(), &pull) {
                 let (note, wants) = watch::about(&pull, &change);
@@ -207,6 +213,9 @@ impl Conversations {
             let merged = pull.state == "MERGED";
             if self.shared.tasks.seen(&task.id, pull, waiting).is_err() {
                 continue;
+            }
+            if let Some((number, how)) = over {
+                self.checks_over(&task.id, number, how);
             }
             // One of a pool is put away with the pool's others, below.
             if merged && !self.task_merged(&task.id) && task.done_ms.is_none() {

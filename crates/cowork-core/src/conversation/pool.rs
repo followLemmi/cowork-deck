@@ -598,6 +598,21 @@ impl Conversations {
         (self.shared.listed)();
     }
 
+    /// The checks of a task's pull request are over. Its agent has mostly seen that itself,
+    /// and if it no longer works, nobody would tell the session it is for.
+    pub(super) fn checks_over(&self, task: &str, number: u64, how: &str) {
+        for child in self.on_task(task).into_iter().filter(|c| !c.at_work()) {
+            let Some(root) = child.pool_above() else { continue };
+            let (id, title) = { let st = lock(&child.state); (st.meta.session.clone(), st.meta.title.clone()) };
+            let entry = self.shared.pools.get(&root).and_then(|p| p.of(&id).cloned()).filter(|t| t.stage == Stage::Started && t.of.is_none());
+            if let (Some(entry), Ok(session)) = (entry, self.get(&root)) {
+                let text = format!("The checks of pull request #{number}, of task {}, have {how}. Its agent has stopped and does not know.", entry.n);
+                let from = Sender { session: id, title, machine: None };
+                let _ = session.receive(Queued { id: ulid::Ulid::generate().to_string(), text, files: Vec::new(), from: Some(from) });
+            }
+        }
+    }
+
     /// What is to be known of a task that was called done: work of it that is only in its
     /// own branch.
     fn unmerged(&self, entry: &Entry) -> Option<String> {

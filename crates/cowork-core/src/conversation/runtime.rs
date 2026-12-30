@@ -161,6 +161,10 @@ pub trait Link: Send {
     fn models(&self, _m: &Value) -> Option<Vec<super::models::Model>> {
         None
     }
+    /// What it runs in the background and will go on after, in words for a person.
+    fn waits_for(&self) -> Option<&str> {
+        None
+    }
     /// And of its limits.
     fn limits(&self, _m: &Value) -> Option<super::budget::Said> {
         None

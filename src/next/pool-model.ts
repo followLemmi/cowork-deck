@@ -123,12 +123,20 @@ export function standOf(t: PoolTask, pool: Pool): string {
   return "The session looks at what it did";
 }
 
+/** What a session waits for that is not the person: its agents, or the checks of what they
+ *  made. It is told of either and goes on by itself. */
+export function waitsOf(pool: Pool): string | null {
+  if (pool.tasks.some(isAtWork)) return "Waits for its agents";
+  const checked = pool.tasks.filter((t) => t.stage === "started" && t.pull?.state === "OPEN" && t.pull.checks.kind === "running");
+  return checked.length ? `Waits for the checks of ${checked.map((t) => `#${t.pull!.number}`).join(", ")}` : null;
+}
+
 /** What a session is, given how its own last turn was. One whose agents are at work is at
  *  work, though it says nothing itself. */
 export function sessionStatus(pool: Pool, turn: Status): Status {
   if (turn === "needsYou" || turn === "failed") return turn;
   if (pool.questions.some(holds)) return "needsYou";
-  if (turn === "working" || pool.tasks.some(isAtWork)) return "working";
+  if (turn === "working" || waitsOf(pool)) return "working";
   return finishedOf(pool).length ? "finished" : turn;
 }
 
