@@ -364,6 +364,7 @@ async fn deck_install(app: AppHandle) -> Result<(), String> {
 
 /// Run the window until it is closed. The sessions go on without it.
 fn main() {
+    cowork_core::appimage::quiet_driver();
     cowork_core::moved::take_over();
     let mut context: tauri::Context = tauri::generate_context!();
     // What a browser's tab shows comes over a socket of the daemon's on this machine,
