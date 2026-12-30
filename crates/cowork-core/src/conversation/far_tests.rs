@@ -173,7 +173,8 @@ async fn sessions_on_two_machines_write_to_each_other() {
     let (sent, bad) = call(&far, "send_message", json!({ "to": c.session(), "text": "Is that all?" }));
     assert!(!bad && sent["arrives"].as_str().unwrap().contains("as soon as Laptop asks"), "{sent}");
     until(&c, "it", |_, all| all.contains(&"> Is that all?".to_string())).await;
-    assert!(read(&two.laptop, "agent.told").lines().last().unwrap().contains("on another machine, Server, wrote this"));
+    // It is in the conversation before the agent has read it.
+    soon("the agent to be told", || read(&two.laptop, "agent.told").lines().last()?.contains("on another machine, Server, wrote this").then_some(())).await;
     soon("the server to know", || two.server.all.shared.far.waiting().is_empty().then_some(())).await;
 
     // Another of the laptop's cannot, and another device reaches none of it.

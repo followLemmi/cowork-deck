@@ -407,6 +407,11 @@ async fn what_a_session_runs_is_listed_under_it_and_stopped_one_by_one() {
     let c = session(&deck, "leave a server");
     rest(&c).await;
     let runs = || deck.all.running().unwrap().sessions.into_iter().find(|s| s.session == c.session()).map(|s| s.items).unwrap_or_default();
+    // Until it is that, it is the one that starts it.
+    for _ in 0..400 {
+        if runs().iter().any(|i| i.name == "sleep 345") { break }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let now = runs();
     assert_eq!(now.iter().map(|i| i.what).collect::<Vec<_>>(), [What::Agent, What::Command], "{now:?}");
     assert_eq!(now[1].name, "sleep 345");
