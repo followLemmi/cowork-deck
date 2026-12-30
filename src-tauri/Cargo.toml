@@ -7,7 +7,7 @@ members = ["../crates/cowork-core", "../crates/cowork-phone"]
 
 [package]
 name = "cowork-deck"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
 license = "MIT"
 default-run = "cowork-deck"
