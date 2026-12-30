@@ -61,7 +61,8 @@ while read -r line; do
           git add -A && git -c user.name=t -c user.email=t@t commit -q -m "$w" >/dev/null 2>&1
           say wrote; over ;;
         *hang*) ;;
-        *deaf*) trap '' TERM; while :; do sleep 1; done ;;
+        # Not a word a message's random name could contain: that one has the letters a to f.
+        *stubborn*) trap '' TERM; while :; do sleep 1; done ;;
         *die*) echo "out of memory" >&2; exit 3 ;;
         *ask*) out '{"type":"control_request","request_id":"a1","request":{"subtype":"can_use_tool","tool_name":"mcp__x__y","input":{"n":1}}}' ;;
         *push*) out '{"type":"control_request","request_id":"g3","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_input":{"command":"git push"}}}}' ;;
@@ -282,7 +283,12 @@ pub(super) async fn until(c: &Conversation, what: &str, there: impl Fn(&Head, &[
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("waited too long for {what}"))
+    .unwrap_or_else(|_| {
+        // Whether it did not happen, or happened and nobody was told.
+        let st = lock(&c.state);
+        let child = st.child.as_ref().map(|c| (c.pid, c.first.is_some()));
+        panic!("waited too long for {what}: busy {}, {:?}, process {child:?}, read to {since} of {}, {:?}", st.turn, st.activity, *c.rev.borrow(), st.log.as_ref().map(|l| l.after(0).0))
+    })
 }
 
 pub(super) async fn rest(c: &Conversation) -> Vec<String> {
@@ -351,14 +357,20 @@ async fn stopping_before_it_has_started_is_stopping() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_that_does_not_stop_is_ended() {
     let deck = deck();
-    let c = deck.start("deaf");
-    until(&c, "its name", |_, _| lock(&c.state).meta.runtime_session.is_some()).await;
+    let c = deck.start("stubborn");
+    // Nobody is told of its name, so there is nothing to wait for but the time.
+    for _ in 0..400 {
+        if lock(&c.state).meta.runtime_session.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let pid = lock(&c.state).child.as_ref().unwrap().pid.unwrap();
     c.stop();
     c.tend(Instant::now());
     assert!(lock(&c.state).turn, "it is given a while");
     c.tend(Instant::now() + STOPPING * 2);
-    assert_eq!(rest(&c).await, ["> deaf", "(Stopped.)"]);
+    assert_eq!(rest(&c).await, ["> stubborn", "(Stopped.)"]);
     for _ in 0..100 {
         if unsafe { libc::kill(pid, 0) } != 0 {
             return;
