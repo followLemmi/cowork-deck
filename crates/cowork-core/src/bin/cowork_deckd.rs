@@ -232,7 +232,16 @@ Runs the deck's core with no window. With a command, asks the one that is runnin
         }
         let _ = std::fs::remove_file(&path);
         daemon.close_browsers().await;
+        let next = daemon.next();
         let _ = tokio::task::spawn_blocking(move || daemon.stop()).await;
+        if let Some(next) = next {
+            use std::os::unix::process::CommandExt;
+            // The same process, so whoever keeps this one running sees no end of it.
+            let why = std::process::Command::new(&next).args(std::env::args_os().skip(1)).exec();
+            eprintln!("cowork-deckd: {} did not start ({why})", next.display());
+            // As a failure, which a service manager starts anew.
+            std::process::exit(1);
+        }
         // Not by returning: that would wait for whatever is still blocked on a
         // network or a process.
         std::process::exit(0);

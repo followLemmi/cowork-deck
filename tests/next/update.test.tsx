@@ -8,15 +8,17 @@ import { UpdateNotice, Updates, useUpdate } from "../../src/next/update";
 let root: Root;
 let page: HTMLElement;
 const install = vi.fn<() => Promise<void>>();
-const check = vi.fn<() => Promise<string | null>>();
+const check = vi.fn<() => Promise<{ version: string; alone: boolean } | null>>();
 const open = vi.fn();
 let host: Host;
+let core: string | null;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
+  core = null;
   vi.resetAllMocks();
-  check.mockResolvedValue("0.8.0");
+  check.mockResolvedValue({ version: "0.8.0", alone: true });
   host = { update: { check, install }, open } as unknown as Host;
   page = document.body.appendChild(document.createElement("div"));
   root = createRoot(page);
@@ -28,7 +30,7 @@ afterEach(() => {
 });
 
 function Shown({ host }: { host: Host }) {
-  const update = useUpdate(host);
+  const update = useUpdate(host, core);
   return <Updates value={update}>{update.version && !update.put && <UpdateNotice />}</Updates>;
 }
 const show = () => act(async () => root.render(<Shown host={host} />));
@@ -63,7 +65,7 @@ it("is quiet about one that was put off, and not about the next", async () => {
   root = createRoot(page);
   await show();
   expect(page.textContent).toBe("");
-  check.mockResolvedValue("0.9.0");
+  check.mockResolvedValue({ version: "0.9.0", alone: true });
   await act(() => vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1000));
   expect(page.textContent).toContain("Version 0.9.0 is out.");
 });
@@ -80,4 +82,23 @@ it("says nothing without a newer one, offline, or where nothing can be installed
   host = { open } as unknown as Host;
   await show();
   expect(page.textContent).toBe("");
+});
+
+it("follows a service that was updated from elsewhere, once, and not under somebody's hands", async () => {
+  install.mockReturnValue(new Promise(() => {}));
+  core = "0.8.0";
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  await show();
+  expect(install).not.toHaveBeenCalled();
+  const anew = async () => { act(() => root.unmount()); root = createRoot(page); await show(); };
+  focus.mockReturnValue(false);
+  await anew();
+  expect(install).toHaveBeenCalledOnce();
+  await anew();
+  expect(install).toHaveBeenCalledOnce();
+  // A package of the system would ask for a password with nobody there.
+  localStorage.clear();
+  check.mockResolvedValue({ version: "0.8.0", alone: false });
+  await anew();
+  expect(install).toHaveBeenCalledOnce();
 });

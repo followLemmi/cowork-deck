@@ -12,7 +12,8 @@
 //! The daemon that is running is then an older one. It is replaced when that costs
 //! nothing, which is when it has no session running ([`super::Daemon::make_way`]).
 //! Otherwise the app goes on with it, as long as they speak one protocol, and
-//! [`Attached::outdated`] says so. A daemon that a service manager started is never
+//! [`Attached::outdated`] says so. One that is newer than the app was updated from
+//! another machine ([`crate::update`]) and stays: it is the app that is behind. A daemon that a service manager started is never
 //! replaced: updating it is for whoever installed it.
 
 use super::socket;
@@ -79,7 +80,8 @@ pub async fn attach(dir: &Path, from: &Path) -> Result<Attached, Failed> {
         Some(found) => found.map_err(Failed::Refused)?,
         None => return started(dir, from).await,
     };
-    if found.core.version != us {
+    // One that is newer was updated from another machine, and is not to go back for this one.
+    if found.core.version != us && !crate::update::release::newer(&found.core.version, us) {
         // An older daemon does not know the question, and a managed one says no.
         let going = found.client.call("make_way", Value::Null).await;
         if matches!(going, Ok(Value::Bool(true))) {

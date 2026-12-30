@@ -12,6 +12,7 @@ import { Ports } from "./Ports";
 import { Installed, OfMachine } from "./Settings";
 import { PhoneMachines } from "./PhoneMachines";
 import { qr } from "./qr";
+import { AllVersions, VersionsPart } from "./Versions";
 
 type Go = (to: Place, on?: string | null) => void;
 
@@ -184,6 +185,7 @@ export function MachinePage({ of, own, looking, pulls, go }: { of: OnMachine; ow
         {ways.map(([to, word, sign]) => <Button key={word} look="edged" onClick={() => go(to)}><Icon name={sign} />{word}</Button>)}
       </nav>
       {!own && <Ports host={deck.host} />}
+      <VersionsPart of={of} own={own} />
       <OfMachine deck={deck} workspaces={workspaces.filter((w) => w.path)} go={go} />
       <Installed deck={deck}>
         {!own && <div className="settings-row">
@@ -229,6 +231,7 @@ function ForPhone({ invitation, copy, copied }: { invitation: Invitation; copy: 
 function Pairing({ looking, go }: { looking: Looking; go: Go }) {
   const { machines } = looking;
   const { me, hosts, devices, unable } = useSyncExternalStore(machines.watch, machines.read);
+  const every = useSyncExternalStore(looking.all.watch, looking.all.read);
   const [ticket, setTicket] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -279,6 +282,8 @@ function Pairing({ looking, go }: { looking: Looking; go: Go }) {
       </p>
       {problem && <p className="bad" role="alert">{problem}</p>}
       {note && <p className="note" role="status">{note}</p>}
+
+      {hosts.length > 0 && <AllVersions list={every} open={(machine) => go({ at: "machine" }, machine)} />}
 
       <section aria-labelledby="reaches">
         <h3 id="reaches">Machines this one reaches</h3>

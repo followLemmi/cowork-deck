@@ -18,6 +18,7 @@ import { OwnServers } from "./OwnServers";
 import { OnPhone } from "./Phone";
 import { wants } from "./sync";
 import { Updates } from "./update";
+import { VersionsPart } from "./Versions";
 import { TrackerAccounts } from "./Trackers";
 import { Badge } from "./Sidebar";
 
@@ -324,8 +325,9 @@ function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to:
           </Row>
         )}
         {machines && <Row name="Other machines" about="Work on another machine from here, or on this one from elsewhere"><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
-        {link.at === "open" && <Row name="Version" about={link.core.outdated ? OLD : undefined}><span className="mono dim">{link.core.version}</span>{update.version && <Button look="edged" disabled={update.installing} onClick={update.install}>{update.installing ? "Installing" : `Install ${update.version}`}</Button>}</Row>}
-        {update.problem && <p className="bad settings-lead" role="alert">{update.problem} <Button look="edged" onClick={update.page}>Get it by hand</Button></p>}
+        {link.at === "open" && link.core.outdated && <p className="dim settings-lead">{OLD}</p>}
+        <VersionsPart of={{ machine: null, name: "this machine", deck }} own={!phone} bare />
+        {update.problem && <p className="settings-lead"><Button look="edged" onClick={update.page}>Get it by hand</Button></p>}
         {phone && <Row name="This page" about={`Made ${phone.build}. The page is ${window.innerWidth} by ${window.innerHeight}, ${Math.round(window.visualViewport?.height ?? 0)} in sight and ${document.querySelector(".phone")?.clientHeight} drawn, on a screen of ${window.screen.width} by ${window.screen.height}.`}>{null}</Row>}
         <Where deck={deck} />
       </div>
@@ -341,7 +343,6 @@ export function Installed({ deck, children }: { deck: Deck; children?: ReactNode
       <h3>This installation</h3>
       <div className="sheet">
         {children}
-        {link.at === "open" && <Row name="Version" about={link.core.outdated ? OLD : undefined}><span className="mono dim">{link.core.version}</span></Row>}
         <Where deck={deck} />
       </div>
     </section>

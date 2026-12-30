@@ -908,6 +908,7 @@ name = "cowork-core"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake2",
  "blake3",
  "chacha20poly1305",
  "chrono",
@@ -919,10 +920,12 @@ dependencies = [
  "iroh",
  "keyring",
  "libc",
+ "minisign-verify",
  "portable-pty",
  "ring",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-websockets",
