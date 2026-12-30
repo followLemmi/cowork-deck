@@ -340,7 +340,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "list": return <ListPage key={here.id} deck={deck} id={here.id} fresh={here.fresh} accounts={jira} sessions={everySession} now={now} go={go} work={work} several={several} />;
       case "finished": return <FinishedPlans go={go} />;
       case "machine": return looking ? <MachinePage of={there} own={there === own} looking={looking} go={goThere} pulls={pulled.includes(there)} /> : null;
-      case "settings": return <SettingsPage deck={deck} reach={reach} lookAgain={() => lookAtGithub(deck)} changed={setJiraAgain} workspaces={workspaces.filter((w) => w.path)} machines={looking ? machines : undefined} go={go} />;
+      case "settings": return <SettingsPage deck={deck} reach={reach} lookAgain={() => lookAtGithub(deck)} changed={setJiraAgain} workspaces={workspaces.filter((w) => w.path)} machines={looking ? machines : undefined} own={own} keep={phone && looking ? (m) => looking.begin(m, true) : undefined} go={go} />;
       case "sync": return <SyncPage deck={deck} workspaces={workspaces} near={looking && !phone ? looking.machines.read().hosts : []} />;
       case "machines": return looking ? <MachinesPage looking={looking} go={go} /> : null;
       default: return current?.kind === "chat" ? <ChatPage key={current.id} deck={deck} session={current} canTask={known.tasks !== null} go={goThere} />

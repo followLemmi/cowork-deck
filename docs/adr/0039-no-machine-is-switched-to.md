@@ -42,3 +42,5 @@ session as a file, on whichever machine that session is.
 - Each machine's part of the window keeps its own connection, files and links, so one that stops answering takes
   only its own tabs with it.
 - A machine is no longer something a phone switches to either: its trail of pages remembers the machine of each.
+- A phone has no machine for a person's own things to be on. It takes them from the first one it finds a tracker or
+  favourites on, remembers that one, and lets the person choose another in Settings.

@@ -24,6 +24,7 @@ npm run phone                # into phone/dist
 cloud/node_modules/.bin/wrangler deploy --config phone/wrangler.jsonc
 ```
 
+It is part of every release, or phones go on with the interface of the one before.
 It goes to `app.coworkdeck.dev`, whose address is also in `src/next/Machines.tsx`. **It
 must stay the same**: another one means pairing every phone again.
 
