@@ -73,6 +73,22 @@ export function Root({ hostFor }: { hostFor: (machine: string | null) => Host })
       void deck.connect();
     }
   }, [decks]);
+  // Under a new name it is met again when the connection is next made.
+  useEffect(() => {
+    if (phone) return;
+    const stops = [...decks].flatMap(([machine, deck]) => {
+      if (!machine) return [];
+      let open = false;
+      const look = () => {
+        const now = deck.read().link.at === "open";
+        if (now && !open) void machines.meet(machine, deck.host);
+        open = now;
+      };
+      look();
+      return [deck.watch(look)];
+    });
+    return () => { for (const stop of stops) stop(); };
+  }, [phone, decks, machines]);
   // One that was off may be on by now. The one on the screen has a button for it.
   useEffect(() => {
     const timer = setInterval(() => {

@@ -72,6 +72,11 @@ fn plain(code: &str) -> String {
     code.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
 }
 
+/// A name another machine gave itself, fit to be shown.
+pub(super) fn plain_name(name: &str) -> String {
+    name.trim().chars().filter(|c| !c.is_control()).take(NAME).collect()
+}
+
 impl Devices {
     /// The list at `path`. A file that cannot be read is an error and not an empty
     /// list: the next pairing would write over whatever was in it.
@@ -85,6 +90,18 @@ impl Devices {
 
     pub fn knows(&self, id: &str) -> bool {
         lock(&self.list).iter().any(|d| d.id == id)
+    }
+
+    /// It calls itself `name` now. Whether that is news.
+    pub fn rename(&self, id: &str, name: &str) -> io::Result<bool> {
+        let name = plain_name(name);
+        let mut list = lock(&self.list);
+        let mut next = list.clone();
+        let Some(device) = next.iter_mut().find(|d| d.id == id && !name.is_empty() && d.name != name) else { return Ok(false) };
+        device.name = name;
+        self.write(&next)?;
+        *list = next;
+        Ok(true)
     }
 
     /// Whether it was there.
@@ -133,7 +150,7 @@ impl Devices {
 
     /// Pair `id` with no code, for someone who is at this machine.
     pub fn add(&self, id: &str, name: &str) -> io::Result<Device> {
-        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(NAME).collect();
+        let name = plain_name(name);
         let device = Device {
             id: id.to_string(),
             name: if name.is_empty() { "A device".into() } else { name },

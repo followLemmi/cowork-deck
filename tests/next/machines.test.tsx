@@ -59,6 +59,14 @@ it("looks at another machine and back, and says which way it is reached", async 
   expect(page.querySelector(".machine .route")).toBeNull();
 });
 
+it("takes over the name a machine was given since it was paired", async () => {
+  act(() => root.unmount());
+  root = createRoot(page);
+  act(() => root.render(<Root hostFor={(machine) => fakeHost(new URLSearchParams("renamed=rack-7"), machine)} />));
+  await wait(1500);
+  expect([...machine().options].map((o) => o.textContent)).toEqual(["This machine · workstation", "rack-7"]);
+});
+
 it("says when only SSH gets to it", async () => {
   act(() => root.unmount());
   root = createRoot(page);

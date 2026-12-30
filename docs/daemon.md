@@ -175,6 +175,11 @@ SSH; the overview, the finder and the count of what needs you are of all of them
 of a machine makes it the one that is looked at, and the pages at the top of the sidebar are of that one. While
 another machine is looked at, its daemon answers everything; what is paired is still this machine's own.
 
+Only the daemon is on the network: a window, and `cowork-deckd status --on` and `forward`, reach another
+machine through the daemon of their own, which hands them the connection as a socket. A relay keeps one
+connection for each machine's key, and two programs with one key would push each other off it. A machine
+that was given another name is called by it as soon as it is next reached.
+
 The connection goes straight between the two machines where it can, and through a relay where it cannot.
 The relay forwards what it cannot read: it sees which keys talk, when and how much, and never what is said.
 A release uses iroh's public ones; a person can run their own ([own-servers.md](own-servers.md)). The lookup that finds a machine by its key is

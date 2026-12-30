@@ -93,6 +93,18 @@ impl Hosts {
         Ok(machine)
     }
 
+    /// It calls itself `name` now. Whether that is news.
+    pub fn rename(&self, id: &str, name: &str) -> io::Result<bool> {
+        let name = super::devices::plain_name(name);
+        let mut list = self.lock();
+        let mut next = list.clone();
+        let Some(host) = next.iter_mut().find(|h| h.machine.id == id && !name.is_empty() && h.machine.name != name) else { return Ok(false) };
+        host.machine.name = name;
+        write_list(&self.path, &next)?;
+        *list = next;
+        Ok(true)
+    }
+
     /// Whether it was there.
     pub fn remove(&self, id: &str) -> io::Result<bool> {
         let mut list = self.lock();

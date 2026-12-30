@@ -30,6 +30,7 @@ export class PhoneHosts implements PhoneSide {
   constructor(private kept: keep.Kept, private readonly phones: Phones, version: string, private readonly name: string, private readonly begin = () => location.reload()) {
     this.net = new Net((relay, token) => phones.open(this.kept.key, relay, token), version, (m) => {
       void told.address(this.kept).then((to) => to && m.call("save_push", to)).catch(() => {});
+      void m.call<{ id: string; name: string }>("this_device").then((now) => this.named(now), () => {});
     });
   }
 
@@ -44,6 +45,12 @@ export class PhoneHosts implements PhoneSide {
     // Everything stands on the first one.
     if (this.kept.machines[0]?.id !== first) this.begin();
     else for (const tell of this.watchers) tell();
+  }
+
+  /** A machine can be given another name long after it was paired. */
+  private async named({ id, name }: { id: string; name: string }): Promise<void> {
+    if (name && this.kept.machines.some((m) => m.id === id && m.name !== name))
+      await this.keep({ machines: this.kept.machines.map((m) => (m.id === id ? { ...m, name } : m)) });
   }
 
   readonly pair = async (ticket: string): Promise<Listed> => {
@@ -106,7 +113,7 @@ export class PhoneHosts implements PhoneSide {
       call: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
         // What a daemon tells only the machine it is on.
         switch (method) {
-          case "this_device": return { id: at?.id, name: at?.name } as T;
+          case "this_device": return { id: at?.id, name: this.kept.machines.find((m) => m.id === at?.id)?.name } as T;
           case "list_hosts": return this.machines().filter((m) => m.id !== at?.id) as T;
           case "list_devices": return [] as T;
         }

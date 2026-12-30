@@ -294,7 +294,8 @@ async fn a_session_that_has_ended_can_still_be_read(deck: Deck) {
     let (c, mut heard) = deck.client().await;
     run(&c, "s", "seq 1 20000; exit 3").await;
     let first = soon("the end", to_the_end(&mut heard)).await;
-    assert!(first.ends_with("19999\r\n20000\r\n"), "{:?}", &first[first.len() - 40..]);
+    // Darwin's tty may end a line with one more `\r`.
+    assert!(first.lines().map(|l| l.trim_end_matches('\r')).rev().take(2).eq(["20000", "19999"]), "{:?}", &first[first.len() - 40..]);
 
     let (late, mut late_heard) = deck.client().await;
     soon("the exit", async {
@@ -444,7 +445,7 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
     assert_eq!((ticket.host, ticket.code.as_str()), (peers.id(), invitation["code"].as_str().unwrap()));
     let host = peers.addr().expect("bound for the code");
 
-    let (laptop_dir, laptop) = device().await;
+    let (_laptop_dir, laptop) = device().await;
     let refused = not_paired(from_device(&laptop, host.clone()).await);
     assert!(refused.contains("not paired"), "{refused}");
     let wrong = crate::peer::pair(&laptop, host.clone(), "AAAA-AAAA", "Laptop").await.unwrap_err();
@@ -479,21 +480,22 @@ async fn another_machine_pairs_once_by_a_code_and_is_then_a_client_until_it_is_r
     let id = laptop.id().to_string();
     assert_eq!((listed[0]["id"].as_str(), listed[0]["name"].as_str()), (Some(id.as_str()), Some("Laptop")));
 
-    // The other way: this machine pairs with the laptop, which is then a host of it.
-    let laptop_peers = crate::peer::Peers::open(laptop_dir.path(), crate::peer::Reach::Here).unwrap();
-    let (laptop_ep, _) = laptop_peers.endpoint().await.unwrap();
-    // The laptop's daemon, as far as pairing needs one.
-    let welcoming = laptop_peers.clone();
+    // The other way: this machine pairs with another, which is then a host of it.
+    let attic = tempfile::tempdir().unwrap();
+    let attic_peers = crate::peer::Peers::open(attic.path(), crate::peer::Reach::Here).unwrap();
+    let (attic_ep, _) = attic_peers.endpoint().await.unwrap();
+    // That one's daemon, as far as pairing needs one.
+    let welcoming = attic_peers.clone();
     tokio::spawn(async move {
-        while let Some(incoming) = laptop_ep.accept().await {
+        while let Some(incoming) = attic_ep.accept().await {
             if let Ok(conn) = incoming.await {
                 welcoming.meet(conn).await;
             }
         }
     });
-    let ticket: crate::peer::Ticket = laptop_peers.invite().unwrap().ticket.parse().unwrap();
-    let paired = peers.pair_with_at(&ticket, laptop_peers.addr().unwrap()).await.unwrap();
-    assert_eq!(paired.id, laptop.id().to_string(), "one key per machine, whichever way it is reached");
+    let ticket: crate::peer::Ticket = attic_peers.invite().unwrap().ticket.parse().unwrap();
+    let paired = peers.pair_with_at(&ticket, attic_peers.addr().unwrap()).await.unwrap();
+    assert_eq!(paired.id, attic_peers.id().to_string());
     let hosts = here.call("list_hosts", Value::Null).await.unwrap();
     assert_eq!(hosts[0]["id"], json!(paired.id));
     assert_eq!(here.call("forget_host", json!({ "id": paired.id })).await.unwrap(), json!(true));
@@ -530,6 +532,77 @@ async fn pipes_carry_a_paired_device_to_the_machine_it_means_and_no_other() {
     let empty = tempfile::tempdir().unwrap();
     let nobody = stdio::carry(empty.path(), &me, &laptop, tokio::io::empty(), tokio::io::sink()).await.unwrap_err().to_string();
     assert!(nobody.contains("not running"), "{nobody}");
+}
+
+/// A relay keeps one connection for a key, so whatever is open to other machines here is
+/// open from the one endpoint of the daemon.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_reaches_another_machine_through_the_daemon_of_its_own() {
+    let (laptop, server) = (deck(In::Socket).await, deck(In::Socket).await);
+    let open = |d: &Deck| {
+        let peers = Peers::open(d.dir.path(), crate::peer::Reach::Here).unwrap();
+        d.daemon.open_to(peers.clone());
+        peers
+    };
+    let (ours, theirs) = (open(&laptop), open(&server));
+    let ((here, _), (at_server, _)) = (laptop.client().await, server.client().await);
+    let ticket = at_server.call("pair_device", Value::Null).await.unwrap();
+    let ticket = ticket["ticket"].as_str().unwrap().parse().unwrap();
+    let machine = ours.pair_with_at(&ticket, theirs.addr().unwrap()).await.unwrap().id;
+    let opened = || here.call("open_way", json!({ "machine": machine }));
+    let greeted = |opened: Value| async move {
+        let stream = tokio::net::UnixStream::connect(opened["socket"].as_str().unwrap()).await.unwrap();
+        crate::wire::client::connect(stream, &Hello::client("test")).await
+    };
+
+    let way = opened().await.unwrap();
+    let (there, mut arrivals, _) = greeted(way.clone()).await.unwrap();
+    run(&there, "far", "echo by-the-daemon").await;
+    there.call("attach_session", json!({ "session": "far" })).await.unwrap();
+    until(&mut arrivals, "by-the-daemon").await;
+    assert_eq!(listed(&at_server, "far").await["session"], "far");
+    let looked = here.call("look_at_way", json!({ "way": way["way"] })).await.unwrap();
+    assert_eq!(looked, json!({ "way": "direct", "refused": null }));
+    assert!(tokio::net::UnixStream::connect(way["socket"].as_str().unwrap()).await.is_err(), "a way is for one client");
+    // It was bound to reach the server, and is what others come in by as well.
+    here.call("pair_device", Value::Null).await.unwrap();
+    assert_eq!(ours.addr().unwrap().addrs, ours.endpoint().await.unwrap().0.addr().addrs);
+
+    // What each calls itself now is kept by the other.
+    assert_eq!(there.call("call_me", json!({ "name": " Study\n" })).await.unwrap(), json!(true));
+    assert_eq!(at_server.call("list_devices", Value::Null).await.unwrap()[0]["name"], "Study");
+    assert_eq!(there.call("call_me", json!({ "name": "Study" })).await.unwrap(), json!(false));
+    assert_eq!(here.call("rename_host", json!({ "id": machine, "name": "Attic" })).await.unwrap(), json!(true));
+    assert_eq!(here.call("list_hosts", Value::Null).await.unwrap()[0]["name"], "Attic");
+    for method in ["open_way", "rename_host", "open_port"] {
+        let said = there.call(method, json!({ "id": machine, "name": "x", "machine": machine, "port": 1 })).await.unwrap_err();
+        assert!(said.message.contains("at the machine itself"), "{method}: {said:?}");
+    }
+    assert!(here.call("call_me", json!({ "name": "x" })).await.is_err());
+
+    // A port of the server's, for as long as whoever asked is here.
+    let web = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = web.local_addr().unwrap().port();
+    let asked = json!({ "machine": machine, "port": port });
+    let (other, others) = laptop.client().await;
+    let local = other.call("open_port", asked.clone()).await.unwrap();
+    assert_eq!(other.call("open_port", asked.clone()).await.unwrap(), local, "open already");
+    let reached = || tokio::net::TcpStream::connect(("127.0.0.1", local.as_u64().unwrap() as u16));
+    reached().await.unwrap();
+    drop((other, others));
+    soon("the port to close", async { while reached().await.is_ok() { tokio::time::sleep(Duration::from_millis(20)).await } }).await;
+
+    // Unpaired there, the way ends, and the next says why.
+    at_server.call("revoke_device", json!({ "id": ours.id().to_string() })).await.unwrap();
+    soon("the way to end", async { while arrivals.recv().await.is_some() {} }).await;
+    let why = match opened().await.unwrap() {
+        said if said["refused"].is_string() => said,
+        way => {
+            assert!(greeted(way.clone()).await.is_err());
+            here.call("look_at_way", json!({ "way": way["way"], "ended": true })).await.unwrap()
+        }
+    };
+    assert!(why["refused"].as_str().is_some_and(|said| said.contains("not paired")), "{why}");
 }
 
 /// Over the real transport, up to where an agent would be needed: `conversation::far_tests`
