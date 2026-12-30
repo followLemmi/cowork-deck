@@ -287,7 +287,10 @@ async fn newer(app: &AppHandle) -> Result<Option<Update>, String> {
 async fn deck_install(app: AppHandle) -> Result<(), String> {
     let update = newer(&app).await?.ok_or("There is no newer release any more.")?;
     update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
-    app.restart()
+    let Some(mut anew) = cowork_core::appimage::anew() else { app.restart() };
+    anew.args(std::env::args_os().skip(1)).spawn().map_err(|e| format!("It is installed, but did not start: {e}"))?;
+    app.exit(0);
+    Ok(())
 }
 
 /// Run the window until it is closed. The sessions go on without it.

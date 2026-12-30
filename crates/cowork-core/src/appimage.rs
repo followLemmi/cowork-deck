@@ -22,6 +22,16 @@ pub fn leave_out(command: &mut Command) {
     }
 }
 
+/// What starts the AppImage this runs from anew, or None if it is no AppImage. With the
+/// environment of the running one, its start script loads the libraries of that one's
+/// disk into the system's own tools, and they may refuse them.
+pub fn anew() -> Option<Command> {
+    std::env::var_os("APPDIR").filter(|d| !d.is_empty())?;
+    let mut command = Command::new(std::env::var_os("APPIMAGE")?);
+    leave_out(&mut command);
+    Some(command)
+}
+
 /// The variables that lead to `disk`, each with what is left of it.
 fn changes(disk: &str, all: impl Iterator<Item = (OsString, OsString)>) -> Vec<(String, Option<String>)> {
     all.filter_map(|(name, value)| {
