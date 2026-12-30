@@ -343,14 +343,14 @@ mod tests {
     use super::*;
 
     const TWO_ACCOUNTS: &str = r#"{"hosts":{"github.com":[
-        {"state":"success","active":true,"host":"github.com","login":"acme-dev","tokenSource":"keyring","scopes":"gist, read:org, repo, workflow","gitProtocol":"https"},
+        {"state":"success","active":true,"host":"github.com","login":"ann_acme","tokenSource":"keyring","scopes":"gist, read:org, repo, workflow","gitProtocol":"https"},
         {"state":"success","active":false,"host":"github.com","login":"followLemmi","tokenSource":"keyring","scopes":"gist, read:org","gitProtocol":"https"}]}}"#;
 
     #[test]
     fn parses_two_accounts_with_scopes_split() {
         let accs = parse_auth_status(TWO_ACCOUNTS);
         assert_eq!(accs.len(), 2);
-        assert_eq!(accs[0].login, "acme-dev");
+        assert_eq!(accs[0].login, "ann_acme");
         assert!(accs[0].active);
         assert_eq!(accs[0].scopes, vec!["gist", "read:org", "repo", "workflow"]);
         assert_eq!(accs[1].login, "followLemmi");
