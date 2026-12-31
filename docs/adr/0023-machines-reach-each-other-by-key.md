@@ -88,8 +88,10 @@ added delay. Not yet measured between two real networks or on macOS.
   machine in.
 - **The free plan is the limit, not the money.** Durable Objects take 100,000
   requests a day there, and Cloudflare does not say whether its 20:1 count for
-  WebSocket messages applies to that day. So the relay counts each message as a
-  request and drops what a device sends past a day's share. An idle machine costs
+  WebSocket messages applies to that day. The relay first counted each message as a
+  request, which ended a working day in the afternoon; since a day of 135,000 messages
+  was served to its end, it allows 1,000,000, half of what 20:1 makes, and drops what a
+  device sends past its share. An idle machine costs
   about 5,800 messages a day in pings alone. Per device it also holds 4 MiB/s,
   which kept a relayed transfer to 37 Mbit/s. Figures are in `relay/README.md`.
 

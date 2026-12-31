@@ -2,17 +2,19 @@
 //
 // The relay runs on Cloudflare's free plan, where Durable Objects take 100,000
 // requests a day. Past that they stop answering until the next UTC day, for every
-// device. Billing counts 20 WebSocket messages that arrive as one request; whether
-// the free day does too, Cloudflare does not say, so the defaults assume it does
-// not and keep the whole day under 100,000 messages. On the paid plan, or once the
-// free day is known to count 20:1, raise them with the worker's variables.
+// device. Billing counts 20 WebSocket messages that arrive as one request, and the
+// free day seems to as well: on 30 December 2026 the relay took 135,000 messages and
+// was still served six hours after the 100,000th. Cloudflare does not promise it, so
+// the defaults keep to half of the 2,000,000 messages that would make.
+//
+// The first defaults took a message for a request. A working day with one remote
+// machine is some 25,000 messages an hour, so they ended it in the afternoon: both
+// machines stayed connected to the relay and nothing passed between them.
 //
 // So a day is counted in messages as well as bytes, and the relay starts dropping
 // before Cloudflare would: a dropped datagram is a QUIC loss the devices recover
 // from, or a connection that gives up and tries the direct path, never a relay
-// that is gone. Measured, a message averages about 3.6 KB under a bulk transfer,
-// so 90,000 are some 300 MB: plenty for conversations and commands, which is what
-// the relay is for; a large file wants the direct path.
+// that is gone.
 //
 // Dropping is the only refusal: like UDP, a device learns nothing it could act on
 // sooner by being told.
@@ -38,10 +40,10 @@ export const LIMITS: Limits = {
   // 32 Mbit/s: a remote browser at full speed, with room for a file.
   bytesPerSecond: 4 * MiB,
   burstBytes: 8 * MiB,
-  bytesPerDay: 512 * MiB,
-  // 100,000 requests are the whole free day; one device may take under half.
-  messagesPerDay: 40_000,
-  roomMessagesPerDay: 90_000,
+  bytesPerDay: 2048 * MiB,
+  // One device may take half of what all of them may.
+  messagesPerDay: 500_000,
+  roomMessagesPerDay: 1_000_000,
   devices: 16,
 };
 
