@@ -30,8 +30,9 @@ interface Kept {
 
 const F = { challenge: 0, auth: 1, ok: 2, denied: 3, send: 4, sendBatch: 5, recv: 6, recvBatch: 7, ping: 9, pong: 10, status: 13 };
 const MAX_FRAME = 64 * 1024 + 64;
-/** How many messages a device sends between two writes of what it used. */
-const SAVE_EVERY = 10_000;
+/** How many messages a device sends between two writes of what it used. That many are
+ *  forgotten when the object is let go of in between; the free day has 100,000 writes. */
+const SAVE_EVERY = 500;
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");

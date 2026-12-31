@@ -37,13 +37,15 @@ variable such as `LIMIT_MESSAGES_PER_DAY`:
 | | default |
 |---|---|
 | rate | 4 MiB/s, 8 MiB at once |
-| a device's day | 40,000 messages or 512 MiB |
-| the whole relay's day | 90,000 messages |
+| a device's day | 500,000 messages or 2 GiB |
+| the whole relay's day | 1,000,000 messages |
 | devices connected | 16 |
 
 Past a limit the relay drops what a device sends, as a full link would: QUIC
 recovers, or the connection tries the direct path. Pings are never dropped, and
-count toward the relay's day.
+count toward the relay's day. From the outside that looks like a machine out of reach
+while both are connected to the relay; `npx wrangler tail` shows messages coming in, and
+the metrics of the Durable Object show few going out.
 
 ## Load and cost
 
@@ -64,14 +66,15 @@ The Cloudflare account is on the **free plan**: Durable Objects take 100,000
 requests and 13,000 GB-s a day. Duration is no concern, since an object waiting on
 hibernatable sockets is not billed for it. Requests are: Cloudflare bills 20
 incoming WebSocket messages as one request, but does not say that the free day
-counts them that way, so the defaults assume one message is one request. That
-leaves room for about fifteen idle machines or some 300 MB relayed a day, which is
-what the limits keep to.
+counts them that way. It seems to: on 30 December 2026 the relay took 135,000
+messages and was served to the end of the day. The defaults keep to half of what
+that makes, 1,000,000 messages, since past the free day every device is without a
+relay. A working day with one remote machine is some 25,000 messages an hour.
 
 On the **paid plan** ($5 a month), a million requests a month are included and the
 next cost $0.15 a million. At 20 messages to a request, a gigabyte relayed is about
 14,000 requests, so $0.002, and an idle machine about 290 requests a day. The
-limits could then be raised tenfold and still cost nothing beyond the plan.
+limits then cost under $0.10 a month beyond the plan at most.
 
 One object carries every device, which is enough for one person and a few friends;
 a public release needs more than one.

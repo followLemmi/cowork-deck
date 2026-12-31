@@ -74,8 +74,22 @@ describe("limits set on the worker", () => {
     expect(limits).toEqual({ ...LIMITS, bytesPerSecond: 100, devices: 3 });
   });
 
-  it("keep within Cloudflare's free day of 100,000 requests, counting each message as one", () => {
-    expect(LIMITS.roomMessagesPerDay).toBeLessThan(100_000);
+  it("keep to half of Cloudflare's free day, 100,000 requests of 20 messages", () => {
+    expect(LIMITS.roomMessagesPerDay).toBeLessThanOrEqual((100_000 * 20) / 2);
     expect(LIMITS.messagesPerDay).toBeLessThanOrEqual(LIMITS.roomMessagesPerDay);
+  });
+
+  it("carry a long working day of two machines", () => {
+    const room = fresh(dayOf(day));
+    const machines = [day, day].map((at) => new Allowance(LIMITS, fresh(dayOf(at)), at));
+    // Twice what a busy hour was measured to be, for sixteen hours.
+    const each = 25_000;
+    let dropped = 0;
+    for (let n = 0; n < 16 * each; n++) {
+      const now = day + n * (3_600_000 / each);
+      for (const machine of machines) if (!machine.take(1200, now, room)) dropped++;
+    }
+    expect(dropped).toBe(0);
+    expect(room.messages).toBe(2 * 16 * each);
   });
 });
