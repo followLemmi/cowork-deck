@@ -134,6 +134,32 @@ impl LimitWindow {
     }
 }
 
+/// What an account's limits went on, in the provider's own words.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Details {
+    /// What holds for all of it: how exact it is, and what is not in it.
+    pub note: Option<String>,
+    pub spans: Vec<Span>,
+}
+
+/// One stretch of time of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Span {
+    /// "Last 24h".
+    pub title: String,
+    /// How much was done in it.
+    pub about: Option<String>,
+    pub facts: Vec<Fact>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Fact {
+    /// Of what was used in that time. The shares of several may overlap.
+    pub share: Option<f32>,
+    pub text: String,
+    pub hint: Option<String>,
+}
+
 /// One connected AI, as of one moment.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -155,6 +181,9 @@ pub struct AiUsage {
     /// prints that window's own source, not this.
     pub source: UsageSource,
     pub fetched_at: i64,
+    /// What the windows went on, where the provider says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
     /// Set when something went wrong that the person can act on. A provider that
     /// simply cannot answer is not an error — it is `Unknown` windows.
     pub error: Option<String>,
@@ -195,6 +224,7 @@ impl AiUsage {
             credit: None,
             source,
             fetched_at,
+            details: None,
             error: None,
             // Both stamped by the registry, which is the only layer that has the
             // capabilities and the answer in the same place.
@@ -221,7 +251,9 @@ impl AiUsage {
 /// A window a provider claims it can report, named before anything is known
 /// about it. The registry renders the snapshot in this order and drops anything
 /// not on this list, so a provider that starts returning a window it never
-/// declared cannot quietly grow a row on the screen.
+/// declared cannot quietly grow a row on the screen. Parts of a declared one, such as a
+/// week that holds for one model alone, are known only from the answer, and come after
+/// it under its id, a colon and their own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowSpec {

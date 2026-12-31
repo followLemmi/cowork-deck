@@ -963,6 +963,7 @@ impl State {
             task: self.meta.work.as_ref().map(|w| w.task.clone()),
             parent: self.meta.origin.as_ref().map(|o| o.parent.clone()),
             parent_on: self.meta.origin.as_ref().and_then(|o| o.machine.clone()),
+            runs_in: self.meta.runtime.clone(),
             spent: self.meta.spent,
             review: self.meta.review,
             automation: self.meta.automation.clone(),

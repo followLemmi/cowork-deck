@@ -9,6 +9,7 @@ import type { OnMachine } from "./everywhere";
 import { WAYS } from "./Machines";
 import { sumOf, waitsOf, type Pool } from "./pool-model";
 import { newestRuns, STATUS_WORD, wanting, type Session, type Workspace } from "./model";
+import { MachineLimits } from "./Limits";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { shortNames } from "./short-names";
 import { FindButton } from "./Finder";
@@ -199,6 +200,8 @@ function MachineGroup({ of, alone, folded, fold, place, go, children }: {
         {link.at === "open" && <Button className="square add" aria-label={`Add a project on ${name}`} title={`Add a project on ${name}`} onClick={() => go({ at: "add" })}><Icon name="plus" /></Button>}
         <Button className="square fold" aria-expanded={!folded} aria-label={folded ? `Show what is on ${name}` : `Fold ${name}`} title={folded ? "Show what is on it" : "Fold it"} onClick={fold}><Icon name="chevron" /></Button>
       </h2>
+      {/* Folded too: it is of the machine and not of what is on it. */}
+      {!why && known?.chats && <MachineLimits deck={of.deck} machine={alone ? null : name} open={(runtime) => go({ at: "limits", runtime })} />}
       {!folded && (why ? <p className="dim why" title={link.at === "failed" ? link.why.message : undefined}>{why}</p> : children)}
     </section>
   );
@@ -316,6 +319,7 @@ export function Sidebar({ machines, own, grouped, on, far = [], canChat, synced,
             )}
           </section>
         )}
+        {!grouped && canChat && <MachineLimits deck={own.deck} machine={null} open={(runtime) => go({ at: "limits", runtime }, own.machine)} />}
         {!grouped ? projects(own) : machines.map((m) => {
           const key = m.machine ?? HERE;
           return <MachineGroup key={key} of={m} alone={alone} folded={folded.includes(key)} fold={() => fold(key)} place={m.machine === on ? place : NOT_HERE} go={(to) => go(to, m.machine)}>{projects(m)}</MachineGroup>;

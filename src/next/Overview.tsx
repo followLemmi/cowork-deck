@@ -8,7 +8,6 @@ import { Button, Icon, Mark } from "./parts";
 import { FAVOURITES, idOf, isDue, lies, sayDay, useLists, type Item } from "./lists";
 import { OlderPart, useOlder } from "./Older";
 import { Hold } from "./Resources";
-import { UsagePart } from "./Usage";
 
 /** As many as are shown of what waits for its turn. */
 const SHORT = 5;
@@ -123,7 +122,6 @@ export function Overview({ projects, sessions: all, abroad = [], machine, deck, 
       <Favourites items={waiting} now={now} go={go} />
       {list(rows.filter((r) => !first(r)))}
       {deck && <OlderPart deck={deck} older={older} again={again} workspaces={projects ?? []} now={now} open={(id) => go({ at: "session", id })} />}
-      {deck && <UsagePart deck={deck} now={now} />}
     </div>
   );
 }

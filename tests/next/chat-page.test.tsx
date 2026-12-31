@@ -309,7 +309,7 @@ it("shows what each profile has left only where that is the login it uses", asyn
   await click("Settings of relay");
   const agent = () => page.querySelector<HTMLElement>(".agent-part")!;
   const left = () => [...agent().querySelectorAll(".profile")].map((p) => [...p.querySelectorAll(".dim")].pop()!.textContent);
-  expect(left()).toEqual(["Current session 34% used · Current week 78% used"]);
+  expect(left()).toEqual(["Current session 34% used · Current week (all models) 78% used · Current week (Fable) 12% used"]);
   await click("New profile", agent());
   await click("A command", agent());
   const field = (name: string) => [...agent().querySelectorAll(".entry")]

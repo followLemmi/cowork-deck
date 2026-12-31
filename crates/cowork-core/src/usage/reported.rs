@@ -16,6 +16,7 @@
 //! `Observed` — never into an error banner, and never into a zero.
 
 use crate::usage::banner;
+use crate::usage::model::{Details, Fact, Span};
 use std::time::Duration;
 
 /// One window as `/usage` printed it.
@@ -33,19 +34,13 @@ pub struct ReportedWindow {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Reported {
     pub session: Option<ReportedWindow>,
-    /// The **binding** weekly window: the highest of "Current week (all models)"
-    /// and any model-scoped week beside it.
-    ///
-    /// One window rather than one per model, and this is the deliberate part: a
-    /// model-scoped week is a real ceiling, so dropping it would hide the number
-    /// that stops the deck; but declaring a window per model would put a
-    /// permanently-unknown row on the screen for everyone who has none. The
-    /// highest one is the one that binds, it carries its own label, and
-    /// `model_scoped` says when it is not the all-models figure.
+    /// "Current week (all models)".
     pub week: Option<ReportedWindow>,
-    /// Set when `week` came from a model-scoped line rather than "all models",
-    /// so the dialog can say which.
-    pub model_scoped: bool,
+    /// The weeks that hold for one model alone, each by the model's name. Each is a
+    /// ceiling of its own, and which one stops the work depends on the model at work.
+    pub scoped: Vec<(String, ReportedWindow)>,
+    /// "What's contributing to your usage?" and all below it.
+    pub details: Option<Details>,
     /// Whether the text said this account is on a subscription. `false` for an
     /// API key, Bedrock, Vertex or a logged-out install — none of which has these
     /// windows at all, which is why they land on `Unknown` rather than on an
@@ -55,7 +50,7 @@ pub struct Reported {
 
 impl Reported {
     fn is_empty(&self) -> bool {
-        self.session.is_none() && self.week.is_none()
+        self.session.is_none() && self.week.is_none() && self.scoped.is_empty()
     }
 }
 
@@ -78,9 +73,12 @@ pub struct Auth {
 /// spent.
 pub fn parse_usage_text(text: &str) -> Reported {
     let mut out = Reported::default();
-    let mut best_week: Option<(f32, ReportedWindow)> = None;
-    let mut best_is_scoped = false;
-    for raw in text.lines() {
+    let (limits, contributing) = match text.find("What's contributing") {
+        Some(at) => text.split_at(at),
+        None => (text, ""),
+    };
+    out.details = details_of(contributing);
+    for raw in limits.lines() {
         let line = raw.trim();
         if line.to_lowercase().contains("using your subscription") {
             out.subscription = true;
@@ -97,20 +95,49 @@ pub fn parse_usage_text(text: &str) -> Reported {
         if lower.starts_with("current session") {
             out.session = Some(win);
         } else if lower.starts_with("current week") {
-            let scoped = !lower.contains("all models");
-            // Strictly greater, so a model-scoped week tying with the all-models
-            // figure does not displace the label everybody recognises.
-            if best_week.as_ref().is_none_or(|(top, _)| pct > *top) {
-                best_is_scoped = scoped;
-                best_week = Some((pct, win));
+            match label.split_once('(').and_then(|(_, of)| of.strip_suffix(')')) {
+                Some(model) if !model.eq_ignore_ascii_case("all models") => out.scoped.push((model.to_string(), win)),
+                _ => out.week = Some(win),
             }
         }
     }
-    if let Some((_, w)) = best_week {
-        out.week = Some(w);
-        out.model_scoped = best_is_scoped;
-    }
     out
+}
+
+/// What is under "What's contributing to your usage?": stretches of time at the margin,
+/// each with indented lines, most of which begin with a share. It is for a person to read
+/// and nothing depends on it, so a line of another shape is kept as words.
+fn details_of(text: &str) -> Option<Details> {
+    let mut out = Details::default();
+    for line in text.lines().skip(1).filter(|l| !l.trim().is_empty()).take(60) {
+        let words = line.trim();
+        if !line.starts_with(char::is_whitespace) {
+            if words.starts_with("Last ") {
+                let (title, about) = halves(words);
+                out.spans.push(Span { title, about, facts: vec![] });
+            } else if out.spans.is_empty() {
+                out.note = Some(words.to_string());
+            }
+            continue;
+        }
+        let Some(span) = out.spans.last_mut() else { continue };
+        let share = words.split_once('%').and_then(|(n, rest)| Some((n.parse::<f32>().ok()?, rest.trim_start())));
+        let (share, words) = match share {
+            Some((n, rest)) if (0.0..=100.0).contains(&n) => (Some(n / 100.0), rest),
+            _ => (None, words),
+        };
+        let (text, hint) = halves(words);
+        span.facts.push(Fact { share, text, hint });
+    }
+    (!out.spans.is_empty()).then_some(out)
+}
+
+/// What is before the first dot between words, and what is after it.
+fn halves(words: &str) -> (String, Option<String>) {
+    match words.split_once(" · ") {
+        Some((first, rest)) => (first.to_string(), Some(rest.to_string())),
+        None => (words.to_string(), None),
+    }
 }
 
 /// `23% used · resets …` → 23.0. Anything else → nothing.
@@ -159,7 +186,8 @@ pub fn parse_auth_status(json: &str) -> Auth {
     // instead of a subscription — which is the fact that explains an unknown row.
     let plan = match (v["authMethod"].as_str(), v["apiProvider"].as_str()) {
         (_, Some(p)) if p != "firstParty" => Some(p.to_string()),
-        (Some("claude.ai"), _) => v["subscriptionType"].as_str().map(str::to_string),
+        // "max_5x" says more than "max", where there is one.
+        (Some("claude.ai"), _) => v["planTier"].as_str().or(v["subscriptionType"].as_str()).map(|p| p.replace('_', " ")),
         (Some(m), _) => Some(m.to_string()),
         _ => None,
     };
@@ -259,7 +287,36 @@ mod tests {
         assert_eq!(s.reset_text.as_deref(), Some("aug 27, 4pm (europe/minsk)"));
         let w = r.week.expect("a weekly window");
         assert_eq!(w.label, "Current week (all models)");
-        assert!(!r.model_scoped);
+        assert_eq!(r.scoped.len(), 1);
+        assert_eq!((r.scoped[0].0.as_str(), r.scoped[0].1.used_fraction), ("Fable", 0.0));
+    }
+
+    /// As 2.1.358 prints it, with what was done in place of the person's own.
+    #[test]
+    fn what_the_limits_went_on_is_kept_in_the_words_it_came_in() {
+        let r = parse_usage_text("Current session: 3% used · 17m of 5h · resets Dec 31, 11:20pm (Europe/Minsk)\n\
+            Current week (all models): 17% used · day 4 of 7 · resets Jan 4, 2027, 8am (Europe/Minsk)\n\
+            \n\
+            What's contributing to your usage?\n\
+            Approximate · sessions on this machine only · shares overlap\n\
+            \n\
+            Last 24h · 691 requests · 16 sessions\n\
+            \u{20} 76%  Start fresh when you switch tasks · run /clear\n\
+            \u{20} Top MCP servers: tracker 8%, notes 1%\n\
+            \n\
+            Last 7d · 3611 requests · 48 sessions\n\
+            \u{20} 27%  Run fewer sessions at once · up to 9 at once\n");
+        assert_eq!(r.session.unwrap().reset_text.as_deref(), Some("dec 31, 11:20pm (europe/minsk)"));
+        assert_eq!(r.week.unwrap().reset_text.as_deref(), Some("jan 4, 2027, 8am (europe/minsk)"));
+        let d = r.details.unwrap();
+        assert_eq!(d.note.as_deref(), Some("Approximate · sessions on this machine only · shares overlap"));
+        assert_eq!(d.spans.iter().map(|s| (s.title.as_str(), s.about.as_deref().unwrap(), s.facts.len())).collect::<Vec<_>>(),
+            [("Last 24h", "691 requests · 16 sessions", 2), ("Last 7d", "3611 requests · 48 sessions", 1)]);
+        assert_eq!(d.spans[0].facts, [
+            Fact { share: Some(0.76), text: "Start fresh when you switch tasks".into(), hint: Some("run /clear".into()) },
+            Fact { share: None, text: "Top MCP servers: tracker 8%, notes 1%".into(), hint: None },
+        ]);
+        assert_eq!(parse_usage_text("Current session: 3% used\n").details, None);
     }
 
     /// The prose under the windows is full of percentages, and none of them is a
@@ -273,25 +330,15 @@ mod tests {
         assert!(r.week.is_some());
     }
 
-    /// A model-scoped week above the all-models figure is the one that binds, and
-    /// it brings its own label with it.
+    /// Each week is a limit of its own, whichever is the fuller.
     #[test]
-    fn the_binding_weekly_window_is_the_highest_one() {
+    fn a_week_of_one_model_stands_beside_the_week_of_all() {
         let t = "Current week (all models): 24% used · resets Sep 1, 8am\n\
                  Current week (Opus): 91% used · resets Sep 1, 8am\n";
         let r = parse_usage_text(t);
-        let w = r.week.unwrap();
-        assert_eq!(w.label, "Current week (Opus)");
-        assert!((w.used_fraction - 0.91).abs() < 1e-6);
-        assert!(r.model_scoped);
-    }
-
-    #[test]
-    fn a_tie_keeps_the_label_everyone_recognises() {
-        let t = "Current week (all models): 24% used\nCurrent week (Opus): 24% used\n";
-        let r = parse_usage_text(t);
         assert_eq!(r.week.unwrap().label, "Current week (all models)");
-        assert!(!r.model_scoped);
+        assert_eq!(r.scoped[0].0, "Opus");
+        assert_eq!((r.scoped[0].1.label.as_str(), r.scoped[0].1.used_fraction), ("Current week (Opus)", 0.91));
     }
 
     #[test]
@@ -351,6 +398,8 @@ mod tests {
         assert!(a.logged_in);
         assert_eq!(a.account.as_deref(), Some("person@example.com"));
         assert_eq!(a.plan.as_deref(), Some("team"));
+        let tier = parse_auth_status(r#"{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max","planTier":"max_5x"}"#);
+        assert_eq!(tier.plan.as_deref(), Some("max 5x"));
     }
 
     #[test]

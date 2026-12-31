@@ -312,9 +312,11 @@ export class Deck {
   usage: RuntimeUsage[] | null = null;
   /** What each runtime's own login has left. The daemon asks the runtimes themselves, a few
    *  minutes apart at most, so it takes seconds now and then. Not every AI it knows of is a runtime. */
-  readonly readUsage = async (): Promise<RuntimeUsage[]> => {
-    const [{ runtimes }, all] = await Promise.all([this.readProfiles(), this.host.call<Usage[]>("usage_snapshot", { force: false })]);
-    return (this.usage = runtimes.map((runtime) => ({ runtime, usage: all.find((u) => u.provider === runtime.id) ?? null })));
+  readonly readUsage = async (force = false): Promise<RuntimeUsage[]> => {
+    const [{ runtimes }, all] = await Promise.all([this.readProfiles(), this.host.call<Usage[]>("usage_snapshot", { force })]);
+    this.usage = runtimes.map((runtime) => ({ runtime, usage: all.find((u) => u.provider === runtime.id) ?? null }));
+    this.set({});
+    return this.usage;
   };
   /** The last answer of `readWorking`, to show while the next is on its way. */
   working: Working | null = null;

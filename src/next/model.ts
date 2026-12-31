@@ -96,6 +96,8 @@ export interface Listed {
   parent?: string | null;
   /** The machine that one is on, if it is another. */
   parentOn?: { id: string; name: string } | null;
+  /** The id of what it runs in. An older daemon does not say. */
+  runsIn?: string;
   /** Tokens it has used. An older daemon does not count. */
   spent?: number;
   /** The messages of other sessions that wait for it, by their ids. */
@@ -252,6 +254,8 @@ export interface Session {
   away?: boolean;
   /** How many of it and those it started there are at work. */
   atWork?: number;
+  /** The id of what it runs in, where that is said. */
+  runsIn?: string;
   /** Tokens it has used, or 0 where nobody counts. */
   spent: number;
   /** The messages of other sessions that wait for it, by their ids. */
@@ -388,10 +392,15 @@ export interface LimitWindow {
 export interface Usage {
   /** The runtime's id. */
   provider: string;
+  /** Who is signed in. */
+  account?: string | null;
   plan: string | null;
   windows: LimitWindow[];
   /** What is paid for beyond the plan, in words. Never part of a window. */
   credit?: string | null;
+  /** What they went on, in the provider's words. An older daemon does not ask. */
+  details?: { note: string | null; spans: { title: string; about: string | null; facts: { share: number | null; text: string; hint: string | null }[] }[] };
+  fetchedAt?: number;
   error: string | null;
 }
 
@@ -471,6 +480,7 @@ export function sessionsOf(known: Known): Session[] {
       task,
       parent: c.parent ?? null,
       parentOn: c.parentOn,
+      runsIn: c.runsIn,
       spent: c.spent ?? 0,
       unread: c.unread,
       review: c.review,
