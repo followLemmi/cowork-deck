@@ -172,6 +172,8 @@ pub enum Activity {
     Thinking,
     /// It waits for sessions it started.
     Sessions,
+    /// It waits for a command it left running in the background.
+    Background,
     /// It is writing out a call to a tool.
     Preparing,
     Writing,

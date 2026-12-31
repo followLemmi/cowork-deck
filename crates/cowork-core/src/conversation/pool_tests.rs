@@ -177,8 +177,17 @@ async fn what_is_dear_to_change_is_not_merged_before_the_answer() {
     deck.all.answer_question(&c.session(), 1, None).unwrap();
     assert_eq!(barred(&c, &merge), None);
 
-    // Merged, by whomever, it is done.
+    // Its agent has stopped, so the session is told how the checks went, and once.
     rest(&one).await;
+    let with = |check: &str| pull.replace('}', &format!(r#","statusCheckRollup":[{{"__typename":"CheckRun","name":"ci",{check}}}]}}"#));
+    for check in [r#""status":"IN_PROGRESS""#, r#""status":"COMPLETED","conclusion":"SUCCESS""#, r#""status":"COMPLETED","conclusion":"SUCCESS""#] {
+        let now = with(check);
+        deck.all.watch_pulls(&|_, _| Ok(now.clone()));
+    }
+    told(&c, "The checks of pull request #12, of task 1, have passed").await;
+    assert_eq!(read(&deck, "agent.told").matches("The checks of pull request #12").count(), 1);
+
+    // Merged, by whomever, it is done.
     let merged = pull.replace("OPEN", "MERGED");
     deck.all.watch_pulls(&|_, _| Ok(merged.clone()));
     assert_eq!(stage(&deck, &c, 1), Stage::Done);

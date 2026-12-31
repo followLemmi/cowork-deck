@@ -106,6 +106,9 @@ const STOPPING: Duration = Duration::from_secs(5);
 /// and starting another takes a second or two.
 const UNUSED: Duration = Duration::from_secs(10 * 60);
 
+/// And how long with a command of its in the background, which it is to go on after.
+const WAITED_FOR: Duration = Duration::from_secs(6 * 60 * 60);
+
 /// How long after its last subagent the agent may take to go on by itself.
 const GOING_ON: Duration = Duration::from_secs(5);
 
@@ -289,6 +292,9 @@ pub struct Head {
     /// What is written now would wait for the agent.
     busy: bool,
     activity: Option<Activity>,
+    /// The command in the background it waits for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waits_for: Option<String>,
     stopping: bool,
     asks: Vec<Ask>,
     queue: Vec<Queued>,
@@ -925,11 +931,21 @@ impl State {
         self.meta.origin.as_ref().map_or(&self.meta.session, |o| &o.root)
     }
 
+    /// The command in the background that it goes on after, once its turn is over.
+    fn waits_for(&self) -> Option<&str> {
+        self.link.as_ref().filter(|_| self.child.is_some() && !self.turn)?.waits_for()
+    }
+
+    /// Whether it is to go on by itself, when what it set off is done.
+    fn set_off(&self) -> bool {
+        self.waits_for().is_some() || self.log.as_ref().is_some_and(Log::subagent_running)
+    }
+
     /// The state to show: somebody is needed, something goes on, or how it ended.
     fn shown(&self) -> SessionState {
         if !self.asks.is_empty() {
             SessionState::WaitingInput
-        } else if self.turn || self.going_on.is_some() || self.log.as_ref().is_some_and(Log::subagent_running) {
+        } else if self.turn || self.going_on.is_some() || self.set_off() {
             SessionState::Working
         } else {
             self.meta.state
@@ -991,6 +1007,7 @@ impl State {
             listed: self.listed(),
             busy: self.turn,
             activity: self.activity,
+            waits_for: self.waits_for().map(String::from),
             stopping: self.stopping.is_some(),
             asks: self.asks.clone(),
             queue: self.meta.queue.clone(),
@@ -1531,7 +1548,7 @@ impl Conversation {
             (st.meta.state, st.meta.until, st.rested) = (SessionState::Idle, Some(until), false);
         } else if stopped {
             // With everything it set off, which is what stopping is asked for.
-            if self.log(st).subagent_running() {
+            if st.set_off() {
                 self.end_child(st);
             }
             self.log(st).cut_off(false);
@@ -1595,9 +1612,9 @@ impl Conversation {
             return;
         }
         self.log(st);
+        let before = st.set_off();
         let State { log, link: Some(link), .. } = st else { return };
         let log = log.as_mut().expect("it was just read");
-        let before = log.subagent_running();
         let heard = link.read(m, log);
         let passing = link.passing(m);
         if let Some(model) = link.model(m) {
@@ -1606,8 +1623,11 @@ impl Conversation {
         if let Some(found) = link.commands(m) {
             self.shared.commands.note(self.runtime.id(), st.meta.workspace_id.as_deref(), found);
         }
-        let models = link.models(m);
-        if let Some(said) = link.limits(m) {
+        let (models, spent, said) = (link.models(m), link.spent(), link.limits(m));
+        if before && !st.set_off() && !st.turn {
+            st.going_on = Some(Instant::now());
+        }
+        if let Some(said) = said {
             if self.shared.budget.note(&said, chrono::Utc::now().timestamp_millis()) {
                 (self.shared.listed)();
             }
@@ -1617,14 +1637,11 @@ impl Conversation {
                 return self.interrupt(st);
             }
         }
-        match link.spent() {
+        match spent {
             Some(Spent::More(tokens)) => st.meta.spent += tokens,
             // One that has begun anew counts from nothing, and what it used before is used.
             Some(Spent::All(tokens)) => st.meta.spent = st.meta.spent.max(tokens),
             None => {}
-        }
-        if before && !log.subagent_running() && !st.turn {
-            st.going_on = Some(Instant::now());
         }
         // With a server of its own a profile has other ones.
         if let Some(found) = models.filter(|_| self.head(st).led_by.is_some()) {
@@ -1803,9 +1820,12 @@ impl Conversation {
             if st.child.as_ref().is_none_or(|c| c.number != number) {
                 return;
             }
+            let waited = st.waits_for().is_some();
             st.child = None;
             self.shared.heavy.forget(&st.meta.session, Instant::now());
             let busy = st.shown() != st.meta.state;
+            // Nothing wakes it any more, and what it works for is to know.
+            st.rested |= waited && (st.meta.work.is_some() || st.meta.role.is_some());
             if st.turn {
                 self.over(st, false, Some(why));
                 self.next(st);
@@ -1849,6 +1869,12 @@ impl Conversation {
             self.settle(&mut st, true);
         } else if st.going_on.is_some_and(|since| late(since, GOING_ON)) {
             st.going_on = None;
+            // What it works for was not told while this went on.
+            st.rested |= st.meta.work.is_some() || st.meta.role.is_some();
+            self.settle(&mut st, true);
+        } else if st.waits_for().is_some() && late(st.idle, WAITED_FOR) {
+            self.end_child(&mut st);
+            st.rested |= st.meta.work.is_some() || st.meta.role.is_some();
             self.settle(&mut st, true);
         } else if st.child.is_some() && st.shown() == st.meta.state && late(st.idle, UNUSED) {
             self.end_child(&mut st);

@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { atWork, modelName, span, stepOf, type Letter, type Node } from "./agents-model";
 import type { Status } from "./model";
-import { holds, isAtWork, standOf, taskStatus, type Pool, type PoolTask } from "./pool-model";
+import { holds, isAtWork, standOf, taskStatus, waitsOf, type Pool, type PoolTask } from "./pool-model";
 import { Mark } from "./parts";
 
 /** How long a word is in the air, and then in sight where it arrived. */
@@ -100,7 +100,7 @@ export function blocksOf(pool: Pool, title: string, status: Status, root: Node |
   ].filter(Boolean).join(" · ");
   const busy = root && atWork(root);
   return [
-    { id: pool.session, depth: 0, above: null, title, status: busy ? root.status : status === "needsYou" ? "needsYou" : "idle", step: (busy && stepOf(root)) || (pool.tasks.some(isAtWork) ? "Waits for its agents" : "Waits for you"), about: about(root), asks: false },
+    { id: pool.session, depth: 0, above: null, title, status: busy ? root.status : status === "needsYou" ? "needsYou" : "idle", step: (busy && stepOf(root)) || (waitsOf(pool) ?? "Waits for you"), about: about(root), asks: false },
     ...subs(root, pool.session, 1),
     ...pool.tasks.filter((t) => t.stage !== "dropped" && !(t.stage === "done" && t.accepted)).flatMap((t): Block[] => {
       const node = t.session ? nodes.get(t.session) : null;

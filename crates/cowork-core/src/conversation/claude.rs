@@ -9,7 +9,7 @@ use super::log::Log;
 use super::runtime::{Capabilities, Heard, Link, Of, Opened, Runtime, Said, Spent, Start};
 use super::model::{cut, cut_all, Activity, Ask, Body, Progress, Reply};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
 use std::time::Duration;
@@ -281,6 +281,17 @@ struct Reader {
     /// The answer whose tokens were counted last. It comes once for each of its blocks.
     counted: String,
     spent: Option<Spent>,
+    /// Its commands in the background, by its id for each and as it describes them.
+    behind: Vec<(String, String)>,
+    /// Those of them that are not to end.
+    servers: HashSet<String>,
+}
+
+/// Whether a command goes on until it is stopped, as far as it shows. An agent that left
+/// one running has not stopped to wait for it.
+fn serves(line: &str) -> bool {
+    const WORDS: &[&str] = &["dev", "serve", "preview", "start", "storybook", "runserver", "http.server", "nodemon"];
+    line.split(|c: char| c.is_whitespace() || ";|&()\"'".contains(c)).any(|w| WORDS.contains(&w))
 }
 
 /// The tokens that are new to the provider, from a count with these names for them.
@@ -338,6 +349,10 @@ impl Link for Reader {
 
     fn models(&self, m: &Value) -> Option<Vec<super::models::Model>> {
         super::models::read(m)
+    }
+
+    fn waits_for(&self) -> Option<&str> {
+        self.behind.iter().find(|(id, _)| !self.servers.contains(id)).map(|(_, about)| about.as_str())
     }
 
     fn limits(&self, m: &Value) -> Option<super::budget::Said> {
@@ -550,12 +565,23 @@ impl Reader {
             "compact_boundary" => {
                 log.push(None, Body::Note { text: "The conversation was shortened to make room for more.".into() });
             }
+            // All there are now. Subagents are in the log.
+            "background_tasks_changed" => {
+                let all = m["tasks"].as_array().into_iter().flatten().filter(|t| t["task_type"] == "local_bash");
+                self.behind = all.filter_map(|t| Some((text(&t["task_id"])?, cut(t["description"].as_str().unwrap_or_default())))).collect();
+                self.servers.retain(|id| self.behind.iter().any(|(b, _)| b == id));
+            }
             "task_started" | "task_progress" | "task_updated" | "task_notification" => {
                 let task = m["task_id"].as_str().unwrap_or_default();
                 let call = m["tool_use_id"].as_str().and_then(|c| self.calls.get(c));
                 let Some(id) = self.tasks.get(task).or(call).copied() else { return Heard::Nothing };
                 // A command in the background is a task as well, and its item is a tool.
                 if !matches!(log.body(id), Some(Body::Subagent { .. })) {
+                    if let ("task_started", Some(Body::Tool { input, .. })) = (what, log.body(id)) {
+                        if input["command"].as_str().is_some_and(serves) {
+                            self.servers.insert(task.to_string());
+                        }
+                    }
                     return Heard::Nothing;
                 }
                 self.tasks.insert(task.to_string(), id);
@@ -755,6 +781,24 @@ mod tests {
         assert!(log.subagent_running());
         reader.read(&json!({ "type": "system", "subtype": "task_notification", "task_id": "a", "status": "completed" }), &mut log);
         assert!(!log.subagent_running());
+    }
+
+    #[test]
+    fn a_background_command_is_waited_for_unless_it_never_ends() {
+        let (mut reader, mut log) = (Reader::default(), Log::default());
+        let mut begin = |reader: &mut Reader, id: &str, line: &str| for m in [
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": { "command": line } }] } }),
+            json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [{ "task_id": id, "task_type": "local_bash", "description": "Watch the checks" }, { "task_id": "a", "task_type": "local_agent", "description": "look" }] }),
+            json!({ "type": "system", "subtype": "task_started", "task_id": id, "tool_use_id": id, "task_type": "local_bash" }),
+        ] {
+            reader.read(&m, &mut log);
+        };
+        begin(&mut reader, "s", "cd web && npm run dev");
+        assert_eq!(reader.waits_for(), None);
+        begin(&mut reader, "w", "gh run watch 5 --exit-status");
+        assert_eq!(reader.waits_for(), Some("Watch the checks"));
+        reader.read(&json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": [] }), &mut Log::default());
+        assert_eq!(reader.waits_for(), None);
     }
 
     fn memory() -> crate::memory::Server {

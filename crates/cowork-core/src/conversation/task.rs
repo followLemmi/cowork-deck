@@ -230,6 +230,8 @@ pub(super) fn asks(words: &[&str], copy: &Path) -> Option<&'static str> {
             let reads = matches!(args, ["pr" | "mr" | "issue" | "run" | "repo" | "release" | "workflow" | "search" | "auth",
                 "view" | "list" | "diff" | "checks" | "status" | "watch" | "prs" | "issues" | "code", ..] | ["status" | "--version", ..]);
             match args {
+                // A word in the text of a script: `run(['gh', 'pr', …])`.
+                [] => None,
                 _ if reads => None,
                 ["pr" | "mr", "create" | "ready" | "edit" | "reopen", ..] => Some(PULL),
                 ["pr" | "mr", "merge", ..] => Some(MERGE),

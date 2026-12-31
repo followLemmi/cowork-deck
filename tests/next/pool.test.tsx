@@ -7,7 +7,7 @@ import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
 import { news } from "../../src/next/notices";
 import { sessionsOf, type Session } from "../../src/next/model";
-import { openOf, sessionStatus, standOf, sumOf, type Pool, type PoolTask } from "../../src/next/pool-model";
+import { openOf, sessionStatus, standOf, sumOf, waitsOf, type Pool, type PoolTask } from "../../src/next/pool-model";
 import { blocksOf, lay, passed } from "../../src/next/Team";
 
 const task = (n: number, more: Partial<PoolTask> = {}): PoolTask => ({ n, title: `Task ${n}`, brief: "Do it.", stage: "started", session: `s${n}`, state: "working", ...more });
@@ -22,6 +22,10 @@ it("has a session at work while its agents are, and wanting the person for what 
   // What it chose itself is in the list, and calls nobody.
   expect(sessionStatus(pool([task(1)], [{ ...asked, chose: "This" }]), "finished")).toBe("working");
   expect(sessionStatus(pool([task(1)], [{ ...asked, chose: "This", dear: true }]), "finished")).toBe("needsYou");
+  // Nobody is at work and the person is not needed: it is told when the checks are over.
+  const checked = (kind: "running" | "passed") => pool([task(1, { state: "done", pull: { number: 7, url: "u", state: "OPEN", checks: { kind, done: 1, total: 2 }, failed: [], conflicts: false } })]);
+  expect([sessionStatus(checked("running"), "finished"), waitsOf(checked("running"))]).toEqual(["working", "Waits for the checks of #7"]);
+  expect([sessionStatus(checked("passed"), "finished"), waitsOf(checked("passed"))]).toEqual(["finished", null]);
   expect(openOf(pool([], [{ ...asked, chose: "This" }, { ...asked, n: 2, askedMs: 5 }])).map((q) => q.n)).toEqual([2, 1]);
 });
 

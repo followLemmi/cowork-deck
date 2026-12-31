@@ -107,6 +107,9 @@ export function runsOf(roots: Node[]): { now: Node[]; earlier: Node[] } {
   };
 }
 
+/** That an agent goes on when a command it left running is done. */
+export const waitingFor = (command?: string | null) => (command ? `Waiting for: ${command}` : DOING.background!);
+
 /** What it is at, in a line. Nothing where its state says it all. */
 export function stepOf({ status, agent: { step, away, machine }, sub }: Node): string | null {
   if (away) return `${machine!.name} cannot be reached now`;
@@ -116,6 +119,7 @@ export function stepOf({ status, agent: { step, away, machine }, sub }: Node): s
   if (status === "needsYou") return step.tool === "AskUserQuestion" ? "Has a question for you" : what ? `Asks you: ${what}` : null;
   if (status !== "working") return null;
   if (step.activity === "sessions") return DOING.sessions;
+  if (step.activity === "background") return waitingFor(step.about);
   if (!what && step.activity === "waiting") return "Waiting for room on its machine";
   return what || DOING[step.activity ?? "thinking"] || "Writing";
 }
