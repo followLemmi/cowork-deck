@@ -227,6 +227,10 @@ it("is a client of its own: machines by their names, no browser, and one that is
   expect(page.querySelector(".settings")!.textContent).toContain("So that you hear of a question while Cowork is closed");
   await press("Turn on");
   expect(page.querySelector(".settings")!.textContent).toContain("Also while Cowork is closed");
+  // Whose trackers and plans it shows is said, and what is of a machine is on that one's page.
+  expect(page.querySelector('[aria-label="Your own things"] [aria-pressed="true"]')!.textContent).toBe("homeShown here");
+  expect(page.querySelector('[aria-label="This phone"]')).not.toBeNull();
+  expect(page.querySelector(".settings")!.textContent).not.toContain("Where everything is kept");
   act(() => go!(WORK, "s1"));
   await wait();
   expect(page.querySelector("main h1")!.textContent).toBe("work cannot be reached");

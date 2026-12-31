@@ -7,7 +7,7 @@ import type { Place } from "./App";
 import { carry } from "./carry";
 import type { OnMachine } from "./everywhere";
 import { WAYS } from "./Machines";
-import { sumOf, type Pool } from "./pool-model";
+import { sumOf, waitsOf, type Pool } from "./pool-model";
 import { newestRuns, STATUS_WORD, wanting, type Session, type Workspace } from "./model";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { shortNames } from "./short-names";
@@ -70,7 +70,7 @@ function stateOf(s: Session): string | null {
   const atWork = working > 0 && `${working} at work`;
   switch (s.status) {
     case "needsYou": return [questions > 1 ? `${questions} questions` : questions ? "A question for you" : STATUS_WORD.needsYou, atWork].filter(Boolean).join(" · ");
-    case "working": return atWork || STATUS_WORD.working;
+    case "working": return atWork || (s.pool && waitsOf(s.pool)) || STATUS_WORD.working;
     case "finished": return finished ? `${finished} to look at` : STATUS_WORD.finished;
     case "failed": case "inReview": return STATUS_WORD[s.status];
     default: return null;

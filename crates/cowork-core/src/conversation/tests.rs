@@ -70,6 +70,11 @@ while read -r line; do
         *where*) say "$(basename "$PWD")" ; over ;;
         *gate*) out '{"type":"control_request","request_id":"g1","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"Bash","tool_input":{"command":"rm a"}}}}' ;;
         *again*) out '{"type":"control_request","request_id":"g2","request":{"subtype":"hook_callback","callback_id":"gate","input":{"tool_name":"mcp__x__y","tool_input":{}}}}' ;;
+        *linger*)
+          out '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w","name":"Bash","input":{"command":"gh run watch 5"}}]}}'
+          out '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b","task_type":"local_bash","description":"Watch the checks"}]}'
+          out '{"type":"system","subtype":"task_started","task_id":"b","tool_use_id":"w","task_type":"local_bash"}'
+          over ;;
         *background*)
           out '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Agent","input":{"description":"look"}}]}}'
           out '{"type":"system","subtype":"task_started","task_id":"k","tool_use_id":"t"}'
@@ -405,6 +410,20 @@ async fn a_message_is_answered_by_its_own_turn() {
     c.send("finish".into(), false).unwrap();
     let all = rest(&c).await;
     assert_eq!(all[all.len() - 2..], ["counted", "finished"]);
+    assert_eq!(state(&c), SessionState::Done);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_waits_for_a_command_is_at_work_and_is_kept() {
+    let deck = deck();
+    let c = deck.start("linger");
+    rest(&c).await;
+    assert_eq!(state(&c), SessionState::Working);
+    assert_eq!(lock(&c.state).waits_for(), Some("Watch the checks"));
+    c.tend(Instant::now() + UNUSED * 2);
+    assert!(lock(&c.state).child.is_some(), "it would not go on after");
+    c.tend(Instant::now() + WAITED_FOR * 2);
+    assert!(lock(&c.state).child.is_none());
     assert_eq!(state(&c), SessionState::Done);
 }
 

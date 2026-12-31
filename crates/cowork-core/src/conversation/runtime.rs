@@ -161,6 +161,10 @@ pub trait Link: Send {
     fn models(&self, _m: &Value) -> Option<Vec<super::models::Model>> {
         None
     }
+    /// What it runs in the background and will go on after, in words for a person.
+    fn waits_for(&self) -> Option<&str> {
+        None
+    }
     /// And of its limits.
     fn limits(&self, _m: &Value) -> Option<super::budget::Said> {
         None
@@ -199,6 +203,10 @@ pub trait Runtime: Send + Sync {
     fn name_message(&self) -> String;
     /// The models a person may choose from, asked of it by itself. Takes seconds.
     fn models(&self) -> Option<Vec<super::models::Model>> {
+        None
+    }
+    /// Which program it is now, so that an update of it is noticed.
+    fn stamp(&self) -> Option<String> {
         None
     }
     /// Whether it failed because it no longer has the conversation it was to resume.

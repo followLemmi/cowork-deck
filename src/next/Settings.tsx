@@ -63,7 +63,7 @@ function Row({ name, about, children }: { name: string; about?: ReactNode; child
   );
 }
 
-export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, machines, go }: {
+export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, machines, own, keep, go }: {
   deck: Deck;
   reach: Reach | null;
   lookAgain: () => Promise<unknown>;
@@ -72,6 +72,10 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
   workspaces: Workspace[];
   /** All that are reached, where others can be paired from here. */
   machines?: OnMachine[];
+  /** The one that the person's own things are on. */
+  own?: OnMachine;
+  /** Take them from another. For a phone, which has no machine of its own. */
+  keep?: (machine: string | null) => void;
   go: (to: Place, on?: string | null) => void;
 }) {
   // Where there are several, what holds for one is on its own page.
@@ -96,12 +100,27 @@ export function SettingsPage({ deck, reach, lookAgain, changed, workspaces, mach
           </ul>
         </section>
       ) : <OfMachine deck={deck} workspaces={workspaces} go={go} />}
+      {many && keep && (
+        <section className="group" aria-label="Your own things">
+          <h3>Your own things</h3>
+          <p className="dim settings-lead">Trackers, Favourites and plans are of one machine. This phone shows those of the one chosen here.</p>
+          <ul className="sheet">
+            {machines.map((m) => (
+              <li key={m.machine ?? ""}>
+                <button type="button" className="line" aria-pressed={m === own} onClick={() => keep(m.machine)}>
+                  <Icon name="machine" /><span className="name cut">{m.name}</span>{m === own && <span className="settings-to dim">Shown here</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="group trackers">
-        <p className="dim settings-lead">{many ? "Connected once, here, and used for the projects of every machine: Work, Favourites and plans give an issue to a session on whichever of them has the code." : "Connected once, and used for every project."}</p>
+        <p className="dim settings-lead">{many ? `Connected once, ${keep ? `on ${own?.name}` : "here"}, and used for the projects of every machine: Work, Favourites and plans give an issue to a session on whichever of them has the code.` : "Connected once, and used for every project."}</p>
         <TrackerAccounts deck={deck} reach={reach} look={lookAgain} changed={changed} />
       </section>
-      <OwnServers deck={deck} />
-      <About deck={deck} machines={!!machines} go={go} />
+      {!keep && <OwnServers deck={deck} />}
+      <About deck={deck} machines={!!machines} apart={many && !!keep} go={go} />
       <Copies deck={deck} go={go} />
     </div>
   );
@@ -310,26 +329,26 @@ function Journal({ deck }: { deck: Deck }) {
 
 const OLD = "Of an earlier release. It goes on for the sake of its sessions, and is replaced once they end.";
 
-function About({ deck, machines, go }: { deck: Deck; machines: boolean; go: (to: Place) => void }) {
+function About({ deck, machines, apart, go }: { deck: Deck; machines: boolean; /** What is of a machine is on its own page. */ apart: boolean; go: (to: Place) => void }) {
   const phone = useContext(FilesOf)?.phone;
   const update = useContext(Updates);
   const { link } = useSyncExternalStore(deck.watch, deck.read);
   const sync = useSyncExternalStore(deck.sync.watch, deck.sync.read);
   return (
-    <section className="group" aria-label="This installation">
-      <h3>This installation</h3>
+    <section className="group" aria-label={apart ? "This phone" : "This installation"}>
+      <h3>{apart ? "This phone" : "This installation"}</h3>
       <div className="sheet">
-        {sync?.on && (
+        {!apart && sync?.on && (
           <Row name="Sync" about={sync.problem ?? wants(sync) ?? `On, with ${sync.machines.length === 1 ? "no other computer yet" : sync.machines.filter((m) => !m.me).map((m) => m.name).join(", ")}`}>
             <Button look="edged" onClick={() => go({ at: "sync" })}>Open</Button>
           </Row>
         )}
-        {machines && <Row name="Other machines" about="Work on another machine from here, or on this one from elsewhere"><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
-        {link.at === "open" && link.core.outdated && <p className="dim settings-lead">{OLD}</p>}
-        <VersionsPart of={{ machine: null, name: "this machine", deck }} own={!phone} bare />
+        {machines && <Row name={apart ? "Paired machines" : "Other machines"} about={apart ? "Pair one more, or forget one" : "Work on another machine from here, or on this one from elsewhere"}><Button look="edged" onClick={() => go({ at: "machines" })}>Open</Button></Row>}
+        {!apart && link.at === "open" && link.core.outdated && <p className="dim settings-lead">{OLD}</p>}
+        {!apart && <VersionsPart of={{ machine: null, name: "this machine", deck }} own={!phone} bare />}
         {update.problem && <p className="settings-lead"><Button look="edged" onClick={update.page}>Get it by hand</Button></p>}
         {phone && <Row name="This page" about={`Made ${phone.build}. The page is ${window.innerWidth} by ${window.innerHeight}, ${Math.round(window.visualViewport?.height ?? 0)} in sight and ${document.querySelector(".phone")?.clientHeight} drawn, on a screen of ${window.screen.width} by ${window.screen.height}.`}>{null}</Row>}
-        <Where deck={deck} />
+        {!apart && <Where deck={deck} />}
       </div>
     </section>
   );

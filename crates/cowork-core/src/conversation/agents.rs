@@ -112,7 +112,7 @@ impl Conversation {
                 let (tool, about) = running().unzip();
                 Some(Step { activity: st.activity, tool, about: about.flatten() })
             }
-            None => None,
+            None => st.waits_for().map(|about| Step { activity: Some(Activity::Background), tool: None, about: Some(about.chars().take(ABOUT).collect()) }),
         };
         Agent {
             session: st.meta.session.clone(),

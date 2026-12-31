@@ -4,6 +4,7 @@ import { Attachments } from "./Attachments";
 import { Saying } from "./attach";
 import { blocksOf, subject, summary, thousands, toolName, whole, type Block, type TrackedOne } from "./blocks";
 import { DOING, type Head, Item, Of, Question } from "./chat";
+import { waitingFor } from "./agents-model";
 import { namesFile, OpenCode } from "./code";
 import { useMachine } from "./elsewhere";
 import { LetterText } from "./Letter";
@@ -134,12 +135,13 @@ export function Blocks({ items, cwd, parent }: { items: Item[]; cwd: string; par
 
 
 /** What goes on that nothing above shows. */
-export function Doing({ head }: { head: Head }) {
+export function Doing({ head, waits }: { head: Head; /** What its pool waits for, when it says nothing itself. */ waits?: string | null }) {
   const machine = useMachine();
   const doing = DOING[head.activity ?? "thinking"];
   const text = head.stopping ? "Stopping"
     : head.asks.length > 0 ? null
     : head.busy ? (head.activity === "waiting" ? `${doing} ${machine}` : doing)
-    : head.state === "working" ? "Waiting for subagents" : null;
+    : head.waitsFor !== undefined ? waitingFor(head.waitsFor)
+    : head.state === "working" ? "Waiting for subagents" : waits ?? null;
   return text && <p className="doing"><Mark status="working" label={false} />{text}</p>;
 }

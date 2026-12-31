@@ -11,6 +11,7 @@ import { OpenCode, pathIn } from "./code";
 import { addToDraft } from "./drafts";
 import type { Deck } from "./deck";
 import { Blocks, Doing } from "./Feed";
+import { waitsOf } from "./pool-model";
 import { Link } from "./Markdown";
 import { messageOf } from "./host";
 import { COST, NoteLine, useNote } from "./Note";
@@ -283,7 +284,7 @@ export function ChatPage({ deck, session: s, canTask, go }: {
       ) : <div className="page scroll" ref={page} onScroll={scrolled}>
         <div className="feed" ref={feed} role="log" aria-busy={head?.busy}>
           <Within value={s.id}><OpenCode value={canTask ? openNamed : null}><Blocks items={items} cwd={s.cwd} /></OpenCode></Within>
-          {head && <Doing head={head} />}
+          {head && <Doing head={head} waits={s.status === "working" && s.pool ? waitsOf(s.pool) : null} />}
           {task?.waiting && !working && (
             <div className="waiting" role="status">
               <Mark status="needsYou" label={false} />

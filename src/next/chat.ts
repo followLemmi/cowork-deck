@@ -66,17 +66,19 @@ export interface Queued {
 }
 
 /** What an agent is at between two items. */
-export type Activity = "copying" | "waiting" | "starting" | "thinking" | "sessions" | "preparing" | "writing";
+export type Activity = "copying" | "waiting" | "starting" | "thinking" | "sessions" | "background" | "preparing" | "writing";
 
 /** That for a person. What it writes is seen. */
 export const DOING: Record<Activity, string | null> = {
   copying: "Making a copy of the project", waiting: "Waiting for room on", starting: "Starting the agent", thinking: "Thinking",
-  sessions: "Waiting for the sessions it started", preparing: "Preparing the next step", writing: null,
+  sessions: "Waiting for the sessions it started", background: "Waiting for a command to finish", preparing: "Preparing the next step", writing: null,
 };
 
 export interface Head extends Listed {
   busy: boolean;
   activity: Activity | null;
+  /** The command it left running, which it goes on after. */
+  waitsFor?: string;
   stopping: boolean;
   asks: Ask[];
   queue: Queued[];
