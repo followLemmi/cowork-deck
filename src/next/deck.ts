@@ -308,16 +308,13 @@ export class Deck {
   readonly readRules = (workspaceId: string) => this.host.call<ReadRules>("read_rules", { workspaceId });
   readonly saveRules = (workspaceId: string, rules: Rules) => this.host.call<ReadRules>("save_rules", { workspaceId, rules });
   readonly readProfiles = () => this.host.call<ReadProfiles>("read_profiles", {});
-  /** The profiles as they were when the usage was last read or one was chosen. */
-  profiles: ReadProfiles | null = null;
   /** The last answer of `readUsage`, to show while the next is on its way. */
   usage: RuntimeUsage[] | null = null;
   /** What each runtime's own login has left. The daemon asks the runtimes themselves, a few
    *  minutes apart at most, so it takes seconds now and then. Not every AI it knows of is a runtime. */
   readonly readUsage = async (force = false): Promise<RuntimeUsage[]> => {
-    const [read, all] = await Promise.all([this.readProfiles(), this.host.call<Usage[]>("usage_snapshot", { force })]);
-    this.profiles = read;
-    this.usage = read.runtimes.map((runtime) => ({ runtime, usage: all.find((u) => u.provider === runtime.id) ?? null }));
+    const [{ runtimes }, all] = await Promise.all([this.readProfiles(), this.host.call<Usage[]>("usage_snapshot", { force })]);
+    this.usage = runtimes.map((runtime) => ({ runtime, usage: all.find((u) => u.provider === runtime.id) ?? null }));
     this.set({});
     return this.usage;
   };
@@ -334,11 +331,7 @@ export class Deck {
   readonly saveProfile = (profile: Profile) => this.host.call<Profile>("save_profile", { profile });
   readonly removeProfile = (id: string) => this.host.call<ReadProfiles>("remove_profile", { id });
   /** `null` for the runtime's own settings. */
-  readonly chooseProfile = async (workspaceId: string, id: string | null) => {
-    this.profiles = await this.host.call<ReadProfiles>("choose_profile", { workspaceId, id });
-    this.set({});
-    return this.profiles;
-  };
+  readonly chooseProfile = (workspaceId: string, id: string | null) => this.host.call<ReadProfiles>("choose_profile", { workspaceId, id });
 
   private set(change: Partial<DeckState>): void {
     this.state = { ...this.state, ...change };

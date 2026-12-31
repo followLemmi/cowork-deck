@@ -1,6 +1,5 @@
-/** What the account behind a project has left: a line under each project in the sidebar, what
- *  it says of itself when it is pointed at, and the page it leads to. A project shows the
- *  limits of what its new sessions run in, on the machine it is on. */
+/** What the accounts of a machine have left: a line for each under the machine's name in the
+ *  sidebar, what it says of itself when it is pointed at, and the page it leads to. */
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Place } from "./App";
@@ -21,10 +20,17 @@ function Account({ usage }: { usage: Usage }) {
 /** Long enough that the way across the sidebar opens none of them. */
 const DWELL = 250;
 
-export function ProjectLimits({ of: { runtime, usage }, project, machine, open }: {
+/** A line for each runtime on the machine that says what is left. */
+export function MachineLimits({ deck, machine, open }: { deck: Deck; /** Its name, where there are several. */ machine: string | null; open: (runtime: string) => void }) {
+  const all = useUsage(deck);
+  const told = Array.isArray(all) ? all.flatMap(({ runtime, usage }) => (usage && known(usage).length > 0 ? [{ runtime, usage }] : [])) : [];
+  return told.map((of) => <Line key={of.runtime.id} of={of} named={told.length > 1} machine={machine} open={() => open(of.runtime.id)} />);
+}
+
+function Line({ of: { runtime, usage }, named, machine, open }: {
   of: { runtime: RuntimeUsage["runtime"]; usage: Usage };
-  project: string;
-  /** The one it is on, where there are several. */
+  /** There is another one, so it is said whose these are. */
+  named: boolean;
   machine: string | null;
   open: () => void;
 }) {
@@ -34,7 +40,7 @@ export function ProjectLimits({ of: { runtime, usage }, project, machine, open }
   const [at, setAt] = useState<{ left: number; top: number; now: number } | null>(null);
   const show = () => {
     const box = line.current?.getBoundingClientRect();
-    // Beside the sidebar, so that the projects under it can still be read.
+    // Beside the sidebar, so that what is under it can still be read.
     if (box) setAt({ left: (line.current!.closest(".sidebar")?.getBoundingClientRect() ?? box).right + 8, top: box.top, now: Date.now() });
   };
   const hide = () => { clearTimeout(timer.current); setAt(null); };
@@ -43,12 +49,13 @@ export function ProjectLimits({ of: { runtime, usage }, project, machine, open }
   const said = windows.map((w) => `${shortName(w)} ${reading(w)}`).join(", ");
   return (
     <>
-      <button ref={line} type="button" className="quota" aria-label={`Limits of ${runtime.name} in ${project}: ${said || silence(runtime.name, usage)}`} aria-describedby={at ? id : undefined}
+      <button ref={line} type="button" className="quota" aria-label={`Limits of ${runtime.name}${machine ? ` on ${machine}` : ""}: ${said}`} aria-describedby={at ? id : undefined}
         onClick={() => { hide(); open(); }}
         onPointerEnter={(e) => { if (e.pointerType !== "touch") timer.current = setTimeout(show, DWELL); }} onPointerLeave={hide}
         onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) show(); }} onBlur={hide}
         onKeyDown={(e) => { if (e.key === "Escape" && at) { e.stopPropagation(); hide(); } }}>
-        {windows.length === 0 ? <span className="none cut">{usage.error ? "Limits could not be read" : "No limits reported"}</span> : windows.map((w) => {
+        {named && <span className="of cut">{runtime.name}</span>}
+        {windows.map((w) => {
           const share = shareOf(w);
           return (
             <span key={w.id} className="limit">
@@ -68,7 +75,6 @@ export function ProjectLimits({ of: { runtime, usage }, project, machine, open }
               {w.resetsAt !== null && <span className="dim">Resets {resets(w.resetsAt, at.now)}</span>}
             </p>
           ))}
-          {windows.length === 0 && <p>{silence(runtime.name, usage)}</p>}
           {usage.credit && <p><span className="dim">Paid apart from the plan:</span> {usage.credit}</p>}
           {usage.fetchedAt && <p className="dim">Read {agoWords(usage.fetchedAt, at.now)}. Press for more.</p>}
         </div>, document.body)}

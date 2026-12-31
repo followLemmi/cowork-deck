@@ -467,11 +467,12 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
   .usage li { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* --- what an account has left: under a project, beside it when pointed at, and its page --- */
+/* --- what an account has left: under a machine, beside it when pointed at, and its page --- */
 
-.quota { display: flex; gap: 10px; width: calc(100% - 6px); margin: 1px 0 3px; padding: 3px 8px 5px; border-radius: 8px; font-size: 11.5px; line-height: 15px; color: var(--mid); text-align: left; }
+.quota { display: flex; flex-wrap: wrap; gap: 2px 10px; width: calc(100% - 6px); margin: 1px 0 3px; padding: 3px 8px 5px; border-radius: 8px; font-size: 11.5px; line-height: 15px; color: var(--mid); text-align: left; }
 .quota:hover { background: var(--hover); }
 .quota .limit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 4px; flex: 1 1 0; min-width: 0; }
+.quota .of { flex: 1 0 100%; }
 .quota .share { font-variant-numeric: tabular-nums; color: var(--fg); }
 .quota .progress { grid-column: 1 / -1; width: auto; height: 3px; }
 .share.near { color: var(--wait); font-weight: 550; }

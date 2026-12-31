@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../src/next/App";
 import { Deck } from "../../src/next/deck";
 import { fakeHost } from "../../src/next/fake-host";
-import type { LimitWindow, Offered, Profile, ReadProfiles, RuntimeUsage } from "../../src/next/model";
-import { shortName, usageOf } from "../../src/next/Usage";
+import type { LimitWindow } from "../../src/next/model";
+import { shortName } from "../../src/next/Usage";
 
 let root: Root;
 let page: HTMLElement;
@@ -32,7 +32,6 @@ const open = async () => {
     void deck.connect();
     await vi.advanceTimersByTimeAsync(400);
   });
-  return deck;
 };
 const lines = () => [...page.querySelectorAll<HTMLElement>("aside .quota")];
 const cells = (line: HTMLElement) => [...line.querySelectorAll(".limit")].map((c) => [...c.querySelectorAll(":scope > span:not(.progress)")].map((s) => s.textContent).join(" "));
@@ -40,12 +39,11 @@ const cells = (line: HTMLElement) => [...line.querySelectorAll(".limit")].map((c
 const point = (at: HTMLElement, type: "pointerover" | "pointerout") => act(() => { at.dispatchEvent(new Event(type, { bubbles: true })); });
 const tip = () => document.querySelector('[role="tooltip"]');
 
-it("shows under each project what is left of the session, the week and the model with a week of its own", async () => {
+it("shows on a machine a line for each account, with the session, the week and the model with a week of its own", async () => {
   await open();
-  const projects = page.querySelectorAll("aside section[data-project]");
-  expect(lines().length).toBeGreaterThan(1);
-  expect(lines().length).toBeLessThanOrEqual(projects.length);
-  for (const line of lines()) expect(cells(line)).toEqual(["Session 34%", "Weekly 78%", "Fable 12%"]);
+  expect(lines().map(cells)).toEqual([["Session 34%", "Weekly 78%", "Fable 12%"], ["5-hour 6%", "Weekly 93%"]]);
+  expect(lines().map((l) => l.querySelector(".of")?.textContent)).toEqual(["Claude Code", "Codex"]);
+  expect(page.querySelector("aside section[data-project] .quota")).toBeNull();
 });
 
 it("says whose limits they are when it is pointed at, and leads to all that is known", async () => {
@@ -69,27 +67,6 @@ it("says whose limits they are when it is pointed at, and leads to all that is k
   act(() => [...main.querySelectorAll("button")].find((b) => b.textContent === "Codex")!.click());
   await wait(50);
   expect(main.querySelector('[aria-label="What Codex has left"]')?.textContent).toContain("Weekly limit93% used");
-});
-
-it("follows the profile of the project", async () => {
-  const deck = await open();
-  const saved = await act(async () => deck.saveProfile({ id: "", name: "Second", runtime: "codex", endpoint: null, model: null, permissions: "edits", env: [], credential: null }));
-  const first = page.querySelector<HTMLElement>("aside section[data-project]:has(.quota)")!;
-  await act(async () => { await deck.chooseProfile(first.dataset.project!, saved.id); });
-  expect(cells(first.querySelector<HTMLElement>(".quota")!)).toEqual(["5-hour 6%", "Weekly 93%"]);
-});
-
-it("does not show a project the limits of an account it does not use", () => {
-  const runtime: Offered = { id: "claude", name: "Claude", key: "K", elsewhere: ["CLAUDE_CONFIG_DIR"] };
-  const all: RuntimeUsage[] = [{ runtime, usage: { provider: "claude", plan: null, windows: [], error: null } }];
-  const read = (more: Partial<Profile>): ReadProfiles => ({
-    runtimes: [runtime], defaults: { w: "p" },
-    profiles: [{ id: "p", name: "P", runtime: "claude", endpoint: null, model: null, permissions: "edits", env: [], credential: null, ...more }],
-  });
-  expect(usageOf("w", read({}), all)?.runtime.id).toBe("claude");
-  expect(usageOf("w", read({ endpoint: "https://llm.example.com" }), all)).toBeNull();
-  expect(usageOf("w", read({ credential: { variable: "K", from: { kind: "variable", name: "WORK" } } }), all)).toBeNull();
-  expect(usageOf("w", read({ env: [{ name: "CLAUDE_CONFIG_DIR", value: "/home/dev/.work" }] }), all)).toBeNull();
 });
 
 it("names a window by what tells it from the others", () => {

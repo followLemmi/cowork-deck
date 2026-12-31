@@ -3,7 +3,7 @@
  *  paid credit stands apart from the limits. */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Deck } from "./deck";
-import type { LimitWindow, Offered, Profile, ReadProfiles, RuntimeUsage, Usage } from "./model";
+import type { LimitWindow, Offered, Profile, RuntimeUsage, Usage } from "./model";
 
 /** The daemon asks the runtimes no more often than this either. */
 const EVERY = 5 * 60_000;
@@ -26,16 +26,6 @@ export function useUsage(deck: Deck | undefined): RuntimeUsage[] | null | "faile
   }, [deck, open]);
   // What was known is still worth more than nothing.
   return usage ?? (failed ? "failed" : null);
-}
-
-/** The runtime that new sessions of a project run in, with what its login has left. `null`
- *  where nothing is known, or where the project's profile takes it to another account. */
-export function usageOf(workspace: string, read: ReadProfiles | null, all: ReturnType<typeof useUsage>): { runtime: Offered; usage: Usage } | null {
-  if (!read || !Array.isArray(all)) return null;
-  const profile = read.profiles.find((p) => p.id === read.defaults[workspace]);
-  const of = all.find((u) => u.runtime.id === (profile?.runtime ?? read.runtimes[0]?.id));
-  if (!of?.usage || profile?.credential || profile?.endpoint || profile?.env.some((v) => of.runtime.elsewhere?.includes(v.name))) return null;
-  return { runtime: of.runtime, usage: of.usage };
 }
 
 const count = (n: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);

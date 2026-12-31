@@ -9,12 +9,11 @@ import type { OnMachine } from "./everywhere";
 import { WAYS } from "./Machines";
 import { sumOf, waitsOf, type Pool } from "./pool-model";
 import { newestRuns, STATUS_WORD, wanting, type Session, type Workspace } from "./model";
-import { ProjectLimits } from "./Limits";
+import { MachineLimits } from "./Limits";
 import { FAVOURITES, idOf, useLists } from "./lists";
 import { shortNames } from "./short-names";
 import { FindButton } from "./Finder";
 import { Button, Icon, Mark } from "./parts";
-import { useUsage, usageOf } from "./Usage";
 
 type Go = (to: Place, on?: string | null) => void;
 
@@ -80,15 +79,14 @@ function stateOf(s: Session): string | null {
 }
 
 /** The projects of one machine, each with its sessions. */
-function Projects({ of: { workspaces, sessions: all, talks, state, deck, name }, named, place, go, add, move }: {
-  of: OnMachine; /** There are several machines, so it is said which this is. */ named: boolean; place: Place; go: (to: Place) => void;
+function Projects({ of: { workspaces, sessions: all, talks, state }, place, go, add, move }: {
+  of: OnMachine; place: Place; go: (to: Place) => void;
   /** Put a project before another, or last. */
   move: (id: string, before: string | null) => void;
   /** Between those of a project and those of none. */
   add?: ReactNode;
 }) {
   const canChat = !!state.known?.chats, canTask = !!state.known?.tasks;
-  const usage = useUsage(deck);
   // What is done is in the overview. A task that is looked at does not vanish.
   // Nor is a review that is over: what it found is with its task.
   // What works on a session's task is with that session, until it asks something itself.
@@ -137,7 +135,6 @@ function Projects({ of: { workspaces, sessions: all, talks, state, deck, name },
     <>
         {workspaces.map((w) => {
           const here = free.filter((s) => s.workspace?.id === w.id);
-          const limits = canChat && w.path ? usageOf(w.id, deck.profiles, usage) : null;
           return (
             <section key={w.id} aria-label={w.name} data-project={workspaces.length > 1 ? w.id : undefined} data-held={held === w.id || undefined} data-of="" style={{ "--of": w.color } as CSSProperties}>
               <h2 title={w.path} className={here.length ? "" : "empty"} onPointerDown={press(w.id)}>
@@ -161,9 +158,6 @@ function Projects({ of: { workspaces, sessions: all, talks, state, deck, name },
                   <Button className="square add" aria-label={`New session in ${w.name}`} title={`New session in ${w.name}`} onClick={() => go({ at: "new", workspace: w.id })}><Icon name="plus" /></Button>
                 )}
               </h2>
-              {limits && (
-                <ProjectLimits of={limits} project={w.name} machine={named ? name : null} open={() => go({ at: "limits", runtime: limits.runtime.id })} />
-              )}
               {!w.path && (
                 <button type="button" className="row dim" aria-current={(place.at === "add" && place.workspace === w.id) || undefined} onClick={() => go({ at: "add", workspace: w.id })}>
                   <Icon name="folder" /><span className="cut">Choose its folder here</span>
@@ -206,6 +200,8 @@ function MachineGroup({ of, alone, folded, fold, place, go, children }: {
         {link.at === "open" && <Button className="square add" aria-label={`Add a project on ${name}`} title={`Add a project on ${name}`} onClick={() => go({ at: "add" })}><Icon name="plus" /></Button>}
         <Button className="square fold" aria-expanded={!folded} aria-label={folded ? `Show what is on ${name}` : `Fold ${name}`} title={folded ? "Show what is on it" : "Fold it"} onClick={fold}><Icon name="chevron" /></Button>
       </h2>
+      {/* Folded too: it is of the machine and not of what is on it. */}
+      {!why && known?.chats && <MachineLimits deck={of.deck} machine={alone ? null : name} open={(runtime) => go({ at: "limits", runtime })} />}
       {!folded && (why ? <p className="dim why" title={link.at === "failed" ? link.why.message : undefined}>{why}</p> : children)}
     </section>
   );
@@ -232,7 +228,7 @@ export function Sidebar({ machines, own, grouped, on, far = [], canChat, synced,
   };
   const alone = machines.length === 1;
   const projects = (m: OnMachine) => (
-    <Projects of={m} named={!alone} place={m.machine === on ? place : NOT_HERE} go={(to) => go(to, m.machine)} move={(id, before) => void m.deck.placeProject(id, before).catch(() => {})} add={alone && (
+    <Projects of={m} place={m.machine === on ? place : NOT_HERE} go={(to) => go(to, m.machine)} move={(id, before) => void m.deck.placeProject(id, before).catch(() => {})} add={alone && (
       <button type="button" className="row dim add-one" aria-current={(place.at === "add" && !place.workspace) || undefined} onClick={() => go({ at: "add" }, m.machine)}>
         <Icon name="folder" />
         <span className="cut">Add a project</span>
@@ -323,6 +319,7 @@ export function Sidebar({ machines, own, grouped, on, far = [], canChat, synced,
             )}
           </section>
         )}
+        {!grouped && canChat && <MachineLimits deck={own.deck} machine={null} open={(runtime) => go({ at: "limits", runtime }, own.machine)} />}
         {!grouped ? projects(own) : machines.map((m) => {
           const key = m.machine ?? HERE;
           return <MachineGroup key={key} of={m} alone={alone} folded={folded.includes(key)} fold={() => fold(key)} place={m.machine === on ? place : NOT_HERE} go={(to) => go(to, m.machine)}>{projects(m)}</MachineGroup>;
