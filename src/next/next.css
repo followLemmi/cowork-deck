@@ -467,6 +467,38 @@ section.file .adrift { display: grid; justify-items: start; gap: 6px; padding: 1
   .usage li { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* --- what an account has left: under a project, beside it when pointed at, and its page --- */
+
+.quota { display: flex; gap: 10px; width: calc(100% - 6px); margin: 1px 0 3px; padding: 3px 8px 5px; border-radius: 8px; font-size: 11.5px; line-height: 15px; color: var(--mid); text-align: left; }
+.quota:hover { background: var(--hover); }
+.quota .limit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 4px; flex: 1 1 0; min-width: 0; }
+.quota .share { font-variant-numeric: tabular-nums; color: var(--fg); }
+.quota .progress { grid-column: 1 / -1; width: auto; height: 3px; }
+.share.near { color: var(--wait); font-weight: 550; }
+.share.out { color: var(--err); font-weight: 550; }
+.quota .share.near { color: var(--wait); }
+.quota .share.out { color: var(--err); }
+.quota-more { position: fixed; z-index: 10; display: grid; gap: 7px; width: max-content; max-width: 320px; padding: 12px 14px; border-radius: 12px; background: var(--raised); color: var(--fg); font-size: 13px; line-height: 18px; box-shadow: inset 0 0 0 0.75px var(--line-2), var(--shadow); pointer-events: none; }
+.quota-more .who { display: flex; flex-wrap: wrap; gap: 0 8px; padding-bottom: 7px; border-bottom: 1px solid var(--line); }
+.quota-more .account { flex-basis: 100%; order: 1; overflow-wrap: anywhere; user-select: text; }
+.quota-more .window { display: grid; grid-template-columns: 1fr auto; gap: 0 16px; }
+.quota-more .window .dim { grid-column: 1 / -1; font-size: 12.5px; }
+.plan::first-letter { text-transform: uppercase; }
+.plan { display: inline-block; }
+.quota-page > .choice { margin: 8px 0 14px; }
+.quota-page > .choice .segments { width: max-content; }
+.quota-page h3 .who { display: flex; flex-wrap: wrap; gap: 0 8px; min-width: 0; font-weight: 400; color: var(--mid); }
+.quota-page h3 .account { overflow-wrap: anywhere; user-select: text; }
+.quota-page h3 .read { margin-left: auto; font-weight: 400; white-space: nowrap; }
+.quota-page .limit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 12px 14px; }
+.quota-page .limit .name { display: flex; align-items: center; gap: 9px; font-weight: 500; }
+.quota-page .limit .progress { grid-column: 1 / -1; width: auto; height: 6px; border-radius: 3px; }
+.quota-page .limit > .dim { grid-column: 1 / -1; }
+.quota-page .share { font-variant-numeric: tabular-nums; }
+.quota-page .went-on { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; padding: 10px 14px; }
+.quota-page .went-on > :last-child { display: grid; overflow-wrap: anywhere; }
+.quota-page .says-so { margin: 8px 2px 0; }
+
 /* --- adding a project --- */
 
 .add-project .lead { margin-top: 6px; color: var(--mid); }

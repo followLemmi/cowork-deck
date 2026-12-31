@@ -43,7 +43,7 @@ const headings = () => [...page.querySelectorAll("main .group > h3")].map((h) =>
 
 it("opens on what needs a person", async () => {
   await open();
-  expect(headings()).toEqual(["Waits for you4", "Needs you1", "Failed2", "Working5", "In review1", "Finished6", "Idle2", "Done1", "Usage"]);
+  expect(headings()).toEqual(["Waits for you4", "Needs you1", "Failed2", "Working5", "In review1", "Finished6", "Idle2", "Done1"]);
   expect(page.querySelector(".count")?.textContent).toBe("7");
 });
 
@@ -53,7 +53,7 @@ it("goes to a session and back", async () => {
   expect(page.querySelector("main h2")?.textContent).toBe("Flaky timer in CI");
   expect(page.querySelectorAll("nav [aria-current]")).toHaveLength(1);
   click("Overview");
-  expect(headings()).toHaveLength(9);
+  expect(headings()).toHaveLength(8);
 });
 
 it("walks the list with the arrows, and stops at its ends", async () => {
@@ -80,7 +80,7 @@ it("keeps everything in sight while a lost connection is made again", async () =
   await open("lose");
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(page.querySelector(".notice")?.textContent).toContain("Connection lost");
-  expect(headings()).toHaveLength(9);
+  expect(headings()).toHaveLength(8);
   await act(() => vi.advanceTimersByTimeAsync(2500));
   expect(page.querySelector(".notice")).toBeNull();
 });

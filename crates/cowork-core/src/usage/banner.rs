@@ -81,13 +81,14 @@ const MONTHS: [&str; 12] = [
 /// therefore redundant and is ignored rather than half-understood.
 ///
 /// Two forms are accepted and everything else is refused: `"aug 27, 4pm"` and a
-/// bare clock time. A year is never printed, so it is chosen as the one that puts
-/// the answer nearest to `now` — a window resets within days, never within
-/// months, so "nearest" cannot pick wrong for a real reset.
+/// bare clock time. A year is printed only around the turn of one, `"jan 4, 2027, 8am"`,
+/// and is chosen as the one that puts the answer nearest to `now` whether it is or not —
+/// a window resets within days, never within months, so "nearest" cannot pick wrong for
+/// a real reset.
 pub fn resolve_reset(now: DateTime<Local>, text: &str) -> Option<i64> {
     let t = text.trim();
     if let Some((month, day, rest)) = month_day(t) {
-        let time = clock(rest)?;
+        let time = clock(after_year(rest))?;
         // Try this year and its neighbours, and take whichever lands closest.
         return (-1..=1)
             .filter_map(|off| {
@@ -133,6 +134,14 @@ fn month_day(t: &str) -> Option<(u32, u32, &str)> {
     }
     let rest = rest[digits.len()..].trim_start().trim_start_matches(',').trim_start();
     Some((m, day, rest))
+}
+
+/// What follows a year and its comma, or all of it where there is none.
+fn after_year(t: &str) -> &str {
+    match t.split_once(',') {
+        Some((year, rest)) if year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()) => rest,
+        _ => t,
+    }
 }
 
 /// `4pm`, `4:30pm`, `16:00`. Anything else is refused.
@@ -219,9 +228,10 @@ mod tests {
     #[test]
     fn a_dated_reset_across_the_new_year_picks_the_near_side() {
         let dec = Local.with_ymd_and_hms(2026, 12, 30, 22, 0, 0).earliest().unwrap();
-        let at = resolve_reset(dec, "jan 2, 9am").unwrap();
         let want = Local.with_ymd_and_hms(2027, 1, 2, 9, 0, 0).earliest().unwrap();
-        assert_eq!(at, want.timestamp_millis());
+        for text in ["jan 2, 9am", "jan 2, 2027, 9am (europe/minsk)"] {
+            assert_eq!(resolve_reset(dec, text), Some(want.timestamp_millis()), "{text}");
+        }
     }
 
     #[test]

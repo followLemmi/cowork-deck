@@ -639,7 +639,7 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
     },
   };
   const methods: Record<string, (p: Record<string, unknown>) => unknown> = {
-    list_conversations: () => [...all.values()].map(({ head }): Listed => head),
+    list_conversations: () => [...all.values()].map(({ head }): Listed => ({ ...head, spent: head.spent || 60_000 + 7_000 * head.title.length, runsIn: head.runtime === "Codex" ? "codex" : "claude" })),
     read_agents: (): Working => ({
       agents: [...all.values()].map(({ head, items }) => shownAs(head, items)).concat(busy ? there() : [], distant.map(distantly))
         .filter((a, _, every) => a.state === "working" || a.state === "waitingInput" || a.parent || every.some((b) => b.parent === a.session)),
@@ -800,9 +800,16 @@ export function fakeChats(tell: (event: string, data: unknown) => void, empty: b
       const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).setMinutes(0, 0, 0);
       const w = (id: string, label: string, usedFraction: number, resetsAt: number) =>
         ({ id, label, usedFraction, amount: null, resetsAt, state: usedFraction >= 0.85 ? "near" : "ok", source: "reported", note: null });
+      const fact = (share: number | null, text: string, hint: string | null = null) => ({ share, text, hint });
+      const fetchedAt = Date.now() - 3 * MIN;
       return [
-        { provider: "claude", plan: "max", windows: [w("session", "Current session", 0.34, at(3)), w("week", "Current week", 0.78, at(70))], credit: null, error: null },
-        { provider: "codex", plan: "plus", windows: [w("primary", "5-hour limit", 0.06, at(4)), w("secondary", "Weekly limit", 0.93, at(28))], credit: "12.5 credits left", error: null },
+        { provider: "claude", account: "dev@example.com", plan: "max 5x", fetchedAt, credit: null, error: null,
+          windows: [w("session", "Current session", 0.34, at(3)), w("week", "Current week (all models)", 0.78, at(70)), w("week:fable", "Current week (Fable)", 0.12, at(70))],
+          details: { note: "Approximate · sessions on this machine only · shares overlap", spans: [
+            { title: "Last 24h", about: "691 requests · 16 sessions", facts: [fact(0.76, "Start fresh when you switch tasks", "run /clear"), fact(0.21, "Turn off skills you don't use", "14k tokens per request"), fact(null, "Top MCP servers: tracker 8%, notes 1%")] },
+            { title: "Last 7d", about: "3611 requests · 48 sessions", facts: [fact(0.53, "Check which models your subagents use", "share covers whole sessions, not only subagents"), fact(0.27, "Run fewer sessions at once", "up to 9 at once")] },
+          ] } },
+        { provider: "codex", account: "dev@example.com", plan: "plus", fetchedAt, windows: [w("primary", "5-hour limit", 0.06, at(4)), w("secondary", "Weekly limit", 0.93, at(28))], credit: "12.5 credits left", error: null },
         { provider: "gemini", plan: null, windows: [], credit: null, error: null },
       ];
     },

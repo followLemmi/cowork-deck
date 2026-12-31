@@ -1,4 +1,5 @@
-//! Claude, as a usage provider: two windows, both as Claude Code itself reports them.
+//! Claude, as a usage provider: the session, the week, and a week for each model that has
+//! one of its own, all as Claude Code itself reports them.
 //!
 //! Nothing here ever produces a zero it would have to apologise for. A window nobody
 //! could say anything about is `Unknown`, never `Ok`.
@@ -25,8 +26,7 @@ impl UsageProvider for ClaudeUsage {
     fn capabilities(&self) -> UsageCapabilities {
         UsageCapabilities {
             // Claude Code's own names for them, so the dialog reads the way
-            // `/usage` reads. The weekly label is replaced per fetch when a
-            // model-scoped week is the binding one.
+            // `/usage` reads.
             windows: vec![
                 WindowSpec::new(banner::SESSION, "Current session"),
                 WindowSpec::new(banner::WEEK, "Current week"),
@@ -80,11 +80,15 @@ impl UsageProvider for ClaudeUsage {
         };
 
         let specs = self.capabilities().windows;
-        let scoped = rep.as_ref().is_some_and(|r| r.model_scoped);
-        let (session, week) = rep.map_or((None, None), |r| (r.session, r.week));
-        let windows = vec![window(&specs[0], session, false), window(&specs[1], week, scoped)];
+        let rep = rep.unwrap_or_default();
+        let mut windows = vec![window(&specs[0], rep.session), window(&specs[1], rep.week)];
+        windows.extend(rep.scoped.into_iter().map(|(model, w)| {
+            let id = format!("{}:{}", banner::WEEK, model.to_lowercase());
+            window(&WindowSpec::new(&id, &w.label), Some(w))
+        }));
 
         let mut snap = AiUsage::from_windows(self.id(), self.label(), windows, now_ms);
+        snap.details = rep.details;
         if let Some(a) = &auth {
             snap.account = a.account.clone();
             snap.plan = a.plan.clone();
@@ -99,20 +103,18 @@ impl UsageProvider for ClaudeUsage {
 }
 
 /// One window as it was reported, or nothing known about it.
-fn window(spec: &WindowSpec, rep: Option<reported::ReportedWindow>, model_scoped: bool) -> LimitWindow {
+fn window(spec: &WindowSpec, rep: Option<reported::ReportedWindow>) -> LimitWindow {
     let Some(r) = rep else { return LimitWindow::unknown(spec) };
     LimitWindow {
         id: spec.id.clone(),
         resets_at: reported::resolve(r.reset_text.as_deref()),
-        // The provider's own words for this window, which for a model-scoped week is
-        // the only place the model's name appears.
+        // The provider's own words for this window.
         label: r.label,
         used_fraction: Some(r.used_fraction),
         amount: None,
         state: state_from_fraction(r.used_fraction),
         source: UsageSource::Reported,
-        note: model_scoped
-            .then(|| "This is a model-scoped weekly limit, which is the one binding first.".to_string()),
+        note: None,
     }
 }
 
@@ -129,23 +131,16 @@ mod tests {
     #[test]
     fn a_reported_share_is_the_quantity_and_is_near_but_never_exhausted() {
         let spec = WindowSpec::new(banner::SESSION, "Current session");
-        let w = window(&spec, rep("Current session", 0.23, Some("4pm")), false);
+        let w = window(&spec, rep("Current session", 0.23, Some("4pm")));
         assert_eq!((w.source, w.used_fraction, w.state), (UsageSource::Reported, Some(0.23), LimitState::Ok));
         assert!(w.resets_at.is_some());
-        assert_eq!(window(&spec, rep("Current session", 0.97, None), false).state, LimitState::Near);
-    }
-
-    #[test]
-    fn a_model_scoped_weekly_window_says_so_and_keeps_its_own_label() {
-        let w = window(&WindowSpec::new(banner::WEEK, "Current week"), rep("Current week (Opus)", 0.91, None), true);
-        assert_eq!(w.label, "Current week (Opus)");
-        assert!(w.note.unwrap().contains("model-scoped"));
+        assert_eq!(window(&spec, rep("Current session", 0.97, None)).state, LimitState::Near);
     }
 
     /// What was not said is unknown, and the row is still there: never a zero.
     #[test]
     fn a_window_nobody_reported_is_unknown_and_keeps_its_row() {
-        let w = window(&WindowSpec::new(banner::SESSION, "Current session"), None, false);
+        let w = window(&WindowSpec::new(banner::SESSION, "Current session"), None);
         assert_eq!((w.label.as_str(), w.state, w.source), ("Current session", LimitState::Unknown, UsageSource::Unknown));
         assert_eq!((w.used_fraction, w.amount), (None, None));
     }

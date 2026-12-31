@@ -232,6 +232,7 @@ impl Copy {
             task: None,
             parent: t.parent.clone(),
             parent_on: None,
+            runs_in: self.talk.runtime.clone(),
             spent: t.spent,
             review: t.review,
             automation: t.automation.clone(),

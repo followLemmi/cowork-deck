@@ -195,6 +195,8 @@ fn normalise(snap: AiUsage, caps: &UsageCapabilities, now_ms: i64) -> AiUsage {
             Some(w) => windows.push(w.clone()),
             None => windows.push(LimitWindow::unknown(spec)),
         }
+        let part = |w: &&LimitWindow| w.id.strip_prefix(&spec.id).is_some_and(|rest| rest.starts_with(':'));
+        windows.extend(snap.windows.iter().filter(part).cloned());
     }
     let source = windows.iter().map(|w| w.source).min().unwrap_or(UsageSource::Unknown);
     AiUsage {
@@ -314,8 +316,8 @@ mod tests {
                 Ok(AiUsage::from_windows(
                     "fake",
                     "Fake",
-                    // One declared window, and one that was never declared.
-                    vec![win("session", UsageSource::Reported), win("smuggled", UsageSource::Reported)],
+                    // One declared window, a part of one, and one that was never declared.
+                    vec![win("week:fable", UsageSource::Reported), win("session", UsageSource::Reported), win("smuggled", UsageSource::Reported)],
                     now,
                 ))
             });
@@ -323,7 +325,7 @@ mod tests {
         });
         let snap = Registry::with(vec![f]).snapshot(0, false, Duration::from_secs(2));
         let ids: Vec<&str> = snap[0].windows.iter().map(|w| w.id.as_str()).collect();
-        assert_eq!(ids, vec!["session", "week"]);
+        assert_eq!(ids, vec!["session", "week", "week:fable"]);
         assert_eq!(snap[0].windows[1].state, LimitState::Unknown);
         // And the padding drags the snapshot's own claim down with it, which is
         // the point of taking the minimum.

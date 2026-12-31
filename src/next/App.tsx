@@ -17,6 +17,7 @@ import { NewSession } from "./NewSession";
 import { Give } from "./Give";
 import type { Several } from "./CodePick";
 import { ResourcesPage } from "./Resources";
+import { LimitsPage } from "./Limits";
 import { Overview } from "./Overview";
 import { RecipePage } from "./Recipe";
 import { SettingsPage, useAppearance } from "./Settings";
@@ -56,6 +57,8 @@ export type Place =
   | { at: "overview" }
   | { at: "agents" }
   | { at: "resources" }
+  /** What the account behind a runtime has left, on one machine. */
+  | { at: "limits"; runtime?: string }
   /** `id`: one of them, or `new`. `run`: it is about to be run. */
   | { at: "automations"; id?: string; run?: boolean }
   /** `file`: one of them, `new` or `rooms`. */
@@ -91,7 +94,7 @@ const CodePage = lazy(() => import("./CodePage"));
 const OVERVIEW: Place = { at: "overview" };
 
 /** The pages that are of one machine at a time, and are asked for without saying which. */
-const OF_ONE = ["agents", "resources", "automations", "memory", "pulls"];
+const OF_ONE = ["agents", "resources", "limits", "automations", "memory", "pulls"];
 
 /** `deck` is of the machine the window is on, and `looking` knows the others. */
 export function App({ deck, looking, wanted, seen }: {
@@ -241,6 +244,7 @@ export function App({ deck, looking, wanted, seen }: {
       case "list": return { name: gathered.lists?.find((l) => l.id === p.id)?.name ?? "Overview", sign: <Icon name={p.id === FAVOURITES ? "star" : "checks"} /> };
       case "agents": return { name: "Agents", sign: <Icon name="tree" /> };
       case "resources": return { name: "Resources", sign: <Icon name="machine" /> };
+      case "limits": return { name: "Limits", sign: <Icon name="clock" /> };
       case "automations": return { name: "Automations", sign: <Icon name="clock" /> };
       case "memory": return { name: p.file === "new" ? "Write it down" : p.file === "rooms" ? "Rooms for lessons" : (p.file && titleOf(p.file)) || "Memory", sign: <Icon name="memory" /> };
       case "pulls": return { name: p.number ? `${project(p.workspace) ?? "Pull request"} #${p.number}` : "Pull requests", sign: <Icon name="pull" /> };
@@ -278,7 +282,7 @@ export function App({ deck, looking, wanted, seen }: {
         const m = machines.find((m) => m.machine === s.on?.id);
         return m ? [{ id: `f ${s.on?.id} ${s.id}`, name: s.title, about: s.on?.name, sign: <Mark status={s.status} />, go: () => go({ at: "session", id: s.id }, m.machine) }] : [];
       }),
-      page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat"), page({ at: "agents" }), page({ at: "resources" }, "memory processes containers ports limits stop")] : []), page({ at: "work" }, "board issues jira github"),
+      page({ at: "overview" }), ...(canChat ? [page({ at: "new", workspace: null }, "task chat"), page({ at: "agents" }), page({ at: "resources" }, "memory processes containers ports stop"), page({ at: "limits" }, "usage session week account plan tokens")] : []), page({ at: "work" }, "board issues jira github"),
       ...(canChat ? [page({ at: "automations" }, "scenarios schedule"), page({ at: "memory" }, "notes facts lessons")] : []),
       ...(pulled.length ? [page({ at: "pulls" }, "github pr", true, pulled[0])] : []),
       ...(jira.length ? [FAVOURITES, ...(gathered.lists ?? []).map((l) => l.id).filter((id) => id !== FAVOURITES)].filter((id) => gathered.lists?.some((l) => l.id === id)).map((id): Found => ({ ...page({ at: "list", id }, "plan", false), about: "Plan" })) : []),
@@ -333,6 +337,7 @@ export function App({ deck, looking, wanted, seen }: {
       );
       case "agents": return <AgentsPage deck={deck} sessions={sessions} />;
       case "resources": return <ResourcesPage deck={deck} sessions={sessions} heavy={known.heavy ?? []} machine={known.machine} now={now} go={goThere} />;
+      case "limits": return <LimitsPage key={there.machine} deck={deck} machine={many ? there.name : null} runtime={here.runtime} sessions={there.sessions} now={now} go={goThere} />;
       case "automations": return <AutomationsPage deck={deck} id={here.id} run={here.run} workspaces={workspaces} sessions={sessions} now={now} go={goThere} />;
       case "memory": return <MemoryPage key={`${tabOn} ${here.file ?? ""}`} deck={deck} file={here.file} workspaces={workspaces} now={now} go={goThere} />;
       case "pulls": return <PullsPage key={`${tabOn} ${here.workspace} ${here.number}`} deck={deck} reach={reachOf(deck)} workspace={here.workspace} number={here.number} workspaces={workspaces} sessions={sessions} now={now} go={goThere} />;

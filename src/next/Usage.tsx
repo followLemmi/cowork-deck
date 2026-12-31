@@ -1,29 +1,41 @@
 /** What the login of each runtime has left, and how much of that is about a profile.
  *  A number says where it comes from unless it is the account's own (ADR-0009), and
  *  paid credit stands apart from the limits. */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Deck } from "./deck";
-import type { LimitWindow, Offered, Profile, RuntimeUsage, Usage } from "./model";
+import type { LimitWindow, Offered, Profile, ReadProfiles, RuntimeUsage, Usage } from "./model";
 
 /** The daemon asks the runtimes no more often than this either. */
 const EVERY = 5 * 60_000;
 
+const NOBODY = () => () => {};
+
 /** `null` until it is known, and `failed` where the daemon does not say, as an older one does not. */
 export function useUsage(deck: Deck | undefined): RuntimeUsage[] | null | "failed" {
-  const [usage, set] = useState<RuntimeUsage[] | null | "failed">(deck?.usage ?? null);
+  const watch = deck?.watch ?? NOBODY;
+  const usage = useSyncExternalStore(watch, () => deck?.usage ?? null);
+  const open = useSyncExternalStore(watch, () => deck?.read().link.at === "open");
+  const [failed, fail] = useState(false);
   useEffect(() => {
-    if (!deck) return;
+    if (!deck || !open) return;
     let left = false;
-    const read = () => deck.readUsage().then(
-      (usage) => { if (!left) set(usage); },
-      // What was known is still worth more than nothing.
-      () => { if (!left) set((was) => was ?? "failed"); },
-    );
+    const read = () => deck.readUsage().then(() => { if (!left) fail(false); }, () => { if (!left) fail(true); });
     void read();
     const timer = setInterval(read, EVERY);
     return () => { left = true; clearInterval(timer); };
-  }, [deck]);
-  return usage;
+  }, [deck, open]);
+  // What was known is still worth more than nothing.
+  return usage ?? (failed ? "failed" : null);
+}
+
+/** The runtime that new sessions of a project run in, with what its login has left. `null`
+ *  where nothing is known, or where the project's profile takes it to another account. */
+export function usageOf(workspace: string, read: ReadProfiles | null, all: ReturnType<typeof useUsage>): { runtime: Offered; usage: Usage } | null {
+  if (!read || !Array.isArray(all)) return null;
+  const profile = read.profiles.find((p) => p.id === read.defaults[workspace]);
+  const of = all.find((u) => u.runtime.id === (profile?.runtime ?? read.runtimes[0]?.id));
+  if (!of?.usage || profile?.credential || profile?.endpoint || profile?.env.some((v) => of.runtime.elsewhere?.includes(v.name))) return null;
+  return { runtime: of.runtime, usage: of.usage };
 }
 
 const count = (n: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
@@ -48,10 +60,10 @@ export function resets(at: number, now: number): string {
     : d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-const known = (u: Usage) => u.windows.filter((w) => reading(w) !== null);
+export const known = (u: Usage) => u.windows.filter((w) => reading(w) !== null);
 
 /** Why there is no number to show. */
-const silence = (name: string, u: Usage) =>
+export const silence = (name: string, u: Usage) =>
   u.error ? `${name}: ${u.error}` : u.windows.find((w) => w.note)?.note ?? `${name} reports no limits`;
 
 /** One line about what a profile has left. `p` is `null` for the runtime's own settings. */
@@ -72,19 +84,30 @@ export function profileUsage(p: Profile | null, runtime: Offered | undefined, al
 }
 
 /** From three quarters it is worth a look, from nine tenths a change of plan. */
-function level(w: LimitWindow): "" | "near" | "out" {
+export function level(w: LimitWindow): "" | "near" | "out" {
   const f = w.usedFraction ?? 0;
   return w.state === "exhausted" || f >= 0.9 ? "out" : w.state === "near" || f >= 0.75 ? "near" : "";
 }
 
+/** How much of a bar is filled. Without a share there is nothing to draw one of. */
+export function shareOf(w: LimitWindow): number | null {
+  return w.state === "exhausted" ? 1 : w.usedFraction === null ? null : Math.min(1, Math.max(0, w.usedFraction));
+}
+
+/** What tells one from another, where there is no room for its name: a model, or how long it is. */
+export function shortName({ label }: LimitWindow): string {
+  const of = /\((.+)\)$/.exec(label)?.[1];
+  if (of && of.toLowerCase() !== "all models") return of;
+  return /week/i.test(label) ? "Weekly" : /session/i.test(label) ? "Session" : label.replace(/ limit$/i, "");
+}
+
 function Window({ w, now }: { w: LimitWindow; now: number }) {
-  // Without a share there is nothing to draw a bar of.
-  const share = w.state === "exhausted" ? 1 : w.usedFraction;
+  const share = shareOf(w);
   return (
     <div className="window" title={w.note ?? undefined}>
       <span className="cut">{w.label}</span>
       {share !== null && (
-        <span className={`progress ${level(w)}`} aria-hidden="true"><span style={{ width: `${Math.min(1, Math.max(0, share)) * 100}%` }} /></span>
+        <span className={`progress ${level(w)}`} aria-hidden="true"><span style={{ width: `${share * 100}%` }} /></span>
       )}
       <span className={`share ${share === null ? "whole" : level(w)}`}>{reading(w)}</span>
       <span className="dim">{w.resetsAt !== null && `resets ${resets(w.resetsAt, now)}`}</span>
