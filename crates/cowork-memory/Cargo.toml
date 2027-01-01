@@ -27,4 +27,4 @@ ureq = "3"
 # — which stops it converting into `anyhow::Error` with `?` at all.
 ort = "=2.0.0-rc.10"
 ndarray = "0.16"
-tokenizers = { version = "0.20", default-features = false, features = ["onig"] }
+tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
