@@ -42,7 +42,7 @@
     "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.4",
+    "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2.5.4",
